@@ -18,7 +18,10 @@ Indicá qué no se verificó y por qué; para documentación, revisá enlaces y 
 ## Impacto compartido
 
 <!-- Si corresponde: contratos, configuración, migraciones o consumidores afectados,
-a quién se avisó y cómo. Si no aplica, indicá “No aplica”. Avisar no exige aprobación previa. -->
+a quién se avisó y cómo. Si no aplica, indicá “No aplica”. Avisar no exige aprobación previa.
+Nivel de decisión (1, 2 o 3) y ADR si corresponde; ver docs/design-docs/governance.md. -->
+
+Nivel de decisión: <!-- 1, 2 o 3 --> · ADR: <!-- enlace o “No aplica” -->
 
 ## Listo para revisión e integración
 

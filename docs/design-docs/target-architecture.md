@@ -454,7 +454,7 @@ These can be checked partly with lint/import rules and partly through pull-reque
 
 ### 14.1 Architecture Decision Records (When Needed)
 
-Record significant technical decisions in the existing [design catalog](./index.md), under `docs/design-docs/`, with **context → decision → alternatives → consequences** and an explicit review status. Do not create a parallel ADR collection or invent historical approvals. Examples include changing a messaging adapter, splitting the worker or enabling RLS; a trivial endpoint or rename needs no separate decision document. Execution progress belongs in [ExecPlans](../PLANS.md), not a second source of business rules.
+Significant technical decisions stay in the [design catalog](./index.md), under `docs/design-docs/`, with an explicit review status. When a decision needs an ADR, and how it is reviewed, accepted or superseded, is defined by the [architecture governance](./governance.md); ADRs live in [`decisions/`](./decisions/README.md), the only ADR collection. Do not invent historical approvals. Examples include changing a messaging adapter, splitting the worker or enabling RLS; a trivial endpoint or rename needs no separate decision document. Execution progress belongs in [ExecPlans](../PLANS.md), not a second source of business rules.
 
 ## 15. Stage 0: Architecture Foundation Exit Criteria
 

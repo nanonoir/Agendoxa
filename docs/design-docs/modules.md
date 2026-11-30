@@ -351,7 +351,11 @@ Never exposed to the agent: verifying or allocating money, recording outcomes, c
 
 ## 9. Technical autonomy and shared changes
 
-Owners can evolve internals and tests without changing public surfaces. Shared contract, dependency, schema, transaction protocol, event payload or ownership changes involve affected maintainers under [CONTRIBUTING](../../CONTRIBUTING.md#coordinación-y-conflictos). The single migration history and existing applied migrations remain intact. Agent/messaging, workflows/owners, booking/payment and notification/booking changes require explicit coordination; review includes actual Nest bootstrap edges, not only source arrows.
+Decision levels, shared-change coordination and review criteria are defined in the [architecture governance](./governance.md). This section keeps only what is specific to these module boundaries:
+
+- `packages/database` keeps one migration history; applied migrations are never rewritten.
+- Changes between agent and messaging, workflows and owners, bookings and payments, or notifications and bookings require explicit coordination of both sides.
+- Dependency review includes the actual Nest bootstrap edges, not only source arrows ([MOD-DM-07](#mod-dm-07-dependencies-only-point-to-lower-levels)).
 
 ### Review rationale
 
