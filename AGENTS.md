@@ -13,6 +13,7 @@ Read and follow [CONTRIBUTING.md](CONTRIBUTING.md) before making changes. It is 
 | How is the system structured today? | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | What behavior is specified, and with what status? | [Product specs index](docs/product-specs/index.md) |
 | What technical direction is proposed? | [Design docs index](docs/design-docs/index.md) |
+| What decision level, coordination or ADR does a change need? | [Architecture governance](docs/design-docs/governance.md) (proposal) and [ADR conventions](docs/design-docs/decisions/README.md) |
 | How should implementation plans be maintained? | [ExecPlan conventions](docs/PLANS.md) |
 | What unresolved technical debt is recorded? | [Debt tracker](docs/exec-plans/tech-debt-tracker.md) |
 | How should a backend module and its layers be built? | [Backend module reference](docs/references/backend-module-reference.md) |

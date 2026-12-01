@@ -81,7 +81,7 @@ Los tipos permitidos para los commits escritos por el equipo son:
 
 ## Coordinación y conflictos
 
-Los cambios en contratos compartidos, configuración, dependencias o futuras migraciones deben **comunicarse a los integrantes afectados**, mediante el Issue, el PR o el canal habitual del equipo. Si la conversación ocurre fuera de GitHub, resumí allí las decisiones que necesiten conservarse.
+Los cambios en contratos compartidos, configuración, dependencias o futuras migraciones deben **comunicarse a los integrantes afectados**, mediante el Issue, el PR o el canal habitual del equipo. Si la conversación ocurre fuera de GitHub, resumí allí las decisiones que necesiten conservarse. Los niveles de decisión, la coordinación de cambios compartidos, la regla de acuerdo para decisiones globales y los ADRs se definen en la [gobernanza arquitectónica](docs/design-docs/governance.md).
 
 **Avisar no exige esperar aprobación previa.** Se puede continuar en la rama de tarea y presentar la decisión y sus impactos en el PR, donde el equipo podrá aprobarla, pedir cambios o rechazarla. Esto no autoriza a integrar cambios sin revisión ni a dar por aprobadas reglas de producto pendientes. Las dudas que impidan implementar correctamente deben señalarse, no resolverse inventando requisitos.
 
@@ -98,13 +98,13 @@ Un PR draft permite compartir trabajo temprano. Cuando esté listo para revisió
 
 | Área principal | Orden preferido para solicitar revisión |
 |---|---|
-| Frontend | Agus, Nano, Nuria, Valentino |
+| Frontend | Agus, Nano, Nuria |
 | Backend | Gonzalo, Nano, Nuria |
-| Full-stack u otros | Nano, Nuria, Gonzalo, Agus, Valentino |
+| Full-stack u otros | Nano, Nuria, Gonzalo, Agus |
 
 Solicitá revisión cuando el alcance esté explicado y las validaciones estén informadas, o antes si necesitás feedback puntual, dejándolo explícito. Los cambios compartidos deben hacer visible a quién afectan; no requieren aprobaciones adicionales por especialidad.
 
-Quien revise debe comprobar criterios de aceptación, corrección, legibilidad, riesgos y evidencia de validación. Distinguí comentarios bloqueantes de sugerencias. Respondé observaciones y resolvé las bloqueantes antes de integrar; si hay desacuerdo, discutí el criterio con el equipo en el PR.
+Quien revise debe comprobar criterios de aceptación, corrección, legibilidad, riesgos y evidencia de validación. Distinguí comentarios bloqueantes de sugerencias. Respondé observaciones y resolvé las bloqueantes antes de integrar; si hay desacuerdo, discutí el criterio con el equipo en el PR y resolvelo según la [gobernanza](docs/design-docs/governance.md#6-acuerdos-y-desacuerdos).
 
 Integrá únicamente cuando se cumplan los criterios previos a la integración de la DoD, exista la aprobación requerida, no haya conflictos ni solicitudes de cambios pendientes, y los checks obligatorios que existan estén satisfechos. Usá un método de merge permitido por el repositorio y preservá commits útiles para la revisión. No saltees restricciones ni actives integración automática sin acuerdo. Después, verificá la integración y eliminá la rama remota solo si nadie depende de ella.
 
@@ -182,4 +182,4 @@ Esta DoD evalúa el resultado final. Antes del merge, la plantilla del PR permit
 
 ## Evolución del acuerdo
 
-Proponé ajustes justificados mediante PR y revisión del equipo; no conviertas una preferencia personal en una regla unilateral. Las decisiones de herramientas de calidad y CI están en el [diseño DOC-02](docs/design-docs/doc-02-quality-ci.md); el proceso detallado de ADRs, a DOC-03. Este acuerdo no exige crear un Plan Maestro ni ExecPlans para completar DOC-01.
+Proponé ajustes justificados mediante PR y revisión del equipo; no conviertas una preferencia personal en una regla unilateral. Las decisiones de herramientas de calidad y CI están en el [diseño DOC-02](docs/design-docs/doc-02-quality-ci.md); la gobernanza arquitectónica y el proceso de ADRs, a la [propuesta DOC-03](docs/design-docs/governance.md). Este acuerdo no exige crear un Plan Maestro ni ExecPlans para completar DOC-01.
