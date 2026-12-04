@@ -37,6 +37,60 @@ Las referencias operativas incluyen tenant_id; User y Permission son globales po
 
 Antes de comandos filtrados de API: `pnpm --filter @agendoxa/database build`. DatabaseModule exporta DATABASE_CONNECTION, tipado como DatabaseConnection, con un pool por aplicación, conexión diferida y cierre con NestJS. DATABASE_URL es obligatorio. GET /health sigue siendo una comprobación de vida sin consultar PostgreSQL.
 
+### Cambios de esquema en paralelo
+
+Hay una sola cadena de migraciones. Cada migración nueva ocupa tres lugares:
+
+- el siguiente `idx` en `drizzle/meta/_journal.json`;
+- un snapshot cuyo `prevId` es el `id` del snapshot anterior;
+- un `when` en el journal.
+
+El migrador aplica una migración solo si su `when` es mayor que el de la última migración aplicada en esa base, y saltea las demás sin avisar. Por eso, dos ramas que generan desde el mismo `develop` compiten por el mismo punto del historial.
+
+Cada tarea desarrolla y prueba su cambio en su rama y en su base local. El orden se acuerda al integrar, no al empezar. Las responsabilidades son por entrega, según los carriles de [BEF-01 #40](https://github.com/nanonoir/Agendoxa/issues/40). Si un cambio afecta tablas o invariantes del otro carril, se avisa y se revisa en conjunto ([gobernanza](../../docs/design-docs/governance.md)).
+
+| Ruta (`packages/database/`) | Uso habitual | Cruce entre carriles |
+|---|---|---|
+| `src/schema/identity.ts` | Identidad, membresías y tenants (#30) | `tenants` es el padre de las FK por negocio de todas las tablas. `tenant_memberships` es referenciada desde `availability.ts` y `bookings.ts`. `tenants.resource_rotation_cursor` apunta a `resources` |
+| `src/schema/catalog.ts`, `availability.ts`, `bookings.ts` | Catálogo y reservas (#31) | Importan `tenants` y `tenantMemberships` desde `identity.ts` |
+| `src/schema/customers.ts` | Sin carril asignado | `bookings.ts` la referencia |
+| `src/schema/index.ts` | Quien agrega un archivo de esquema | Una línea de export; conflicto trivial |
+| `drizzle/*.sql`, `drizzle/meta/*_snapshot.json`, `drizzle/meta/_journal.json` | Cada migración | Punto único de la cadena: dos migraciones simultáneas siempre requieren acordar el orden |
+| `drizzle/0001_occupancy-history.sql`, `0004_review-transactional-guards.sql` | Publicadas e inmutables | Triggers de ambos carriles (historial y claims liberados; último Admin). Para cambiar su efecto se agrega una migración nueva; si cambia una invariante, se aplica el nivel que fija la gobernanza |
+| `scripts/seed.ts`, `test/persistence.integration-spec.ts` | Cada tarea agrega sus fixtures y casos | Archivos compartidos por ambos carriles |
+
+**Cuando coinciden dos migraciones:**
+
+1. Antes de publicar una migración, revisá si otra rama o PR abierto también cambia `drizzle/`. Si es así, acordá con quien la hizo cuál se integra primero.
+2. La primera se integra con la revisión habitual.
+3. La segunda incorpora `origin/develop` antes de pedir revisión. Después revisa la cadena actualizada y prepara o revalida sus artefactos junto con quien hizo la primera.
+   - Solo regenerá tu propia migración, y únicamente si todavía no se publicó ni se aplicó fuera de bases locales descartables.
+   - Para regenerar: quitá su SQL y su snapshot, devolvé el journal a la versión de develop (`git checkout origin/develop -- packages/database/drizzle/meta/_journal.json`), incorporá develop y volvé a correr `pnpm db:generate --name change-name`.
+   - Si la migración es `--custom`, guardá su SQL antes para volver a pegarlo.
+4. Nunca reescribas una migración publicada o aplicada, ni resuelvas a mano un conflicto en el journal. Si las dos migraciones ya se publicaron y chocaron, coordiná la reconciliación antes de integrar. Una corrección hacia adelante modifica el efecto de una migración aplicada, pero no arregla un journal en conflicto.
+
+**Antes de subir el segundo PR:**
+
+- El diff de `drizzle/` agrega solo un SQL, un snapshot y una entrada al final del journal, sin modificar archivos existentes.
+- La migración nueva continúa la cadena de develop:
+  - su `idx` es el último de develop más uno;
+  - su `prevId` es el `id` del último snapshot de develop;
+  - su `when` es mayor que el último `when` de develop.
+- `pnpm db:check` pasa sin errores y sin el aviso `timestamp is not greater`.
+- `pnpm db:generate` sin cambios en el esquema no genera ningún archivo.
+- El SQL nuevo no deshace los triggers y funciones de 0001 y 0004, que la DSL de Drizzle no conoce.
+- Se ejecutaron los controles existentes sobre el cambio real:
+  - `pnpm db:migrate` sobre una base local que ya tenía aplicada la cadena de develop, incluida la primera migración, y después `pnpm db:seed`;
+  - `pnpm db:test:up` y `pnpm test:db`;
+  - si el cambio afecta a la API, `pnpm --filter @agendoxa/api test:integration`.
+
+**Qué cubre cada control:**
+
+- `pnpm db:check` no usa una base de datos. Falla si un snapshot está malformado o si dos snapshots tienen el mismo `prevId`. Si los `when` del journal no crecen estrictamente, solo muestra un aviso y termina bien. No compara el esquema TypeScript con los snapshots, no valida el SQL y no detecta conflictos entre triggers.
+- Las pruebas con PostgreSQL ([Pruebas de integración](#pruebas-de-integración)) aplican la cadena completa sobre una base hija vacía y comprueban seed, restricciones, triggers y concurrencia. Como parten de una base vacía, no prueban la actualización de una base que ya tenía la cadena anterior: eso lo cubren el `when` del journal y `pnpm db:migrate` sobre la base local.
+
+Evidencia previa: en #29 (REP-02), una base aislada con 0000–0003 aplicó 0004 sobre datos existentes, y una generación posterior no produjo cambios. #35 (DOC-02) incorporó `db:check` y las suites PostgreSQL al CI de los PRs hacia `main`. En PRs hacia `develop` se ejecutan localmente; llevar el CI a `develop` corresponde a INT-03 (#54). El flujo con dos ramas simultáneas todavía no se ensayó: se verifica con los controles anteriores la primera vez que coincidan dos migraciones reales.
+
 ## Pruebas de integración
 
 ```bash
