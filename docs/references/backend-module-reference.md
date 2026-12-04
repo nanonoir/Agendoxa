@@ -138,6 +138,14 @@ RLS is not active ([REP-02](../design-docs/rep-02-core-persistence.md)). Only th
 - `CatalogModule` imports `TenantsModule` through `tenants/index.ts` (composition), while the controller imports the `PublicTenantLookup` type and token from `tenants/contracts/` (plain contract). Neither surface exports adapters or tables.
 - `AppModule` imports `CatalogModule`. Every module that needs the connection imports `DatabaseModule`; Nest keeps one connection per application.
 
+**Registering a new module** (checked in BEF-02 [#41](https://github.com/nanonoir/Agendoxa/issues/41) against the current code):
+
+1. `<module>.module.ts` imports what it uses. That means `DatabaseModule` if it has persistence adapters, plus the composition barrel (`index.ts`) of each lower module it consumes, within the DAG ([MOD-DM-07](../design-docs/modules.md#mod-dm-07-dependencies-only-point-to-lower-levels)). It exports only the contract tokens other modules may inject, never adapters.
+2. Add one line to `AppModule.imports` with `./modules/<module>/index.js`. A module that is only reached through another module's imports does not need its own line: `TenantsModule` is in that situation today, through `CatalogModule`.
+3. Provider factories do no I/O while being built. `database.module.spec.ts` and every E2E test compile the full `AppModule`, and the E2E tests replace `DATABASE_CONNECTION` with `{}`, so a connection is used only when a method runs.
+4. A global guard, interceptor or pipe (`APP_GUARD`, `APP_INTERCEPTOR`, `APP_PIPE`) applies to every route, including the public catalog. Adding one is a shared change, not a module-local one ([DOC-03 §1](../design-docs/governance.md#1-niveles-de-decisión)).
+5. `apps/api/src/workflows/` ([modules §7.1](../design-docs/modules.md#71-folder-and-public-contract-conventions)) is created together with the first multi-owner coordinator. It registers in `AppModule` the same way and imports the barrels of the owners it coordinates. No owner imports it.
+
 ## 9. Persistence adapter
 
 - It uses Drizzle's relational query API (`db.query.services.findMany`) with the operators passed to its callbacks. `apps/api` therefore needs no direct `drizzle-orm` dependency, and only the owner's adapter names its tables.
@@ -210,7 +218,7 @@ People take responsibility for concrete deliveries, not for modules or folders (
 
 | Path or surface | Today | Initial scope | Responsible for the delivery | Coordinate with |
 |---|---|---|---|---|
-| `apps/api/src/main.ts`, `apps/api/src/app.module.ts` | Bootstrap; `AppModule` imports `DatabaseModule` and `CatalogModule` | Each new module is added to the `imports` list. BEF-02 settles how modules are registered | Nahuel (BEF-02); then whoever registers a module | The other lane: both lanes edit the same list |
+| `apps/api/src/main.ts`, `apps/api/src/app.module.ts` | Bootstrap; `AppModule` imports `DatabaseModule` and `CatalogModule` | Each new module is added to the `imports` list ([§8](#8-composition-in-nest)) | Nahuel (BEF-02); then whoever registers a module | The other lane: both lanes edit the same list |
 | `apps/api/src/database/database.module.ts` | `DATABASE_CONNECTION` token, lazy pool. No transaction runner | Unchanged until the runner exists ([§14.4](#144-left-for-bef-02-bef-03-and-bef-04)) | Nahuel (BEF-04 dependency) | Both lanes |
 | `apps/api/src/platform/http/` | `configureHttp`, problem filter, `parseRequest`. No session, actor or tenant context | Neither lane needs to change it to start | Whoever needs a change | The other lane |
 | `apps/api/src/modules/tenants/` | `PublicTenantLookup` contract and Drizzle adapter only | #30 adds tenant creation. Writers in #31 will take the tenant lock ([MOD-DM-08](../design-docs/modules.md#mod-dm-08-the-initiating-use-case-owns-the-transaction)) | Nahuel (#30) | Gonza |
@@ -229,7 +237,7 @@ People take responsibility for concrete deliveries, not for modules or folders (
 |---|---|---|---|
 | `apps/api/src/modules/identity/` | Memberships, roles, last-Admin handling (#30) | Nahuel (#30) | Gonza for its `contracts/` surface |
 | `apps/api/src/modules/bookings/` | Atomic booking writes and occupancy (#31) | Gonza (#31) | Nahuel when it consumes identity or tenant contracts |
-| `apps/api/src/workflows/` | Multi-owner coordinators, such as onboarding CU-20 ([CON-01 §4](../design-docs/modules.md#4-operations-by-module)) | Whoever needs it first; BEF-02 settles its place | The other lane: the first coordinator sets the convention |
+| `apps/api/src/workflows/` | Multi-owner coordinators, such as onboarding CU-20 ([CON-01 §4](../design-docs/modules.md#4-operations-by-module)) | Whoever needs it first; place and registration in [§8](#8-composition-in-nest) | The other lane: the first coordinator sets the convention |
 | Identity and tenant context contract and its test double | What #31 consumes and #30 implements | Nahuel (BEF-04) | Gonza |
 | Transaction runner with an opaque scope and the tenant lock ([MOD-DM-08](../design-docs/modules.md#mod-dm-08-the-initiating-use-case-owns-the-transaction)) | Needed by the first write of both lanes | Nahuel (BEF-04 dependency: contract and test double; real implementation later) | Gonza |
 
@@ -248,7 +256,7 @@ Work inside your own lane's modules that does not change contracts, schema or sh
 
 | Ticket | Open dependency recorded by BEF-01 |
 |---|---|
-| BEF-02 [#41](https://github.com/nanonoir/Agendoxa/issues/41) | How modules register in `AppModule` and where `workflows/` lives, without breaking what already works |
+| BEF-02 [#41](https://github.com/nanonoir/Agendoxa/issues/41) | Resolved without code changes: the current composition already lets both lanes add modules. Registration and the place of `workflows/` are in [§8](#8-composition-in-nest) |
 | BEF-03 [#42](https://github.com/nanonoir/Agendoxa/issues/42) | How two branches generate, review and test migrations without colliding in `drizzle/meta`; who edits each schema file, the seed and the integrity tests |
 | BEF-04 [#43](https://github.com/nanonoir/Agendoxa/issues/43) | The identity and tenant context contract (actor, verified tenant, permission check) and its test double for #31; the transaction runner scope and tenant lock (MOD-DM-08) as a contract and test double, with the real implementation later |
 
