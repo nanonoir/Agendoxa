@@ -1,0 +1,37 @@
+// Transaction runner contract (CON-01 MOD-DM-08). Plain TypeScript and
+// ORM-neutral: no Drizzle transaction type or connection crosses it.
+
+/** Type-only brand of `TransactionScope`. It has no runtime value. */
+export declare const TRANSACTION_SCOPE: unique symbol;
+
+/**
+ * Opaque handle to one open transaction whose tenant guard is already held.
+ * Only a `TransactionRunner` implementation creates one. Participants receive
+ * it explicitly and hand it to their persistence adapters; they never commit,
+ * roll back, open another transaction or fall back to the pool.
+ */
+export interface TransactionScope {
+  readonly [TRANSACTION_SCOPE]: true;
+}
+
+/**
+ * Runs the work of one initiating use case in one transaction. Only the
+ * initiator (an owner's command or a `workflows` coordinator) calls it.
+ */
+export interface TransactionRunner {
+  /**
+   * Opens a transaction, acquires the guard of `tenantId` before anything
+   * else (MOD-DM-08 tenant-first baseline) and runs `work` with its scope.
+   * Commits when `work` resolves; rolls back and rethrows when it rejects.
+   *
+   * Not part of this contract: the lock order after the tenant guard, which
+   * each operation documents (#31), and whether a conflict is retried. `work`
+   * must keep every effect inside the scope.
+   */
+  runInTenant<T>(
+    tenantId: string,
+    work: (scope: TransactionScope) => Promise<T>,
+  ): Promise<T>;
+}
+
+export const TRANSACTION_RUNNER = Symbol('TRANSACTION_RUNNER');
