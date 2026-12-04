@@ -245,6 +245,37 @@ apps/web/src/
 - Basic brand customization stays tenant-configurable rather than forking code per customer.
 - A third-party ecommerce/site can link to WhatsApp now; public API/embedded booking integration is **post-MVP**.
 
+### 7.1 Frontend work lanes and entry points (FEF-01)
+
+> **Source:** [FEF-01 #46](https://github.com/nanonoir/Agendoxa/issues/46) of [EPIC-07 #45](https://github.com/nanonoir/Agendoxa/issues/45), checked against `develop` on 2026-12-04. People are responsible for deliveries, not folders ([DOC-03 §2](./governance.md#2-ownership-y-responsabilidades)); when and how to coordinate a shared change is [DOC-03 §1](./governance.md#1-niveles-de-decisión). This map only says where each lane starts and what it shares. Proposed paths are starting points for FEF-02, not a URL tree.
+
+**Lanes.** The CRM's users are the business's personnel (Admin and Staff with an active membership); what each one sees depends on their role. The names below say who builds each part, not who uses it. There is one private CRM with a common navigation. Operation and configuration are **sections** of it, not separate applications, layouts or per-person areas.
+
+- **Operation — Agus:** agenda, bookings, customer service, transfer review, payments and cash. These screens may read business data (services, resources, hours, staff) but do not edit it.
+- **Configuration, access and public web — Nuria:** business data, services, resources, base hours and staff, plus receiving accounts and payment settings if they get a screen; sign-in and business selection; the public pages. Configuration screens are the only place where that data is edited.
+- **Shared bases — Nahuel:** root layout, the CRM's private layout and navigation (FEF-02), global styles and base components (FEF-03), base HTTP client and mocks (FEF-04).
+
+**Tenant in the URL.** CRM API paths carry `{tenantId}` and the server keeps no "current business" ([API-DM-07](./api-contracts.md#api-dm-07-the-tenant-is-a-path-segment-revalidated-on-every-request), [TEN-DM-07](./tenancy.md#ten-dm-07-every-entry-point-has-one-source-of-tenant-context)), so each CRM URL carries the selected tenant too. That keeps two tabs in two businesses apart ([CU-17](../product-specs/uc-02/use-cases.md#cu-17) A4). The segment selects context; it never authorizes (CU-17 A3): the API answers `404` without an active membership and `403` without the permission. A route group such as `(admin)` or `(public)` only organizes files: it is neither a URL segment nor an access check.
+
+| Entry point | Status in `develop` | Scope | Responsible (initial delivery) | Coordinate with the other lane when |
+|---|---|---|---|---|
+| `src/app/layout.tsx` | Exists: `<html>`, Geist fonts, `globals.css`, starter metadata, `lang="en"` | Root layout for every page | Nahuel (FEF-02/03) | Always: it wraps both lanes |
+| `src/app/page.tsx` (`/`) | Exists: Next.js starter page; also parses a sample with `healthResponseSchema` (REP-01 check) | What `/` becomes is not decided | Nahuel (FEF-02) | Always |
+| `src/app/globals.css` | Exists: Tailwind import, two theme variables, light/dark | Global tokens and base styles | Nahuel (FEF-03) | Always |
+| `src/app/(public)/businesses/[slug]/page.tsx` (`/businesses/[slug]`) | Exists: provisional page listing active services; not the landing | Public web; stays at this URL. Read-only: no public booking ([API-DM-01](./api-contracts.md#api-dm-01-no-public-booking-the-public-api-is-read-only-landing-information)) | Nuria | It changes a shared surface |
+| `src/lib/api/public-catalog.ts` | Exists: `listPublicServices(slug)`, server-only (`API_BASE_URL`, default `http://localhost:3001`), `fetch` with `no-store`, parses `publicServiceListSchema` from `@agendoxa/shared`, `null` on 404/400 | The only web HTTP client today; FEF-04 starts from it | Nahuel (FEF-04) | Its base behavior changes |
+| `/login` | Proposed | Sign-in (`POST /session`) | Nuria | It changes the hand-off below |
+| `/select-business` | Proposed | Business selection among active memberships (`GET /session`); shown only with more than one. Not under `/businesses`, which is public | Nuria | It changes the hand-off below |
+| `/crm/[tenantId]` and its layout | Proposed | CRM home, private layout and common navigation; resolves role and permissions (`GET /tenants/{tenantId}/me`) | Nahuel (FEF-02); Nuria plugs in the real session check | Always: both lanes render inside it |
+| `/crm/[tenantId]/…` operation sections | Proposed | Agenda, bookings, customer service, transfer review, payments, cash | Agus | A change touches the layout, navigation or a shared surface |
+| `/crm/[tenantId]/settings/…` | Proposed | Business data, services, resources, base hours, staff; receiving accounts and payment settings if they get a screen | Nuria | Same |
+| `src/components/` | Proposed | Base view components | Nahuel (FEF-03); later whoever extends them | A change alters an existing component |
+| `src/features/<capability>/` | Proposed | Screens and logic per capability, created with the first screen that needs them | The lane that creates the folder | It is used by the other lane |
+
+**Hand-off from access to the CRM.** The contract between the two lanes is the URL `/crm/[tenantId]`. After sign-in, a user with one active membership goes straight there; with several, `/select-business` lists them and navigates there. With none, for example after every membership was deactivated, the user sees a clear message that the account is not linked to any business, and no tenant data (CU-17). The user has already authenticated, so this does not reveal whether an account exists (CU-17 A1). Agus's sections read `tenantId` from that segment and the role from `GET /tenants/{tenantId}/me`. Until the real session exists, Agus enters `/crm/[tenantId]` directly with FEF-04 mocks and does not wait for authentication. Nuria later adds the session check to the shared CRM layout without changing that URL. Hiding actions by role is usability only; the API checks every request.
+
+Coordinate a change when it affects the other lane, not for each screen. The usual triggers are: the shared files above; the hand-off URL or the `/me` reading; a navigation entry that moves or renames another lane's section; and new exports in `packages/shared` ([CON-02](./api-contracts.md)).
+
 ## 8. Multi-Tenancy, Security, and Portability
 
 The detailed proposal for these principles is in [DOM-02 tenancy](./tenancy.md).
