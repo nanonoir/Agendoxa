@@ -1,7 +1,7 @@
 # Backend module reference: `catalog` public services
 
 > **Status:** Implemented in [REP-03 #16](https://github.com/nanonoir/Agendoxa/issues/16) as the first concrete module. It follows proposals that are still **in review**: [CON-01 modules](../design-docs/modules.md), [CON-02 API contracts](../design-docs/api-contracts.md) and [DOM-02 tenancy](../design-docs/tenancy.md). If they change, this guide and the code change with them; this guide does not ratify them.
-> **Purpose:** Show, with one real and small use case, how a request travels through the layers and which conventions a new module should copy. It is a reference, not a framework: copy the decisions, not the file count.
+> **Purpose:** Show, with one real and small use case, how a request travels through the layers and which conventions a new module should copy. It is a reference, not a framework: copy the decisions, not the file count. [§14](#14-backend-work-lanes-bef-01) records where the two backend lanes start and which surfaces they share.
 
 ## 1. What the module does
 
@@ -183,3 +183,73 @@ Open `http://localhost:3000/businesses/demo-barber` or `…/demo-club`, or call 
 - Rate limiting is not implemented: `429` / `rate_limited` is defined in the contract and the filter, but no operation declares it.
 - `/businesses/[slug]` is a provisional landing route: TEN-DM-07 leaves public routing open.
 - Import boundaries are checked by review and the grep above, not by lint ([MOD-Q-03](../design-docs/modules.md#10-decisions-and-open-questions)).
+
+## 14. Backend work lanes (BEF-01)
+
+> **Source:** [BEF-01 #40](https://github.com/nanonoir/Agendoxa/issues/40) of [EPIC-06 #39](https://github.com/nanonoir/Agendoxa/issues/39), checked against `develop` on 2026-12-04. Functional ownership (which module owns each table and operation) stays in [CON-01](../design-docs/modules.md#3-data-ownership). Decision levels and how to coordinate a shared change stay in [DOC-03](../design-docs/governance.md). This section only says where each lane starts and when to talk to the other lane.
+
+### 14.1 Lanes and first deliveries
+
+People take responsibility for concrete deliveries, not for modules or folders ([DOC-03 §2](../design-docs/governance.md#2-ownership-y-responsabilidades)). A lane is where someone starts, not a fence: anyone may change any module by respecting CON-01 and coordinating the impact.
+
+| Lane | Person | First delivery | Starts in |
+|---|---|---|---|
+| Operational backend: catalog, bookings, service–resource compatibility | Gonza (@gonzaloogv) | [#31](https://github.com/nanonoir/Agendoxa/issues/31) | `modules/catalog/` (exists) and `modules/bookings/` (to be created) |
+| Platform backend: identity, memberships, tenant context | Nahuel (@nanonoir) | [#30](https://github.com/nanonoir/Agendoxa/issues/30) | `modules/identity/` (to be created) and tenant creation in `modules/tenants/` (exists) |
+| Preparation before the functional lanes | Nahuel (@nanonoir) | BEF-02 [#41](https://github.com/nanonoir/Agendoxa/issues/41), BEF-03 [#42](https://github.com/nanonoir/Agendoxa/issues/42), BEF-04 [#43](https://github.com/nanonoir/Agendoxa/issues/43), BEF-05 [#44](https://github.com/nanonoir/Agendoxa/issues/44) | See [§14.4](#144-left-for-bef-02-bef-03-and-bef-04) |
+
+- The `agent` module (LangGraph) belongs to the platform lane and starts later; nothing in it is planned now.
+- Gonza tests #31 against a test double of the identity and tenant context. The real implementation from #30 plugs into the same contract later. The contract and the double are BEF-04.
+- A preparation ticket waiting for review does not block other independent preparation tickets ([EPIC-06](https://github.com/nanonoir/Agendoxa/issues/39)).
+
+### 14.2 Paths and surfaces
+
+"Responsible" means responsible for that delivery; afterwards, whoever's delivery changes the surface is responsible for that change. "Coordinate with" is who must hear about it before merging, through the Issue or the PR ([DOC-03 §4](../design-docs/governance.md#4-proponer-revisar-e-integrar)).
+
+**Verified paths (exist in `develop`):**
+
+| Path or surface | Today | Initial scope | Responsible for the delivery | Coordinate with |
+|---|---|---|---|---|
+| `apps/api/src/main.ts`, `apps/api/src/app.module.ts` | Bootstrap; `AppModule` imports `DatabaseModule` and `CatalogModule` | Each new module is added to the `imports` list. BEF-02 settles how modules are registered | Nahuel (BEF-02); then whoever registers a module | The other lane: both lanes edit the same list |
+| `apps/api/src/database/database.module.ts` | `DATABASE_CONNECTION` token, lazy pool. No transaction runner | Unchanged until the runner exists ([§14.4](#144-left-for-bef-02-bef-03-and-bef-04)) | Nahuel (BEF-04 dependency) | Both lanes |
+| `apps/api/src/platform/http/` | `configureHttp`, problem filter, `parseRequest`. No session, actor or tenant context | Neither lane needs to change it to start | Whoever needs a change | The other lane |
+| `apps/api/src/modules/tenants/` | `PublicTenantLookup` contract and Drizzle adapter only | #30 adds tenant creation. Writers in #31 will take the tenant lock ([MOD-DM-08](../design-docs/modules.md#mod-dm-08-the-initiating-use-case-owns-the-transaction)) | Nahuel (#30) | Gonza |
+| `apps/api/src/modules/catalog/` | Public services read; reference module of this guide | #31 adds the service–resource compatibility writes | Gonza (#31) | Nahuel when the change alters a convention this guide documents or a `contracts/` surface another module consumes |
+| `packages/database/src/schema/identity.ts` | `tenants`, `users`, `roles`, `permissions`, `role_permissions`, `tenant_memberships` | Tables for #30 | Nahuel (#30) | Gonza for any change to `tenants` |
+| `packages/database/src/schema/catalog.ts`, `availability.ts`, `bookings.ts` | Services, resources, compatibility, calendars, policies, bookings, claims, events | Tables for #31 | Gonza (#31) | Nahuel when a change touches references to `tenants` or identity tables |
+| `packages/database/src/schema/customers.ts` | `customers` | No lane yet | Whoever needs it first | Both lanes |
+| `packages/database/drizzle/` (SQL, `meta/_journal.json`, snapshots) | One history, 0000–0004. 0004 already holds the last-Admin and released-claims triggers | Both lanes will add migrations | Each migration's author | The other lane before generating; BEF-03 sets the procedure |
+| `packages/database/scripts/seed.ts`, `packages/database/test/` | Seed and integrity tests for tables of both lanes | Each lane adds its own fixtures and cases | Each delivery's author | The other lane when editing shared fixtures |
+| `packages/shared/src/contracts/` and `src/index.ts`; `docs/design-docs/api-contracts.md` and `.openapi.yaml` | Common, problem and public-service schemas | One schema file per owner ([§12](#12-checklist-for-the-next-use-case), step 2); `index.ts` and the OpenAPI file are edited by both | Each delivery's author | The other lane and the web consumers |
+| `apps/api/test/`, `apps/api/vitest.config*.ts` | E2E and PostgreSQL integration specs; shared configurations | Each lane adds its own spec files | Each delivery's author | The other lane for configuration changes |
+
+**Proposed paths (do not exist yet):**
+
+| Path or surface | Initial scope | Responsible for the delivery | Coordinate with |
+|---|---|---|---|
+| `apps/api/src/modules/identity/` | Memberships, roles, last-Admin handling (#30) | Nahuel (#30) | Gonza for its `contracts/` surface |
+| `apps/api/src/modules/bookings/` | Atomic booking writes and occupancy (#31) | Gonza (#31) | Nahuel when it consumes identity or tenant contracts |
+| `apps/api/src/workflows/` | Multi-owner coordinators, such as onboarding CU-20 ([CON-01 §4](../design-docs/modules.md#4-operations-by-module)) | Whoever needs it first; BEF-02 settles its place | The other lane: the first coordinator sets the convention |
+| Identity and tenant context contract and its test double | What #31 consumes and #30 implements | Nahuel (BEF-04) | Gonza |
+| Transaction runner with an opaque scope and the tenant lock ([MOD-DM-08](../design-docs/modules.md#mod-dm-08-the-initiating-use-case-owns-the-transaction)) | Needed by the first write of both lanes | Nahuel (BEF-04 dependency: contract and test double; real implementation later) | Gonza |
+
+### 14.3 When to coordinate
+
+The trigger is the effect of the change, as [DOC-03 §1](../design-docs/governance.md#1-niveles-de-decisión) classifies it, not the folder. In these lanes, the usual cases are:
+
+- Before generating a migration, until BEF-03 defines the procedure for concurrent branches.
+- Adding a module to `AppModule`, or an export to `packages/shared/src/index.ts` or the OpenAPI file.
+- Changing `modules/tenants/`, `platform/`, `database.module.ts` or a `contracts/` surface the other lane consumes.
+- Creating `workflows/` or the first coordinator.
+
+Work inside your own lane's modules that does not change contracts, schema or shared conventions is level 1 and needs no coordination.
+
+### 14.4 Left for BEF-02, BEF-03 and BEF-04
+
+| Ticket | Open dependency recorded by BEF-01 |
+|---|---|
+| BEF-02 [#41](https://github.com/nanonoir/Agendoxa/issues/41) | How modules register in `AppModule` and where `workflows/` lives, without breaking what already works |
+| BEF-03 [#42](https://github.com/nanonoir/Agendoxa/issues/42) | How two branches generate, review and test migrations without colliding in `drizzle/meta`; who edits each schema file, the seed and the integrity tests |
+| BEF-04 [#43](https://github.com/nanonoir/Agendoxa/issues/43) | The identity and tenant context contract (actor, verified tenant, permission check) and its test double for #31; the transaction runner scope and tenant lock (MOD-DM-08) as a contract and test double, with the real implementation later |
+
+BEF-05 [#44](https://github.com/nanonoir/Agendoxa/issues/44) then checks that both lanes test in isolation.
