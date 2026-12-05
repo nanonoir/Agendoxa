@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "mock:api": "node scripts/mock-api.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint --max-warnings=0",
