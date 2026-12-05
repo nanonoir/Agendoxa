@@ -113,7 +113,7 @@ Integrá únicamente cuando se cumplan los criterios previos a la integración d
 | PR | Verificación esperada |
 |---|---|
 | Tarea → `develop` | Controles focalizados del workspace afectado, según [AGENTS.md](AGENTS.md#focused-validation), informados en el PR. El CI no se ejecuta en estos PRs |
-| Promoción → `main` | El workflow de CI ejecuta los jobs `quality` (formato, lint, tipos, pruebas unitarias, build y metadata de migraciones) y `database-integration` (PostgreSQL 18 descartable). Ambos deben pasar |
+| Promoción → `staging` o `main` | El mismo workflow de CI ejecuta los jobs `quality` (formato, lint, tipos, pruebas unitarias, build y metadata de migraciones) y `database-integration` (PostgreSQL 18 descartable). Ambos deben pasar |
 
 La [verificación completa del README](README.md#verificación-completa) reproduce el CI localmente. Si un check falla, corregí la causa: no lo saltees ni lo marques como exitoso. Que el CI esté en verde no implica que existan RLS, autorización, reglas de reservas ni despliegue.
 
