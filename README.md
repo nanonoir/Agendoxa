@@ -82,6 +82,18 @@ Desde la raíz del repositorio:
 
 Para validaciones específicas y preparación al ejecutar comandos con `--filter`, consultá [AGENTS.md](AGENTS.md).
 
+### Verificar que los carriles del CRM trabajan por separado (FEF-05)
+
+Partí de una copia de trabajo limpia con Node 24, [las rutas del CRM (#65)](https://github.com/nanonoir/Agendoxa/pull/65) y [el cliente HTTP y el mock (#67)](https://github.com/nanonoir/Agendoxa/pull/67). Seguí el [instructivo del mock](https://github.com/nanonoir/Agendoxa/blob/c6d8afc8c68686538a1d1ea656ef161049251c52/README.md#web-sin-api-ni-postgresql). No hacen falta los estilos de #66 ni levantar Nest o PostgreSQL.
+
+1. En `apps/web/src/app/crm/[tenantId]/page.tsx`, agregá una sonda temporal: importá `listPublicServices` desde `@/lib/api/public-catalog`, hacé la página `async` y mostrá `catalog?.items[0]?.name` tras llamar a `listPublicServices("demo-barber")`. Abrí `/crm/<tenantId>` y comprobá que devuelve 200 y muestra «Corte de prueba». La página de Configuración no debe mostrar ese dato.
+2. Retirá la sonda y comprobá que volviste a la base limpia. Repetí solo en `apps/web/src/app/crm/[tenantId]/settings/page.tsx`. Comprobá que ambas rutas devuelven 200 y que ahora solo `/crm/<tenantId>/settings` muestra el dato.
+3. Retirá la segunda sonda. No edites el layout compartido en ninguno de los ensayos.
+
+`<tenantId>` puede ser un UUID de prueba: no selecciona el catálogo. El catálogo público solo sirve para comprobar el acceso al mock desde cada página; el ensayo no verifica autenticación, permisos ni endpoints privados.
+
+**Resultado local (Node `24.23.0`):** se probó `develop` (`b1081da`) con #65 (`ad839bb`) y #67 (`c6d8afc`) en la base descartable `6753f5027e2572e2d22444aa1232cae0c7d23130`, sin #66. En cada ensayo la ruta modificada devolvió 200 y mostró «Corte de prueba»; la otra también devolvió 200, sin el dato. Solo se levantaron la web y el mock. Queda repetir los dos ensayos cuando #65 y #67 estén en `develop`.
+
 ### Verificación completa
 
 Con el `.env` creado y Docker en ejecución, esta secuencia reproduce los controles del [workflow de CI](.github/workflows/ci.yml):
