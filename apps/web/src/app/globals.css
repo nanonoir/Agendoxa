@@ -1,13 +1,29 @@
 @import "tailwindcss";
 
+/*
+ * Semantic color tokens (FEF-03). Neutral base: there is no approved brand
+ * palette yet. Use the Tailwind classes they generate (bg-surface,
+ * text-muted, border-border, text-accent, outline-focus...) instead of raw
+ * palette colors, so both lanes share one source and dark mode follows.
+ */
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --surface: #fafafa;
+  --muted: #52525b;
+  --border: #e4e4e7;
+  --accent: #18181b;
+  --focus: #2563eb;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-focus: var(--focus);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
@@ -16,11 +32,27 @@
   :root {
     --background: #0a0a0a;
     --foreground: #ededed;
+    --surface: #18181b;
+    --muted: #a1a1aa;
+    --border: #27272a;
+    --accent: #fafafa;
+    --focus: #60a5fa;
   }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+}
+
+/*
+ * Visible keyboard focus everywhere; mouse clicks do not show it. In the base
+ * layer so a component can still adjust it with a utility class.
+ */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
 }

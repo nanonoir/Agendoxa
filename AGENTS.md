@@ -28,7 +28,7 @@ Manifests, lockfile, and configuration are authoritative for dependencies and ve
 | Root | Current stack and role |
 |---|---|
 | Workspace | Node.js 24 (`.nvmrc`), pnpm **12.16.1**, Turborepo 2, strict TypeScript 6.0.3 |
-| `apps/web` (`@agendoxa/web`) | Next.js **16.4.3** App Router, React **19.3.0**, Tailwind 4; routes in `src/app`, assets in `public`; no component library |
+| `apps/web` (`@agendoxa/web`) | Next.js **16.4.6** App Router, React **19.3.0**, Tailwind 4; routes in `src/app`, assets in `public`; no component library |
 | `apps/api` (`@agendoxa/api`) | NestJS 12, ESM/NodeNext; Vitest 4 and Supertest; oxlint with type analysis; local Prettier configuration |
 | `packages/shared` (`@agendoxa/shared`) | Portable Zod 4 contracts and inferred types; `src/index.ts` builds to `dist`; oxlint with type analysis |
 | `packages/database` (`@agendoxa/database`) | Server-only Drizzle 0.45.4/node-postgres 8.23.1, 17-entity core schema, versioned SQL, migration/seed scripts and Vitest integration tests |
@@ -61,6 +61,7 @@ The API loads root `.env`, requires DATABASE_URL and listens on PORT or 3001. It
 ## Local conventions and boundaries
 
 - Keep API relative imports suffixed with `.js` for NodeNext/ESM. Web's `@/*` alias resolves to `src/*`.
+- For Next.js work, read the version-matched docs in `apps/web/node_modules/next/dist/docs/` (after `pnpm install`) before relying on prior knowledge of its APIs.
 - Match the affected file: API/database use single quotes; web/shared use double quotes. Root Prettier applies each workspace's configuration; `.prettierignore` excludes Markdown, the lockfile, build outputs, Drizzle migrations and the hand-authored OpenAPI contract (`docs/design-docs/api-contracts.openapi.yaml`). Git normalizes line endings to LF.
 - Import portable contracts from `@agendoxa/shared`; do not import another app's internals. Shared is not a second booking engine and must not contain secrets. Web must not import NestJS internals or server-only database code.
 - Read the relevant product references before business work: UC-01 specifies an informational landing without web booking, human transfer verification, and one tenant-authorized booking core. Do not infer public booking, Mercado Pago, or other deferred integrations.
