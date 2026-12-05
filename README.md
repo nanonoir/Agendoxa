@@ -86,13 +86,14 @@ Para validaciones específicas y preparación al ejecutar comandos con `--filter
 
 Partí de una copia de trabajo limpia con Node 24, [las rutas del CRM (#65)](https://github.com/nanonoir/Agendoxa/pull/65) y [el cliente HTTP y el mock (#67)](https://github.com/nanonoir/Agendoxa/pull/67). Seguí el [instructivo del mock](https://github.com/nanonoir/Agendoxa/blob/c6d8afc8c68686538a1d1ea656ef161049251c52/README.md#web-sin-api-ni-postgresql). No hacen falta los estilos de #66 ni levantar Nest o PostgreSQL.
 
-1. En `apps/web/src/app/crm/[tenantId]/page.tsx`, agregá una sonda temporal: importá `listPublicServices` desde `@/lib/api/public-catalog`, hacé la página `async` y mostrá `catalog?.items[0]?.name` tras llamar a `listPublicServices("demo-barber")`. Abrí `/crm/<tenantId>` y comprobá que devuelve 200 y muestra «Corte de prueba». La página de Configuración no debe mostrar ese dato.
-2. Retirá la sonda y comprobá que volviste a la base limpia. Repetí solo en `apps/web/src/app/crm/[tenantId]/settings/page.tsx`. Comprobá que ambas rutas devuelven 200 y que ahora solo `/crm/<tenantId>/settings` muestra el dato.
-3. Retirá la segunda sonda. No edites el layout compartido en ninguno de los ensayos.
+1. Antes de editar, abrí `/crm/<tenantId>` y `/crm/<tenantId>/settings`. Anotá el título y el texto de cada página (respectivamente, «Operación» y «Configuración», con su texto de preparación en el esqueleto actual). Ambas deben devolver 200 sin «Corte de prueba».
+2. En `apps/web/src/app/crm/[tenantId]/page.tsx`, agregá una sonda temporal: importá `listPublicServices` desde `@/lib/api/public-catalog`, hacé la página `async` y mostrá `catalog?.items[0]?.name` tras llamar a `listPublicServices("demo-barber")`. Volvé a abrir ambas rutas: Operación debe devolver 200 con «Corte de prueba»; Configuración debe devolver 200 con su título y texto originales, sin ese dato.
+3. Retirá la sonda, comprobá con `git status --short` que no queden cambios y repetí solo en `apps/web/src/app/crm/[tenantId]/settings/page.tsx`. Ahora Configuración debe devolver 200 con el dato y Operación debe devolver 200 con su título y texto originales, sin ese dato.
+4. Retirá la segunda sonda. Volvé a comprobar las dos rutas como en el paso 1 y verificá que el árbol esté limpio. No edites el layout compartido en ninguno de los ensayos.
 
 `<tenantId>` puede ser un UUID de prueba: no selecciona el catálogo. El catálogo público solo sirve para comprobar el acceso al mock desde cada página; el ensayo no verifica autenticación, permisos ni endpoints privados.
 
-**Resultado local (Node `24.23.0`):** se probó `develop` (`b1081da`) con #65 (`ad839bb`) y #67 (`c6d8afc`) en la base descartable `6753f5027e2572e2d22444aa1232cae0c7d23130`, sin #66. En cada ensayo la ruta modificada devolvió 200 y mostró «Corte de prueba»; la otra también devolvió 200, sin el dato. Solo se levantaron la web y el mock. Queda repetir los dos ensayos cuando #65 y #67 estén en `develop`.
+**Resultado local (Node `24.23.0`):** se probó `develop` (`b1081da`) con #65 (`ad839bb`) y #67 (`c6d8afc`) en la base descartable `6753f5027e2572e2d22444aa1232cae0c7d23130`, sin #66. En cada ensayo la ruta modificada devolvió 200 y mostró «Corte de prueba»; la otra también devolvió 200, sin el dato. Solo se levantaron la web y el mock. Queda repetir los dos ensayos cuando #65 y #67 estén en `develop`, incluyendo la comparación del contenido sin sonda antes, durante y después de cada cambio.
 
 ### Verificación completa
 
