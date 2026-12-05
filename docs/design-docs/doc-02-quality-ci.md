@@ -45,7 +45,7 @@ oxlint configuration stays per workspace. Only the API customizes rules, so a sh
 
 ### D5 — One workflow with two jobs
 
-`.github/workflows/ci.yml` runs on `pull_request` targeting `main`, with `contents: read` permissions and cancellation of superseded runs for the same PR.
+`.github/workflows/ci.yml` runs on `pull_request` targeting `main` and, since INT-03 ([#54](https://github.com/nanonoir/Agendoxa/issues/54)), `staging`, with `contents: read` permissions and cancellation of superseded runs for the same PR.
 
 | Job ID | Checks |
 |---|---|
@@ -54,7 +54,7 @@ oxlint configuration stays per workspace. Only the API customizes rules, so a sh
 
 - Node.js comes from `.nvmrc` and pnpm from `packageManager`; actions are pinned to exact release tags and the pnpm store cache is keyed by the lockfile, so a cache miss only slows installation.
 - The service mirrors the local `postgres-test` service (`agendoxa_test` user, password and database on port 5433), so `DATABASE_URL_TEST` is identical locally and in CI. The database suite applies the versioned migrations inside a uniquely named child database; the API suite only connects. No repository secrets are required.
-- PRs to `develop` and `staging` do not trigger CI. Contributors run focused local checks there ([CONTRIBUTING](../../CONTRIBUTING.md)); extending triggers needs a separate decision.
+- PRs to `develop` do not trigger CI. Contributors run focused local checks there ([CONTRIBUTING](../../CONTRIBUTING.md)). INT-03 (#54) extended the same workflow and both jobs to PRs targeting `staging`; further trigger changes need a separate decision.
 - E2E (`test:e2e`), browser suites, coverage thresholds and deployments are excluded.
 
 ### D6 — Web builds do not download fonts
