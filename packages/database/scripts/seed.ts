@@ -1,4 +1,4 @@
-import { createDatabase } from '../src/client.js';
+import { createDatabase, runTransaction } from '../src/client.js';
 import {
   availabilityCalendars,
   availabilityRules,
@@ -24,7 +24,7 @@ const seedId = (n: number) =>
   `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
 const connection = createDatabase(databaseUrl());
 try {
-  await connection.db.transaction(async (tx) => {
+  await runTransaction(connection.pool, async (tx) => {
     await tx
       .insert(users)
       .values({
