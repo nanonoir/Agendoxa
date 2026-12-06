@@ -2,19 +2,19 @@
 // code never imports this file: it depends on the plain contract and receives
 // an opaque scope. Only persistence adapters call `transactionOf(scope)`.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { DatabaseConnection } from '@agendoxa/database';
+import {
+  runTransaction,
+  type DatabaseConnection,
+  type DatabaseTransaction,
+} from '@agendoxa/database';
 import type { TenantGuard } from './tenant-guard.js';
 import type {
   TransactionRunner,
   TransactionScope,
 } from './transaction-runner.js';
 
-type Database = DatabaseConnection['db'];
-
 /** The Drizzle transaction behind a scope, for persistence adapters only. */
-export type DatabaseTransaction = Parameters<
-  Parameters<Database['transaction']>[0]
->[0];
+export type { DatabaseTransaction };
 
 /**
  * Upper bound for every lock wait inside one runner transaction, starting with
@@ -52,7 +52,7 @@ export class DrizzleTransactionRunner implements TransactionRunner {
   private readonly current = new AsyncLocalStorage<TransactionScope>();
 
   constructor(
-    private readonly db: Database,
+    private readonly pool: DatabaseConnection['pool'],
     private readonly tenantGuard: TenantGuard,
     private readonly lockTimeoutMs: number = LOCK_TIMEOUT_MS,
   ) {
@@ -70,9 +70,10 @@ export class DrizzleTransactionRunner implements TransactionRunner {
         'A transaction is already open: a participant must use the scope it received (MOD-DM-08)',
       );
     }
-    // Drizzle checks out one pooled connection for the whole callback, commits
-    // when it resolves and rolls back when it rejects, rethrowing the error.
-    return this.db.transaction(async (transaction) => {
+    // One pooled connection for the whole callback: commit when it resolves,
+    // rollback when it rejects, rethrowing its error. `runTransaction` also
+    // returns or discards the connection when BEGIN or ROLLBACK fails.
+    return runTransaction(this.pool, async (transaction) => {
       await transaction.execute(
         `SET LOCAL lock_timeout = '${this.lockTimeoutMs}ms'`,
       );

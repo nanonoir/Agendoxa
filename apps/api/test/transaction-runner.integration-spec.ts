@@ -11,7 +11,15 @@ import {
 } from '@agendoxa/database';
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
 import { TenantsModule } from '../src/modules/tenants/index.js';
@@ -44,6 +52,11 @@ isolatedUrl.pathname = `/${databaseName}`;
 const databasePackage = fileURLToPath(
   new URL('../../../packages/database', import.meta.url),
 );
+
+// `pg` types without a direct dependency on `pg`: the callback overload of
+// `connect` names the pooled client.
+type Pool = DatabaseConnection['pool'];
+type PoolClient = NonNullable<Parameters<Parameters<Pool['connect']>[0]>[1]>;
 
 const tenantA = randomUUID();
 const tenantB = randomUUID();
@@ -253,7 +266,7 @@ describe('DrizzleTransactionRunner on PostgreSQL', () => {
 
   it('bounds the wait for the tenant guard with lock_timeout', async () => {
     const shortRunner = new DrizzleTransactionRunner(
-      connection.db,
+      connection.pool,
       new DrizzleTenantGuard(),
       200,
     );
@@ -276,5 +289,112 @@ describe('DrizzleTransactionRunner on PostgreSQL', () => {
       await holder.query('ROLLBACK');
       holder.release();
     }
+  });
+
+  describe('when a transaction statement fails on the connection', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    /**
+     * The next connection the runner checks out fails `statement`, as a broken
+     * connection would; every other statement reaches PostgreSQL. Returns the
+     * arguments of each `release` of that connection (`true` destroys it).
+     */
+    const failNext = (statement: 'begin' | 'rollback', failure: Error) => {
+      const releases: unknown[] = [];
+      const pool = connection.pool;
+      const connect = pool.connect.bind(pool) as () => Promise<PoolClient>;
+      vi.spyOn(pool, 'connect').mockImplementationOnce((async () => {
+        const client = await connect();
+        const release = client.release.bind(client);
+        vi.spyOn(client, 'release').mockImplementation((destroy) => {
+          releases.push(destroy);
+          release(destroy);
+        });
+        const query = client.query.bind(client) as (
+          ...args: unknown[]
+        ) => Promise<unknown>;
+        vi.spyOn(client, 'query').mockImplementation(((
+          config: unknown,
+          ...rest: unknown[]
+        ) => {
+          const text =
+            typeof config === 'string'
+              ? config
+              : (config as { text?: string }).text;
+          return text?.trim().toLowerCase() === statement
+            ? Promise.reject(failure)
+            : query(config, ...rest);
+        }) as PoolClient['query']);
+        return client;
+      }) as Pool['connect']);
+      return releases;
+    };
+
+    /** Bounded wait until no session of this database is left in a transaction. */
+    const waitForNoOpenTransactions = async () => {
+      for (let attempt = 0; attempt < 250; attempt++) {
+        const { rows } = await observer.pool.query<{ open: number }>(
+          "SELECT count(*)::int AS open FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'",
+        );
+        if (rows[0].open === 0) return;
+        await delay(20);
+      }
+      throw new Error('A session is still idle in a transaction');
+    };
+
+    /** Every slot of the pool can still be checked out within its timeout. */
+    const expectFullCapacity = async () => {
+      const pool = connection.pool;
+      expect(pool.totalCount - pool.idleCount).toBe(0);
+      const clients = await Promise.all(
+        Array.from({ length: pool.options.max ?? 10 }, () => pool.connect()),
+      );
+      for (const client of clients) client.release();
+    };
+
+    it('returns the pool slot and skips the work when BEGIN fails', async () => {
+      const failure = new Error('simulated BEGIN failure');
+      const releases = failNext('begin', failure);
+      const work = vi.fn(() => Promise.resolve());
+
+      const error = await runner.runInTenant(tenantA, work).then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+
+      // Drizzle wraps the driver error; the original stays as its cause.
+      expect([error, (error as { cause?: unknown }).cause]).toContain(failure);
+      expect(work).not.toHaveBeenCalled();
+      // Released exactly once, and discarded: its session state is unknown.
+      expect(releases).toEqual([true]);
+      await expectFullCapacity();
+      await expect(
+        runner.runInTenant(tenantA, () => Promise.resolve('recovered')),
+      ).resolves.toBe('recovered');
+    }, 15_000);
+
+    it('keeps the original error and discards the connection when ROLLBACK fails', async () => {
+      const before = await branding(tenantB);
+      const original = new Error('participant failed after writing');
+      const releases = failNext(
+        'rollback',
+        new Error('simulated ROLLBACK failure'),
+      );
+
+      await expect(
+        runner.runInTenant(tenantB, async (scope) => {
+          await setBranding(scope, tenantB, 'must not persist');
+          throw original;
+        }),
+      ).rejects.toBe(original);
+      // Never handed back with its transaction open: it is destroyed once, and
+      // PostgreSQL rolls back when the session ends.
+      expect(releases).toEqual([true]);
+      await waitForNoOpenTransactions();
+      expect(await branding(tenantB)).toBe(before);
+      await expectFullCapacity();
+    }, 15_000);
   });
 });

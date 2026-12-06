@@ -26,7 +26,7 @@ import { PUBLIC_TENANT_LOOKUP } from './contracts/public-tenant-lookup.js';
     {
       provide: TRANSACTION_RUNNER,
       useFactory: (connection: DatabaseConnection) =>
-        new DrizzleTransactionRunner(connection.db, new DrizzleTenantGuard()),
+        new DrizzleTransactionRunner(connection.pool, new DrizzleTenantGuard()),
       inject: [DATABASE_CONNECTION],
     },
   ],
