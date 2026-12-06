@@ -33,7 +33,7 @@ Manifests, lockfile, and configuration are authoritative for dependencies and ve
 | `packages/shared` (`@agendoxa/shared`) | Portable Zod 4 contracts and inferred types; `src/index.ts` builds to `dist`; oxlint with type analysis |
 | `packages/database` (`@agendoxa/database`) | Server-only Drizzle 0.45.4/node-postgres 8.23.1, 17-entity core schema, versioned SQL, migration/seed scripts and Vitest integration tests |
 
-Compose provides PostgreSQL 18 for local development and a separate test profile. `.github/workflows/ci.yml` runs jobs `quality` and `database-integration` on pull requests to `main` only ([DOC-02 design](docs/design-docs/doc-02-quality-ci.md)). pg-boss, Evolution/Baileys, LangGraph, deployment and a `ui` package remain unimplemented. See [the bounded persistence design](docs/design-docs/rep-02-core-persistence.md); RLS, authorization and full reservation workflows are not delivered by the schema.
+Compose provides PostgreSQL 18 for local development and a separate test profile. `.github/workflows/ci.yml` runs jobs `quality` and `database-integration` on pull requests to `staging` and `main` only; PRs to `develop` are validated locally ([DOC-02 design](docs/design-docs/doc-02-quality-ci.md)). pg-boss, Evolution/Baileys, LangGraph, deployment and a `ui` package remain unimplemented. See [the bounded persistence design](docs/design-docs/rep-02-core-persistence.md); RLS, authorization and full reservation workflows are not delivered by the schema.
 
 ## Commands and environment
 

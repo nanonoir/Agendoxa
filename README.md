@@ -36,7 +36,7 @@ El diseño y sus límites están en la [propuesta de arquitectura](docs/design-d
 | Node.js 24, pnpm workspaces, Turborepo, TypeScript | Trabajos con pg-boss |
 | Next.js, React y Tailwind CSS | Evolution API/Baileys y LangGraph para WhatsApp e IA |
 | NestJS, Zod, Vitest y Supertest; PostgreSQL 18, Drizzle y Compose local | Despliegue continuo (CD) |
-| Prettier, ESLint (web), oxlint y workflow de CI en GitHub Actions para PRs a `main` | |
+| Prettier, ESLint (web), oxlint y workflow de CI en GitHub Actions para PRs a `staging` y `main` | |
 
 ## Arranque local
 
@@ -124,7 +124,7 @@ pnpm test:integration
 
 El repositorio fija finales de línea LF mediante [`.gitattributes`](.gitattributes). Si un checkout de Windows anterior a esa regla muestra diferencias de formato en todos los archivos, ejecutá `pnpm format` o volvé a hacer checkout con el árbol de trabajo limpio.
 
-En los PRs hacia `main`, el workflow ejecuta los jobs `quality` y `database-integration`. Un CI en verde confirma estos controles; no significa que RLS, autorización, reglas de reservas o despliegue estén implementados. Las decisiones están en el [diseño DOC-02](docs/design-docs/doc-02-quality-ci.md).
+En los PRs hacia `staging` y `main`, el workflow ejecuta los jobs `quality` y `database-integration`. Un CI en verde confirma estos controles; no significa que RLS, autorización, reglas de reservas o despliegue estén implementados. Las decisiones están en el [diseño DOC-02](docs/design-docs/doc-02-quality-ci.md).
 
 ## Estructura actual
 
