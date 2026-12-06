@@ -105,6 +105,29 @@ Desde la raíz del repositorio:
 
 Para validaciones específicas y preparación al ejecutar comandos con `--filter`, consultá [AGENTS.md](AGENTS.md).
 
+### Verificar que los carriles del CRM trabajan por separado (FEF-05)
+
+Partí de una copia de trabajo limpia de `develop` con Node 24: ya incluye [las rutas del CRM (#65)](https://github.com/nanonoir/Agendoxa/pull/65) y [el cliente HTTP y el mock (#67)](https://github.com/nanonoir/Agendoxa/pull/67). Levantá solo la web y el mock, como indica el [instructivo del mock](#web-sin-api-ni-postgresql). No hace falta levantar Nest ni PostgreSQL.
+
+1. Antes de editar, abrí `/crm/<tenantId>` y `/crm/<tenantId>/settings`. Anotá el título y el texto de cada página (respectivamente, «Operación» y «Configuración», con su texto de preparación en el esqueleto actual). Ambas deben devolver 200 sin «Corte de prueba».
+2. En `apps/web/src/app/crm/[tenantId]/page.tsx`, agregá una sonda temporal: importá `listPublicServices` desde `@/lib/api/public-catalog`, hacé la página `async` y mostrá `catalog?.items[0]?.name` tras llamar a `listPublicServices("demo-barber")`. Volvé a abrir ambas rutas: Operación debe devolver 200 con «Corte de prueba»; Configuración debe devolver 200 con su título y texto originales, sin ese dato.
+3. Retirá la sonda, comprobá con `git status --short` que no queden cambios y repetí solo en `apps/web/src/app/crm/[tenantId]/settings/page.tsx`. Ahora Configuración debe devolver 200 con el dato y Operación debe devolver 200 con su título y texto originales, sin ese dato.
+4. Retirá la segunda sonda. Volvé a comprobar las dos rutas como en el paso 1 y verificá que el árbol esté limpio. No edites el layout compartido en ninguno de los ensayos.
+
+`<tenantId>` puede ser un UUID de prueba: no selecciona el catálogo. El catálogo público solo sirve para comprobar el acceso al mock desde cada página; el ensayo no verifica autenticación, permisos ni endpoints privados.
+
+**Resultado sobre `develop` (`9d0c613b45dfa0691098ca8f50d89ff3d6832ba6`, con #65, #66 y #67 integrados):** Node `24.23.0`, pnpm `12.16.1`, Next.js `16.4.6` (`next dev`) y el mock en `127.0.0.1:3101` con `API_BASE_URL=http://127.0.0.1:3101`, en un worktree descartable. No se levantaron la API ni PostgreSQL (el puerto 3001 no escuchaba).
+
+| Momento | Operación (`/crm/<tenantId>`) | Configuración (`/crm/<tenantId>/settings`) | `git status --short` |
+|---|---|---|---|
+| Sin sondas | 200, «Operación» y su texto, sin el dato | 200, «Configuración» y su texto, sin el dato | limpio |
+| Sonda solo en Operación | 200 con «Corte de prueba» | 200, título y texto originales, sin el dato | solo `crm/[tenantId]/page.tsx` |
+| Sonda retirada | igual que sin sondas | igual que sin sondas | limpio |
+| Sonda solo en Configuración | 200, título y texto originales, sin el dato | 200 con «Corte de prueba» | solo `crm/[tenantId]/settings/page.tsx` |
+| Sonda retirada | igual que sin sondas | igual que sin sondas | limpio |
+
+En todos los pasos, las dos páginas conservaron la navegación del layout compartido, que no se modificó. «Corte de prueba» solo puede venir del mock, porque la web no tenía otra fuente. Al terminar se detuvieron la web y el mock, y se eliminó el worktree con sus archivos generados.
+
 ### Verificación completa
 
 Con el `.env` creado y Docker en ejecución, esta secuencia reproduce los controles del [workflow de CI](.github/workflows/ci.yml):
