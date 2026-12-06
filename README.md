@@ -38,6 +38,8 @@ El diseño y sus límites están en la [propuesta de arquitectura](docs/design-d
 | NestJS, Zod, Vitest y Supertest; PostgreSQL 18, Drizzle y Compose local | Despliegue continuo (CD) |
 | Prettier, ESLint (web), oxlint y workflow de CI en GitHub Actions para PRs a `staging` y `main` | |
 
+> **Proveedor de WhatsApp:** el proveedor objetivo del incremento funcional 01 es **WAHA** ([roadmap, G-2](docs/references/roadmap.md#22-ajustes-aprobados-tras-la-auditoría-grill-me-del-6-de-diciembre-de-2026)). Las especificaciones canónicas todavía nombran Evolution API/Baileys y siguen vigentes así hasta que [MSG-01 (#110)](https://github.com/nanonoir/Agendoxa/issues/110) las actualice con sus ADRs y su votación.
+
 ## Arranque local
 
 **Requisitos:** Git, Node.js 24 (ver [`.nvmrc`](.nvmrc)), pnpm 12.16.1 (`npm i -g pnpm@12.16.1`) y Docker con Compose.
@@ -181,9 +183,9 @@ El [roadmap del incremento funcional 01](docs/references/roadmap.md) ordena el t
 | **Nuria** · [EPIC-12](https://github.com/nanonoir/Agendoxa/issues/78) CRM administrativo y acceso | [ACC-01](https://github.com/nanonoir/Agendoxa/issues/102), [CFG-01](https://github.com/nanonoir/Agendoxa/issues/103) y [CFG-02](https://github.com/nanonoir/Agendoxa/issues/104) con mocks | `mock:api` y el contrato de sesión de IAM-03 con `rewrites` de Next hacia `/api` | Sesión, `/me` y catálogo reales a medida que se publican |
 
 - **Gates:** solo bloquean implementación #74 (escrituras reales), las votaciones de los ADRs de MSG-01 y JOB-01, y el contrato de sesión de IAM-03 ([roadmap §5](docs/references/roadmap.md#5-gates-y-dependencias-que-bloquean)). Lo demás se integra cuando la dependencia está lista.
-- **Ownership flexible:** Agus o Nuria pueden tomar un ticket de backend que bloquee su trabajo, reasignándolo y comentándolo antes en el issue.
+- **Ownership:** las asignaciones actuales se mantienen, incluidas [IAM-02](https://github.com/nanonoir/Agendoxa/issues/81) y [PLT-01](https://github.com/nanonoir/Agendoxa/issues/85). Una reasignación solo se coordina y se registra en el issue correspondiente cuando existe un bloqueo concreto.
 - **Avisar no es pedir permiso:** seguí con lo que no está bloqueado y aplicá [Coordinación y conflictos](CONTRIBUTING.md#coordinación-y-conflictos).
-- La validación de los cuatro carriles ([INT-04 #55](https://github.com/nanonoir/Agendoxa/issues/55)) se cierra con el [PR #72](https://github.com/nanonoir/Agendoxa/pull/72).
+- La validación de los cuatro carriles ([INT-04 #55](https://github.com/nanonoir/Agendoxa/issues/55)) quedó integrada en `develop` con el [PR #72](https://github.com/nanonoir/Agendoxa/pull/72); la matriz y la evidencia están en el [plan completado](docs/exec-plans/completed/int-04-four-lane-validation.md).
 
 ## Documentación y colaboración
 

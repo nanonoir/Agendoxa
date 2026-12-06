@@ -2,6 +2,8 @@
 
 **Fecha:** 6 de diciembre de 2026 · **Estado:** planificación aprobada por el responsable de producto; épicas y tickets materializados en GitHub y en el [Project del equipo](https://github.com/users/nanonoir/projects/3). Este documento organiza la ejecución: no reemplaza las especificaciones, los contratos ni los ADRs, y no convierte sus propuestas en reglas de negocio. Los cambios de arquitectura que contradicen decisiones vigentes siguen el procedimiento de la [gobernanza](../design-docs/governance.md) mediante sus propios tickets.
 
+> **Qué aprueba este roadmap y qué no.** Aprobar el roadmap aprueba la planificación (épicas, tickets, gates y orden). No ratifica el cambio de producto de BR-DAT-05 y P-32 (G-3): su votación del equipo está **pendiente** y no bloquea la integración de este documento. Tampoco cambia las especificaciones de mensajería: **WAHA es el proveedor objetivo** (G-2), pero las especificaciones canónicas siguen nombrando Evolution API/Baileys hasta que [MSG-01 (#110)](https://github.com/nanonoir/Agendoxa/issues/110) las actualice con sus ADRs y su votación.
+
 ## 1. Objetivo
 
 Entregar un circuito de reservas **sin seña** de punta a punta, con CRM, WhatsApp (WAHA) y LangGraph, y validarlo con al menos un negocio real. La etapa no reemplaza el alcance completo del MVP: pagos, señas, comprobantes, caja, lista de espera y recordatorios siguen en el MVP y quedan fuera de este incremento.
@@ -37,9 +39,9 @@ Resultado del primer Grill Me. La columna *Estado* indica si un ajuste posterior
 
 | N.º | Decisión |
 |---|---|
-| G-1 | Se mantienen las asignaciones iniciales. Agus o Nuria pueden tomar tickets de backend de Nahuel cuando bloqueen su progreso, coordinándolo antes en el issue para evitar trabajo duplicado. La cantidad de tickets no mide la carga. |
-| G-2 | Proveedores de WhatsApp: **WAHA P0**, único obligatorio del MVP, preferentemente con el motor GOWS previa validación; **YCloud P1** opcional; **Meta Cloud API directa P2**, posterior y sin bloquear (el trámite de Tech Provider puede demorarse o no concretarse); **Evolution API descartada**. Contrato común y adaptadores independientes; el agente y el dominio son agnósticos al proveedor, sin anticipar capacidades exclusivas de YCloud o Meta. |
-| G-3 | Sin validación legal externa obligatoria antes del piloto (BR-DAT-05 y P-32 actualizadas como acuerdo del responsable de producto, para revisión del equipo). Se mantienen las obligaciones aplicables de privacidad. Los pedidos de eliminación de datos se reconocen, registran y derivan a un operador humano, que aplica un procedimiento documentado y auditable ([DAT-01](https://github.com/nanonoir/Agendoxa/issues/131)); el flujo automático queda diferido con trazabilidad. |
+| G-1 | Se mantienen las asignaciones iniciales. Agus o Nuria pueden tomar tickets de backend de Nahuel cuando bloqueen su progreso, coordinándolo antes en el issue para evitar trabajo duplicado. No hay traspasos acordados de antemano: IAM-02 ([#81](https://github.com/nanonoir/Agendoxa/issues/81)) y PLT-01 ([#85](https://github.com/nanonoir/Agendoxa/issues/85)) conservan su asignación actual, y cualquier reasignación se coordina y se registra en el issue correspondiente cuando exista un bloqueo concreto. La cantidad de tickets no mide la carga. |
+| G-2 | Proveedores de WhatsApp: **WAHA P0**, único obligatorio del MVP, preferentemente con el motor GOWS previa validación; **YCloud P1** opcional; **Meta Cloud API directa P2**, posterior y sin bloquear (el trámite de Tech Provider puede demorarse o no concretarse); **Evolution API descartada**. Contrato común y adaptadores independientes; el agente y el dominio son agnósticos al proveedor, sin anticipar capacidades exclusivas de YCloud o Meta. Es la dirección objetivo de la planificación: las especificaciones canónicas (MVP, UC, ERD, arquitectura y contratos) siguen nombrando Evolution API/Baileys y se actualizan mediante [MSG-01](https://github.com/nanonoir/Agendoxa/issues/110). |
+| G-3 | Sin validación legal externa obligatoria antes del piloto (BR-DAT-05 y P-32 actualizadas como acuerdo del responsable de producto, para revisión del equipo). **Votación del equipo sobre BR-DAT-05 y P-32: pendiente.** No bloquea la integración de este roadmap, y aprobar el roadmap no ratifica ese cambio de producto; hasta que se vote, la regla vale como acuerdo del responsable de producto y el resultado se registra en BR-DAT-05 y P-32. Se mantienen las obligaciones aplicables de privacidad. Los pedidos de eliminación de datos se reconocen, registran y derivan a un operador humano, que aplica un procedimiento documentado y auditable ([DAT-01](https://github.com/nanonoir/Agendoxa/issues/131)); el flujo automático queda diferido con trazabilidad. |
 | G-4 | La pregunta de consentimiento de BR-NOT-09 se difiere hasta que existan recordatorios o lista de espera. No se persisten preferencias de avisos en este incremento. |
 | G-5 | En el piloto, el operador técnico da de alta al personal y restablece contraseñas con un comando auditado; el Admin gestiona roles, permisos y desactivación de membresías desde el CRM. TEN-Q1: la desactivación global de un usuario es solo del operador, que protege al último Admin de cada negocio. TEN-Q6 queda diferida (invitación por enlace). |
 | G-6 | Sesión de mismo origen sin cambiar CON-02: `rewrites` de Next en desarrollo; Cloudflare (preferentemente Tunnel) o Nginx en staging y producción, decidido en el ADR de [OPS-01](https://github.com/nanonoir/Agendoxa/issues/126). Los Server Components reenvían la cookie a la API y las mutaciones del navegador van a `/api` con el header CSRF. |
@@ -166,7 +168,7 @@ La votación de MSG-01 conviene hacerla en las primeras 24–48 h, porque es el 
 
 | Integrante | Empieza ya | Después, en orden |
 |---|---|---|
-| Nahuel (@nanonoir) | MSG-01 (ADRs y votación), contrato de IAM-03, AGT-01, prueba técnica de GOWS (MSG-03) | IAM-02, IAM-01 (#30), JOB-01, PLT-01 → MSG-02/03/04/05, AGT-02 → IAM-04/05, NOT-01, AUD-01, OPS-01/02 → MSG-06/07, AGT-03a/b, AGT-04, DAT-01, OPS-03/04/05. Candidatos a traspaso si bloquean (G-1): IAM-02 y PLT-01 hacia Agus; IAM-03/04/05 hacia Nuria. |
+| Nahuel (@nanonoir) | MSG-01 (ADRs y votación), contrato de IAM-03, AGT-01, prueba técnica de GOWS (MSG-03) | IAM-02, IAM-01 (#30), JOB-01, PLT-01 → MSG-02/03/04/05, AGT-02 → IAM-04/05, NOT-01, AUD-01, OPS-01/02 → MSG-06/07, AGT-03a/b, AGT-04, DAT-01, OPS-03/04/05. Sin traspasos acordados de antemano (G-1): IAM-02 y PLT-01 conservan su asignación actual; una reasignación se coordina y se registra en el issue correspondiente solo ante un bloqueo concreto. |
 | Gonza (@gonzaloogv) | CAT-01 y #31 con dobles; CLI-01 | CAT-02/03 → RES-02 → RES-05 → RES-03 → RES-04a → RES-04b; integración real al cerrar #74 e IAM-02 |
 | Agus (@AgustindelosReyes) | #74 (prioritario) y OPE-01 con mocks | OPE-02 → OPE-04 → OPE-03 → OPE-05 |
 | Nuria (@Nuriaa05) | ACC-01 (con `rewrites`), CFG-01 y CFG-02 con mocks | CFG-03/04 → CFG-05 → CFG-06 → WEB-01 |
@@ -208,7 +210,7 @@ El incremento cierra técnicamente con: CRM funcionando con datos reales; **WAHA
 - WAHA es un proveedor no oficial: el riesgo de baneo se acepta, se informa al negocio del piloto y no se declara ausente. YCloud (P1) es la alternativa oficial si el riesgo se materializa.
 - La votación de nivel 3 de MSG-01 y de JOB-01 condiciona el camino de mensajería y la cola durable.
 - AGT-03a/b están al final de la cadena de dependencias y concentran el riesgo de llegar al cierre.
-- BR-DAT-05 acepta que la ventana de 30 días puede no cumplir el plazo de la Ley 25.326 art. 16; la validación legal externa queda recomendada, no obligatoria (G-3).
+- BR-DAT-05 acepta que la ventana de 30 días puede no cumplir el plazo de la Ley 25.326 art. 16; la validación legal externa queda recomendada, no obligatoria (G-3). La votación del equipo que ratifica ese cambio está pendiente.
 - Varias migraciones en paralelo (T-5): cada autor coordina antes de generar la suya.
 - DOC-03 (#20) sigue sin ratificación formal; la votación de MSG-01 deja constancia de su aplicación (T-1).
 
@@ -216,6 +218,6 @@ El incremento cierra técnicamente con: CRM funcionando con datos reales; **WAHA
 
 Reconciliación del 6 de diciembre de 2026, con evidencia comentada en cada issue:
 
-- **Cerrados** por estar cumplidos en `develop` (que no es la rama predeterminada, por lo que los merges no los cerraron): FEF-02 a FEF-05 (#47–#50, PRs #65–#68), INT-01 a INT-03 (#52–#54, PRs #69–#71), runner transaccional (#62, PR #63), REP-03 (#16, PR #37) y EPIC-07 (#45).
-- **Abiertos:** INT-04 (#55) hasta integrar el [PR #72](https://github.com/nanonoir/Agendoxa/pull/72); INT-05 (#56) y EPIC-08 (#51) hasta integrar el PR #73; DOC-03 (#20) y EPIC-05 (#17) hasta la ratificación de la gobernanza; EPIC-04 (#13) hasta que el equipo confirme sus criterios propios (aprobación y `packages/ui`).
+- **Cerrados** por estar cumplidos en `develop` (que no es la rama predeterminada, por lo que los merges no los cerraron): FEF-02 a FEF-05 (#47–#50, PRs #65–#68), INT-01 a INT-03 (#52–#54, PRs #69–#71), runner transaccional (#62, PR #63), REP-03 (#16, PR #37) y EPIC-07 (#45). INT-04 (#55) se cerró al integrarse el [PR #72](https://github.com/nanonoir/Agendoxa/pull/72), con la matriz en su [plan completado](../exec-plans/completed/int-04-four-lane-validation.md).
+- **Abiertos:** INT-05 (#56) y EPIC-08 (#51) hasta integrar el PR #73; DOC-03 (#20) y EPIC-05 (#17) hasta la ratificación de la gobernanza; EPIC-04 (#13) hasta que el equipo confirme sus criterios propios (aprobación y `packages/ui`).
 - **Reutilizados sin perder criterios:** #30 (IAM-01), #31 (RES-01, con criterios trasladados explícitamente a RES-04a, RES-04b, RES-05 y al diferido de pagos) y #74 (INF-01).
