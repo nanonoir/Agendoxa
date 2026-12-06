@@ -15,6 +15,7 @@ Read and follow [CONTRIBUTING.md](CONTRIBUTING.md) before making changes. It is 
 | What technical direction is proposed? | [Design docs index](docs/design-docs/index.md) |
 | What decision level, coordination or ADR does a change need? | [Architecture governance](docs/design-docs/governance.md) (proposal) and [ADR conventions](docs/design-docs/decisions/README.md) |
 | How should implementation plans be maintained? | [ExecPlan conventions](docs/PLANS.md) |
+| What is planned for the current functional increment, and who owns each ticket? | [Functional increment 01 roadmap](docs/references/roadmap.md) and the [team Project](https://github.com/users/nanonoir/projects/3) |
 | What unresolved technical debt is recorded? | [Debt tracker](docs/exec-plans/tech-debt-tracker.md) |
 | How should a backend module and its layers be built? | [Backend module reference](docs/references/backend-module-reference.md) |
 | Where does each backend lane start, and what does it share? | [Backend work lanes](docs/references/backend-module-reference.md#14-backend-work-lanes-bef-01) |

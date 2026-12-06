@@ -169,6 +169,22 @@ docs/
   generated/         # Reservado para contexto generado
 ```
 
+## Arranque del desarrollo funcional
+
+El [roadmap del incremento funcional 01](docs/references/roadmap.md) ordena el trabajo de los cuatro carriles: decisiones aprobadas, épicas y tickets con sus issues, gates, orden sugerido por persona y cómo trabajar con dobles. El seguimiento está en el [Project del equipo](https://github.com/users/nanonoir/projects/3), con estado y prioridad P0/P1/P2 y sin fechas. Las especificaciones, los contratos y los ADRs siguen siendo la fuente de verdad.
+
+| Persona y épicas | Empieza ya | Cómo probar sin la dependencia real | Integra con |
+|---|---|---|---|
+| **Nahuel** · [EPIC-09](https://github.com/nanonoir/Agendoxa/issues/75) identidad y plataforma, [EPIC-13](https://github.com/nanonoir/Agendoxa/issues/79) WhatsApp y LangGraph, [EPIC-14](https://github.com/nanonoir/Agendoxa/issues/80) infraestructura y piloto | ADRs y votación de [MSG-01](https://github.com/nanonoir/Agendoxa/issues/110), contrato de sesión de [IAM-03](https://github.com/nanonoir/Agendoxa/issues/82), [AGT-01](https://github.com/nanonoir/Agendoxa/issues/118) y la prueba técnica de WAHA ([MSG-03](https://github.com/nanonoir/Agendoxa/issues/112)) | Dobles de contexto, permisos y runner en [`lane-independence.spec.ts`](apps/api/test/doubles/lane-independence.spec.ts); modelo simulado y doble del puerto de mensajería | Publica primero los contratos de sesión, `/me` y conexiones para Agus, Nuria y Gonza |
+| **Gonza** · [EPIC-10](https://github.com/nanonoir/Agendoxa/issues/76) backend operativo | [CAT-01](https://github.com/nanonoir/Agendoxa/issues/88), [#31](https://github.com/nanonoir/Agendoxa/issues/31) y [CLI-01](https://github.com/nanonoir/Agendoxa/issues/96) con dobles | Los mismos dobles y las [pruebas de integración](packages/database/README.md#pruebas-de-integración) con PostgreSQL | [#74](https://github.com/nanonoir/Agendoxa/issues/74) antes de escrituras reales; [IAM-02](https://github.com/nanonoir/Agendoxa/issues/81) para el HTTP autorizado |
+| **Agus** · [EPIC-11](https://github.com/nanonoir/Agendoxa/issues/77) CRM operativo y [#74](https://github.com/nanonoir/Agendoxa/issues/74) | #74 y [OPE-01](https://github.com/nanonoir/Agendoxa/issues/97) con mocks | `pnpm --filter @agendoxa/web mock:api` y los fixtures de `packages/shared/fixtures/` que publica cada dueño de API | Lecturas de agenda y disponibilidad de Gonza; sesión de IAM-03 |
+| **Nuria** · [EPIC-12](https://github.com/nanonoir/Agendoxa/issues/78) CRM administrativo y acceso | [ACC-01](https://github.com/nanonoir/Agendoxa/issues/102), [CFG-01](https://github.com/nanonoir/Agendoxa/issues/103) y [CFG-02](https://github.com/nanonoir/Agendoxa/issues/104) con mocks | `mock:api` y el contrato de sesión de IAM-03 con `rewrites` de Next hacia `/api` | Sesión, `/me` y catálogo reales a medida que se publican |
+
+- **Gates:** solo bloquean implementación #74 (escrituras reales), las votaciones de los ADRs de MSG-01 y JOB-01, y el contrato de sesión de IAM-03 ([roadmap §5](docs/references/roadmap.md#5-gates-y-dependencias-que-bloquean)). Lo demás se integra cuando la dependencia está lista.
+- **Ownership flexible:** Agus o Nuria pueden tomar un ticket de backend que bloquee su trabajo, reasignándolo y comentándolo antes en el issue.
+- **Avisar no es pedir permiso:** seguí con lo que no está bloqueado y aplicá [Coordinación y conflictos](CONTRIBUTING.md#coordinación-y-conflictos).
+- La validación de los cuatro carriles ([INT-04 #55](https://github.com/nanonoir/Agendoxa/issues/55)) se cierra con el [PR #72](https://github.com/nanonoir/Agendoxa/pull/72).
+
 ## Documentación y colaboración
 
 - [Contribuir al proyecto](CONTRIBUTING.md): Issues, Projects, ramas, Pull Requests y Definition of Done.
