@@ -147,6 +147,17 @@ describe('DrizzleTransactionRunner on PostgreSQL', () => {
       vi.unstubAllEnvs();
       try {
         if (created) {
+          // `pool.end()` resolves before its sockets close. Give those sessions
+          // a bounded moment to end, so FORCE does not terminate them midway
+          // (57P01 reaches the pool as an idle-connection error).
+          for (let attempt = 0; attempt < 100; attempt++) {
+            const { rows } = await admin.pool.query<{ sessions: number }>(
+              'SELECT count(*)::int AS sessions FROM pg_stat_activity WHERE datname = $1',
+              [databaseName],
+            );
+            if (rows[0].sessions === 0) break;
+            await delay(20);
+          }
           await admin.pool.query(
             `DROP DATABASE "${databaseName}" WITH (FORCE)`,
           );
@@ -207,16 +218,21 @@ describe('DrizzleTransactionRunner on PostgreSQL', () => {
       order.push('second:start');
       await setBranding(scope, tenantA, 'second');
     });
-    await waitForLockWaiters(1);
-    expect(order).toEqual(['first:start']);
+    try {
+      await waitForLockWaiters(1);
+      expect(order).toEqual(['first:start']);
 
-    // A writer of another tenant is not blocked by the first one.
-    await runner.runInTenant(tenantB, (scope) =>
-      setBranding(scope, tenantB, 'independent'),
-    );
-    expect(await branding(tenantB)).toBe('independent');
-
-    release();
+      // A writer of another tenant is not blocked by the first one.
+      await runner.runInTenant(tenantB, (scope) =>
+        setBranding(scope, tenantB, 'independent'),
+      );
+      expect(await branding(tenantB)).toBe('independent');
+    } finally {
+      // Ends the first writer even when an assertion fails, so its connection
+      // and row lock do not leak into later tests.
+      release();
+      await Promise.allSettled([first, second]);
+    }
     await Promise.all([first, second]);
     expect(order).toEqual(['first:start', 'first:end', 'second:start']);
     expect(await branding(tenantA)).toBe('second');
@@ -301,7 +317,10 @@ describe('DrizzleTransactionRunner on PostgreSQL', () => {
      * connection would; every other statement reaches PostgreSQL. Returns the
      * arguments of each `release` of that connection (`true` destroys it).
      */
-    const failNext = (statement: 'begin' | 'rollback', failure: Error) => {
+    const failNext = (
+      statement: 'begin' | 'commit' | 'rollback',
+      failure: Error,
+    ) => {
       const releases: unknown[] = [];
       const pool = connection.pool;
       const connect = pool.connect.bind(pool) as () => Promise<PoolClient>;
@@ -373,6 +392,33 @@ describe('DrizzleTransactionRunner on PostgreSQL', () => {
       await expect(
         runner.runInTenant(tenantA, () => Promise.resolve('recovered')),
       ).resolves.toBe('recovered');
+    }, 15_000);
+
+    it('discards the connection without retrying the work when COMMIT fails', async () => {
+      const before = await branding(tenantB);
+      const failure = new Error('simulated COMMIT failure');
+      const releases = failNext('commit', failure);
+      const work = vi.fn((scope: TransactionScope) =>
+        setBranding(scope, tenantB, 'must not persist'),
+      );
+
+      const error = await runner.runInTenant(tenantB, work).then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+
+      expect([error, (error as { cause?: unknown }).cause]).toContain(failure);
+      // The work ran once and is not run again after the failed COMMIT.
+      expect(work).toHaveBeenCalledTimes(1);
+      // A failed COMMIT leaves the session state unknown: destroyed once.
+      expect(releases).toEqual([true]);
+      await waitForNoOpenTransactions();
+      expect(await branding(tenantB)).toBe(before);
+      await expectFullCapacity();
+      await expect(
+        runner.runInTenant(tenantB, () => Promise.resolve('recovered')),
+      ).resolves.toBe('recovered');
+      expect(work).toHaveBeenCalledTimes(1);
     }, 15_000);
 
     it('keeps the original error and discards the connection when ROLLBACK fails', async () => {
