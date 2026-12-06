@@ -90,6 +90,15 @@ Los cambios en contratos compartidos, configuración, dependencias o futuras mig
 - Después de resolver conflictos, revisá el diff completo y repetí las validaciones afectadas.
 - Si cambia contenido relevante después de una aprobación, solicitá una nueva revisión antes de integrar.
 
+### Cuando dos PRs tocan lo mismo
+
+Este bloque aplica las reglas anteriores cuando dos carriles se cruzan en un contrato o archivo compartido. No suma aprobaciones.
+
+- **Avisá al detectar el cruce.** Si otro carril toca lo mismo o depende de tu cambio, avisale a quien es responsable en el Issue o en un PR borrador: qué cambia, a quién afecta y si hay un orden para integrar. Avisar no es pedir permiso, así que seguí con lo que no está bloqueado. Si no hay un cruce activo, alcanza con informar el impacto en el PR.
+- **Un solo PR lleva el cambio común.** Si dos PRs necesitan el mismo cambio, acuerden quién lo incorpora y cuál se integra primero. El otro PR sigue con su parte y, cuando ese cambio entra, actualiza su rama desde `develop`. Enlazá los dos PRs y repetí las comprobaciones afectadas. No abras un tercer PR por defecto ni pongas en fila cambios que pueden integrarse por separado.
+
+Por ejemplo, Agus y Nuria necesitan el mismo ajuste del menú del CRM. Uno lo incorpora en su PR; el otro sigue con su pantalla y después trae el ajuste desde `develop`. Si el cruce es entre migraciones, seguí el orden que define la [guía de cambios de esquema en paralelo](packages/database/README.md#cambios-de-esquema-en-paralelo).
+
 ## Pull Requests y revisión
 
 Abrí PRs pequeños y enfocados usando la [plantilla](.github/PULL_REQUEST_TEMPLATE.md). Explicá el resultado, las decisiones, el impacto y la validación real. Vinculá el Issue; usá `Closes #18`, por ejemplo, solo si el PR completa la tarea. Para entregas parciales, usá `Refs #18`. No supongas que GitHub cerrará un Issue automáticamente al integrar en una rama que no sea la predeterminada: verificá el seguimiento.
@@ -113,7 +122,7 @@ Integrá únicamente cuando se cumplan los criterios previos a la integración d
 | PR | Verificación esperada |
 |---|---|
 | Tarea → `develop` | Controles focalizados del workspace afectado, según [AGENTS.md](AGENTS.md#focused-validation), informados en el PR. El CI no se ejecuta en estos PRs |
-| Promoción → `main` | El workflow de CI ejecuta los jobs `quality` (formato, lint, tipos, pruebas unitarias, build y metadata de migraciones) y `database-integration` (PostgreSQL 18 descartable). Ambos deben pasar |
+| Promoción → `staging` o `main` | El mismo workflow de CI ejecuta los jobs `quality` (formato, lint, tipos, pruebas unitarias, build y metadata de migraciones) y `database-integration` (PostgreSQL 18 descartable). Ambos deben pasar |
 
 La [verificación completa del README](README.md#verificación-completa) reproduce el CI localmente. Si un check falla, corregí la causa: no lo saltees ni lo marques como exitoso. Que el CI esté en verde no implica que existan RLS, autorización, reglas de reservas ni despliegue.
 

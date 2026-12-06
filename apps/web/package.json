@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "mock:api": "node scripts/mock-api.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint --max-warnings=0",
@@ -12,7 +13,7 @@
   "dependencies": {
     "@agendoxa/shared": "workspace:*",
     "geist": "^1.9.2",
-    "next": "16.4.3",
+    "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
@@ -22,7 +23,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.3",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
     "typescript": "6.0.3"
   }
