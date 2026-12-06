@@ -36,7 +36,7 @@ El diseño y sus límites están en la [propuesta de arquitectura](docs/design-d
 | Node.js 24, pnpm workspaces, Turborepo, TypeScript | Trabajos con pg-boss |
 | Next.js, React y Tailwind CSS | Evolution API/Baileys y LangGraph para WhatsApp e IA |
 | NestJS, Zod, Vitest y Supertest; PostgreSQL 18, Drizzle y Compose local | Despliegue continuo (CD) |
-| Prettier, ESLint (web), oxlint y workflow de CI en GitHub Actions para PRs a `main` | |
+| Prettier, ESLint (web), oxlint y workflow de CI en GitHub Actions para PRs a `staging` y `main` | |
 
 ## Arranque local
 
@@ -61,6 +61,29 @@ En PowerShell, se puede usar `Copy-Item .env.example .env` en lugar de `cp`. Tur
 | API | http://localhost:3001; `GET /health` devuelve `{"status":"ok"}` y `GET /api/v1/public/businesses/{slug}/services`, los servicios activos |
 
 La API carga el `.env` de la raíz si existe, requiere DATABASE_URL y usa PORT o el puerto 3001. La web usa `apps/web/.env.local`; `API_BASE_URL` (solo del servidor) apunta a la API y vale `http://localhost:3001` por defecto. PostgreSQL se publica en loopback, puerto 5432 por defecto; cambiá POSTGRES_PORT y DATABASE_URL juntos si está ocupado. Las credenciales del ejemplo son solo para desarrollo local. El seed no crea contraseñas ni un login funcional. No subas credenciales reales al repositorio.
+
+### Web sin API ni PostgreSQL
+
+Después de `pnpm install --frozen-lockfile`, ejecutá estos comandos desde la raíz:
+
+1. En una terminal, compilá los contratos y levantá el mock:
+
+   ```bash
+   pnpm --filter @agendoxa/shared build
+   pnpm --filter @agendoxa/web mock:api
+   ```
+
+2. En `apps/web/.env.local`, configurá `API_BASE_URL=http://127.0.0.1:3101`. En otra terminal, levantá solo la web:
+
+   ```bash
+   pnpm --filter @agendoxa/web dev
+   ```
+
+3. Abrí [demo-barber](http://localhost:3000/businesses/demo-barber) para ver «Corte de prueba» y [unknown-business](http://localhost:3000/businesses/unknown-business) para ver el 404. Si detenés el mock y recargás el primer enlace, vas a ver un error de conexión, no un 404.
+
+Para volver a la API real, quitá el valor de `API_BASE_URL` o apuntalo a la API y reiniciá la web. La web usa el mismo cliente en ambos casos.
+
+Para sumar un endpoint cuando tenga un esquema en `@agendoxa/shared`, agregá un adaptador en [`apps/web/src/lib/api`](apps/web/src/lib/api) que llame a `requestJson`, valide la respuesta y decida qué hacer con los status del endpoint. En [`mock-api.mjs`](apps/web/scripts/mock-api.mjs), agregá el mismo método y ruta que en la API real y validá el ejemplo con ese mismo esquema. El mock actual solo simula el catálogo público; no incluye `/me` ni sesión.
 
 ### Comandos
 
@@ -101,7 +124,7 @@ pnpm test:integration
 
 El repositorio fija finales de línea LF mediante [`.gitattributes`](.gitattributes). Si un checkout de Windows anterior a esa regla muestra diferencias de formato en todos los archivos, ejecutá `pnpm format` o volvé a hacer checkout con el árbol de trabajo limpio.
 
-En los PRs hacia `main`, el workflow ejecuta los jobs `quality` y `database-integration`. Un CI en verde confirma estos controles; no significa que RLS, autorización, reglas de reservas o despliegue estén implementados. Las decisiones están en el [diseño DOC-02](docs/design-docs/doc-02-quality-ci.md).
+En los PRs hacia `staging` y `main`, el workflow ejecuta los jobs `quality` y `database-integration`. Un CI en verde confirma estos controles; no significa que RLS, autorización, reglas de reservas o despliegue estén implementados. Las decisiones están en el [diseño DOC-02](docs/design-docs/doc-02-quality-ci.md).
 
 ## Estructura actual
 

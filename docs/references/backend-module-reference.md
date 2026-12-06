@@ -263,4 +263,10 @@ Work inside your own lane's modules that does not change contracts, schema or sh
 | BEF-03 [#42](https://github.com/nanonoir/Agendoxa/issues/42) | How two branches generate, review and test migrations without colliding in `drizzle/meta`; who edits each schema file, the seed and the integrity tests |
 | BEF-04 [#43](https://github.com/nanonoir/Agendoxa/issues/43) | Resolved: the contracts are in `platform/context/` and `platform/transactions/`, and the doubles in `test/doubles/` ([§14.2](#142-paths-and-surfaces)). The PostgreSQL runner is [#62](https://github.com/nanonoir/Agendoxa/issues/62). The real context and permission check, their resolution in inbound adapters and the error mapping remain for #30 |
 
-BEF-05 [#44](https://github.com/nanonoir/Agendoxa/issues/44) then checks that both lanes test in isolation.
+BEF-05 [#44](https://github.com/nanonoir/Agendoxa/issues/44) checks that both lanes test in isolation, in [`lane-independence.spec.ts`](../../apps/api/test/doubles/lane-independence.spec.ts).
+
+- **Operational lane:** a consumer uses the context, the permission check (allowed and denied) and the runner double without the `identity` implementation.
+- **Platform lane:** a consumer uses the runner double without catalog or bookings.
+- **Imports:** the contracts and doubles import only `platform/context`, `platform/transactions` or Node, never a business module, Nest or the database package.
+
+These are unit tests against doubles: they do not exercise rollback, locks or concurrency against PostgreSQL.
