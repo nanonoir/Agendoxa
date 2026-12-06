@@ -60,7 +60,7 @@ UC-01 assumes these behaviors (as preconditions or alternatives) but does not ca
 | [CU-20](#cu-20) Onboard a new business | No case creates a tenant or its first Admin. | `mvp.md` §5.1 Tenants and identity; ACT-06 | CU-15 configures an existing tenant; CU-20 only creates it. | **Actor (technical operator)**; minimum setup to accept bookings. |
 | [CU-21](#cu-21) View and operate the agenda | Several CRM cases start "from the agenda", which is not specified. | `mvp.md` §7.1 | CU-15's "today overview" is a summary; CU-21 is the operational schedule. | What is highlighted (A1). |
 | [CU-22](#cu-22) Expire an unconfirmed HOLD | Expiry appears as an alternative in CU-02, CU-03 and CU-06. | flows.md CU-02, CU-03; `mvp.md` §6.3.6 | Consolidates those alternatives into one system-initiated case with its own trigger; adds no behavior. | Concurrency details, *pending (UC-03)*. |
-| [CU-23](#cu-23) Request deletion of customer data | UC-03 §18 defines the rules, but no case owned the flow. | UC-03 BR-DAT-01–08 | CU-19 manages notice preferences, not deletion. | Advance alert timing; legal validation (P-32). |
+| [CU-23](#cu-23) Request deletion of customer data | UC-03 §18 defines the rules, but no case owned the flow. | UC-03 BR-DAT-01–08 | CU-19 manages notice preferences, not deletion. | Advance alert timing; recommended legal validation, not a precondition (P-32). |
 
 ### 2.2 General Use Case Diagram
 
@@ -1068,7 +1068,7 @@ Configuration includes preference-order/resource rotation, booking lead time (de
 - Matrix row "Request deletion of own data".
 
 #### Open Questions
-- Legal validation of the 30-day window before real customers (P-32). Advance alert timing and anonymization mechanics are ERD T-04.
+- Legal validation of the 30-day window is recommended but not a precondition for real customers (P-32, BR-DAT-05; product-owner agreement 2026-12-06). Advance alert timing and anonymization mechanics are ERD T-04.
 
 ## 7. Excluded and Deferred Use Cases
 
