@@ -437,7 +437,7 @@ The guarantee in the "Holds meanwhile" column is valid today; the rest waits for
 | INV-WL-01–12 | ERD T-01/T-05 | Progressive/broadcast behavior, rounds, queue limit and single winner are agreed; validate physical round/claim representation before schema implementation. |
 | INV-NOT-05, INV-NOT-07 | ERD T-04/T-05 | Durable recovery, no blind uncertain resend and independent reusable preferences are agreed; provider capabilities/storage details remain unvalidated. |
 | INV-NOT-08, INV-DAT-03 | TD-01 | No age-based deletion runs; retention periods are still to be chosen. |
-| INV-DAT-01–02 | P-32 | The agreed 30-day process applies; legal validation remains open. |
+| INV-DAT-01–02 | P-32 | The agreed 30-day process applies; legal validation is recommended but not a precondition (BR-DAT-05). |
 
 See the [decision register](./business-rules.md#16-pending-decisions) for remaining questions and resolved portions.
 
