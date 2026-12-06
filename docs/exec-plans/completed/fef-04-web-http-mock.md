@@ -58,7 +58,7 @@ None. Scope exclusions remain deliberate: no `/me`, CRM routes, auth, new depend
 
 ### Follow-up
 
-- **INT-01 (#52):** Shared catalog fixture organization remains deferred; mock data stays local to the web script rather than importing backend test fixtures.
+- **INT-01 (#52):** Deferred at FEF-04 closure; resolved by INT-01 ([PR #69](https://github.com/nanonoir/Agendoxa/pull/69)). The success example is no longer local to the web script: the mock and the API contract test read the shared `packages/shared/fixtures/public-service-list.success.json` and validate it with `publicServiceListSchema`. The 404 example stays local to the mock, and the mock still imports no backend test code.
 - **Next.js security advisory:** Addressed separately in #65, not part of this delivery.
 - **Node 24:** Align local/runtime verification with `.nvmrc` when convenient; closure evidence used Node 26.
 - Delivery commit, push, and PR to `develop` (without merge) are owner-led after this plan move.
