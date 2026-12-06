@@ -2,10 +2,7 @@ import {
   publicServiceListSchema,
   type PublicServiceList,
 } from "@agendoxa/shared";
-
-// Server-side only: API_BASE_URL is not a NEXT_PUBLIC_ variable, so it never
-// reaches the browser bundle.
-const apiBaseUrl = process.env.API_BASE_URL ?? "http://localhost:3001";
+import { ApiHttpError, requestJson } from "./http-client";
 
 /**
  * Active services of the business a landing slug names, as the API returns
@@ -15,15 +12,19 @@ const apiBaseUrl = process.env.API_BASE_URL ?? "http://localhost:3001";
 export async function listPublicServices(
   slug: string,
 ): Promise<PublicServiceList | null> {
-  const response = await fetch(
-    `${apiBaseUrl}/api/v1/public/businesses/${encodeURIComponent(slug)}/services`,
-    { cache: "no-store" },
-  );
-  if (response.status === 404 || response.status === 400) return null;
-  if (!response.ok) {
-    throw new Error(
-      `Public catalog request failed with status ${response.status}`,
+  try {
+    const body = await requestJson(
+      `/api/v1/public/businesses/${encodeURIComponent(slug)}/services`,
+      { cache: "no-store" },
     );
+    return publicServiceListSchema.parse(body);
+  } catch (error) {
+    if (
+      error instanceof ApiHttpError &&
+      (error.status === 400 || error.status === 404)
+    ) {
+      return null;
+    }
+    throw error;
   }
-  return publicServiceListSchema.parse(await response.json());
 }
