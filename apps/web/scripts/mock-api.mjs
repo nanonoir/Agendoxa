@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { problemSchema, publicServiceListSchema } from "@agendoxa/shared";
 
@@ -5,17 +6,15 @@ const host = "127.0.0.1";
 const port = 3101;
 const catalogPath = /^\/api\/v1\/public\/businesses\/([^/]+)\/services$/;
 
-const catalog = publicServiceListSchema.parse({
-  items: [
-    {
-      id: "00000000-0000-4000-8000-000000000103",
-      name: "Corte de prueba",
-      description: null,
-      durationMinutes: 30,
-      price: "7500.00",
-    },
-  ],
-});
+// Shared success example, also checked by the API contract tests (INT-01).
+// Resolved from this file, not from the working directory.
+const catalogFixture = new URL(
+  "../../../packages/shared/fixtures/public-service-list.success.json",
+  import.meta.url,
+);
+const catalog = publicServiceListSchema.parse(
+  JSON.parse(readFileSync(catalogFixture, "utf8")),
+);
 
 const notFound = problemSchema.parse({
   type: "urn:agendoxa:problem:not-found",
