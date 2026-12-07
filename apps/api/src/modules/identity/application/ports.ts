@@ -18,3 +18,34 @@ export interface BcryptWorkloadLimits {
 export interface Clock {
   now(): Date;
 }
+
+/** Injected. IAM-01 and IAM-03 still share one canonicalization rule. */
+export type EmailCanonicalizer = (email: string) => string;
+
+export interface Account {
+  userId: string;
+  canonicalEmail: string;
+  active: boolean;
+  /** Null means no usable credential. Unfamiliar values stay unused. */
+  credentialRef: string | null;
+}
+
+export interface UserDirectory {
+  findByCanonicalEmail(canonicalEmail: string): Promise<Account | null>;
+  findById(userId: string): Promise<Account | null>;
+}
+
+export interface LoginIncidentSignal {
+  episodeId: string;
+  canonicalEmail: string;
+}
+
+/** Best-effort. Callers must not await this on the response path. */
+export interface LoginIncidentSink {
+  record(signal: LoginIncidentSignal): void | Promise<void>;
+}
+
+/** Sanitized: no account, password, token or verifier. */
+export interface TechnicalLog {
+  securityIncidentFailed(): void;
+}

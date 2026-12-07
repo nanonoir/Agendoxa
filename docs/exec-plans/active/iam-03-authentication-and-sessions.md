@@ -90,6 +90,10 @@ Report the individual diff and size for each PR against its actual base and the 
 
 **Delivery 2B.1 evidence:** 488 lines against `d9b98f7`. Four direct limiter tests, targeted formatting, API lint/typecheck/build passed on Node 24.23.0. Independent review passed without material findings and reproduced the focused tests. No credential-admission integration or incident writer in this slice.
 
+**Parallel contract delivery:** PR 1 `a2054ec` records the lane owner's account of the WhatsApp ADR vote. PR 1B `6fe85c7` adds only the independently reviewed close-other-sessions contract (139 lines; 14 focused tests on Node 24 and shared/API checks). The core chain does not merge or depend on 1B; 2C implements its internal behavior without HTTP. Neither branch has been published.
+
+**Delivery 2B.2 evidence:** 550 lines against `34ea0cf`. Three focused admission integration tests, API lint/typecheck/build and targeted formatting passed on Node 24.23.0. Independent review passed without material findings and reproduced the fake-hasher tests on Node 26. Proxy/IP limits remain at the trusted HTTP boundary; no session or incident persistence in this increment.
+
 ## Decisions
 
 See [ADR-0001](../../design-docs/decisions/ADR-0001-crm-session-security.md) for the proposed policy and the [technical design](../../design-docs/iam-03-authentication.md) for implementation constraints. The owner chose atomic new-session issuance on self-service password change, not forced logout from that device; losing the new cookie requires signing in with the new credentials, not reversing the password change. The concrete commands are tracked separately.
