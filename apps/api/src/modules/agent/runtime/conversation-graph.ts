@@ -56,7 +56,11 @@ export function compileConversationGraph(
     state: typeof ConversationState.State,
     signal: unknown,
   ): ConversationUpdate | undefined => {
-    if (!control(state.controlRevision)) return { route: 'superseded' };
+    try {
+      if (!control(state.controlRevision)) return { route: 'superseded' };
+    } catch {
+      return { route: 'failed', failureCode: 'unavailable' };
+    }
     if (!(signal instanceof AbortSignal))
       return { route: 'failed', failureCode: 'unavailable' };
     if (signal.aborted || now() >= state.deadlineMs) return timeout;
