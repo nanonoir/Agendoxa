@@ -48,3 +48,4 @@ Agregar cada ADR integrado en orden numérico, con enlace, estado y sucesor si c
 | --- | --- | --- | --- |
 | [ADR-0002](./ADR-0002-whatsapp-provider-strategy.md) | Use WAHA behind a provider-neutral messaging boundary | Proposed | — |
 | [ADR-0003](./ADR-0003-whatsapp-connections-and-handoff.md) | Isolate WhatsApp connections and separate handoff from business execution | Proposed | — |
+| [ADR-0005](./ADR-0005-adopt-pg-boss-for-durable-jobs.md) | Adopt pg-boss for durable jobs | Proposed | — |
