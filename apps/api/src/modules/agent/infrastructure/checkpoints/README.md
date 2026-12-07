@@ -1,0 +1,17 @@
+# Agent checkpoints
+
+AGT-01 does not enable durable execution for WhatsApp or any real consumer. A checkpoint stores runtime progress, not delivery, booking or command confirmation.
+
+## Provision before constructing the durable module
+
+1. Use PostgreSQL 18. Have the database operator create a dedicated runtime login with no role memberships or elevated privileges and no access to business tables. Keep its credentials separate from the provisioner. Do not copy either connection URL into command lines, shell history, committed files or logs.
+2. Build the API. Supply `AGENT_CHECKPOINT_PROVISION_URL` and `AGENT_CHECKPOINT_RUNTIME_ROLE` through the operator's environment, then run `pnpm --filter @agendoxa/api agent:provision-checkpoints`. The provision identity owns `agent_checkpoints`; the runtime role gets schema `USAGE` and `SELECT`, `INSERT`, `UPDATE`, `DELETE` only on the three saver data tables. It cannot read `checkpoint_migrations` and does not run `setup()`.
+3. Check effective permissions, including grants to `PUBLIC`, before using a non-disposable database. Confirm the runtime role can read and write checkpoints but cannot create objects, alter the journal, or read or write business data. Provisioning does not change permissions outside its dedicated schema.
+
+The pinned saver owns its migration journal inside `agent_checkpoints`. A nonblocking advisory lock on the provisioning session prevents two operators from running its DDL simultaneously; this is not a lock for runtime executions. Keep the durable executor stopped during provisioning. After a partial failure, keep it stopped, back up non-disposable data, and inspect the journal and schema against the exact pinned saver before retrying. Never edit the journal or drop a non-disposable schema as automatic recovery. Coordinate ordering and permissions with platform before real integration.
+
+## One active executor
+
+Independent threads can run concurrently. Stop admitting work and wait for the process to terminate before starting its replacement; never overlap durable executors during a rolling deployment. Recovery uses a new graph and pool and revalidates the batch against the stored state. Guessing a thread or checkpoint ID grants nothing.
+
+Batching, draft ownership, handoff and dispatch stay with messaging. Purge is a scoped internal operation, not a deletion workflow for drafts, backups or domain data. No automatic retention scheduler is enabled. Review TD-06 before real customer data and resolve TD-07 before allowing multiple durable executors.
