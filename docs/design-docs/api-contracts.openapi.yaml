@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Agendoxa API — initial MVP contracts (CON-02)
-  version: 0.4.0-proposal
+  version: 0.5.0-proposal
   summary: Proposal for team review; no endpoint is implemented.
   description: |
     Design contract for the authenticated CRM and the read-only public landing.
@@ -20,7 +20,8 @@ info:
     contracts belong to CON-03 (API-DM-23). Receipt upload, human review, verified payments,
     explicit allocation, booking financial state and the cash session are specified (`payments`
     tag). Payment corrections, refunds, collection settings, conversations, roles, channel
-    connection and audit operations are identified in the document for a later increment.
+    connection and audit operations are identified in the document for a later increment and are
+    not given schemas here.
 
     Reconciled 2026-11-10 with the consolidated CON-01 module catalog: calendars, hours,
     blocks and openings are tagged `catalog`; the former `availability` tag is removed.
@@ -35,12 +36,18 @@ info:
     (API-DM-25); stricter `DepositInput`, `DepositRule` and `RescheduleResult`; a `403` on
     permission-gated reads and `409` idempotency conflicts on every keyed `POST`; a public
     address and Maps link for the landing, pending adoption in the ERD.
+
+    Version 0.5.0 applies the MSG-01 proposal of 2026-12-07, for team review and not as an
+    implementation or a certification of WAHA. The public profile lists one WhatsApp link per
+    public, enabled and operational connection (`whatsappLinks`) instead of one implicit number.
+    No messaging, handoff or internal-notice route or schema is added. An uncertain
+    conversational send is not represented here; `UNKNOWN` transport stays out of this file.
 servers:
   - url: /api/v1
     description: Relative to the API origin of each installation.
 tags:
   - name: public
-    description: Read-only landing information (owners tenants and catalog; the WhatsApp link comes from messaging). No booking.
+    description: Read-only landing information (owners tenants and catalog; WhatsApp links come from messaging). No booking.
   - name: identity
     description: Session and tenant context.
   - name: tenants
@@ -65,8 +72,10 @@ paths:
       summary: Public business profile for the landing
       description: |
         The slug selects the business for display only; it never authorizes anything. Location is
-        the public address text with an optional Maps link (proposed, pending ERD adoption); the
-        WhatsApp link is built from the tenant's connected number.
+        the public address text with an optional Maps link (proposed, pending ERD adoption). WhatsApp
+        links list every public, enabled and operational connection once. A resource-limited link
+        lists the public references for the resources it covers. None is a default. Paused, retired
+        and non-operational connections are omitted (API-DM-27).
       security: []
       parameters:
         - $ref: '#/components/parameters/Slug'
@@ -1086,7 +1095,9 @@ paths:
         No HOLD. Confirmed directly when no deposit is required, when `deposit.allocations` reach
         the threshold, or when an Admin grants the existing deposit exception (BR-RES-09,
         BR-SEN-09). With deposit evidence, or verified funds below the threshold, the booking
-        occupies as PENDING_PAYMENT_REVIEW. With none of them, nothing occupies.
+        occupies as PENDING_PAYMENT_REVIEW. With none of them, nothing occupies. Personnel success
+        is this response: it is not a WhatsApp booking confirmation and it does not create the
+        professional internal notice (API-DM-27).
       security:
         - sessionCookie: []
           csrfToken: []
@@ -1187,6 +1198,8 @@ paths:
         separately (BR-CAN-04). `payments` does not take part in the command, so the
         `BookingDetail` returned, whose deposit fields need payment facts, is the `getBooking`
         composition read after the commit (API-DM-25): no atomicity with the commit is promised.
+        Personnel success is this response: it is not a WhatsApp booking confirmation and it does
+        not create the professional internal notice (API-DM-27).
       security:
         - sessionCookie: []
           csrfToken: []
@@ -1237,7 +1250,8 @@ paths:
         it never undoes the move (BR-CAN-10). A lower requirement refunds or credits nothing: the
         retained allocations simply reduce the balance and `supplementalDeposit` is `null`
         (BR-CAN-11). The result is assembled from the participants' results in the same
-        transaction (API-DM-25).
+        transaction (API-DM-25). Personnel success is this response: it is not a WhatsApp booking
+        confirmation and it does not create the professional internal notice (API-DM-27).
       security:
         - sessionCookie: []
           csrfToken: []
@@ -1365,7 +1379,10 @@ paths:
         coordinator: workflows
         participants: [bookings, customers, payments, notifications]
       summary: Reuse the private remainder of an early-terminal booking for a CRM walk-in
-      description: Atomically adjusts the remainder and creates the walk-in booking, preserving history (BR-RES-17).
+      description: |
+        Atomically adjusts the remainder and creates the walk-in booking, preserving history
+        (BR-RES-17). Personnel success is this response: it is not a WhatsApp booking confirmation
+        and it does not create the professional internal notice (API-DM-27).
       security:
         - sessionCookie: []
           csrfToken: []
@@ -2285,9 +2302,10 @@ paths:
         The allocation becomes REVERSED and its funds available again; it never cancels a booking.
         If it leaves a CONFIRMED booking that has not started below its initial-deposit threshold
         (fully or partially), the same transaction returns the booking to PENDING_PAYMENT_REVIEW
-        (unconfirmed, occupying). Invalid-verification reversal queues a resend notice in the
-        same transaction; reassignment of valid funds never requests another receipt from the
-        payer, even for the same customer. The backend uses the trusted persisted correction
+        (unconfirmed, occupying). Invalid-verification reversal records the receipt-resend
+        intention in that transaction without independently sending it via WhatsApp in the MVP.
+        Reassignment of valid funds never requests another receipt from the payer, even for the
+        same customer. The backend uses the trusted persisted correction
         cause; private staff reasons are not exposed to the agent (BR-SEN-18, INV-SEN-15; the
         cause-specific notice is BR-SEN-18).
         There is no correction window, expiry or automatic release, even after rejection of
@@ -2757,7 +2775,7 @@ components:
             otherTenant:
               $ref: '#/components/examples/ProblemNotFound'
     Conflict:
-      description: Current state prevents the operation, such as an occupied slot or a reused idempotency key.
+      description: Current state prevents the operation, such as an occupied slot or a reused idempotency key, or a lock wait timed out (`resource_busy`).
       content:
         application/problem+json:
           schema:
@@ -3085,7 +3103,7 @@ components:
       additionalProperties: false
     PublicBusinessProfile:
       type: object
-      required: [name, slug, timezone, branding, location, whatsappUrl, regularHours]
+      required: [name, slug, timezone, branding, location, whatsappLinks, regularHours]
       properties:
         name:
           type: string
@@ -3103,12 +3121,17 @@ components:
           oneOf:
             - $ref: '#/components/schemas/PublicLocation'
             - type: 'null'
-        whatsappUrl:
+        whatsappLinks:
           description: |
-            `wa.me` link built from the tenant's connected WhatsApp number (digits of the E.164
-            number, no `+`); null when no connection is active. The number is a `messaging` fact.
-          type: [string, 'null']
-          format: uri
+            One call-to-action link per public, enabled and operational connection.
+            Paused, retired and non-operational connections are omitted. An empty array means
+            none qualify. There is no single implicit number. On this general profile, a
+            resource-scoped link lists its public resource references in `resources`.
+            A resource-scoped landing projection is not a path in this file (API-DM-27).
+            Each number is a `messaging` fact; no channel secret is included.
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicWhatsappLink'
         regularHours:
           description: Tenant calendar weekly hours. No availability or occupancy.
           type: array
@@ -3130,6 +3153,67 @@ components:
           format: uri
           pattern: '^https://'
           maxLength: 500
+      additionalProperties: false
+    PublicWhatsappLink:
+      description: |
+        One public WhatsApp call to action per connection. `GENERAL` has `resources: []` (no
+        resource restrictions). `RESOURCE` has a nonempty list of allowlisted public references
+        for the resources the connection covers. No connection id, session or secret.
+      oneOf:
+        - $ref: '#/components/schemas/PublicWhatsappGeneralLink'
+        - $ref: '#/components/schemas/PublicWhatsappResourceLink'
+      discriminator:
+        propertyName: scope
+        mapping:
+          GENERAL: '#/components/schemas/PublicWhatsappGeneralLink'
+          RESOURCE: '#/components/schemas/PublicWhatsappResourceLink'
+    PublicWhatsappGeneralLink:
+      type: object
+      required: [url, scope, resources]
+      properties:
+        url:
+          $ref: '#/components/schemas/PublicWhatsappUrl'
+        scope:
+          const: GENERAL
+        resources:
+          description: Always empty. A general connection has no resource restrictions.
+          type: array
+          maxItems: 0
+          items:
+            $ref: '#/components/schemas/PublicWhatsappResource'
+      additionalProperties: false
+    PublicWhatsappResourceLink:
+      type: object
+      required: [url, scope, resources]
+      properties:
+        url:
+          $ref: '#/components/schemas/PublicWhatsappUrl'
+        scope:
+          const: RESOURCE
+        resources:
+          description: Allowlisted public references for the resources this connection covers.
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/PublicWhatsappResource'
+      additionalProperties: false
+    PublicWhatsappUrl:
+      description: wa.me link from the E.164 digits, without a leading plus.
+      type: string
+      format: uri
+      pattern: '^https://wa\.me/[0-9]{8,15}$'
+      maxLength: 40
+    PublicWhatsappResource:
+      description: Allowlisted public identity (id and name) of a resource covered by a landing link. No occupancy or staff-only fields.
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
       additionalProperties: false
     PublicService:
       type: object
@@ -5137,7 +5221,17 @@ components:
         location:
           address: San Martín 1234, Corrientes
           mapsUrl: https://maps.google.com/?q=Barber%C3%ADa+Centro+Corrientes
-        whatsappUrl: https://wa.me/5493794000000
+        whatsappLinks:
+          - url: https://wa.me/5493794000000
+            scope: GENERAL
+            resources: []
+          - url: https://wa.me/5493794000001
+            scope: RESOURCE
+            resources:
+              - id: 1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f
+                name: Martín
+              - id: 2a4c6e8b-0d2f-4a6c-8e0b-2d4f6a8c0e2b
+                name: Sofía
         regularHours:
           - weekday: TUESDAY
             startTime: '09:00'

@@ -1,6 +1,7 @@
 # Agendoxa — Architecture: Modular Booking and Customer Service Platform
 
 > **Version:** 1.2 · **Date:** November 4, 2026 · **Status:** Reconciled architecture proposal for team review; not implemented
+> **MSG-01 (2026-12-07):** the WhatsApp provider, connections, handoff and CRM notices in this file follow [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md). Both are `Proposed`. Updating this proposal is not the team vote, does not certify WAHA, and does not mean those components exist.
 > **Project:** Devlights bootcamp · Shared codebase with independently operated deployments.  
 > **Product scope:** [`mvp.md`](../product-specs/mvp.md) v0.3
 > **Functional references (UC-01):** [`uc-01/actors.md`](../product-specs/uc-01/actors.md) and [`uc-01/flows.md`](../product-specs/uc-01/flows.md)  
@@ -28,7 +29,7 @@ If the documents disagree, **flag and resolve the conflict explicitly** rather t
 3. **Tenant isolation:** A multi-business deployment must prevent any cross-tenant data or action access.
 4. **Independent deployment:** The same code supports shared installations and dedicated installations operated separately.
 5. **Controlled evolution:** Messaging, payment providers, public booking, and external integrations can be added later without moving booking rules outside the core.
-6. **Operational resilience:** The CRM and booking engine remain usable when WhatsApp, Evolution API, or the LLM is unavailable.
+6. **Operational resilience:** The CRM and booking engine remain usable when WhatsApp, WAHA, or the LLM is unavailable. A channel failure does not roll back a booking or hide an internal CRM notice.
 7. **Transactional correctness:** Exclusive holds, confirmed bookings, pending payment reviews, and waitlist offers cannot produce incompatible occupancy.
 8. **Simple team operations:** Prefer the fewest necessary deployable processes and avoid architecture that is difficult to review or operate.
 
@@ -43,8 +44,8 @@ flowchart TB
     CUSTOMER --> WA
     STAFF[Authenticated Staff / Admin] --> CRM[Next.js mobile-first CRM]
     STAFF -.->|Optional direct human reply| WA
-    WA <--> EVO[Evolution API / Baileys]
-    EVO <-->|Webhooks and outgoing messages| MSG[Messaging and conversation control]
+    WA <--> WAHA[WAHA on a private network]
+    WAHA <-->|Webhooks and conversational sends| MSG[Messaging and conversation control]
     CRM -->|Authenticated HTTP| API[Authorized NestJS use cases]
     MSG -->|Human inbox| CRM
     MSG -->|Durable batch-ready signal| JOBS
@@ -60,13 +61,13 @@ flowchart TB
     BANK[Business bank or wallet] -.->|Personnel verify credit manually| STAFF
 ```
 
-**Logical vs physical components:** `MSG`, `AGENT`, `CORE`, and `FIN` are responsibilities **inside the NestJS modular monolith**, not required standalone services. LangGraph runs inside the NestJS application initially. Evolution API and PostgreSQL remain separate infrastructure services; `pg-boss` uses PostgreSQL. There is **no Mercado Pago integration or automated bank connection** in the MVP.
+**Logical vs physical components:** `MSG`, `AGENT`, `CORE`, and `FIN` are responsibilities **inside the NestJS modular monolith**, not required standalone services. LangGraph runs inside the NestJS application initially. The proposed MVP channel is one WAHA service on a private network; PostgreSQL remains separate; `pg-boss` uses PostgreSQL. None of WAHA, LangGraph or pg-boss is implemented. There is **no automatic fallback provider**. There is **no Mercado Pago integration or automated bank connection** in the MVP.
 
 **Channels:**
 
-- **Customer self-service:** Individual WhatsApp messages, routed through Evolution/Baileys and authorized agent tools.
-- **Business operations:** Authenticated mobile-first CRM; staff can create/manage bookings independently of WhatsApp.
-- **Public landing:** Business information, SEO, and contact/WhatsApp links only. It has **no reservation calendar, checkout, or booking forms**.
+- **Customer self-service:** Individual WhatsApp messages, through the neutral messaging port and the proposed WAHA adapter, then authorized agent tools. Replies use the connection that received the message.
+- **Business operations:** Authenticated mobile-first CRM; staff can create/manage bookings independently of WhatsApp. Connection scope does not reduce CRM RBAC.
+- **Public landing:** Business information, SEO, and contact links only for numbers that are public, enabled and operational. It has **no reservation calendar, checkout, or booking forms**, and it does not pick a restricted number for the visitor.
 - **Optional Google Maps discovery:** A business may manually publish a WhatsApp link in a supported profile; **no Google API integration**.
 
 ## 4. Technology Decisions
@@ -78,9 +79,9 @@ flowchart TB
 | Backend | **NestJS + TypeScript** | One modular monolith and one implementation of each authoritative business use case. |
 | Persistence | **PostgreSQL + Drizzle ORM** | Versioned migrations, transactional writes, tenant-scoped access. |
 | Exclusive scheduling | **PostgreSQL `tstzrange`, GiST / `btree_gist` where applicable** | Database-enforced overlap protection for exclusive resources, including blocking claims. |
-| Durable background work | **pg-boss** | Hold expiry, five-minute waitlist offers, reminders, retries, and reconciliation. |
-| Conversational agent | **LangGraph.js** | Limited orchestration through typed, authorized use-case tools. |
-| WhatsApp pilot | **Evolution API + Baileys** | Unofficial external channel with monitored connectivity and fallback. |
+| Durable background work | **pg-boss** | Hold expiry, five-minute waitlist offers, deferred external reminders, retries and reconciliation. Conversation expiry is a persisted instant, not one timer per reply. Internal CRM notices do not require it unless their projection does ([ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md)). |
+| Conversational agent | **LangGraph.js** | One shared graph and typed, authorized tools. Checkpoints stay isolated by tenant and conversation. |
+| WhatsApp pilot | **WAHA on a private network; GOWS only after qualification** | Sole MVP provider behind a neutral port ([ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md), `Proposed`). No automatic provider, engine or number switch. Not implemented and not certified by this document. |
 | MVP payments | **Manual bank/wallet transfers and cash** | Staff/Admin verify actual accreditation; no integrated payment gateway. |
 | Deployment | **Docker Compose** | Reproducible local setup and independent installations. |
 | CI / images | **GitHub Actions + GHCR** | Targeted checks and versioned container artifacts. |
@@ -130,9 +131,9 @@ The following are **logical responsibilities**, not a requirement to create a Ne
 | `catalog` | Services, prices/durations, resources and compatibility; calendars, blocks, openings and per-field policy resolution. | Build separate booking engines or treat a window read as an exclusive lock. |
 | `bookings` | Lifecycle, applied deposit calculation/snapshots, sole occupancy and transitions; waitlist entries, priority, progressive/broadcast invitations and atomic claims. | Depend on WhatsApp, Next.js, or an LLM; give later invitees false exclusivity or request payment before HOLD. |
 | `payments` | Charges, verified payments, allocations, evidence review, refunds and corrections; tenant-shared cash sessions, movements and discrepancies. | Credit an image, mutate paid amounts, exceed funds/debt or rewrite a closed cash session. |
-| `notifications` | One logical notice and individual NotificationAttempt outcomes, rechecking independent Customer reminder/waitlist preferences and delivery correlation. | Own customer consent, duplicate notices on retry, send revoked/stale notices or audit every delivery as a consent event. |
-| `messaging` | Evolution adapter, normalized messages, conversations, human/AI routing and inbox state. | Grant business privileges to the agent or decide commercial policy. |
-| `agent` | LangGraph orchestration, conversation context, tool schemas and error escalation. | Write directly to booking/payment persistence or become a second booking core. |
+| `notifications` | One internal CRM notice per successful automatic create, cancel or reschedule. Deferred external notices keep attempt outcomes and consent rechecks, and are not active in this increment. | Own customer consent; duplicate a notice; change booking state; send an independent WhatsApp notice in the MVP; treat an internal notice as a provider attempt. |
+| `messaging` | Neutral WhatsApp port, proposed WAHA adapter, several connections, normalized messages, handoff and inbox state. | Grant business privileges; decide commercial policy; switch provider automatically; put provider secrets in the agent. |
+| `agent` | One LangGraph graph, isolated conversation context, tool schemas and error escalation. | Write directly to booking/payment persistence; become a second booking core; admit a new mutation during handoff. |
 
 **Boundaries to preserve:** `bookings` owns occupancy and transitions; `payments` owns obligations, verified funds and physical-cash records. A payment is **not** service completion. Waitlist is a bookings subfeature; cash is a payments subfeature. `audit` and `assets` are technical modules. Multi-owner business operations are coordinated above owners, not duplicated within them; single-owner commands need no wrapper merely for technical dependencies. See [CON-01](./modules.md).
 
@@ -174,12 +175,12 @@ flowchart TB
 | Layer | May use | Must not depend on |
 |---|---|---|
 | **Domain** | Pure TypeScript and its own business concepts. | NestJS, Drizzle, Next.js, HTTP, LangGraph or providers. |
-| **Application** | Domain rules and declared ports/contracts. | Concrete DB adapters, Evolution clients or user-interface implementations. |
+| **Application** | Domain rules and declared ports/contracts. | Concrete DB adapters, WAHA or other provider clients, or user-interface implementations. |
 | **Inbound adapters** | Public use-case entry points and transport DTOs. | Direct SQL or a second implementation of business rules. |
 | **Outbound adapters** | Ports and required domain/application types. | Controllers, UI decisions or unrelated private module internals. |
 | **NestJS composition** | DI providers and concrete implementations. | Embedded booking/payment policy decisions. |
 
-**Module communication:** Modules expose plain public contracts separately from Nest composition. Do not import another module's private repository/table access. Imports, calls and actual DI bindings must form a DAG, without `forwardRef()` or inverse callbacks hiding a cycle. `bookings` depends on neither `payments` nor `notifications`; coordinators compose those owners. `notifications` rechecks via `bookings`, `customers` and `messaging`; `messaging` never depends on `agent`. Call in-process APIs by default; use durable jobs for delayed effects, not a broker for synchronous calls. See [CON-01 §5](./modules.md#5-dependencies).
+**Module communication:** Modules expose plain public contracts separately from Nest composition. Do not import another module's private repository/table access. Imports, calls and actual DI bindings must form a DAG, without `forwardRef()` or inverse callbacks hiding a cycle. `bookings` depends on neither `payments` nor `notifications`; coordinators compose those owners. Internal CRM notices use confirmed booking results and do not call `messaging`; that edge is reserved for deferred external notices. `messaging` never depends on `agent`. Call in-process APIs by default; use durable jobs for delayed effects where needed, not a broker for synchronous calls. See [CON-01 §5](./modules.md#5-dependencies).
 
 ### 6.4 One Booking Core, Two Transactional Entry Paths
 
@@ -285,13 +286,13 @@ The detailed proposal for these principles is in [DOM-02 tenancy](./tenancy.md).
 
 ```text
 Operator A: shared installation
-  Next.js + NestJS + PostgreSQL + Evolution
+  Next.js + NestJS + PostgreSQL + WAHA (proposed, private network)
   ├── Tenant A: barbershop
   ├── Tenant B: sports courts
   └── Tenant C: beauty salon
 
 Operator B: dedicated installation
-  Next.js + NestJS + PostgreSQL + Evolution
+  Next.js + NestJS + PostgreSQL + WAHA (proposed, private network)
   └── Tenant D: one business
 ```
 
@@ -307,7 +308,7 @@ Both installations use the **same code and tenant-aware data model**. A dedicate
 - Store secrets outside the repo, redact them in logs, and never send sensitive connection settings to the browser or LLM context.
 - Test negative cases using manipulated resource/customer IDs and two tenants; never trust only the frontend's filtering.
 
-**WhatsApp requester boundary:** The channel's validated sender number identifies the customer operationally **within the tenant**; it grants self-service only over bookings managed by that number. An attendee name or a different sender number does not convey booking authority. Technical operators have **no default business-data access**.
+**WhatsApp requester boundary:** Messaging resolves the tenant from the authenticated connection, and the requester from that connection plus the validated external sender. A customer is shared inside the tenant only when a phone is verified; a name never merges customers. Self-service covers bookings that connection's scope allows, including both ends of a reschedule. An attendee name or a different sender does not convey booking authority. CRM staff authority stays role-based and is not cut down to the connection. Technical operators have **no default business-data access**.
 
 ### 8.3 Portability Preparation
 
@@ -382,32 +383,37 @@ The LLM is **an orchestrator and conversation interface**, not an independent bu
 - For payments, the agent can associate **receipt evidence with a pending review**, never approve its own interpretation.
 - Capture meaningful context, ask for missing data, and hand off unresolved or out-of-policy requests with a concise conversation summary.
 - The booking core and CRM must remain usable when the LLM is disabled or unavailable.
+- One graph and one set of tools serve every conversation. Runs may proceed concurrently across conversations. Memory, checkpoints and history stay isolated by tenant and conversation. The agent receives no raw WAHA payload and no provider secret. A live run is not permission to admit a new mutation during handoff.
 
-### 10.2 Messaging Adapter and Conversation Ownership
+### 10.2 Messaging Adapter, Connections, and Handoff
 
-- The messaging module receives Evolution API webhooks, validates their origin and tenant connection, deduplicates event IDs, and stores important incoming messages durably.
-- Group consecutive incoming messages after **five seconds with no additional incoming messages**, without relying solely on in-memory timers. Each processed message/intent must remain attributable.
-- Persist and schedule a neutral batch-ready signal; an agent handler consumes it through the messaging facade. Messaging does not hold an agent callback or instance.
-- Support individual text/images and PDF transfer evidence first; text-only reporting only on explicit inability to attach. No file interpretation proves credit. Groups, voice notes and marketing remain out of scope.
-- Maintain **persistent, authoritative per-conversation routing state**: AI eligible, human-taken-over, or globally disabled as appropriate. A human takeover suppresses bot replies to the same conversation.
-- **Admin controls global AI** (temporary disable or indefinite until reenabled). **Staff/Admin control individual handoff** from the CRM shared inbox.
-- On manual handback or **60 minutes without a human reply**, AI may resume **only if globally enabled**; each new human reply resets the inactivity interval. AI reactivation cannot clear pending payment review.
-- Direct human replies from the business WhatsApp app are desirable but **must be validated against actual Evolution/Baileys event behavior**. CRM's explicit takeover/handback is the reliable fallback; do not infer human authorship from the bot's own outgoing messages.
-- An Evolution disconnection temporarily interrupts customer self-service and outbound reminders; CRM bookings and financial operations remain available.
+Proposed in [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md); pending team vote. Not implemented. Module edges are in [CON-01 §5.4](./modules.md#54-channel-limits-proposed-by-msg-01).
+
+- Messaging owns the neutral port. The MVP adapter is WAHA, run separately on a private network. GOWS is the initial engine only if MSG-03 qualifies it. There is no automatic switch of provider, engine or number. A private network does not replace webhook authentication or authorization. Provider failure leaves CRM and bookings usable. This document does not certify WAHA. A commercial pilot also requires reliable detection of native human replies; CRM takeover does not replace that gate. Real traffic stays on OnflowLabs and explicitly authorized numbers.
+- Verify the webhook over the raw body before using event fields. Bind the event to one current connection. Deduplicate by stable identity and connection scope. A late event from a retired binding does not enter under a new assignment; if it cannot be distinguished safely, do not route it. Do not assume provider order, history coverage or idempotent resend.
+- A tenant may have several connections, each general or limited to resources. That scope covers every WhatsApp booking operation, including both ends of a reschedule. CRM RBAC does not shrink to it. Reply on the originating connection. A conversation is per connection and sender. Link a customer across connections only with a verified phone, never by name.
+- Pause keeps assignments and may store inbound events, and it blocks CRM replies and automatic WhatsApp sends on that connection. It does not block internal CRM notices. Retirement frees assignments, keeps history and stops processing. A technical outage is neither pause nor retirement. An active or paused number and its instance stay unique among current connections.
+- Group consecutive inbound messages after **five seconds** without another inbound message, using durable state rather than an in-memory timer alone. Persist a neutral batch-ready signal; an agent handler consumes it through the messaging facade. Messaging holds no agent callback.
+- Four controls stay independent: global AI, per-connection enablement, per-conversation intervention, and channel availability. Each new confirmed human reply extends one persisted expiry. The default is 30 minutes. Each connection presets 15, 30 or 60 minutes. A preset change does not alter an expiry already running. CRM may take a conversation indefinitely and return it manually; an indefinite takeover does not become temporary because a reply arrives. AI may resume only when the controls that apply allow it. Reactivation does not clear a pending payment review.
+- Takeover does not cancel a command the backend already admitted. That command finishes under its normal guarantees and its result stays recorded. A live graph cannot start a new mutation during the takeover. Do not kill the graph. Suppress automatic replies not yet submitted. Keep the historical state of a reply already submitted, without promising withdrawal. Messages received during handoff stay as context and do not start an execution. Never resend a suppressed reply.
+- While the ambiguity policy is active, an unidentified origin suspends automatic communication. That suspension is distinct from human handoff. Release it by authorized review or handback, not by an expiry calculated from the ambiguous event. The event does not extend the human expiry. If MSG-03 evidence shows the suspension harms ordinary work, disable only that block and keep recording ambiguities. Confirmed human intervention always starts handoff.
+- Do not hold a database transaction open across the provider call. Messaging owns order and idempotence of its effects; it does not delegate those guarantees to pg-boss. An uncertain conversational send is reconciled by evidence or review, not by a blind retry, and it is not an internal-notice problem.
+- The landing lists only public, enabled and operational numbers. A resource view includes general connections and connections that cover that resource. A general view names each restricted connection with its resource and does not select one.
 
 ### 10.3 Durable Jobs and Notifications
 
-- Use `pg-boss` for ten-minute HOLD expiry, five-minute exclusive-offer expiry, waitlist progression, reminders, AI/human return timing where scheduled, and controlled retries.
+- Use `pg-boss` for ten-minute HOLD expiry, five-minute exclusive-offer expiry, waitlist progression, deferred external reminders and controlled retries. Conversation expiry is the persisted instant in §10.2, not one scheduled timer per human reply. Internal CRM notices do not require pg-boss unless their recoverable projection does.
 - Jobs must be **idempotent and state-aware**. A stale expiry or retry cannot cancel a confirmed booking, release an approved slot, double-register a payment, or send a false confirmation.
 - Persist intent and a deduplication key for critical tasks; reconcile when a DB commit succeeds but a follow-up enqueue fails. A formal outbox is optional if its added complexity becomes justified.
-- Persist logical Notification/intention before send and recover after restart, with actual NotificationAttempts and optional Message correlation. Confirmed failure gets one valid retry; sent/delivered/read get none. Interrupted unknown result requires status recovery where supported, otherwise CRM attention without automatic resend. Queue durability is not end-to-end exactly-once delivery; validate actual adapter correlation/deduplication support.
+- **Internal CRM notices (proposed MVP path).** Each successful automatic create, cancel or reschedule yields one deduplicated notice for authorized personnel, including when the WhatsApp reply is suppressed, replayed or WAHA is down. It comes from the confirmed operation result, not from agent text or delivery state. A manual action confirms visually and creates no separate notice. A failed operation creates no success notice. Losing the publication does not revert the booking; the notice must be recoverable inside the tenant. It needs no phone, connection, provider or external-send permission, and it is not a provider `NotificationAttempt`.
+- **Deferred external sends.** Persist the logical notice before send and recover after restart, with attempts and optional message correlation. Confirmed failure gets one valid retry; sent, delivered or read get none. An unknown transport result needs status recovery where supported, otherwise personnel attention without automatic resend. That protocol is for conversational uncertainty and future external notices, not for the internal CRM notice. Queue durability is not end-to-end exactly-once delivery.
 - Schedule the configured lead-time reminder only when its due instant is after confirmation; otherwise record omission without an attempt. Confirmation is a different notice. Reprogramming invalidates the old reminder; cancellation suppresses it. Calendar rules use tenant timezone and persisted instants use UTC, including day crossings.
-- Customer retains independent reminder/waitlist choices, including refusal, from one four-option question. Entry stores specific interest/provenance; current preference gates delivery. No repeated per-operation question; chat changes and scoped grant/revocation AuditEvents are atomic, no consent entity/per-message consent audit.
-- Before every attempt, check current consent, slot/offer validity, expiry, connection, recipient and tenant. Persist attempts and correlate delivery outcomes; a delivery failure does not roll back the booking.
+- G-4 defers both the question and preference persistence until reminders or the waitlist exist. When active, Customer retains independent choices, including refusal, from one four-option question. Entry stores specific interest/provenance; current preference gates delivery. No repeated per-operation question; chat changes and scoped grant/revocation AuditEvents are atomic, no consent entity/per-message consent audit.
+- Before every deferred external attempt, check current consent, slot/offer validity, expiry, connection, recipient and tenant. A delivery failure does not roll back the booking. Those checks do not apply to an internal CRM notice. Reminder consent and waitlist invitations stay deferred (G-4) and are not activated here.
 - Removing a catalog block records a durable range/resource reevaluation in bookings even without an earlier booking or round. Invitation dispatch/recovery uses an ingress in `workflows/adapters/in/jobs`: notifications prepares/sends outside the business transaction; the coordinator then records the final attempt outcome through notifications and advances the round or persists its intent through bookings in one transaction. Recovery uses the same coordinator and correlated facts/IDs, without a result-only commit that loses advancement, deleting the entry or extending priority. Neither owner calls back into workflows. Unknown outcomes are never blindly retried.
 - Never assume that 600–800 monthly reminders or a specified number of WhatsApp connections is a provider-approved limit or guaranteed capacity; measure the pilot.
 
-Do not extend priority or send stale offers due to outages/restarts. The only automatic deletion in the MVP executes a customer's confirmed request after its 30-day window; no job deletes data for age ([UC-03 §18](../product-specs/uc-03/business-rules.md#18-personal-data-and-retention-dat), TD-01). CRM confirmed bookings have transactional confirmation with phone/available channel, not dependent on reminder consent.
+Do not extend priority or send stale offers due to outages/restarts. The only automatic deletion in the MVP executes a customer's confirmed request after its 30-day window; no job deletes data for age ([UC-03 §18](../product-specs/uc-03/business-rules.md#18-personal-data-and-retention-dat), TD-01). A manual CRM success is a visual confirmation. An automatic successful create, cancel or reschedule records the internal CRM notice above. Neither depends on reminder consent or on WhatsApp delivery.
 
 ## 11. Internal API and Integration Boundaries
 
@@ -416,7 +422,7 @@ Do not extend priority or send stale offers due to outages/restarts. The only au
 - Public unauthenticated endpoints, if needed, expose **read-only landing information**; they do not authorize booking creation, cancellation or rescheduling.
 - Validate DTOs at inbound boundaries; keep business-policy and tenant/role checks in application/domain paths.
 - Use stable error meanings without leaking secrets or cross-tenant data. The categories, reasons and HTTP statuses are owned by [CON-02 API-DM-09](./api-contracts.md#api-dm-09-one-problem-format-with-stable-codes-and-reasons).
-- Verify message webhooks and map business-WhatsApp connection to tenant; deduplicate retries. There are **no Mercado Pago webhooks** in the MVP.
+- Verify message webhooks on the raw body and map one unambiguous WhatsApp connection to the tenant; deduplicate by stable identity and connection scope. There are **no Mercado Pago webhooks** in the MVP. The public landing exposes only operational public numbers, as in §10.2.
 - **Not in scope:** A published external booking REST API/SDK, third-party booking widgets, ecommerce webhooks or external systems writing directly to Agendoxa tables. These can be designed later with explicit authorization and ownership rules.
 
 ## 12. Infrastructure, CI/CD, and Scaling
@@ -424,12 +430,12 @@ Do not extend priority or send stale offers due to outages/restarts. The only au
 ### 12.1 Local Development and Independent Deployment
 
 - Turborepo orchestrates `dev`, `lint`, `typecheck`, targeted `test`, and `build`, with cache/dependency configuration appropriate to each package.
-- Docker Compose starts PostgreSQL, Evolution API, and required app services locally; optional profiles are acceptable when an integration is not needed for a specific stage.
+- Docker Compose today starts PostgreSQL. A later pilot profile may add WAHA on a private network; optional profiles stay acceptable when that integration is not needed. Evolution API is not a local dependency.
 - GitHub Actions validates PRs; GHCR can publish reproducibly tagged images as deployment matures.
 - Each operator owns the installation's database, secrets, domain, WhatsApp configuration, backups and support.
 - Run migrations as controlled release steps with backup/recovery planning; container restart is not a migration strategy.
 - Document health checks, sanitized structured logs, minimal backup and a **tested restore procedure** before handling real pilot data.
-- Deploy only changed services where practical; a Next.js update should not require restarting PostgreSQL/Evolution.
+- Deploy only changed services where practical; a Next.js update should not require restarting PostgreSQL or WAHA.
 
 ### 12.2 Capacity Evolution
 
@@ -444,7 +450,7 @@ Start with a NestJS API and a logical job worker **in the same application/proce
 | Domain | Time overlap, deposit rules, notice policies, no-show attribution and invariants. | Fast unit tests of pure logic. |
 | Application | Staff/Admin/requester authorization, use-case behavior and conflict handling. | Targeted tests with suitable test doubles. |
 | Integration | Drizzle persistence, exclusion constraints, race conditions, tenant boundaries and state-aware jobs. | PostgreSQL-backed integration tests. |
-| Contracts | CRM controllers, Evolution webhooks, AI tool schemas and permission checks. | Targeted API/tool validation. |
+| Contracts | CRM controllers, WAHA webhooks against the neutral port, AI tool schemas and permission checks. | Targeted API/tool validation. A double does not certify WAHA. |
 | Critical workflows | Manual CRM booking, WhatsApp HOLD/deposit review, waitlist priority, human handoff and cash closing. | Focused integration or E2E tests only where the risk requires a real browser. |
 | Operations | Deployment, migrations, restore and health checks. | Reproducible scripts/checklists and documented verification. |
 
@@ -457,14 +463,14 @@ Start with a NestJS API and a logical job worker **in the same application/proce
 5. The CRM and WhatsApp paths call the same booking core, while the landing never submits a booking.
 6. A requester cannot cancel/reschedule another WhatsApp number's bookings, even when the attendee name matches.
 7. Role-only permissions are enforced in the backend; protected Admin operations cannot be delegated; cash collection/close/refund races preserve funds and immutable closures.
-8. A human takeover prevents competing AI messages; the 60-minute return respects global AI disablement.
-9. The CRM and booking core work with Evolution/AI unavailable, and an independent installation can start without relying on another operator's services.
+8. Human handoff, connection disablement, global AI off, channel unavailability and an active ambiguity suspension each stop automatic replies not yet submitted. An admitted command still finishes. Reactivation does not send suppressed replies or treat the handoff backlog as new work. Temporary return uses the persisted expiry (default 30 minutes; preset 15/30/60) and still requires the other controls to allow it.
+9. The CRM and booking core work when WAHA or the LLM is unavailable. An internal CRM notice does not depend on the channel. An independent installation can start without another operator's services.
 
 **Cost rule:** Use the least expensive verification level that reliably covers the relevant risk. Do not execute large Playwright/E2E suites during routine feature work; reserve wider suites for critical integration milestones or release/PR-to-main checks when justified.
 
 ### 13.1 Reviewable Dependency Rules
 
-- `domain/` does not import NestJS, Drizzle, HTTP, LangGraph, Evolution or any provider.
+- `domain/` does not import NestJS, Drizzle, HTTP, LangGraph, WAHA or any provider.
 - Application use cases do not import concrete outbound adapters.
 - Controllers and LangGraph tools do not execute SQL or reimplement availability/business rules.
 - Every tenant-scoped query/action has verified tenant and actor context.
@@ -503,13 +509,13 @@ The repository foundation is ready when:
 - [ ] `.env.example`, startup instructions, and pull-request conventions exist.
 - [ ] `docs/product-specs/mvp.md`, `docs/design-docs/target-architecture.md`, and UC-01 reference docs are available in the repository.
 
-**Not required for Stage 0:** Implementing all booking workflows, Evolution, AI, cash register, transfer review, or waitlist mechanics. Their architecture is recorded here, but implementation follows the MVP's delivery stages.
+**Not required for Stage 0:** Implementing all booking workflows, WAHA, AI, cash register, transfer review, or waitlist mechanics. Their architecture is recorded here as a proposal, but implementation follows the MVP's delivery stages. Nothing in this file asserts that WAHA is running.
 
 ---
 
 ## Proposed Architecture Summary
 
-> **Architecture for team review, not an implementation claim:** A NestJS modular monolith with pragmatic hexagonal boundaries; a feature-first Next.js mobile-first CRM and informational landing; PostgreSQL/Drizzle as the transactional source of truth; pg-boss for durable work; Evolution API/Baileys plus bounded LangGraph tools for WhatsApp self-service; human-verified commercial payments and a shared physical cash register; pnpm/Turborepo and Docker Compose for independent deployments.
+> **Architecture for team review, not an implementation claim:** A NestJS modular monolith with pragmatic hexagonal boundaries; a feature-first Next.js mobile-first CRM and informational landing; PostgreSQL/Drizzle as the transactional source of truth; pg-boss for durable work; WAHA on a private network, behind a neutral port, plus bounded LangGraph tools for WhatsApp self-service; human-verified commercial payments and a shared physical cash register; pnpm/Turborepo and Docker Compose for independent deployments. [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md) stay `Proposed` until the team vote. There is no automatic provider fallback.
 >
 > **Central invariant:** No channel or agent duplicates the booking domain, grants itself extra authority, or bypasses transactional exclusive-occupancy controls.
 >

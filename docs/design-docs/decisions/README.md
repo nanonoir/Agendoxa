@@ -46,5 +46,5 @@ Agregar cada ADR integrado en orden numérico, con enlace, estado y sucesor si c
 
 | ADR | Título | Estado | Reemplazado por |
 | --- | --- | --- | --- |
-
-Todavía no hay ADRs: DOC-03 define el procedimiento sin decidir cuestiones arquitectónicas concretas.
+| [ADR-0002](./ADR-0002-whatsapp-provider-strategy.md) | Use WAHA behind a provider-neutral messaging boundary | Proposed | — |
+| [ADR-0003](./ADR-0003-whatsapp-connections-and-handoff.md) | Isolate WhatsApp connections and separate handoff from business execution | Proposed | — |
