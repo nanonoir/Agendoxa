@@ -1,0 +1,121 @@
+# AGT-01 — Runtime conversacional LangGraph
+
+**Estado:** implementación local autorizada por el responsable; no ratifica cambios compartidos ni autoriza integración real o publicación.
+
+## Objetivo
+
+Entregar [AGT-01 (#118)](https://github.com/nanonoir/Agendoxa/issues/118), de [EPIC-13 (#79)](https://github.com/nanonoir/Agendoxa/issues/79): una facade de NestJS que ejecute un grafo LangGraph real con modelo ficticio, produzca resultados reproducibles y pueda recuperar trabajo después de reiniciar. Mensajería debe poder consumir el mismo contrato con un runtime enteramente simulado. El cierre requiere evidencia con el almacenamiento durable real; pasar solo las pruebas en memoria no es suficiente.
+
+## Contexto
+
+- Base consultada: `nanonoir/agent`, `origin/develop` y la punta remota de `develop` en `875e516`. No hay `AgentModule`, dependencia de LangGraph ni doble conversacional. El módulo de referencia es [`catalog`](../../../apps/api/src/modules/catalog); la composición actual está en [`AppModule`](../../../apps/api/src/app.module.ts).
+- Fuentes: [roadmap, §§4–8](../../references/roadmap.md), [CON-03, §§2, 5, 6 y 11](../../design-docs/integration-contracts.md), [CON-01](../../design-docs/modules.md), [CON-02](../../design-docs/api-contracts.md) y [UC-03 BR-AGT/BR-HND](../../product-specs/uc-03/business-rules.md#13-ai-agent-agt-and-human-handoff-hnd). Un diseño en revisión no queda ratificado por este plan.
+- La [persistencia actual](../../design-docs/rep-02-core-persistence.md) usa PostgreSQL 18. Las conexiones de checkpointers no se acoplan al pool de negocio. Si se agrega esquema, se sigue la [cadena única de migraciones](../../../packages/database/README.md#cambios-de-esquema-en-paralelo).
+
+## Alcance
+
+**Incluido:** `AgentModule`, facade interna, runtime real, configuración validada de proveedor/modelo/perfil, modelo determinista, una herramienta ficticia de solo cálculo y un doble completo de runtime. Estado explícito y acotado; contexto confiable separado y renovado por invocación. Validación estricta de propuestas y argumentos; resultados seguros ante fallo, timeout o entradas no procesables; checkpoints en memoria y durables, aislamiento, reanudación y verificación de concurrencia.
+
+**Excluido:** API pública, WAHA/Evolution, jobs de batching o handoff, envío de mensajes, SDKs o llamadas a proveedores de IA, herramientas reales, consultas o comandos de reservas, SQL sobre tablas de negocio, memoria de largo plazo, subgrafos multiagente y bucles abiertos. No se adelantan DAT-01, JOB-01, AGT-02/03/04 ni operaciones reales. No se habilita procesamiento de conversaciones reales.
+
+### Grafo y frontera de ejecución
+
+```mermaid
+flowchart LR
+    B[ConversationBatch] --> N[Facade Nest: validar entrada y contexto]
+    N --> M[Interpretar con modelo ficticio]
+    M -->|respuesta| R[Preparar respuesta]
+    M -->|propuesta| V[Validar nombre y argumentos]
+    V -->|válida| T[Ejecutar herramienta ficticia]
+    T --> R
+    M -->|fallo o timeout| H[Preparar salida segura y derivación]
+    V -->|inválida o no permitida| H
+    R --> O[RuntimeOutcome]
+    H --> O
+```
+
+- El grafo guarda progreso, identidad de lote, versión del estado y resultados mínimos serializables. No guarda instancias, secretos, payloads crudos, archivos, historial íntegro ni permisos reutilizables. Los IDs técnicos necesarios y la revisión de control no sustituyen la validación del contexto actual. Un borrador, si necesita contenido, sigue la frontera de almacenamiento acordada; no se usa el checkpoint como bandeja de salida.
+- Un registro interno de perfiles resuelve una configuración explícita de proveedor/modelo/perfil. Inicialmente hay una sola implementación ficticia y dos perfiles distinguibles para demostrar intercambiabilidad. Configuración desconocida falla al construir la composición; nunca activa un proveedor externo ni un fallback silencioso.
+- Propuesta del modelo como dato no confiable: validar forma, allowlist y argumentos; rechazar campos desconocidos, identidad, roles y permisos. El grafo ejecuta como máximo una herramienta ficticia por este recorrido; el presupuesto técnico de CON-03 no agrega más herramientas. Aplicar el menor de `deadlineAt` y el presupuesto local, propagar cancelación y no aceptar resultados tardíos. Ante fallo de almacenamiento o control sin garantía de resultado, no fabricar draft/summary IDs: distinguir derivación preparada de fallo tipado conforme al contrato.
+
+### Coordinación y dependencias
+
+| Con quién | Acuerdo que preparar | Qué se puede probar ya / gate real |
+|---|---|---|
+| Mensajería, MSG-01/02 y MSG-05/07 | Entrada `ConversationBatch` (`version`, identidad de lote, `CustomerContext`, mensajes ordenados y deadline) y salida `RuntimeOutcome` (`reply_prepared`, `handed_off`, `superseded`, `failed`) según [CON-03 §5](../../design-docs/integration-contracts.md#5-conversation-runtime-and-handoff). Acordar quién resuelve IDs a contenido minimizado, quién almacena y materializa draft/summary IDs y cómo se traduce un conflicto de ejecución sin inventar un enum público. | Contrato compartido dentro del servidor y fixtures con salida real/simulada. Mensajería conserva el claim del lote, la revisión de control, la bandeja y el despacho; revalida antes de reanudar o enviar. Un doble no demuestra takeover real, descarte de borradores obsoletos ni entrega. |
+| Gonza, EPIC-10 | Facade de disponibilidad y comandos de reservar/cancelar/reprogramar, argumentos de negocio separados de `OperationContext`, identidad de operación estable, errores tipados, resultado desconocido y recuperación. El dominio decide permisos, disponibilidad y confirmación; no exponer ORM o reglas internas al agente. | AGT-01 no necesita esas facades ni las define. En los tickets consumidores, probar con dobles después de sus gates de implementación; la autorización y las garantías comerciales requieren facades y persistencia reales. |
+| Agus/plataforma y responsables de migraciones | Confirmar la clasificación de persistencia de runtime bajo [INF-01 #74](https://github.com/nanonoir/Agendoxa/issues/74), orden de migración, roles y límites de conexiones. Avisar cruces en `app.module.ts`, `apps/api/package.json`, `pnpm-lock.yaml`, `.env.example` si aplica, y `packages/database/drizzle/`. | No bloquea grafo, dobles ni una prueba técnica en base descartable. El roadmap aplica #74 a escrituras reales y #118 no lista dependencias: no asumir una excepción ni activar el camino durable en una instalación real hasta confirmar con plataforma cómo aplica. |
+
+Aplicar las dependencias del [roadmap EPIC-13](../../references/roadmap.md) sin trasladarlas a #118: AGT-02 depende de AGT-01, MSG-01 y MSG-02 para implementación y de facades EPIC-10 para integración; AGT-03a depende de AGT-02 e integra con RES-02/05, CLI-01 y MSG-05/07; AGT-03b depende de AGT-03a e integra con RES-04a; AGT-04 depende de AGT-01, AGT-02 y AGT-03a. Sin tocar issues, Project ni ramas ajenas en esta fase; la tabla registra coordinación pendiente, no acuerdos con terceros.
+
+## Ejecución
+
+Las rutas nuevas son propuestas; el árbol no prescribe capas sin una responsabilidad concreta.
+
+```text
+apps/api/src/modules/agent/
+  index.ts · agent.module.ts · conversation-runtime.facade.ts
+  contracts/conversation-runtime.ts
+  runtime/conversation-graph.ts · runtime/runtime-state.ts
+  runtime/model-profile.ts · runtime/scripted-model.ts · runtime/demo-tool.ts
+  infrastructure/checkpoints/          # solo I3, según decisión
+apps/api/test/doubles/scripted-conversation-runtime.*
+apps/api/test/agent-runtime.integration-spec.ts
+packages/database/                    # solo si se acordara cambiar su flujo existente
+```
+
+| Incremento | Objetivo, alcance y archivos | Dependencias, aceptación y revisión |
+|---|---|---|
+| **I1 — Contrato y doble** | Frontera de `agent` y doble completo independiente de LangGraph y PostgreSQL. `contracts/`, entrada pública del módulo y fixtures/pruebas junto al doble. No cablear al arranque un runtime vacío. | Revisión independiente de tipos, fixtures y rutas de resultado seguro. Requiere coordinar ownership del contrato, no código real de mensajería. Una sonda de consumidor invoca el doble sin modelo, DB ni WAHA; riesgo: confundir un resultado simulado con un envío real. |
+| **I2 — Runtime real en memoria** | `AgentModule`, facade, grafo, perfiles, herramienta, validadores, cancelación y `MemorySaver` para pruebas. Cableado Nest y dependencias del workspace API; no activar consumidores ni tocar las facades de negocio. | Depende de I1. Revisión completa del comportamiento determinista y paridad de contrato sin servicios externos. Riesgos: timeouts que dejan resultados tardíos, input no confiable y defaults que activan integraciones. |
+| **I3 — Persistencia, exclusión y recuperación** | Adaptador durable, provisión versionada, composición, exclusión aprobada y prueba con PostgreSQL real y dos procesos sucesivos. Verificar borrado de hilo y fallo seguro. Reconciliar documentación operativa y cerrar este plan en el último PR. | Depende de I2 y de las decisiones de persistencia, concurrencia y gobernanza. La provisión y el adaptador se revisan juntos; si no caben, separar primero la provisión aditiva sin habilitar el runtime durable. Riesgos: DDL de terceros, conexiones, migraciones concurrentes, pérdidas de conexión y reanudación de estado incompatible. |
+
+**Entrega propuesta:** conservar `nanonoir/agent` para planificación; después de aprobar, `feat/118-agent-runtime-contract`, `feat/118-agent-runtime-graph`, `feat/118-agent-runtime-checkpoints`. Ramas locales encadenadas para revisar cada incremento; en la eventual publicación, integrar en orden y presentar cada unidad final contra `develop`, verificando ancestry/diff si la anterior se integra por squash. Revisar diff individual contra la base real y acumulado contra `develop`. Commits convencionales enfocados, pruebas junto al comportamiento, `Refs #118` en parciales y cierre solo en la entrega completa. Objetivo operativo de 400 líneas y tope de 600 de código manual, contando pruebas para el presupuesto local; no se sacrifica cobertura. Si no entra, dividir por comportamiento o presentar una excepción justificada. Lockfile, artefactos generados y documentación siguen bajo revisión. Reviewer independiente para aceptación, con atención especial a I3; aplicar hallazgos, reconciliar fuentes y archivar el plan en el PR que complete #118. Nada de esto autoriza publicación, merge ni cierre remoto.
+
+## Progreso
+
+- [x] Explorar el carril, verificar la base y acordar grafo acotado y recuperación durable.
+- [x] Redactar propuesta de implementación y verificación local.
+- [x] Obtener aprobación local de ejecución y registrar TD-06 y TD-07.
+- [ ] Completar I1, I2 e I3 con evidencia por incremento.
+- [ ] Resolver coordinaciones de mensajería y plataforma, incluido INF-01, antes de activar consumidores reales.
+- [ ] Obtener revisión y evidencia de aceptación; reconciliar documentación y cerrar el ExecPlan.
+
+## Decisiones
+
+**Aprobadas para el carril:** grafo ramificado sin bucles abiertos, herramienta ficticia sin efectos, `MemorySaver` para pruebas rápidas y recuperación durable tras reinicio con PostgreSQL 18 y `PostgresSaver` oficial. Esquema `agent_checkpoints`, pool independiente acotado, separación de credenciales y provisión explícita, versionada y serializada. Aislamiento en backend sin RLS. Un ejecutor durable activo, con exclusión solo por hilo, concurrencia entre hilos, drenaje antes de liberar y relevo sin solapamiento. El módulo no accede a tablas de negocio; el contexto no depende del modelo ni se usa un proveedor IA real.
+
+**Pendientes:** coordinación del contrato y materialización de borradores con mensajería, historial de provisión con plataforma e INF-01 antes de activar escrituras durables con consumidores reales. Verificar compatibilidad efectiva de versiones. Según [DOC-03, propuesta](../../design-docs/governance.md), esquema y contrato compartido requieren coordinación (nivel 2). Elevar al equipo y registrar ADR si se cambia una invariante global. La aprobación del carril no sustituye acuerdos del equipo. No contactar integrantes ni modificar recursos remotos sin autorización.
+
+### Persistencia y concurrencia aprobadas
+
+Reutilizar PostgreSQL 18 con `@langchain/langgraph-checkpoint-postgres` detrás de infraestructura. Candidatos inspeccionados: `@langchain/langgraph` 1.7.7 y saver 1.2.0, con sus peers requeridos y `pg` declarado en el workspace si el código allí crea el pool. Confirmar versiones, tipos, compatibilidad con NodeNext y resolución de peers en I2/I3; no agregar SDKs de modelos. Los manifiestos y fuentes se consultaron, pero no se probaron instalados.
+
+| Aspecto | Propuesta y condición |
+|---|---|
+| Esquema y ownership | Esquema privado candidato `agent_checkpoints`, sin FK ni acceso a tablas de negocio. El [DDL oficial de la versión candidata](https://raw.githubusercontent.com/langchain-ai/langgraphjs/%40langchain%2Flanggraph-checkpoint-postgres%401.2.0/libs/checkpoint-postgres/src/migrations.ts) separa historial del proveedor (`checkpoint_migrations`), fotos con vínculo al padre (`checkpoints`), valores serializados (`checkpoint_blobs`) y escrituras pendientes (`checkpoint_writes`). `agent` posee el estado, su versión y el adaptador; plataforma coordina provisión y permisos; mensajería conserva lote, conversación y control. |
+| Provisión y recursos | Ejecutar `setup()` desde un paso local/de despliegue explícito, serializado, con versión fijada y credencial de migración. No DDL en bootstrap ni en cada réplica, ni copiar automáticamente SQL de terceros al journal de Drizzle. El historial del proveedor quedaría limitado a su esquema; acordar con plataforma esa separación y el orden del flujo, sin abrir una segunda cadena para el core. `setup()` no hace atómicos todos los pasos: verificar instalación limpia y repetida, y documentar recuperación de una provisión parcial antes de habilitar el adapter. Pool propio acotado y cerrado por Nest, rol de ejecución con DML solo sobre el esquema; sin acoplar al pool de negocio. Si no se admite historial separado, evaluar incorporar SQL fijado y su metadata a la cadena única con el responsable de database, o volver a comparar adaptadores. |
+| Hilo y recuperación | Derivar una clave versionada e inequívoca de `(tenantId, conversationId)` desde contexto verificado. Nunca aceptar `thread_id`, `checkpoint_id` ni selección de un snapshot del modelo o de un cliente. Bajo la exclusión, distinguir lote nuevo, mismo lote pendiente y mismo lote terminado; un lote nuevo no pisa trabajo anterior pendiente, ni una redelivery terminal reejecuta solo por llegar otra vez. Revisar `batchId`, revisión actual, vigencia y versión antes de reanudar; falla segura si no coincide. Persistir sincrónicamente los pasos relevantes y probar un checkpoint intermedio confirmado; no confundir persistencia de pasos con aceptación durable de un lote ni con commit comercial. |
+| Aislamiento y privacidad | El saver oficial no tiene columnas `tenant_id` ni RLS. La frontera es el backend: solo operaciones dirigidas a un hilo derivado, sin mostrar historial global ni aceptar IDs del modelo, con rol acotado al esquema. No equivale a aislamiento impuesto por SQL; si se exige esto, revisar la alternativa propia. Verificar minimización en estado, metadatos, escrituras pendientes y logs; no almacenar transcripciones ni credenciales como metadata. |
+| Retención y purga | Sin TTL autónomo ni scheduler en #118; misma política de la conversación según CON-03 y flujo propietario de eliminación/anonimización. Exponer purga interna idempotente y acotada al hilo, después de bloquear nuevos runs y drenar los activos bajo la exclusión. `deleteThread` borra el estado completo del hilo, no borradores, backups ni datos del dominio. Probar aislamiento y que una reanudación sin estado no recree una conversación retirada; la prohibición persistente y el borrado coordinado de borradores corresponden al flujo dueño, no se declaran entregados. Antes de datos reales acordar retención y manejo de copias. |
+
+**Concurrencia.** Un solo ejecutor durable activo, con exclusión por hilo compartida por ejecución, reanudación y purga. Lotes incompatibles del mismo hilo se rechazan sin sobrescribir estado; conversaciones distintas, incluso de tenants distintos, se ejecutan en paralelo. Cancelar y drenar los pasos y escrituras antes de liberar el hilo. El relevo empieza solo tras terminar el proceso anterior. No exponer el camino durable a consumidores reales en #118.
+
+**Riesgos residuales aceptados para AGT-01:** [TD-06 y TD-07](../tech-debt-tracker.md). Revisar y aceptar explícitamente el riesgo de aislamiento dependiente del backend antes de incorporar clientes reales. Resolver coordinación entre ejecutores y escrituras obsoletas antes de habilitar múltiples instancias activas; el saver no cubre esa garantía. No se selecciona una solución en este incremento.
+
+**Alternativas de almacenamiento.** Un saver propio en PostgreSQL/Drizzle permite imponer el alcance y el fencing dentro de cada consulta, pero obliga a implementar y mantener padres, versiones, blobs, escrituras pendientes y el protocolo de replay: no basta con una columna JSON. SQLite admite reinicio en un host, pero suma un archivo/volumen, backups y una dependencia nativa, sin resolver exclusión entre hosts. Memoria queda para pruebas, no como alternativa durable. No se justifica un servicio adicional.
+
+## Validación
+
+| Nivel | Evidencia de aceptación |
+|---|---|
+| Unitario y módulo Nest aislado, sin red/DB | Respuesta directa sin tool; propuesta válida ejecuta exactamente una vez la herramienta ficticia y proyecta su resultado; propuesta inválida (incluidos nombre no permitido, exceso y campos de identidad) no ejecuta; modelo lanza o tarda y produce fallback seguro con derivación, sin aceptar salida tardía. Configuración cambia de perfil sin editar el grafo; perfil inválido no llama ningún proveedor. |
+| Contrato | Misma matriz de shapes, IDs opacos y semántica de `RuntimeOutcome` en la facade real y en el doble, sin igualar su implementación. Simular `superseded` con control obsoleto y comprobar que no entrega un borrador. Separar casos de respuesta preparada, derivación preparada y estado sin artefacto recuperable. |
+| PostgreSQL 18 descartable | Proceso A guarda un checkpoint verificable en un paso intermedio, se detiene antes de finalizar y termina. Proceso B, con pool y grafo nuevos, recibe contexto validado para el mismo lote y reanuda los pasos pendientes sin reiniciar el lote ni usar memoria del proceso A. Probar aislamiento con dos conversaciones del mismo tenant y la misma identidad de conversación de prueba en tenants distintos. Rechazar contexto o revisión incompatible; no reanudar un checkpoint de otro hilo ni sobrescribirlo. |
+| Concurrencia y eliminación | Con la propuesta de un ejecutor, barrera reproducible en una instancia: duplicado y lote distinto del mismo hilo no ejecutan en paralelo, hilos distintos progresan; timeout/cancelación y pérdida de DB no liberan el hilo mientras pueda escribir un paso anterior. Detener el proceso anterior antes de reanudar desde el siguiente. Comprobar que purga y ejecución no se pisan, ningún checkpoint histórico del hilo eliminado se recupera y otros hilos se conservan. Si se aprueba operación multirréplica, agregar prueba con dos procesos simultáneos y caída/pérdida del claim mientras el anterior aún intenta escribir. No acreditar esa garantía con el ensayo de un ejecutor. |
+
+Comandos previstos (no ejecutados): preparar builds de `@agendoxa/shared` y `@agendoxa/database`; `pnpm --filter @agendoxa/api test <archivos de agent>` y `pnpm --filter @agendoxa/api lint`, `typecheck`, `build`. Verificar formato de archivos afectados y `git diff --check`. En I3, `pnpm --filter @agendoxa/api test:integration test/agent-runtime.integration-spec.ts` con `DATABASE_URL_TEST`, base hija aislada y cierre de procesos y pools propios. Si se modifica la cadena Drizzle, sumar `pnpm db:check`, controles del workspace database y ensayos de migración según su README. No usar la base de desarrollo para simular caídas; el caso de upgrade de una base ya migrada se verifica en otra base local descartable. No incorporar E2E de navegador ni hacer evaluaciones pagas. AGT-04 separará calidad conversacional y costo del comportamiento determinista verificado aquí.
+
+## Resultado final de implementación
+
+Pendiente. Para cerrar: facade y LangGraph real cumplen #118 con modelo simulado; el doble compatible permite ejecutar al consumidor sin dependencias reales; recuperación, concurrencia, aislamiento y eliminación del almacenamiento aprobado tienen evidencia en PostgreSQL si se elige esa opción; se documentan límites y gates no cubiertos. La revisión independiente, DoD e integración del equipo siguen pendientes. Solo se realizó investigación y se redactó la propuesta: no se instalaron dependencias ni se implementó código.
