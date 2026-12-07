@@ -79,7 +79,8 @@ packages/database/                    # solo si se acordara cambiar su flujo exi
 - [x] Obtener aprobación local de ejecución y registrar TD-06 y TD-07.
 - [x] I1: contrato y doble sin dependencias externas. Reviewer independiente: PASS; se reforzó el aislamiento y se eliminó la referencia compartida a fixtures. 17 pruebas focalizadas, lint, typecheck y formato correctos con Node 24.23.0.
 - [x] Compatibilidad preliminar: `@langchain/langgraph` 1.7.7, `@langchain/langgraph-checkpoint-postgres` 1.2.0, `@langchain/core` 1.3.4, Zod 4.6.7 y `pg` 8.23.1; ESM, TypeScript NodeNext y prueba de saver con PostgreSQL 18 descartable (provisión repetida, lectura con pool nuevo y purga). No sustituye la prueba de reinicio de I3.
-- [ ] Completar I2 e I3 con evidencia por incremento.
+- [x] I2: grafo real y composición Nest en dos unidades (`feat/118-agent-runtime-graph` y `feat/118-agent-runtime-wiring`) para respetar el presupuesto. Revisión independiente con hallazgos: validar antes del checkpoint, entregar proyección segura al productor y no tratar el timeout como trabajo reanudable. Correcciones verificadas con 31 pruebas focalizadas, una E2E de arranque, lint, typecheck, build y formato; una prueba adicional del grafo confirma la reanudación por `null` sin repetir el modelo.
+- [ ] Completar I3 con evidencia real de PostgreSQL, incluyendo reinicio de proceso y barreras de concurrencia.
 - [ ] Resolver coordinaciones de mensajería y plataforma, incluido INF-01, antes de activar consumidores reales.
 - [ ] Obtener revisión y evidencia de aceptación; reconciliar documentación y cerrar el ExecPlan.
 
