@@ -1,6 +1,6 @@
 # DOM-01 — Agendoxa MVP Entity–Relationship Model
 
-> **Status:** In Review — product-owner decisions agreed 2026-11-04 and 2026-11-05; **not team-ratified or implemented**.
+> **Status:** In Review — product-owner decisions agreed 2026-11-04 and 2026-11-05; MSG-01 channel proposal applied 2026-12-07 to module 6 and the notice notes. **Not team-ratified or implemented.** [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md) are `Proposed`.
 > **Prepared:** 2026-11-03; reconciled 2026-11-04; tenant-isolation review observations applied 2026-11-05.
 > **Scope:** Logical/conceptual ERD for the two MVP verticals: barbershops/beauty businesses and sports clubs/courts.
 > **Inventory:** 38 candidate entities in 9 modules: the original 36 plus `Refund` and `NotificationAttempt`.
@@ -53,7 +53,7 @@ This file is intended to live at **`docs/design-docs/erd.md`** in the Agendoxa r
 | Cash (5) | `CashMovement` | Attributed physical cash movement, potentially linked to a payment |
 | Cash (5) | `CashAdjustment` | Audited post-close correction without rewriting a closed session |
 | Payments (5) | `Refund` | Independently authorized and tracked return of a payment's funds |
-| Messaging (6) | `ChannelConnection` | Tenant WhatsApp connection, including historical connections |
+| Messaging (6) | `ChannelConnection` | Tenant WhatsApp connection. Several may be current; retired ones stay as history |
 | Messaging (6) | `Conversation` | Continuous sender/channel thread and AI/human handoff state |
 | Messaging (6) | `Message` | Incoming or outgoing message with authorship and deduplication |
 | Assets (7) | `StoredAsset` | Private tenant-scoped file storage reference, not binary DB contents |
@@ -214,11 +214,11 @@ erDiagram
   CONVERSATION ||--o{ MESSAGE : contains
 ```
 
-- Each tenant retains historical WhatsApp connections but has **at most one active or paused connection** at a time in the MVP (**DM-13**). A number or provider instance can be active or paused for only one tenant across the installation, so an incoming message always resolves to one tenant or to none. A paused connection stores messages without AI handling; messages to a retired one are not processed (BR-NOT-05). Temporary Evolution/Baileys disconnection does not create a new connection; a permanent number change may.
-- Keep one continuous `Conversation` per `(connection_id, sender_id)`, uniquely scoped to that connection. `customer_id` may be null before identity resolution; linking a customer never authorizes based on untrusted message text.
-- `Message` records direction, author/source (customer, AI, human), provider identity, and deduplication. A conversation is under **either** AI or human control at a time; enforce safe takeover and prevent simultaneous responses.
-- Authorized Staff/Admin can take over from the CRM. Admin can disable the AI across the tenant. Human inactivity may restore AI after 60 minutes only if global AI is enabled and the chosen handoff rules permit it.
-- **Technical validation pending:** reliable detection of messages sent directly from the native WhatsApp client through Evolution/Baileys. Explicit CRM handoff is the trustworthy initial mechanism.
+- A tenant may have several current WhatsApp connections and keeps retired ones as history (**DM-13**). Each current connection is general or limited to resources of the same tenant. This proposal does not add a table or columns for that binding. Among ACTIVE and PAUSED connections in the installation, a business number belongs to one connection and so does a provider instance, so an incoming message resolves to one tenant or to none. A paused connection stores messages that arrive, keeps history, and sends nothing through Agendoxa; internal notices continue. A retired connection is not processed, and an event that cannot be distinguished from a retired binding is not routed. A temporary provider disconnection does not create a connection, pause it, or retire it. Nothing switches provider, engine or number automatically. The proposed provider is WAHA on a private network; GOWS is the first engine only after qualification ([ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md), `Proposed`). Evolution/Baileys is historical provenance.
+- Keep one continuous `Conversation` per `(connection_id, sender_id)`, uniquely scoped to that connection. A reply uses that same connection. `customer_id` may be null until identity is verified. A display name never links a customer. Linking never authorizes from untrusted message text. The same verified phone may link conversations inside one tenant; a missing verification does not merge them.
+- `Message` records direction, author/source (customer, AI, human), provider identity, and deduplication by stable provider message identity within the connection. Automatic replies and human takeover do not run at the same time. Controls are independent: global AI, connection AI, conversation intervention and channel availability. A temporary takeover stores an expiry instant, default 30 minutes, with a connection preset of 15, 30 or 60. An indefinite takeover does not expire because a reply arrives. An ambiguity suspension is distinct from human takeover. This section does not add columns for expiry, preset, indefinite takeover or that suspension. `control_mode` values `AI` and `HUMAN` do not represent the ambiguity suspension, and `last_human_reply_at` does not by itself start a clock.
+- Authorized Staff/Admin can take over from the CRM. Admin can disable AI across the tenant. A backend command already admitted may finish during takeover with the same identity. A live graph does not admit a new mutation. Replies not yet submitted are suppressed and are not sent later. Replies already submitted stay history.
+- **Technical validation pending:** reliable detection of messages sent directly from the native WhatsApp client through WAHA/GOWS. That detection is required before a commercial pilot. CRM takeover does not replace it, and this document does not certify the provider.
 
 ### 2.8 Modules 7–8 — Stored assets and notifications
 
@@ -237,10 +237,10 @@ erDiagram
 
 - `StoredAsset` stores the tenant, private storage location, MIME type, size, and retention metadata; bytes live in object storage. `Message` and `PaymentReview` can each reference **at most one** asset, but the **same asset may be reused** by both (**DM-14**). A single asset may be referenced by multiple records where permitted; there is no need for attachment bridge tables in this MVP.
 - Enforce tenant-aware asset references, authorized download access, validated MIME/size, and evidence-preserving retention. No permanently public receipt links.
-- Each `Notification` is one logical notice tied to either one booking or one offer (`XOR`), with zero or more `NotificationAttempt` records. Each attempt has time, outcome, error and zero or one `Message`; the inverse message link is optional and at most one attempt. Messages remain in conversations. Proposed `pg-boss` execution retries the same notice, not a new notice or custom job entity (**DM-15**).
+- In the deferred external transport design, each `Notification` is one logical notice tied to either one booking or one offer (`XOR`), with zero or more `NotificationAttempt` records. Each attempt has time, outcome, error and zero or one `Message`; the inverse message link is optional and at most one attempt. Messages remain in conversations. A durable retry, when applicable, retries the same external notice; it does not create a notice or a job entity (**DM-15**).
 - Customer-facing reminders/offers have exactly one recipient matching the booking requester or waitlist entry, with the applicable consent. The required staff alert after a second initial-evidence rejection is a personnel-facing booking notice, not a message to the customer and not dependent on customer reminder consent; its Customer link is absent. Recipient audience and dispatch route must be distinguishable in existing Notification/Attempt data (**T-05**); the specific staff-alert transport remains technical design. No personnel WhatsApp conversation or new entity is assumed.
-- **DM-16, updated:** Customer retains independent reminder and waitlist-notice preferences, including refusal; one optional four-option question collects them at first confirmation or first enrollment without prior preference. Changeable in chat, no repeated prompt per booking/entry. WaitlistEntry retains specific voluntary interest and scoped consent provenance, but current Customer preference overrides any stale grant. Update preference and scoped grant/revocation AuditEvents atomically; no new consent entity and no per-message consent audit. Exact existing-field binding remains **T-05**.
-- Recheck current preference, booking/slot, invitation priority versus claim validity and recipient before dispatch. Reminder omissions/timezone/reschedule rules remain canonical in UC-03; CRM phone/channel bookings also have separate transactional confirmation, not reminder consent.
+- **DM-16, deferred (G-4, BR-NOT-09):** Do not ask or persist notice preferences until reminders or the waitlist exist. Once active, Customer retains independent reminder and waitlist-notice preferences, including refusal; one optional four-option question collects them at first confirmation or first enrollment without prior preference. Changeable in chat, no repeated prompt per booking/entry. WaitlistEntry retains specific voluntary interest and scoped consent provenance, but current Customer preference overrides any stale grant. Update preference and scoped grant/revocation AuditEvents atomically; no new consent entity and no per-message consent audit. Exact existing-field binding remains **T-05**.
+- Recheck current preference, booking/slot, invitation priority versus claim validity and recipient before dispatch. Reminder omissions, timezone and reschedule rules remain canonical in UC-03 and are not activated as MVP WhatsApp sends. A manual command confirms visually. Each successful automatic creation, cancellation or reschedule projects one internal personnel notice from the confirmed operation. It is not a customer WhatsApp send, needs no connection, phone or provider attempt, and a publication failure does not change the booking. This proposal adds no column for that notice. Customer-facing `NotificationAttempt` transport, including `UNKNOWN`, stays with the deferred customer notices and is not used for the internal notice.
 - Persist notice/intention before send, recover jobs after outage/crash and correlate outcomes. Confirmed failure gets one still-valid retry; sent/delivered/read are not failures. Interrupted unknown outcome requires provider-status recovery where supported; unresolved cases stay visible in CRM without automatic resend. Never send expired opportunities, extend priority or retain occupancy due to connectivity. Provider deduplication/recovery support remains unvalidated (**T-04**), not an exactly-once delivery claim.
 - No age-based purge runs in the MVP. Automatic deletion only executes a customer's confirmed request after its 30-day window and never removes Payment, Refund, cash records or evidence of verified payments ([UC-03 §18](../product-specs/uc-03/business-rules.md#18-personal-data-and-retention-dat)). Age-based periods are **TD-01** in the [debt tracker](../exec-plans/tech-debt-tracker.md); suggested 90 days for attempt details keeps the Notification final result. Anonymization and link handling are **T-04/T-05**.
 
@@ -304,10 +304,10 @@ erDiagram
 | `DM-10` | Payment allocations | Payments can be split across charges and temporarily left unallocated |
 | `DM-11` | Receiving accounts | Three collection modes, professional account/business fallback; sequential business-pool rotation, immutable issued instructions |
 | `DM-12` | Cash corrections | `CashAdjustment` after close; immutable closed session |
-| `DM-13` | WhatsApp | One active or paused connection per tenant; a number or instance active or paused for only one tenant; one continuous thread per sender/connection |
+| `DM-13` | WhatsApp | Several connections per tenant, each general or limited to resources; among active and paused connections, one number and one provider instance; one thread per connection and sender; customer link only when verified |
 | `DM-14` | Assets | At most one asset per message or payment review; direct optional references |
-| `DM-15` | Notifications | One logical notice, zero or more distinct attempts; proposed pg-boss execution |
-| `DM-16` | Consent | One question, independent reusable Customer preferences; entry interest/provenance, current preference rechecked, configurable reminder lead time |
+| `DM-15` | Notifications | One recoverable internal CRM notice per tenant and confirmed automatic operation; no provider attempt or required queue. Deferred external notices keep one logical notice with distinct delivery attempts. |
+| `DM-16` | Consent | Deferred until reminders or the waitlist exist (G-4, BR-NOT-09). Then one question, independent reusable Customer preferences; entry interest/provenance, current preference rechecked, configurable reminder lead time |
 | `DM-17` | Incidents | All no-shows count for requester from booking; incidents cover other operational events |
 | `DM-18` | Restrictions | One effective restriction per customer, retaining full change history |
 
@@ -339,7 +339,7 @@ The following discrepancies are reconciled in this proposal against the product-
 - **T-01:** Validate private residual fragments, immutable claim history, exclusion/CRM reuse and progressive/broadcast round correlation, initial priority expiry, late claims, mode fixed per round, late enrollment, new rounds excluding an expired winner, and atomic enforcement of the limit of 10 per queue, including overlapping requested ranges. Product rules are agreed; do not recreate exclusive claims for every invitee. Validate races with ordinary bookings and requester cap.
 - **T-02:** Sequential rotation is agreed. Specify concurrent business-pool cursor selection/idempotent instruction binding and professional-account/stage snapshots, inactive-account handling and preservation of issued account history. Do not choose another professional's account or silently change collection mode.
 - **T-03:** Specify transactional allocation/refund reservation, commercial-origin linkage, financial correction history and idempotency. A lower adjusted charge cannot retain valid allocations above its debt: require an explicit correction plan preserving prior facts and releasing excess as unallocated, without silently reallocating it elsewhere. Define reporting/correction boundaries for transfers independently of physical cash sessions.
-- **T-04:** One confirmed-failure retry, no automatic uncertain resend and durable recovery are agreed. Validate actual Evolution/Baileys identity/status/reconciliation/deduplication capabilities. Specify blocking, advance CRM alert timing, idempotent execution and withdrawal of a customer deletion request, including a future booking left without customer identity, plus anonymization that keeps financial links. Age-based periods are TD-01.
+- **T-04:** One confirmed-failure retry, no automatic uncertain resend and durable recovery remain agreed for deferred customer-facing transport. Validate actual WAHA/GOWS identity, status, reconciliation and deduplication before relying on them. Do not treat another engine, official Meta or Coexistence as an automatic fallback. Internal personnel notices do not use that transport. Specify blocking, advance CRM alert timing, idempotent execution and withdrawal of a customer deletion request, including a future booking left without customer identity, plus anonymization that keeps financial links. Age-based periods are TD-01.
 - **T-05:** Define scoped calendar/policy uniqueness, professional-account and collection-stage snapshots, Customer preference/entry provenance bindings, actor/recipient audiences, invitation round/priority/validity fields, notification/attempt correlation/purge references, partial-deposit waiting and correction-window timestamps. [§6](#6-logical-specification-by-entity) proposes each of these logically; validate them, then choose physical types, asset MIME/size limits, indexes and storage constraints at implementation.
 
 Remaining product portions (legal validation and legal/reporting duties) stay in [UC-03 §16](../product-specs/uc-03/business-rules.md#16-pending-decisions). Notice defaults, queue limit, round behavior, outcome timing, attendee name-only data, booking-limit defaults/counting, evidence fallback and partial-deposit/cancellation behavior are resolved, not pending schema choices.
@@ -847,15 +847,15 @@ Legacy name for one recipient's invitation in a release round. **Unique:** (`rou
 
 #### `ChannelConnection`
 
-**Unique:** at most one ACTIVE or PAUSED connection per tenant (DM-13). Among ACTIVE and PAUSED connections across the installation, `phone_number` is unique and so is (`provider`, `provider_instance_ref`). Pausing keeps them; only retiring frees them for another tenant. **Deletion:** Retire; history is retained.
+**Unique:** a tenant may have several ACTIVE or PAUSED connections (DM-13). Among ACTIVE and PAUSED connections across the installation, `phone_number` is unique and so is (`provider`, `provider_instance_ref`). Pausing keeps them and the history; only retiring frees them. Scope is general or limited to resources of the same tenant; this table does not add that binding. **Deletion:** Retire; history is retained.
 
 | Attribute | Type | Req | Notes |
 |---|---|---|---|
-| provider | Enum | Y | Evolution in the MVP; adapter-friendly |
+| provider | Enum | Y | WAHA in the MVP proposal; the port stays adapter-friendly. GOWS is an engine condition, not a second provider. No automatic fallback. Evolution is historical provenance |
 | provider_instance_ref | Text | Cond. | Required while ACTIVE or PAUSED; may be empty when RETIRED, for example after a tenant move until it is reconnected |
 | phone_number | Phone | Y | |
 | lifecycle | Enum | Y | ACTIVE, PAUSED, RETIRED (BR-NOT-05) |
-| status | Enum | Y | CONNECTED, DISCONNECTED; a temporary drop is not a new connection |
+| status | Enum | Y | CONNECTED, DISCONNECTED; a temporary drop is not a pause, a retirement or a new connection |
 | credential_ref | Text | N | Reference to a secret, never the secret |
 
 #### `Conversation`
@@ -866,10 +866,10 @@ Legacy name for one recipient's invitation in a release round. **Unique:** (`rou
 |---|---|---|---|
 | connection_id | Identifier | Y | FK → `ChannelConnection` |
 | sender_id | Text | Y | Validated provider sender |
-| customer_id | Identifier | N | FK → `Customer`; empty before identity resolution |
-| control_mode | Enum | Y | AI, HUMAN; one at a time |
+| customer_id | Identifier | N | FK → `Customer`; empty until identity is verified. A display name never fills it |
+| control_mode | Enum | Y | AI, HUMAN; one at a time. These two values do not represent an ambiguity suspension |
 | taken_over_by_membership_id | Identifier | N | FK → `TenantMembership` |
-| last_human_reply_at | Instant | N | Drives the 60-minute return |
+| last_human_reply_at | Instant | N | Last confirmed human reply. It does not by itself compute the temporary expiry |
 
 #### `Message`
 
@@ -902,6 +902,8 @@ Legacy name for one recipient's invitation in a release round. **Unique:** (`rou
 
 #### `Notification`
 
+The attribute table below describes the earlier scheduled/external notice design. The MVP CRM notice derives from the committed booking operation and requires no external delivery state. NOT-01 decides whether it can be projected directly or needs persistence of its own.
+
 **Unique:** (`tenant_id`, `dedupe_key`). **Deletion:** Never; final result is retained, identity goes through `Customer`.
 
 | Attribute | Type | Req | Notes |
@@ -912,13 +914,15 @@ Legacy name for one recipient's invitation in a release round. **Unique:** (`rou
 | booking_id | Identifier | Cond. | FK → `Booking`; exactly one of `booking_id`, `offer_id` |
 | offer_id | Identifier | Cond. | FK → `ExclusiveOffer` |
 | scheduled_for | Instant | N | |
-| status | Enum | Y | PENDING, SENT, FAILED, UNKNOWN, SUPPRESSED, OMITTED |
+| status | Enum | Y | PENDING, SENT, FAILED, UNKNOWN, SUPPRESSED, OMITTED. UNKNOWN is customer-facing transport, not the internal operation notice |
 | dedupe_key | Text | Y | One logical notice; how the key is composed is **[T-04]** |
 | omission_reason | Text | N | An omitted notice has zero attempts |
 
 The advance alert for a pending customer deletion needs no `Notification`: the CRM derives it from `Customer.deletion_due_at`.
 
 #### `NotificationAttempt`
+
+Deferred provider delivery record, not used by MVP CRM notices or employed as a substitute for conversational send tracking.
 
 **Unique:** (`notification_id`, `attempt_number`); `message_id` when present. **Deletion:** No age-based purge in the MVP (TD-01).
 

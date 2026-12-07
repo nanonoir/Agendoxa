@@ -1,8 +1,8 @@
 # Agendoxa — MVP: Modular Booking and Customer Service Platform
 
-> **Status:** Proposed consolidated MVP definition for team review  
-> **Version:** 0.3
-> **Date:** November 4, 2026
+> **Status:** Proposed consolidated MVP definition for team review
+> **Version:** 0.3, with the MSG-01 channel proposal of 2026-12-07 still unvoted and unimplemented
+> **Date:** November 4, 2026; channel, handoff and notice portions revised December 7, 2026
 > **Context:** Devlights bootcamp team project, designed as a reusable product that team members may independently deploy and commercialize under terms to be agreed.  
 > **Related specifications:** [`uc-01/actors.md`](./uc-01/actors.md) and [`uc-01/flows.md`](./uc-01/flows.md) (UC-01).  
 > **Decision basis:** Historical [2026-11-04 handoff](../../agendoxa_audit_handoff.md) and later product-owner agreements now canonical in [UC-03](./uc-03/business-rules.md). Later agreements supersede incompatible earlier proposals, notably exclusive-per-person offers and automatic release with partial money. This is **not collective team approval or implemented functionality**; this document owns scope, not every transition/schema detail.
@@ -26,7 +26,7 @@ Build a **B2B, multi-tenant booking and customer-service platform** for business
 
 1. **Booking core and business management:** A single authoritative engine for availability, bookings, business policies, customer restrictions, payments, and operational records.
 2. **Mobile-first CRM and informational landing page:** Staff/Admin agenda and administration via authenticated web UI; public business details and WhatsApp calls to action, **without web booking**.
-3. **Conversational customer service:** Individual WhatsApp conversations via Evolution API/Baileys and LangGraph, calling authorized backend use cases; human intervention remains available.
+3. **Conversational customer service:** Individual WhatsApp conversations through a provider-neutral messaging boundary. The proposed provider is WAHA, on a private network, with GOWS only after its own qualification and with no automatic fallback. LangGraph calls authorized backend use cases; human intervention remains available. See [ADR-0002](../design-docs/decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](../design-docs/decisions/ADR-0003-whatsapp-connections-and-handoff.md), both `Proposed`.
 
 ### 2.2 Initial Validation Verticals
 
@@ -49,11 +49,11 @@ Both verticals must use **the same booking and availability core**. A profession
 
 ## 3. Architectural Principles and Constraints
 
-1. **Modular monolith:** NestJS houses the business domain and application use cases. Evolution API is an independently deployed messaging integration, not an in-house microservice decomposition.
+1. **Modular monolith:** NestJS houses the business domain and application use cases. WAHA is an independently deployed messaging integration on a private network, not an in-house microservice decomposition. The port stays neutral toward a later official provider. Nothing switches provider, engine or number automatically.
 2. **One authoritative booking core:** CRM and AI invoke the same protected use cases; neither channel implements its own booking rules or changes bookings by writing directly to the database.
 3. **Tenant isolation:** All business data and authorizations are scoped to the appropriate business, whether the installation is shared or dedicated.
 4. **Internal REST contracts, not a public integration product:** API contracts support the CRM and integrations used by Agendoxa. A documented third-party/public API, SDK, and external booking widgets are **not MVP deliverables**.
-5. **Graceful channel degradation:** A WhatsApp/Evolution/AI outage must not prevent authenticated staff from operating the booking core through the CRM. Customer self-service can be temporarily unavailable during a messaging outage.
+5. **Graceful channel degradation:** A WhatsApp, provider or AI outage must not prevent authenticated staff from operating the booking core through the CRM. Customer self-service can be temporarily unavailable during a messaging outage. The outage is neither a pause nor a retirement.
 6. **Configuration before vertical-specific forks:** Service duration, prices, resource schedules, deposit rules, cancellation policies, and operational privileges vary per business, with service/resource exceptions where approved.
 7. **Transactional correctness and simple operations:** Prevent overlapping exclusive bookings and duplicate financial/notification effects. Avoid unnecessary infrastructure and abstraction.
 8. **Human authority over business exceptions and bank accreditation:** AI never creates commercial exceptions, verifies funds from an image, or inherits staff privileges.
@@ -67,8 +67,8 @@ flowchart TB
     CUSTOMER --> WA
     PERSONNEL[Staff and Admin] --> CRM[Next.js mobile-first CRM]
     PERSONNEL -.->|Optional direct intervention| WA
-    WA <--> EVO[Evolution API / Baileys]
-    EVO <--> MSG[Messaging and AI / human routing]
+    WA <--> WAHA[WAHA on a private network]
+    WAHA <--> MSG[Messaging and AI / human routing]
     MSG <--> AI[LangGraph agent]
     MSG <--> CRM
     AI -->|Authorized tools| API[NestJS application use cases]
@@ -93,7 +93,7 @@ The bank/wallet has no API connection: customers transfer to the instructed busi
 | Exclusive availability | **PostgreSQL range/exclusion constraints**, where applicable | Prevent incompatible overlapping holds and bookings |
 | Durable jobs | **pg-boss** | Hold expiration, waitlist priority windows, reminders and retries |
 | AI | **LangGraph.js** | Bounded conversational workflows using authorized tools |
-| WhatsApp pilot | **Evolution API + Baileys** | Incoming/outgoing business WhatsApp messages and media |
+| WhatsApp pilot | **WAHA**, GOWS only after qualification | Incoming and outgoing business WhatsApp messages and media. No automatic engine or provider fallback. Official Meta and Coexistence stay later options |
 | Payments | **Manual bank/wallet transfers and cash** | Deposit evidence and human verification; payment records in CRM |
 | Infrastructure | **Docker Compose** | Repeatable local and independently deployed environments |
 | CI/CD | **GitHub Actions + GHCR** | Validations, reproducible builds and versioned container images |
@@ -117,9 +117,9 @@ Redis is not a default dependency. Database connection management must account f
 | **CRM operations** | Mobile-first schedule, fast manual booking, customer details, staff actions, payment review, shared conversations, audit views and a concise daily operational dashboard |
 | **Payments** | Verified commercial cash/transfers, human evidence review, partial/mixed payments, manual allocations across charges/bookings, unallocated excess and separate Admin-managed refunds |
 | **Cash register** | One shared register per tenant, manual/optional automatic opening, staff-attributed movements, manual close, counted-vs-expected differences, immutable historical closure |
-| **WhatsApp** | Individual text/images plus PDF transfer evidence, explicit-inability text fallback, consented notices, self-service and human handoff via Evolution |
-| **AI** | Business information and availability queries; permitted booking/waitlist tools; human escalation; global AI switch; per-chat AI pause and return |
-| **Notifications** | Booking confirmation, hold/waitlist notices, one configurable reminder per confirmed slot by default, independent consent, per-attempt outcomes and durable jobs; past-due reminders are omitted |
+| **WhatsApp** | Individual text/images plus PDF transfer evidence, explicit-inability text fallback, self-service and human handoff through WAHA. Several connections per tenant, general or limited to resources. No independent WhatsApp notice in this MVP |
+| **AI** | Business information and availability queries; permitted booking/waitlist tools; human escalation; independent global, connection and conversation controls |
+| **Notifications** | One internal CRM notice for each successful automatic creation, cancellation or reschedule. Manual commands confirm visually. Reminder, hold, waitlist and consent rules stay for a later activation and are not sent now |
 | **Public landing** | Basic business/service/location information, basic branding, SEO-ready content and links to the business's WhatsApp; **no booking form or scheduling calendar** |
 | **Deployability** | Clonable repository, documented environment configuration, independently deployable installation, basic operational checks and backup/restore procedure |
 
@@ -138,7 +138,7 @@ Redis is not a default dependency. Database connection management must account f
 - POS for beverages/products, inventory/stock, commercial checkout, fiscal invoicing, payroll, commissions and full accounting.
 - Complex recurring reservations, memberships, generalized group-capacity rules and an atomic multi-resource bundle engine.
 - Native mobile apps, advanced landing-page visual builders, external calendar synchronization and Google Business Profile API.
-- WhatsApp groups, voice-note handling, cold outreach, mass marketing, and WhatsApp Cloud API integration in the pilot.
+- WhatsApp groups, voice-note handling, cold outreach, mass marketing, YCloud, and official Meta or Coexistence in the pilot. No automatic fallback to another engine or provider.
 - Advanced marketing CRM/BI, autonomous finance agents, broad RAG knowledge systems and open-ended administrative AI permissions.
 - Reseller portal, central SaaS subscription billing, automated cross-installation migration, multi-region infrastructure and high availability.
 
@@ -158,8 +158,8 @@ Redis is not a default dependency. Database connection management must account f
 | `Charge` / `Payment` / `PaymentReview` / `PaymentAllocation` / `Refund` | Obligation, verified commercial money, evidence review, manual distribution and independently executed refunds |
 | `CashSession` / `CashMovement` | Shared cash register opening, withdrawals/additions, payments and accountable manual closing |
 | `CustomerIncident` / `CustomerRestriction` | Other booking-related incidents (not no-show records) and human-imposed restrictions; Booking is the no-show source |
-| `ChannelConnection` / `Conversation` / `Message` | Per-tenant WhatsApp connection, messaging, context and human handoff |
-| `Notification` / `NotificationAttempt` | One logical notice and zero or more distinct delivery attempts; pg-boss executes work without a custom Job entity |
+| `ChannelConnection` / `Conversation` / `Message` | One or more WhatsApp connections per tenant, each general or limited to resources; one thread per connection and sender; human handoff |
+| `Notification` / `NotificationAttempt` | Deferred customer notices keep one logical notice and distinct delivery attempts. The MVP internal operation notice does not use a provider attempt |
 
 These are **conceptual responsibilities**; exact table boundaries, names, constraints, enums and relationships are defined in later domain-design tasks. The `HOLD`, `PENDING_PAYMENT_REVIEW`, `CONFIRMED`, `CANCELLED`, `COMPLETED`, `NO_SHOW` and `EXPIRED` names in UC-01 are descriptive, not finalized database enums.
 
@@ -219,7 +219,7 @@ Minimum operational workflows:
 ### 7.2 Informational Public Landing
 
 - Public business identity, basic branding, services, location, hours and contact information suitable for discovery/SEO.
-- Clear WhatsApp call to action, optionally with a prefilled message.
+- Clear WhatsApp calls to action for numbers that are public, enabled and operational, optionally with a prefilled message. A resource view includes general connections and those that cover the resource. A general view names each restricted connection with its resource and does not preselect one. Paused, retired and non-operational connections are omitted.
 - **No availability calendar, guest checkout, online appointment form, reservation management or account system**.
 - Linking from an existing website or Google Maps to WhatsApp is sufficient; no embedded third-party booking widget is required.
 
@@ -233,31 +233,34 @@ Minimum operational workflows:
 
 ### 8.1 Pilot Messaging Scope and Risk
 
-- **Pilot provider:** Evolution API + Baileys, connecting each business's WhatsApp number.
+- **Pilot provider:** WAHA, deployed independently on a private network. GOWS is the first engine only after MSG-03 qualifies it. Nothing switches provider, engine or number automatically. A real provider test uses OnflowLabs and explicitly authorized numbers. This proposal does not certify WAHA.
+- A tenant may connect several numbers. Each connection is general or limited to resources. Replies stay on the connection that received the conversation.
 - Individual chats support text/images and PDF transfer evidence; only explicit inability permits text-only transfer reporting. Voice notes and WhatsApp groups remain excluded.
-- Allowed outbound messaging is linked to a real booking or an explicitly opted-in waitlist/notification; **no cold outreach or mass marketing**.
-- A planning assumption of approximately **600–800 monthly reminders per business** may be used for pilot measurement only. This is **not** an official WhatsApp quota or safety guarantee.
-- The integration is unofficial and subject to disconnection, service changes or account restrictions. Do not claim that typing simulations or message randomization can eliminate these risks.
-- The pilot business is informed about these limitations. The CRM remains functional if WhatsApp becomes unavailable.
+- WhatsApp output in this MVP is a conversational reply. Independent reminders, hold notices and waitlist offers keep their UC-03 rules and are not sent. No cold outreach or mass marketing.
+- A planning assumption of approximately **600–800 monthly reminders per business** may be used only if those deferred notices are later activated. This is **not** an official WhatsApp quota or safety guarantee, and it does not activate them.
+- The integration is unofficial and subject to disconnection, service changes or account restrictions. Do not claim that typing simulations or message randomization can eliminate these risks. Changing provider later does not promise that sessions, external ids or history move with it; prior thread history is kept.
+- The pilot business is informed about these limitations. The CRM and the booking core remain usable if WhatsApp becomes unavailable.
 
 ### 8.2 Incoming Conversation and Authorized Actions
 
-1. Evolution receives an incoming message; NestJS resolves the connection and tenant, validates the source and records/deduplicates the event.
+1. WAHA receives an incoming message. Messaging resolves one active or paused connection and its tenant, validates the source and records or deduplicates the event. An assignment that is ambiguous, or an event that cannot be distinguished from a retired binding, is not routed.
 2. Group consecutive incoming messages after **five seconds without another incoming message**, while preserving the relevant conversation context through durable handling rather than an in-memory-only queue.
-3. If AI is allowed for the tenant/chat, LangGraph consults configured business information and calls **typed, authorized backend use cases** for availability, holds, bookings, cancellations, reschedules, waitlists and consent.
-4. NestJS validates requester authority, tenant scope, policies and transactional availability. The AI reports the actual outcome and asks only for missing information.
+3. If every independent control allows it — global AI, that connection's AI, no conversation intervention and an available channel — LangGraph consults configured business information and calls **typed, authorized backend use cases**. One graph and tool set are shared. Memory, checkpoints and history stay isolated by tenant and conversation. The agent receives no raw WAHA payload or secret.
+4. NestJS validates requester authority, tenant scope, connection scope, policies and transactional availability. The AI reports the actual outcome and asks only for missing information. A suppressed reply does not undo a completed operation.
 5. When the AI cannot resolve a request, a user asks for a human, or an exception is needed, hand the conversation to the shared CRM inbox with useful context.
 
-**Human control:** Admin can disable AI globally for a configured duration or indefinitely. Staff/Admin can take over a particular conversation; AI is paused until explicit handback or **60 minutes without a human reply**, provided global AI is enabled. Each human reply resets the 60-minute interval. Detecting human replies sent directly from the WhatsApp app requires real pilot verification; explicit CRM takeover is the authoritative fallback. Returning to AI does not approve/reject pending payment evidence.
+**Human control:** Admin can disable AI globally for a configured duration or indefinitely. That control is independent of connection AI, conversation takeover and channel availability. Staff/Admin can take one conversation indefinitely or on a temporary expiry. The expiry is a stored instant: default **30 minutes**, with a connection preset of **15, 30 or 60**. Each new confirmed human reply extends it. A preset change does not move an expiry already in progress. An indefinite takeover ends only by manual handback. A command the backend already admitted may finish and be recovered with the same identity; a live graph may not start a new mutation during the takeover. Replies not yet submitted are suppressed and are not sent later. Replies already submitted stay history, without a promise of withdrawal. Messages received during the takeover stay context and do not start an execution. Returning to AI does not approve or reject pending payment evidence.
 
-### 8.3 Reminders and Availability Notices
+While the ambiguity policy is active, an unidentified origin suspends automatic communication in a state distinct from human takeover. Authorized personnel release it by review or handback, not by a deadline taken from that event. The event is recorded and does not extend a human expiry. MSG-03 measures frequency, affected threads and time, and the professional's experience before anyone deactivates only that policy. Human takeovers stay, and suppressed replies are not revived. No percentage is fixed, and deactivation is not automatic. Reliable native detection of a human WhatsApp reply is required before a commercial pilot. CRM takeover does not replace that gate.
 
-- Default to **one logical reminder per confirmed booking slot** at the configured lead time. Use business timezone for calendar rules and UTC instants, including day crossings. If its due instant is at or before confirmation, omit it; confirmation is a separate notice. Rescheduling invalidates the old reminder and recalculates eligibility.
+### 8.3 Deferred Customer Notices and the Internal CRM Notice
+
+- Default to **one logical reminder per confirmed booking slot** at the configured lead time. Use business timezone for calendar rules and UTC instants, including day crossings. If its due instant is at or before confirmation, omit it. Rescheduling invalidates the old reminder and recalculates eligibility. These reminder rules are retained and are not an MVP send (BR-NOT-06).
 - Reminders require recorded, revocable Customer consent; merely retaining a phone number does not imply consent. Only consent grants/revocations create the consent audit records, not every notification attempt.
-- One optional four-option question records independent reminder/waitlist preferences: both, reminders only, waitlist only, neither. Ask at first confirmation or first enrollment without preferences, retain refusal/choices without repeated prompts and allow changes in chat. Specific waiting conditions still require voluntary enrollment; current preference gates sends.
-- Use `pg-boss` for durable execution. Keep one `Notification` per logical notice and one `NotificationAttempt` per actual attempt (zero attempts for an omitted notice); re-check consent/current slot before each attempt and distinguish provider acceptance from delivery. No custom Job or consent-event entity is required.
-- Persist send intentions before dispatch and recover after restart. Confirmed send failure allows one valid retry; sent/delivered/read do not. Recover unknown interrupted outcomes where provider correlation permits, otherwise flag CRM without automatic resend. No stale invitation send or extended priority; CRM/core continue working.
-- No age-based data purge in the MVP; see [UC-03 §18](./uc-03/business-rules.md#18-personal-data-and-retention-dat). A customer may request deletion by chat, with data blocked at once and 30 days to withdraw; verified payments and their receipts remain. CRM confirmed bookings send separate transactional confirmation with phone/available channel, not dependent on reminder consent.
+- Do not ask about consent or store notice preferences until reminders or the waitlist exist (G-4, BR-NOT-09). When activated, one optional four-option question records independent preferences: both, reminders only, waitlist only, neither. Ask at first confirmation or first enrollment without preferences; retain refusal/choices without repeated prompts and allow changes in chat. Specific waiting conditions still require voluntary enrollment; current preference gates sends.
+- When those customer notices are later activated, use `pg-boss` for durable execution. Keep one `Notification` per logical notice and one `NotificationAttempt` per actual attempt (zero attempts for an omitted notice); re-check consent and the current slot before each attempt and distinguish provider acceptance from delivery. No custom Job or consent-event entity is required.
+- Persist send intentions before dispatch and recover after restart. Confirmed send failure allows one valid retry; sent, delivered or read do not. Recover unknown interrupted outcomes where provider correlation permits, otherwise flag CRM without automatic resend. No stale invitation send or extended priority. Those transport guarantees belong to the deferred customer notices. The internal CRM notice does not use them.
+- No age-based data purge in the MVP; see [UC-03 §18](./uc-03/business-rules.md#18-personal-data-and-retention-dat). A customer may request deletion by chat, with data blocked at once and 30 days to withdraw; verified payments and their receipts remain. A manual creation, cancellation or reschedule confirms visually. Each successful automatic one of those three operations creates one internal notice for authorized personnel. Publishing that notice never reverses the booking.
 
 ## 9. Transfers, Payments, and Shared Cash Register
 
@@ -313,7 +316,7 @@ This is a starting convention, not a requirement to create empty packages. NestJ
 ### 10.2 Team Development Practices
 
 - A reproducible `pnpm`/Turborepo workspace with clearly documented commands for install, typecheck, lint, targeted tests and build.
-- Docker Compose for PostgreSQL, Evolution and the necessary application services, using local reproducible configuration.
+- Docker Compose for PostgreSQL and the necessary application services, using local reproducible configuration. WAHA stays a separate private-network service and is not required in that Compose file by this proposal.
 - Seed at least **two tenants** to expose accidental cross-tenant access in development and testing.
 - Versioned migrations, reviewable pull requests, CI, and secrets stored outside Git; document required variables in `.env.example`.
 - Validate behavior with **risk-proportionate tests**; targeted unit/integration checks during feature work, and broader end-to-end verification for major integration milestones or promotion to the main branch when justified.
@@ -323,7 +326,7 @@ This is a starting convention, not a requirement to create empty packages. NestJ
 - Early CI validates install, types, lint, relevant tests and build; GitHub Actions/GHCR can publish versioned container images as delivery matures.
 - Independent installations have separate database, secrets, WhatsApp credentials, domain and operator responsibilities.
 - Document health checks, backup and basic restore before a pilot uses real business data.
-- Measure Evolution/WhatsApp connection stability, CPU/RAM and storage in real pilots; **do not** treat hypothetical tenant/WhatsApp counts on a small VPS as proven capacity.
+- Measure WAHA and WhatsApp connection stability, CPU, RAM and storage in real pilots; **do not** treat hypothetical tenant or WhatsApp counts on a small VPS as proven capacity.
 
 ## 11. Implementation Stages and Deliverables
 
@@ -333,7 +336,7 @@ This is a starting convention, not a requirement to create empty packages. NestJ
 | **1. Core booking domain** | Tenants, user memberships, services/resources, availability, conflict-safe holds/bookings, basic customer identity and role enforcement |
 | **2. Business-facing web** | Mobile-first CRM for both verticals; manual bookings and schedule management; informational landing linking to WhatsApp |
 | **3. Deposits and operations** | Manual transfer review, payment records, basic cash register, cancellation/reschedule policies, no-show handling and waitlist priority mechanics |
-| **4. WhatsApp + AI** | Evolution connected, message routing and human handoff, LangGraph authorized tools, customer booking lifecycle, consented reminders and waitlist messages |
+| **4. WhatsApp + AI** | WAHA connected on a private network, message routing and human handoff, LangGraph authorized tools, customer booking lifecycle. Deferred reminder and waitlist sends stay specified and are not part of this stage |
 | **5. Pilot validation** | End-to-end scenarios for both verticals, tenant isolation and concurrency checks, independent deployments, operational documentation and informed pilot participation |
 
 Stages communicate **dependencies and demonstrable milestones**, not a promise that every feature within one stage is developed simultaneously. The CRM/core must remain useful when the messaging agent is offline. A bank-payment provider integration is **not** an MVP dependency.
@@ -348,15 +351,15 @@ A teammate can clone the repository, configure `.env`, start the local services,
 2. **Independent deployment:** The same code runs for single-tenant or multi-tenant installations with isolated secrets and storage.
 3. **WhatsApp booking without deposit:** A customer selects a real slot, receives a ten-minute HOLD, confirms explicitly, and the CRM shows the confirmed booking.
 4. **Deposit with human verification:** Timely evidence follows UC-03 screening, deadline and review safeguards; first human rejection allows correction and a second distinct human rejection follows guarded cancellation rules. Preliminary discards are not human rejections. No AI/image-only approval or human-inactivity expiry during active review.
-5. **CRM continuity:** Authenticated Staff/Admin can create and manage bookings even if Evolution/WhatsApp or the AI is disconnected; the landing remains informational only.
+5. **CRM continuity:** Authenticated Staff/Admin can create and manage bookings even if WAHA, WhatsApp or the AI is disconnected; the landing remains informational only. A provider failure does not reverse a booking.
 6. **Concurrency:** Simultaneous requests cannot produce incompatible active holds, exclusive offers or confirmed bookings for the same exclusive resource/time interval.
-7. **Customer ownership:** A WhatsApp requester can consult/change only their own managed future bookings within the correct tenant, including when booking for a friend.
+7. **Customer ownership:** A WhatsApp requester can consult or change only bookings that sender manages in the correct tenant and within that connection's resource scope, including when booking for a friend. A reschedule checks the current resource and the destination. A display name grants nothing.
 8. **Cancellation/rescheduling:** Enforce policies/restrictions and Admin-only exceptions. A late customer change proceeds only after warning and acceptance, and counts as a late change, never a no-show. A valid reschedule of a confirmed booking moves atomically before collecting any deposit difference, which never triggers automatic cancellation; a failed move preserves the original booking.
-9. **Waitlist:** Demonstrate 1–4 progressive and 5+ simultaneous invitations, late free-slot claims and one atomic ten-minute HOLD winner. Only first small-cohort priority owns a five-minute claim, and only the HOLD winner receives payment instructions.
+9. **Waitlist:** Demonstrate 1–4 progressive and 5+ simultaneous invitations, late free-slot claims and one atomic ten-minute HOLD winner. Only first small-cohort priority owns a five-minute claim, and only the HOLD winner receives payment instructions. The invitation rules stay; the MVP does not send the independent WhatsApp notice.
 10. **Operational attendance:** Authorized personnel explicitly mark/correct outcomes. No-shows count against the booking requester even for third parties; other incidents are separate. Unused terminal-slot capacity stays private except explicit atomic CRM reuse. Restrictions are human decisions, not automatic sanctions.
 11. **Payment/cash:** Staff/Admin register partial/mixed payments and verify transfers; a shared register records responsible users, manual close and discrepancies, and preserves closed-session history.
-12. **Messaging consent:** One logical reminder per slot, separate waitlist consent, auditable grant/revocation and individual attempt results. Already-due reminders are omitted without an attempt; confirmation remains independent.
-13. **Human intervention:** An employee can take/release a chat; global AI control and the 60-minute inactivity return operate without granting payment or staff permissions to the agent.
+12. **Deferred messaging consent:** When independent reminders are later activated, keep one logical reminder per slot, separate waitlist consent, auditable grant/revocation and individual attempt results. Already-due reminders are omitted without an attempt. Those rules are not an MVP send. A manual command confirms visually. Each successful automatic creation, cancellation or reschedule has one internal notice, and a publication failure does not change the booking.
+13. **Human intervention:** Personnel can take a chat indefinitely or on the connection preset, and can hand it back. Global AI, connection AI, conversation intervention and channel availability stay independent. An admitted command may finish during takeover and its unsubmitted reply stays suppressed. Ambiguity suspension, while active, ends only by review or handback. None of this grants payment or staff permissions to the agent.
 14. **Two-vertical validation:** Demonstrate at least one professional-service workflow and one physical-court rental workflow using the same booking core.
 15. **Operational readiness:** Repeatable setup, basic CI, health monitoring, and a backup/restore procedure tested at least once before live pilot data.
 
@@ -366,14 +369,14 @@ These are **technical and operational MVP acceptance criteria**, not assertions 
 
 | Risk / unresolved detail | Current treatment |
 |---|---|
-| **Unofficial WhatsApp integration** | Informed pilot, monitoring, bounded message types, human fallback and tenant-level disconnect/disable capability; no promise of ban-free operation |
+| **Unofficial WhatsApp integration** | Informed pilot, monitoring, bounded message types and no promise of ban-free operation. WAHA is the proposed provider; GOWS needs qualification. No automatic fallback |
+| **Direct WhatsApp human messages** | Reliable native detection is required before a commercial pilot. CRM takeover and the ambiguity policy do not replace that gate, and this proposal does not certify detection. Measure ambiguity before deactivating only that policy |
 | **Long-running human deposit review** | Active review has no inactivity timeout; initial-evidence rejection uses the defined correction window. Started slots and supplemental reschedule money require manual handling rather than automatic release |
 | **Waitlist corner cases** | Behavior, rounds, a fixed limit of 10 per queue, range expiry and one confirmed-failure retry agreed, with no reserve list when a queue is full; physical round details remain open |
 | **Cancellation, refunds and legal exceptions** | Release independent of financial review; operational cancellation authority, tenant deposit policies and manual refunds agreed. Applicable legal duties and retained-funds reporting remain open |
 | **Personal data deletion and retention** | 30-day window accepted as an MVP risk even though Ley 25.326 art. 16 sets five business days for suppression; legal validation required before real customers. Age-based periods are technical debt |
 | **Customer identity and no-shows** | Name-only attendee data, requester attribution, timing and corrections agreed; safe identity changes remain detailed design |
 | **Cash sessions and late credits** | Open session required for cash, explicit opening, serialized manual close; detailed reporting cutoffs/financial correction mechanics remain design work without rewriting closed sessions |
-| **Direct WhatsApp human messages** | Confirm Evolution/Baileys detection against the pilot version; use explicit CRM takeover as reliable fallback |
 | **Authorization model and RLS** | Role-only capabilities and protected Admin operations; finalize permission catalog, tenant constraints and optional defense-in-depth RLS during detailed design |
 | **Infrastructure capacity and costs** | Test real load, connection reliability and agent usage; avoid unverified VPS density assumptions |
 | **Future tenant migration** | Preserve tenant-scoped identifiers/relations now; do not build migration tooling yet |
@@ -390,7 +393,7 @@ Only pursue these when justified by pilot evidence and an updated product decisi
 - **Integrated payments:** Mercado Pago, automated confirmations, bank integrations, automated refund handling and reconciliation.
 - **Calendar and discovery integrations:** Google Calendar synchronization, Google Business Profile/API functionality and additional supported acquisition channels.
 - **Advanced scheduling:** Multi-resource atomic bundles, complex recurring bookings, memberships, capacity/group rules and more specialized availability policies.
-- **Advanced conversational service:** Official WhatsApp Cloud API adapter, further channels, richer handoff/knowledge management and media beyond currently supported text/images/PDF transfer evidence.
+- **Advanced conversational service:** An official WhatsApp or Coexistence adapter may be added later against the same neutral port. It is not an MVP fallback. Further channels, richer handoff and knowledge management, and media beyond text, images and PDF transfer evidence also stay later. Activating the deferred reminder and waitlist sends requires its own decision.
 - **Specialized vertical modules:** Sports-club bar POS, inventory, commissions and industry-specific financial/operational functionality.
 - **Commercial and infrastructure tooling:** Tenant export/migration utilities, subscription billing, reseller management, metrics, scaling limits and higher-availability options.
 

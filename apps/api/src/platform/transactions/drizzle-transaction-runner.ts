@@ -8,9 +8,10 @@ import {
   type DatabaseTransaction,
 } from '@agendoxa/database';
 import type { TenantGuard } from './tenant-guard.js';
-import type {
-  TransactionRunner,
-  TransactionScope,
+import {
+  TenantNotFoundError,
+  type TransactionRunner,
+  type TransactionScope,
 } from './transaction-runner.js';
 
 /** The Drizzle transaction behind a scope, for persistence adapters only. */
@@ -25,13 +26,8 @@ export type { DatabaseTransaction };
  */
 export const LOCK_TIMEOUT_MS = 5_000;
 
-/** The tenant to guard does not exist: a defect of the caller's context. */
-export class TenantNotFoundError extends Error {
-  constructor(readonly tenantId: string) {
-    super('The tenant to lock does not exist');
-    this.name = 'TenantNotFoundError';
-  }
-}
+// Declared in the plain contract; re-exported for existing imports.
+export { TenantNotFoundError };
 
 const openTransactions = new WeakMap<TransactionScope, DatabaseTransaction>();
 

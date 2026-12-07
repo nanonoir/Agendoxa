@@ -6,7 +6,7 @@
 
 ## Shared Rules (Apply to All Cases)
 
-- **Channels:** Customer self-service is through **individual WhatsApp chats** only; the public landing is informational and links to `wa.me`. Authenticated Staff/Admin use the **mobile-first CRM**, including when WhatsApp is offline.
+- **Channels:** Customer self-service is through **individual WhatsApp chats** only. The public landing is informational and links to operational public `wa.me` numbers under BR-CH-02. Authenticated Staff/Admin use the **mobile-first CRM**, including when WhatsApp is offline.
 - **Authority:** WhatsApp/AI and CRM call the **same tenant-scoped booking core**. The AI executes authorized customer-context tools, never Staff/Admin privileges. [Permission matrix](./actors.md#2-permissions-matrix).
 - **Personnel authorization:** In every CRM case and diagram, Staff/Admin is actor shorthand, not an unconditional grant: an active tenant membership and the applicable role permission are required and checked by the backend. Role management, agreed-price changes, commercial exceptions, refunds, post-close cash adjustments and global AI control retain their Admin-only boundaries.
 - **Exclusivity:** Availability inquiries do not reserve a slot; bookings, HOLDs and exclusive waitlist offers must prevent overlapping allocations for the same resource/time.
@@ -28,8 +28,8 @@ flowchart TB
     CUSTOMER --> WA
     PERSONNEL[Staff and Admin] --> CRM[Mobile-first CRM]
     PERSONNEL -.->|Direct human reply| WA
-    WA <--> EVO[Evolution API and Baileys]
-    EVO <--> MSG[Messaging and AI/human control]
+    WA <--> WAHA[WAHA on a private network]
+    WAHA <--> MSG[Messaging and AI/human control]
     MSG <--> AI[LangGraph and authorized tools]
     MSG <--> CRM
     AI --> UC[NestJS authorized use cases]
@@ -46,7 +46,7 @@ flowchart TB
     JOB --> MSG
 ```
 
-**Continuity:** WhatsApp/Evolution failure interrupts customer self-service, **not** CRM operations. Google Business Profile may have a manually configured WhatsApp link; no Google Business Profile API integration is included.
+**Continuity:** A WAHA or WhatsApp failure interrupts customer self-service, **not** CRM operations or internal notices. The failure is not a pause or a retirement. Google Business Profile may have a manually configured WhatsApp link; no Google Business Profile API integration is included.
 
 ## Use-Case Index
 
@@ -107,7 +107,7 @@ flowchart TD
 2. Show price, service/resource, date/time and conditions; customer explicitly confirms before expiry.
 3. Confirm and notify; no payment or human approval is inferred.
 
-**Alternatives:** Slot conflict → alternatives/waitlist. No confirmation by deadline → expire/release. BLOCKED denies WhatsApp creation; booking-capable CRM personnel may create a warned/attributed exception without lifting the block, preserving other payment/policy conditions. Walk-ins need name, optional phone; CRM confirmed bookings notify with phone/available channel. Exceptional openings never override blocks/claims.
+**Alternatives:** Slot conflict → alternatives/waitlist. No confirmation by deadline → expire/release. BLOCKED denies WhatsApp creation; booking-capable CRM personnel may create a warned/attributed exception without lifting the block, preserving other payment/policy conditions. Walk-ins need name, optional phone. A manual CRM confirmation is visual only. A successful automatic creation has one internal notice, not an independent WhatsApp send. Exceptional openings never override blocks/claims.
 
 **Result:** Confirmed exclusive booking, or released HOLD without confirmation. Requester controls future WhatsApp management through the originating number.
 
@@ -449,16 +449,16 @@ flowchart TD
 <a id="cu-14"></a>
 ## CU-14 — Take Over and Return a WhatsApp Conversation
 
-**Actor/channel:** Staff/Admin → CRM inbox or direct business WhatsApp. **Trigger:** Human requested, AI cannot resolve, or staff chooses takeover. **Preconditions:** Same tenant; global AI status known.
+**Actor/channel:** Staff/Admin → CRM inbox. A confirmed native WhatsApp reply can also start handoff when detection is reliable. **Trigger:** Human requested, AI cannot resolve, unidentified origin while the ambiguity policy is active, or staff chooses takeover. **Preconditions:** Same tenant. Global AI, connection AI and channel availability are known and stay independent.
 
 **Main flow**
-1. Escalation enters a **shared CRM inbox** with conversation history and summary.
-2. Staff/Admin takes chat; AI **pauses only in that conversation**. Human replies from CRM or supported direct WhatsApp.
-3. AI resumes on **manual handback** or **60 minutes without a human reply**, **only if globally enabled**.
+1. Escalation enters a **shared CRM inbox** with conversation history and a summary. The conversation stays on its connection.
+2. Staff/Admin takes that chat indefinitely or on its temporary expiry. Automatic replies pause only there. A command already admitted may finish; no new mutation starts from the live graph.
+3. Automatic replies resume on **manual handback**, or after the stored temporary expiry, only when global AI and that connection's AI allow it. The default expiry is 30 minutes, with a connection preset of 15, 30 or 60. Each new confirmed human reply extends it.
 
-**Alternatives:** Each human reply resets the timer. Admin alone controls global AI on/off (temporarily or indefinitely). Direct WhatsApp detection requires pilot validation; **explicit CRM takeover is reliable fallback**, and bot messages must not count as human. AI resuming never verifies or approves a payment. Messaging outage does not stop CRM booking operations.
+**Alternatives:** A preset change does not move the current expiry. An indefinite takeover does not become temporary when someone replies. Bot messages and ambiguous events do not extend the expiry. An ambiguity suspension is distinct and is released only by authorized review or handback. Suppressed replies are not sent on return, and messages from the takeover stay context. AI resuming never verifies or approves a payment. A messaging outage does not stop CRM booking operations.
 
-**Result:** Human/AI handoff without overlapping answers. Individual chats support text, images and PDF transfer evidence with explicit-inability text fallback; no voice notes/groups. Incoming messages are grouped after five seconds of inactivity.
+**Result:** Human and automatic replies do not overlap. Individual chats support text, images and PDF transfer evidence with explicit-inability text fallback; no voice notes or groups. Incoming messages are grouped after five seconds of inactivity.
 
 ```mermaid
 flowchart TD
@@ -467,9 +467,9 @@ flowchart TD
     B -->|Yes| D{Human currently handling this chat?}
     D -->|No| E[Debounce 5 seconds, then AI reply]
     D -->|Yes| F[AI paused for this chat]
-    F --> G{Manual handback or 60 minutes without human reply?}
+    F --> G{Manual handback or stored temporary expiry passed?}
     G -->|No| F
-    G -->|Yes| H{Global AI still enabled?}
+    G -->|Yes| H{Global AI and connection AI still allow replies?}
     H -->|Yes| E
     H -->|No| C
     E --> I{Needs human or policy exception?}
@@ -503,7 +503,7 @@ flowchart TD
 
 **Alternatives:** Missing/revoked relevant consent suppresses proactive sends; cancellation suppresses reminders. One four-option question records independent reusable preferences, no repeated prompt per operation. Confirmed failure gets one valid retry; sent/delivered/read do not. Unknown send outcome requires recovery or CRM attention without automatic resend, priority extension or frozen capacity. No age-based purge runs in the MVP; see [UC-03 §18](../uc-03/business-rules.md#18-personal-data-and-retention-dat).
 
-**Result:** Authorized proactive messaging only. If the computed reminder time is at or before confirmation, omit it; confirmation is a separate notice. Rescheduling invalidates the old reminder and schedules a new one only if applicable; cancellation prevents sending. Calendar rules use tenant timezone and instants use UTC, including day crossings. Consent grants and revocations alone are audited transactionally with actor, channel, scope and time; individual messages and retries are not consent audit events. Recheck before each attempt.
+**Result:** Authorized proactive messaging only, when that deferred send is later activated. This case is not an MVP WhatsApp send (BR-NOT-06). If the computed reminder time is at or before confirmation, omit it. Rescheduling invalidates the old reminder and schedules a new one only if applicable; cancellation prevents sending. Calendar rules use tenant timezone and instants use UTC, including day crossings. Consent grants and revocations alone are audited transactionally with actor, channel, scope and time; individual messages and retries are not consent audit events. Recheck before each attempt. A manual booking command confirms visually. A successful automatic creation, cancellation or reschedule has its own internal notice and is not this case.
 
 ## Cross-Cutting Verification Examples
 
@@ -515,7 +515,7 @@ flowchart TD
 | Several waitlisted customers claim simultaneously | One atomic ten-minute HOLD winner; only winner gets transfer instructions, not confirmed booking | [CU-06](#cu-06) |
 | Change of a confirmed booking requires more deposit | Move confirmed booking atomically first; verify difference later, without automatic cancellation | [CU-09](#cu-09) |
 | Cash counted below expected | Manual close allowed with documented variance | [CU-13](#cu-13) |
-| Human stops responding for 60 minutes | Resume AI only if global mode remains enabled | [CU-14](#cu-14) |
+| Temporary handoff expiry passes | Resume automatic replies only if global AI and that connection's AI still allow them, and the takeover was not indefinite | [CU-14](#cu-14) |
 
 ## Customer Data Deletion Request
 
@@ -529,7 +529,7 @@ The customer asks by chat from the same number and confirms. Their data is block
 4. Applicable legal refund duties and legal validation of data deletion; evidence fallback, partial-deposit protection, abuse supervision and cancellation/business authority are resolved.
 5. Date-based reporting/financial correction representation; cash sessions survive midnight until manual close.
 6. How a barbecue area is configured for a specific club; **no required atomic multi-resource booking**.
-7. Reliability/fallback for detecting direct human WhatsApp replies through Evolution/Baileys.
+7. Reliable native detection of a direct human WhatsApp reply remains a commercial-pilot gate for WAHA/GOWS. It is not certified here. CRM takeover does not replace it.
 
 ## UC-01 Acceptance Check
 

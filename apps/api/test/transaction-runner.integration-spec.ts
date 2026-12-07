@@ -9,6 +9,7 @@ import {
   tenants,
   type DatabaseConnection,
 } from '@agendoxa/database';
+import type { ArgumentsHost } from '@nestjs/common';
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import {
@@ -23,6 +24,7 @@ import {
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
 import { TenantsModule } from '../src/modules/tenants/index.js';
+import { ProblemDetailsFilter } from '../src/platform/http/problem-details.filter.js';
 import {
   DrizzleTransactionRunner,
   TenantNotFoundError,
@@ -65,6 +67,26 @@ const tenantB = randomUUID();
 function pgCode(error: unknown): string | undefined {
   const value = error as { code?: string; cause?: { code?: string } };
   return value.code ?? value.cause?.code;
+}
+
+/** The problem the HTTP filter writes for an error, with its status. */
+function problemFor(error: unknown): { status?: number; body: unknown } {
+  let status: number | undefined;
+  let body = '';
+  const response = {
+    status: (value: number) => ((status = value), response),
+    setHeader: () => response,
+    type: () => response,
+    send: (value: string) => ((body = value), response),
+  };
+  const host = {
+    switchToHttp: () => ({
+      getRequest: () => ({ method: 'GET', path: '/', header: () => undefined }),
+      getResponse: () => response,
+    }),
+  } as unknown as ArgumentsHost;
+  new ProblemDetailsFilter().catch(error, host);
+  return { status, body: JSON.parse(body) as unknown };
 }
 
 describe('DrizzleTransactionRunner on PostgreSQL', () => {
@@ -301,6 +323,15 @@ describe('DrizzleTransactionRunner on PostgreSQL', () => {
 
       expect(pgCode(error)).toBe('55P03');
       expect(work).not.toHaveBeenCalled();
+      // The real driver error, however Drizzle wraps it, reaches HTTP as a
+      // 409 problem without SQL (#74).
+      const problem = problemFor(error);
+      expect(problem.status).toBe(409);
+      expect(problem.body).toMatchObject({
+        code: 'conflict',
+        reason: 'resource_busy',
+      });
+      expect(JSON.stringify(problem.body)).not.toMatch(/tenants|lock timeout/);
     } finally {
       await holder.query('ROLLBACK');
       holder.release();
