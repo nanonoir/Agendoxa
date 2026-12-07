@@ -74,6 +74,20 @@ export interface SessionLifecycleStore {
     verifiedSnapshot: string;
     session: SessionInsert;
   }): Promise<CommitResult>;
+  changePassword(input: {
+    userId: string;
+    verifiedSnapshot: string;
+    initiatingDigest: string;
+    replacementCredential: string;
+    replacement: SessionInsert;
+    at: Date;
+  }): Promise<CommitResult>;
+  closeOthers(input: {
+    userId: string;
+    verifiedSnapshot: string;
+    initiatingDigest: string;
+    at: Date;
+  }): Promise<CommitResult>;
   findByDigest(tokenDigest: string): Promise<StoredSession | null>;
   revokePresented(tokenDigest: string, at: Date): Promise<boolean>;
 }

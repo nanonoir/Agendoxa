@@ -1,20 +1,35 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { SESSION_ABSOLUTE_LIFETIME_SECONDS } from '@agendoxa/shared';
-import { AuthenticationCore, type LoginResult } from './authentication-core.js';
+import {
+  AuthenticationCore,
+  type LoginResult,
+  type ReauthenticationResult,
+} from './authentication-core.js';
+import type {
+  PasswordHashResult,
+  PasswordVerifier,
+} from './password-verifier.js';
 import type {
   Account,
   Clock,
   CommitResult,
   SessionInsert,
   SessionLifecycleStore,
+  StoredSession,
   UserDirectory,
 } from './ports.js';
 
 const LIFETIME_MS = SESSION_ABSOLUTE_LIFETIME_SECONDS * 1000;
 
+export interface AuthenticatedActor {
+  userId: string;
+  sessionToken: string;
+}
+
 export interface SessionLifecycleDeps {
   auth: AuthenticationCore;
   users: UserDirectory;
+  passwords: PasswordVerifier;
   sessions: SessionLifecycleStore;
   clock: Clock;
   /** Test seam. Production draws 32 bytes from the CSPRNG. */
@@ -22,6 +37,7 @@ export interface SessionLifecycleDeps {
 }
 
 type Denied = Exclude<LoginResult, { kind: 'authenticated' }>;
+type ProofDenied = Exclude<ReauthenticationResult, { kind: 'verified' }>;
 
 export type IssuedSession = {
   token: string;
@@ -32,6 +48,18 @@ export type IssuedSession = {
 export type SignInSessionResult =
   | ({ kind: 'authenticated'; userId: string } & IssuedSession)
   | Denied
+  | { kind: 'rejected' }
+  | { kind: 'unavailable' };
+
+export type CloseOthersResult =
+  | { kind: 'closed' }
+  | ProofDenied
+  | { kind: 'rejected' }
+  | { kind: 'unavailable' };
+
+export type PasswordChangeResult =
+  | ({ kind: 'replaced' } & IssuedSession)
+  | ProofDenied
   | { kind: 'rejected' }
   | { kind: 'unavailable' };
 
@@ -55,8 +83,22 @@ export function commitAllowsIssue(
   );
 }
 
+/** Adapters call this inside the locked transaction, not before it. */
+export function commitAllowsInitiator(
+  session: StoredSession | null,
+  userId: string,
+  at: number,
+): boolean {
+  return (
+    session !== null &&
+    session.userId === userId &&
+    session.revokedAt === null &&
+    session.expiresAt.getTime() > at
+  );
+}
+
 /**
- * Issues, resolves and revokes the presented session.
+ * Issues, resolves, revokes and rotates sessions.
  * Admission and bcrypt stay outside the store.
  * No HTTP, Nest wiring, or database adapter in this delivery.
  */
@@ -123,6 +165,80 @@ export class SessionLifecycle {
     } catch {
       return { kind: 'unavailable' };
     }
+  }
+
+  async closeOthers(
+    actor: AuthenticatedActor,
+    password: string,
+  ): Promise<CloseOthersResult> {
+    const ready = await this.proof(actor, password);
+    if (ready.kind !== 'ready') return ready;
+    const decision = await this.gate(() =>
+      this.deps.sessions.closeOthers({
+        userId: actor.userId,
+        verifiedSnapshot: ready.snapshot,
+        initiatingDigest: ready.digest,
+        at: this.deps.clock.now(),
+      }),
+    );
+    return { kind: decision === 'committed' ? 'closed' : decision };
+  }
+
+  async changeOwnPassword(
+    actor: AuthenticatedActor,
+    currentPassword: string,
+    nextPassword: string,
+  ): Promise<PasswordChangeResult> {
+    const ready = await this.proof(actor, currentPassword);
+    if (ready.kind !== 'ready') return ready;
+    let hashed: PasswordHashResult;
+    try {
+      hashed = await this.deps.passwords.hash(nextPassword);
+    } catch {
+      return { kind: 'unavailable' };
+    }
+    if (!hashed.ok) {
+      return hashed.reason === 'rejected'
+        ? { kind: 'validation' }
+        : { kind: 'unavailable' };
+    }
+    const minted = this.mint(this.deps.clock.now());
+    if (!minted) return { kind: 'unavailable' };
+    const decision = await this.gate(() =>
+      this.deps.sessions.changePassword({
+        userId: actor.userId,
+        verifiedSnapshot: ready.snapshot,
+        initiatingDigest: ready.digest,
+        replacementCredential: hashed.verifier,
+        replacement: minted.session,
+        at: minted.issuedAt,
+      }),
+    );
+    if (decision !== 'committed') return { kind: decision };
+    return {
+      kind: 'replaced',
+      token: minted.token,
+      csrfToken: minted.csrfToken,
+      expiresAt: minted.expiresAt,
+    };
+  }
+
+  private async proof(
+    actor: AuthenticatedActor,
+    password: string,
+  ): Promise<
+    | { kind: 'ready'; snapshot: string; digest: string }
+    | ProofDenied
+    | { kind: 'rejected' }
+  > {
+    const verified = await this.deps.auth.reauthenticate(
+      actor.userId,
+      password,
+    );
+    if (verified.kind !== 'verified') return verified;
+    const digest = digestPresented(actor.sessionToken);
+    if (!digest) return { kind: 'rejected' };
+    return { kind: 'ready', snapshot: verified.credentialSnapshot, digest };
   }
 
   private mint(issuedAt: Date): Mint | null {
