@@ -55,7 +55,7 @@ UC-01 assumes these behaviors (as preconditions or alternatives) but does not ca
 | Case | Gap in UC-01 | Source | Overlap check | Still a proposal |
 |---|---|---|---|---|
 | [CU-17](#cu-17) Sign in to the CRM | ACT-03/ACT-05 use an "authenticated CRM", but no case covers access or tenant context. | `mvp.md` §5.1 Tenants and identity; §12 #1 | Other CRM cases take it as a precondition; none describes it. | Not revealing whether an account exists (A1). |
-| [CU-18](#cu-18) Connect the WhatsApp channel | EXT-02 is mandatory, but no case connects or monitors it. | `mvp.md` §5.1 WhatsApp | CU-15 configures the AI mode, not the connection. | **Actor (Admin)**; rejecting a number already linked to another tenant (A4). |
+| [CU-18](#cu-18) Connect the WhatsApp channel | EXT-02 is mandatory, but no case connects or monitors it. | `mvp.md` §5.1 WhatsApp | CU-15 configures the AI mode, not the connection. | **Actor (Admin)**; several connections; reject a number or instance already active or paused anywhere in the installation (A4). |
 | [CU-19](#cu-19) Manage reminder/waitlist preferences | One four-option question obtains independent reusable preferences; CU-05 enrolls specific interest. | UC-03 BR-NOT-09 | CU-16 consumes current scope; no repeated consent question in CU-05. | Recording in-person consent from CRM remains a proposal; question/timing resolved. |
 | [CU-20](#cu-20) Onboard a new business | No case creates a tenant or its first Admin. | `mvp.md` §5.1 Tenants and identity; ACT-06 | CU-15 configures an existing tenant; CU-20 only creates it. | **Actor (technical operator)**; minimum setup to accept bookings. |
 | [CU-21](#cu-21) View and operate the agenda | Several CRM cases start "from the agenda", which is not specified. | `mvp.md` §7.1 | CU-15's "today overview" is a summary; CU-21 is the operational schedule. | What is highlighted (A1). |
@@ -141,7 +141,7 @@ All 23 cases are **Required** by `mvp.md` v0.3 and UC-03. The implementation pri
 | [CU-07](#cu-07) | Consult the requester's future bookings | Customer | WhatsApp | Required — §5.1 Bookings; §12 #7 | 4 | **P1** | Needed for customer cancel/reschedule. |
 | [CU-14](#cu-14) | Take over and return a conversation | Staff/Admin | CRM / direct WhatsApp | Required — CRM takeover (§12 #13); Could — direct WhatsApp detection | 4 | **P1** | Safety net when the AI cannot resolve. |
 | [CU-19](#cu-19) | Manage independent notice preferences in one question | Customer | WhatsApp | Required — §8.3; §12 #12 | 4 | **P1** | Reusable preferences gate both notice kinds independently; CU-05 records voluntary specific interest. |
-| [CU-16](#cu-16) | Send a consented reminder or waitlist notice | System | WhatsApp | Required — §5.1 Notifications; §12 #12 | 4 | **P1** (reminder) · **P2** (waitlist notice) | Reminder is core; the waitlist notice follows CU-06. |
+| [CU-16](#cu-16) | Send a consented reminder or waitlist notice | System | WhatsApp | Rules retained — §8.3; §12 #12. Not an MVP WhatsApp send (BR-NOT-06) | 4 | **P1** (reminder) · **P2** (waitlist notice) | The rules stay for a later activation. The waitlist notice follows CU-06. |
 | [CU-04](#cu-04) | Create bookings for other attendees | Customer requester; Staff/Admin | WhatsApp / CRM | Required — §5.1 Customers; §12 #7, #10 | 1 (data) → 4 | **P2** | Extends CU-02/CU-03; its data is needed from P0. |
 | [CU-12](#cu-12) | Manage customer incidents and restrictions | Staff/Admin | CRM | Required — §5.1 Customers; §12 #10 | 3 | **P2** | Needs no-show history from CU-10. |
 | [CU-13](#cu-13) | Open and close the shared cash register | Admin / permitted personnel | CRM | Required — §5.1 Cash register; §12 #11; Could — automatic opening | 3 | **P1** | Cash collection in CU-11 requires an open session. |
@@ -217,7 +217,7 @@ These are runtime chains, not dependencies. Some of them loop (a released slot b
 | An offer is created | CU-06 step 2 | Notice in CU-16 |
 | An offer is accepted | CU-06 step 4 | CU-02 step 3 or CU-03 step 3 |
 | A HOLD deadline is reached | CU-02, CU-03, CU-06 | CU-22 |
-| A booking is confirmed or moved | CU-02, CU-03, CU-09 | State-aware notice/reminder scheduling; first four-option preference question if no recorded choice, no repeated prompts |
+| A booking is confirmed, cancelled or moved | CU-02, CU-03, CU-08, CU-09 | Deferred reminder scheduling stays specified and is not an MVP send. A successful automatic operation creates one internal notice; a manual command confirms visually |
 | No acceptable slot, or a fixed time | CU-01 A2/A3 | CU-05 |
 | The AI cannot resolve, a tool fails, or a human is requested | Any WhatsApp case | CU-14 |
 | A no-show is recorded or corrected | CU-10 | Label recalculated, visible in CU-12 |
@@ -235,7 +235,7 @@ Follows `mvp.md` v0.3 §11. A case that spans several stages is listed where eac
 | **1. Core booking domain** | CU-20; CU-17 (memberships, roles); CU-15 (catalog and hours as data); CU-02 (conflict-safe booking); CU-22; CU-04 (requester/attendee data) | Two isolated tenants; bookings and HOLDs that cannot overlap; idempotent expiry. |
 | **2. Business-facing web** | CU-17 (CRM sign-in); CU-15 (CRM configuration); CU-21; CU-02 (walk-in); CU-08, CU-09 (CRM, without deposit workflow; enforce applicable configured policies) | Staff run the agenda of both verticals manually; the landing links to WhatsApp. |
 | **3. Deposits and operations** | CU-03 (review queue, verification, CRM booking with deposit); CU-08, CU-09 (notice, exceptions, deposits); CU-10; CU-11; CU-12; CU-13; CU-05, CU-06 (mechanics) | Transfer review, partial/mixed payments, cash close with difference, no-show label and restrictions, exclusive offers. |
-| **4. WhatsApp + AI** | CU-18; CU-01; CU-02, CU-03, CU-04, CU-07, CU-08, CU-09 (WhatsApp); CU-05, CU-06 (conversation); CU-14; CU-16; CU-19; CU-23 | End-to-end conversational booking with and without deposit, handoff, reminders and waitlist messages. |
+| **4. WhatsApp + AI** | CU-18; CU-01; CU-02, CU-03, CU-04, CU-07, CU-08, CU-09 (WhatsApp); CU-05, CU-06 (conversation); CU-14; CU-19; CU-23. CU-16 stays specified and is not sent | End-to-end conversational booking with and without deposit, and handoff. Independent reminder and waitlist sends stay deferred. |
 | **5. Pilot validation** | All | `mvp.md` §12 acceptance criteria. |
 
 **For DOM-01:** consider requester/attendee distinction, restrictions, verification and occupancy from stage 1. Offer and booking claims are distinct; see [UC-03](../uc-03/business-rules.md) for occupancy rules.
@@ -265,7 +265,7 @@ Each case links to its UC-01 summary and diagram; what follows adds numbered ste
 - **Participants:** AI agent; availability core.
 - **Channel:** WhatsApp.
 - **Trigger:** The customer asks about services, prices, hours, a resource or a time.
-- **Preconditions:** The message arrives through the tenant's validated connection ([CU-18](#cu-18)); catalog and hours are configured ([CU-15](#cu-15)); the conversation is not under human takeover ([CU-14](#cu-14)).
+- **Preconditions:** The message arrives through one validated active connection of the tenant ([CU-18](#cu-18)); catalog and hours are configured ([CU-15](#cu-15)); the conversation is not under human takeover or an active ambiguity suspension ([CU-14](#cu-14)). Availability shown is limited to that connection's resource scope.
 
 #### Main Flow
 1. The customer writes one or more messages; they are grouped as described in UC-01 before the AI replies.
@@ -309,7 +309,7 @@ Each case links to its UC-01 summary and diagram; what follows adds numbered ste
 2. The system creates the exclusive **10-minute HOLD**.
 3. The AI shows the summary (service/resource, attendee, date/time, price, cancellation notice) and asks for explicit confirmation.
 4. The customer confirms before the HOLD expires.
-5. Confirm and notify; if no recorded preferences, ask the optional four-option question in [CU-19](#cu-19). Never re-prompt recorded refusal/choices. CRM confirmation is transactional, not reminder consent.
+5. Confirm the booking. The conversational reply states the result and is not an independent notice. The successful automatic creation produces one internal personnel notice ([BR-NOT-12](../uc-03/business-rules.md#14-notifications-and-consent-not)); NOT-01 and RES-05 specify the triggering committed fact, not a notice for each intermediate tool step. Once the deferred [CU-19](#cu-19) is active, ask the optional four-option question only if no preferences were recorded. Never re-prompt a recorded refusal or choices. Asking does not send a reminder.
 
 #### Alternatives and Exceptions
 - **A1 — Concurrent conflict:** At step 2, if the slot was taken by another booking, HOLD or offer, no HOLD is created and the AI returns to CU-01 A2.
@@ -318,7 +318,7 @@ Each case links to its UC-01 summary and diagram; what follows adds numbered ste
 - **A4 — Full prepayment restriction:** At step 1, the flow switches to [CU-03](#cu-03) with a 100% requirement.
 - **A5 — Blocked customer:** WhatsApp creation is denied without exposing the internal label. CRM personnel with booking-creation permission may create an exceptional booking after an internal warning; record actor/exception and leave restriction active. No extra exception permission or unblock step; other policies still apply.
 - **A6 — Future-booking limit reached:** At step 1, the booking is declined and the limit explained.
-- **A7 — CRM walk-in:** Staff/Admin enter name (required), phone (optional), service, resource, date and time. The same occupancy check runs and the booking is confirmed directly, without a HOLD, with origin CRM. If the backend determines that a deposit is required, the booking follows the [CU-03 CRM flow](#cu-03-crm).
+- **A7 — CRM walk-in:** Staff/Admin enter name (required), phone (optional), service, resource, date and time. The same occupancy check runs and the booking is confirmed directly, without a HOLD, with origin CRM. Success is shown visually and creates no separate notice. If the backend determines that a deposit is required, the booking follows the [CU-03 CRM flow](#cu-03-crm).
 - **A8 — Booking for someone else:** At step 1, see [CU-04](#cu-04).
 - **A9 — Outside regular hours:** Authorized availability roles may establish exceptional openings, available in CRM and WhatsApp, without overriding explicit blocks or active claims. Booking records the authorizing actor; see [UC-03](../uc-03/business-rules.md).
 
@@ -508,7 +508,7 @@ Staff/Admin book on behalf of the customer **without the 10-minute conversationa
 - **Participants:** AI agent.
 - **Channel:** WhatsApp.
 - **Trigger:** The customer asks for upcoming bookings, or wants to cancel or reschedule one.
-- **Preconditions:** Tenant and sender number identified.
+- **Preconditions:** Tenant and sender identified. Results stay inside that connection's resource scope.
 
 #### Main Flow
 1. The system queries the future, active bookings managed by the sender number in this tenant (held, under payment review or confirmed).
@@ -538,7 +538,7 @@ Staff/Admin book on behalf of the customer **without the 10-minute conversationa
 - **Participants:** AI agent; Admin (exceptions).
 - **Channel:** WhatsApp / CRM.
 - **Trigger:** A cancellation is requested.
-- **Preconditions:** Authorized active booking, including pending review/partial-deposit waiting. Existing HOLD withdrawal remains separately marked as a proposal in CU-02; current policies/permissions apply.
+- **Preconditions:** Authorized active booking, including pending review or partial-deposit waiting. On WhatsApp, the sender must manage it and the connection scope must include its resource. Existing HOLD withdrawal remains separately marked as a proposal in CU-02; current policies and permissions apply. A successful automatic cancellation creates one internal notice; a manual cancellation confirms visually.
 
 #### Main Flow (WhatsApp)
 1. The AI resolves the booking among those managed by the sender number ([CU-07](#cu-07)).
@@ -576,7 +576,7 @@ Staff/Admin book on behalf of the customer **without the 10-minute conversationa
 - **Participants:** AI agent; Staff/Admin (extra deposit verification); Admin (exceptions).
 - **Channel:** WhatsApp / CRM.
 - **Trigger:** A change of date/time, service or resource is requested.
-- **Preconditions:** A confirmed booking, managed by the requester (WhatsApp) or by tenant personnel (CRM).
+- **Preconditions:** A confirmed booking, managed by the requester (WhatsApp) or by tenant personnel (CRM). On WhatsApp, both the current resource and the destination must be inside the connection's scope. A successful automatic reschedule creates one internal notice; a manual reschedule confirms visually.
 
 #### Main Flow
 1. The backend checks ownership, notice window and reschedule limit (unlimited by default).
@@ -757,26 +757,27 @@ Staff/Admin book on behalf of the customer **without the 10-minute conversationa
 
 - **Primary actor:** Staff/Admin.
 - **Participants:** AI agent; customer.
-- **Channel:** CRM shared inbox; direct business WhatsApp.
-- **Trigger:** The customer asks for a human, the AI cannot resolve, or an employee decides to take over.
+- **Channel:** CRM shared inbox. A confirmed reply on the business WhatsApp can also start handoff when native detection is reliable.
+- **Trigger:** The customer asks for a human, the AI cannot resolve, the origin is unidentified while the ambiguity policy is active, or an employee decides to take over.
 - **Preconditions:** The conversation belongs to the tenant.
 
 #### Main Flow
-1. The escalation enters the shared CRM inbox with history and a summary.
-2. An employee takes the conversation; the AI pauses only in it.
-3. The employee replies from the CRM, or from the business WhatsApp app where direct replies can be detected.
-4. The AI resumes on manual handback or after 60 minutes without a human reply, only if global AI is enabled.
+1. The escalation enters the shared CRM inbox with that conversation's history and a summary. The conversation stays on its connection.
+2. An employee takes the conversation indefinitely or on the connection's temporary expiry. Automatic replies pause only in it.
+3. A backend command already admitted before the takeover may finish and be recovered with the same identity. The live graph does not start a new mutation. A reply not yet submitted is suppressed. A reply already submitted stays history.
+4. Automatic replies resume on manual handback, or after the stored temporary expiry, only if global AI is enabled and that connection still allows them. The default is 30 minutes. The connection preset is 15, 30 or 60. Each new confirmed human reply extends the expiry. A preset change does not move an expiry already in progress.
 
 #### Alternatives and Exceptions
-- **A1 — Human keeps replying:** Each human reply restarts the 60 minutes.
-- **A2 — Global AI disabled:** Messages wait for humans.
-- **A3 — Direct reply not detected:** Explicit CRM takeover is the reliable fallback; bot messages never count as human replies.
+- **A1 — Human keeps replying:** Each new confirmed human reply extends the temporary expiry. An indefinite takeover stays indefinite.
+- **A2 — Global AI disabled:** Messages wait for humans. Restoring global AI does not lift this takeover or an ambiguity suspension.
+- **A3 — Native reply or unidentified origin:** A confirmed human intervention always starts handoff. Reliable native detection is a commercial-pilot gate and is not replaced by CRM takeover. While the ambiguity policy is active, an unidentified origin is a separate suspension, released only by authorized review or handback, and it does not extend the human expiry. Bot messages never count as human replies.
 - **A4 — Payment under review when the AI resumes:** The AI never verifies or approves it.
-- **A5 — Messaging outage:** CRM operations continue.
+- **A5 — Messaging outage:** CRM operations continue. The outage is not a pause or a retirement.
+- **A6 — Return:** Messages received during the takeover stay context and do not start an execution. Suppressed replies are not sent.
 
 #### Outcome / Postconditions
-- **Success:** Handoff without overlapping answers.
-- **Failure:** If the takeover cannot be recorded, the AI stays active and the employee is warned *(proposal)*.
+- **Success:** Handoff without a new automatic reply overlapping the human. An admitted command can still complete, and a successful automatic result still has its internal notice.
+- **Failure:** If the takeover cannot be recorded, automatic replies stay active and the employee is warned *(proposal)*.
 
 #### Authorization
 - Matrix rows "Take over / hand back an individual conversation" and "Change global AI mode".
@@ -822,10 +823,10 @@ Configuration includes preference-order/resource rotation, booking lead time (de
 **UC-01:** [summary](../uc-01/flows.md#cu-16) · **Priority:** P1 reminder, P2 waitlist notice *(proposal)*
 
 - **Primary actor:** System automation.
-- **Participants:** Customer; WhatsApp/Evolution.
+- **Participants:** Customer; WAHA when this deferred send is later activated.
 - **Channel:** WhatsApp.
 - **Trigger:** A reminder is due, or an offer was created ([CU-06](#cu-06)).
-- **Preconditions:** An active booking or offer; timing in the tenant's timezone; valid consent of the right type ([CU-19](#cu-19) or [CU-05](#cu-05)).
+- **Preconditions:** An active booking or offer; timing in the tenant's timezone; valid consent of the right type ([CU-19](#cu-19) or [CU-05](#cu-05)). **This case is not an MVP WhatsApp send** ([BR-NOT-06](../uc-03/business-rules.md#14-notifications-and-consent-not)). Its rules stay for a later activation. The internal notice of a successful automatic booking change is [BR-NOT-12](../uc-03/business-rules.md#14-notifications-and-consent-not), not this flow.
 
 #### Main Flow
 1. Before sending, the job re-checks that the booking is still confirmed for the same slot (or the offer still active), consent is unrevoked, the connection is ACTIVE and a phone is present.
@@ -836,7 +837,7 @@ Configuration includes preference-order/resource rotation, booking lead time (de
 - **A1 — No consent, or revoked:** Nothing is sent.
 - **A2 — Booking cancelled, expired or moved:** No reminder for the old slot.
 - **A3 — Confirmed send failure:** One valid retry, then stop/advance eligible waitlist recipient as appropriate. Sent/delivered/read are not failures. An interrupted unknown outcome is recovered by provider correlation where supported, otherwise flagged in CRM without automatic resend; no priority extension or indefinite block. Durable intentions survive restart, with current authorization/validity rechecks.
-- **A4 — Past due at confirmation:** If start minus lead time is at or before confirmation, omit the reminder, without an attempt; confirmation is a separate notice. Rescheduling invalidates the old reminder and only schedules a future one. Calendar rules use the tenant timezone and instants use UTC, including day crossings.
+- **A4 — Past due at confirmation:** If start minus lead time is at or before confirmation, omit the reminder, without an attempt. Rescheduling invalidates the old reminder and only schedules a future one. Calendar rules use the tenant timezone and instants use UTC, including day crossings. Omitting the reminder does not create a WhatsApp confirmation.
 
 #### Outcome / Postconditions
 - **Success:** At most one logical reminder per booking slot, with its attempts recorded. WhatsApp delivery itself is not guaranteed exactly once.
@@ -888,31 +889,33 @@ Configuration includes preference-order/resource rotation, booking lead time (de
 **Proposed case** ([§2.1](#21-proposed-cases-cu-17-to-cu-23)) · **Priority:** P1 *(proposal)*
 
 - **Primary actor:** Admin *(proposal; UC-01 does not name the actor)*.
-- **Participants:** Evolution API + Baileys (EXT-02); technical operator (technical support only).
+- **Participants:** WAHA (EXT-02); technical operator (technical support only).
 - **Channel:** CRM.
-- **Trigger:** First setup, reconnection or an incident.
-- **Preconditions:** The installation has a working Evolution API service.
+- **Trigger:** First setup, another number, reconnection or an incident.
+- **Preconditions:** WAHA is reachable on the installation's private network. GOWS is used only after its qualification. Nothing falls back to another engine or provider automatically.
 
 #### Main Flow
-1. The Admin requests the connection from the CRM.
-2. The system creates or reuses the tenant's channel connection and shows a QR code.
+1. The Admin requests a connection from the CRM and chooses a general scope or a resource-limited scope.
+2. The system creates a channel connection for the tenant and shows a QR code.
 3. The Admin scans it with the business phone.
-4. The connection is recorded as the tenant's validated channel; incoming messages are attributed to this tenant.
-5. The CRM shows the connection status.
+4. The connection is recorded as one validated channel of this tenant. Incoming messages that resolve to it are attributed to this tenant and are answered on this same connection.
+5. The CRM shows lifecycle and technical status separately. The public landing lists the number only when it is public, enabled and operational, using the rules in [BR-CH-02](../uc-03/business-rules.md#1-channels-ch).
 
 #### Alternatives and Exceptions
 - **A1 — QR expired:** A new one is generated.
-- **A2 — Disconnection:** The status shows it; customer self-service is unavailable while the CRM and core keep working.
-- **A3 — Channel paused during an incident:** No proactive messages are sent and the AI stops replying. The connection keeps its number. Incoming messages are still stored in the CRM inbox, which shows that the channel is paused; personnel reply from the business phone ([BR-NOT-05](../uc-03/business-rules.md#14-notifications-and-consent-not)).
-- **A4 — Number or provider instance in use by another tenant:** Rejected *(proposal)* if the other connection is active or paused, because an incoming message must resolve to one tenant. An owner with two businesses needs two numbers.
-- **A5 — Connection retired:** The number and instance are freed for another tenant, and later messages to that connection are not processed. History is retained.
+- **A2 — Technical disconnection:** The status shows it. Customer self-service on that connection is unavailable while the CRM and core keep working. The connection is not paused or retired, and its number and instance stay reserved.
+- **A3 — Channel paused during an incident:** Agendoxa sends nothing on that connection, and the AI does not reply. Messages that arrive are stored. The connection keeps its number, instance, scope and history. Internal notices continue. Personnel have no CRM send path on that connection ([BR-NOT-05](../uc-03/business-rules.md#14-notifications-and-consent-not)).
+- **A4 — Number or provider instance already active or paused:** Rejected *(proposal)*, including another connection of the same tenant. An owner with two businesses needs two numbers. A retired connection does not hold the number.
+- **A5 — Connection retired:** The number and instance are freed, history is retained, and later events for that connection are not processed. An event that cannot be distinguished from this retired binding is not routed onto a new connection.
+- **A6 — Resource scope:** A limited connection may consult, create, cancel and reschedule only for its resources. A reschedule checks the current resource and the destination. CRM booking authority does not use this scope.
 
 #### Outcome / Postconditions
-- **Success:** One validated connection per tenant, with visible status.
-- **Failure:** No connection; WhatsApp cases are unavailable.
+- **Success:** One or more validated connections for the tenant, each with a visible status and an explicit scope.
+- **Failure:** No new connection. Existing connections are unchanged.
 
 #### Open Questions
 - Who connects the channel: Admin, technical operator or both — *pending (team)*.
+- The physical binding of a connection to resources is not fixed here.
 
 ---
 
