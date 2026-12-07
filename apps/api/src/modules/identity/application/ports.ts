@@ -49,3 +49,31 @@ export interface LoginIncidentSink {
 export interface TechnicalLog {
   securityIncidentFailed(): void;
 }
+
+/** Digest and CSRF only. The raw token and the credential stay out. */
+export interface StoredSession {
+  tokenDigest: string;
+  csrfToken: string;
+  userId: string;
+  issuedAt: Date;
+  expiresAt: Date;
+  revokedAt: Date | null;
+}
+
+export type SessionInsert = Omit<StoredSession, 'userId' | 'revokedAt'>;
+
+export type CommitResult = 'committed' | 'rejected';
+
+/**
+ * One method is one transaction under the global user-row lock.
+ * Re-read and writes commit together or roll back. No bcrypt here.
+ */
+export interface SessionLifecycleStore {
+  issue(input: {
+    userId: string;
+    verifiedSnapshot: string;
+    session: SessionInsert;
+  }): Promise<CommitResult>;
+  findByDigest(tokenDigest: string): Promise<StoredSession | null>;
+  revokePresented(tokenDigest: string, at: Date): Promise<boolean>;
+}
