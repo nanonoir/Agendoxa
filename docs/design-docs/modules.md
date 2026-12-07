@@ -2,6 +2,7 @@
 
 > **Status:** In Review — proposal; **not team-ratified or implemented**.
 > **Prepared:** 2026-11-08, on top of the [DOM-01 ERD](./erd.md), [DOM-02 tenancy](./tenancy.md), [UC-03 rules](../product-specs/uc-03/business-rules.md) and [invariants](../product-specs/uc-03/invariants.md), and the [architecture proposal](./target-architecture.md) v1.2.
+> **MSG-01 (2026-12-07):** channel ownership below follows [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md). Both stay `Proposed` until the team vote. The technical owner's plan does not record that vote and does not implement WAHA.
 > **Scope:** The functional modules of the NestJS modular monolith: responsibilities, data and operation ownership, allowed and prohibited dependencies, communication between modules, internal hexagonal structure, and the integration points that CON-02 and CON-03 must specify.
 > **Out of scope:** NestJS modules, endpoints, services or repositories as code; detailed API contracts ([CON-02 #11](https://github.com/nanonoir/Agendoxa/issues/11)); provider contracts ([CON-03 #12](https://github.com/nanonoir/Agendoxa/issues/12)); microservices or distributed infrastructure.
 > **Next step:** Team review. Decisions are `MOD-DM-XX`, all **Proposed**; open questions are `MOD-Q-XX` in [§10](#10-decisions-and-open-questions).
@@ -10,7 +11,7 @@
 
 - **Sources keep their roles.** Business rules and guarantees stay in [UC-03](../product-specs/uc-03/business-rules.md); entities and attributes in the [ERD](./erd.md); tenant context in [DOM-02](./tenancy.md). This file assigns them to modules and adds only the structural decisions they leave open. If it disagrees with them, they win and this file is corrected.
 - **It extends the architecture proposal.** The capability table ([§6.1](./target-architecture.md#61-business-capability-boundaries)), layer rules ([§6.2–§6.3](./target-architecture.md#62-example-internal-structure-for-a-rule-heavy-module)) and reviewable dependency rules ([§13.1](./target-architecture.md#131-reviewable-dependency-rules)) are linked, not repeated.
-- **Nothing here is implemented.** Today `apps/api` has `AppController` (`GET /health`) and `DatabaseModule`, and `packages/database` holds 17 of the 38 entities ([REP-02](./rep-02-core-persistence.md)). The structure in [§7](#7-internal-structure-and-hexagonal-separation) applies when the first business module is created, for example in [REP-03 #16](https://github.com/nanonoir/Agendoxa/issues/16), [#30](https://github.com/nanonoir/Agendoxa/issues/30) or [#31](https://github.com/nanonoir/Agendoxa/issues/31).
+- **These boundaries are not a messaging implementation.** Today `apps/api` serves `GET /health`, `DatabaseModule`, the public catalog module and a tenants slug lookup ([ARCHITECTURE.md](../../ARCHITECTURE.md)). `packages/database` holds 17 of the 38 entities ([REP-02](./rep-02-core-persistence.md)). Messaging, notifications, the agent, WAHA and pg-boss are not implemented. The structure in [§7](#7-internal-structure-and-hexagonal-separation) applies as further modules are added.
 - **Terms used below:**
 
 | Term | Meaning |
@@ -35,9 +36,9 @@
 | `catalog` | Services (including preconfigured combinations), professional and physical resources, service–resource compatibility, calendars, hours, blocks, openings, effective windows, booking policies and their per-field resolution ([MOD-DM-03](#mod-dm-03-booking-policies-belong-to-catalog)) | Build vertical-specific engines; decide occupancy | BR-CAT, BR-SEN-02 |
 | `bookings` | Booking lifecycle and transitions; occupancy through `SlotClaim`, its single authority ([MOD-DM-04](#mod-dm-04-bookings-owns-all-occupancy)); HOLDs; free-slot search; waitlist entries, rounds and invitations; change requests; outcomes and walk-in reuse; booking history; required-deposit snapshot | Depend on WhatsApp, Next.js or an LLM; record money; send messages itself | BR-RES, BR-CAN, BR-DISP-04/05/09, BR-CLI-10, lifecycle part of BR-SEN |
 | `payments` | Charges, receiving accounts and collection modes, payment instructions, evidence review, verified payments, manual allocations, refunds, recording corrections and shared cash sessions, movements and adjustments | Credit evidence automatically; mutate an original payment; change booking status directly | BR-COB, financial part of BR-SEN |
-| `notifications` | Logical notices and attempts, scheduling, send-time revalidation, retry and unknown-outcome handling | Duplicate a notice on retry; send without current consent and validity; change booking state | BR-NOT |
-| `messaging` | WhatsApp connections, webhook intake, persisted and deduplicated messages, conversations, AI/human control, the global AI switch, outbound sending | Grant business privileges; decide commercial policy | BR-HND, BR-AGT-05, BR-NOT-05, BR-CH-06–07 |
-| `agent` | Conversation orchestration, tool schemas that map to other modules' public use cases, escalation summaries | Persist business data except through public use cases; choose the tenant or requester; become a second booking core | BR-AGT |
+| `notifications` | Internal CRM notices for the proposed increment, plus deferred external notices and their attempts when that later scope is active | Duplicate a notice; change booking state; send an independent WhatsApp notice in the MVP; require a phone, connection or provider for an internal notice; store that notice as a provider `NotificationAttempt` | BR-NOT |
+| `messaging` | Several WhatsApp connections, authenticated webhook intake, persisted and deduplicated messages, one conversation per connection and sender, independent handoff controls, conversational sends on the originating connection | Grant business privileges; decide commercial policy; switch provider or number automatically; send independent MVP notices; expose provider secrets to the agent | BR-HND, BR-AGT-05, BR-NOT-05, BR-CH-06–07 |
+| `agent` | One shared graph and tools, concurrent runs across conversations, checkpoints isolated by tenant and conversation, escalation summaries | Persist business data except through public use cases; choose the tenant or requester; become a second booking core; read raw WAHA payloads or secrets; admit a new mutation from a live run during handoff | BR-AGT |
 | `audit` *(platform)* | Appending `AuditEvent` inside the caller's transaction; tenant audit queries | Act as booking history or as a financial ledger | BR-AUD |
 | `assets` *(platform)* | `StoredAsset` metadata, private storage and authorized download | Decide on its own whether evidence may be deleted | DM-14, BR-DAT-03 |
 
@@ -189,7 +190,9 @@ A topological order is `tenants`, `audit`, `assets`; `identity`; `customers`, `c
 
 ### 5.2 Coordination and asynchronous activation
 
-`workflows` invokes participating owner facades in one transaction for multi-owner business mutations. Agent tools call those coordinators for composite changes and owners directly for reads, without pass-through wrappers. `notifications` reads `bookings` and `customers` to revalidate and calls `messaging` for transport/status. A final invitation-send failure is coordinated above notifications and bookings, not reported through a callback into the higher coordinator. `messaging` persists and schedules a neutral, durable batch-ready signal; an `agent` handler consumes it through the messaging facade, never a responder callback registered back into messaging. Onboarding is a top-level coordinator, not a provisioning callback.
+`workflows` invokes participating owner facades in one transaction for multi-owner business mutations. Agent tools call those coordinators for composite changes and owners directly for reads, without pass-through wrappers. `notifications` reads `bookings` and `customers` to revalidate. It calls `messaging` only for a deferred external send, not for an internal CRM notice. A final invitation-send failure, still deferred with the waitlist, is coordinated above notifications and bookings, not reported through a callback into the higher coordinator. `messaging` persists and schedules a neutral, durable batch-ready signal; an `agent` handler consumes it through the messaging facade, never a responder callback registered back into messaging. Onboarding is a top-level coordinator, not a provisioning callback.
+
+The `notifications --> messaging` edge in the diagram is reserved for those deferred external sends. [NOT-01](https://github.com/nanonoir/Agendoxa/issues/117) must not take it.
 
 ### 5.3 Prohibited dependencies
 
@@ -197,6 +200,21 @@ A topological order is `tenants`, `audit`, `assets`; `identity`; `customers`, `c
 - Inverse finance ports, notice guards or responder/provisioning callbacks whose implementations create a real DI cycle.
 - Agent or messaging direct business-table writes; agent-selected tenant or requester; business rules in platform, inbound adapters, shared contracts or web.
 - External providers, LLM, WhatsApp or human waits inside transactions; a broker to replace local synchronous calls.
+- A provider client, raw WAHA payload or provider secret inside `agent`, `bookings` or `notifications`.
+
+### 5.4 Channel limits proposed by MSG-01
+
+**Status:** structural limits for [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md). Both stay `Proposed` until the team vote. Behavior and timings live in [architecture §10](./target-architecture.md#10-langgraph-whatsapp-human-handoff-and-durable-jobs). Nothing here is implemented.
+
+| Boundary | Owner and rule |
+|---|---|
+| Provider | `messaging` owns one neutral port. The MVP adapter is WAHA, separate and on a private network. GOWS is the first engine only after MSG-03 qualification. No automatic switch of provider, engine or number. YCloud, official Meta and Coexistence are not MVP deliverables. A provider failure does not block CRM or `bookings`. |
+| Connections | Several per tenant, general or limited to resources. Scope applies to every WhatsApp booking operation, including both ends of a reschedule. CRM RBAC stays independent. Reply on the originating connection. Conversation per connection and sender. Customer per tenant, linked only by a verified phone, never by name. Pause stores ingress and blocks outbound WhatsApp on that connection; it does not block internal notices. Retirement keeps history and frees the assignment. A technical outage is neither pause nor retirement. |
+| Handoff | Global AI, connection enablement, conversation intervention and channel availability are independent. `messaging` owns intervention, expiry and sending. An already admitted command may finish and be recovered with the same identity. A live graph cannot admit a new mutation during takeover. Do not kill the graph. Replies not yet submitted are suppressed and never resent. Messages received during handoff do not start an execution. |
+| Ambiguity | While the policy is active, an unidentified origin suspends automatic communication. That suspension is distinct from human handoff, does not extend the human expiry, and is released by authorized review or handback, or by turning off only that policy after MSG-03 evidence. Human takeovers and suppressed replies stay as they are. Confirmed human intervention always starts handoff. Reliable native detection remains a commercial-pilot gate. |
+| Internal notices | One internal CRM notice per committed successful automatic booking confirmation, cancellation or reschedule, even if the WhatsApp reply is suppressed or WAHA is down. Acquiring or expiring a HOLD produces no notice. Manual success is visual confirmation only. A failed operation produces no success notice. The committed result supports idempotent recovery; notice failure never blocks or reverses the booking. No phone, connection, provider, external-send permission or provider `NotificationAttempt`. Deferred reminders and waitlist invitations stay inactive. |
+| Agent | One shared graph and tools. Concurrent executions across conversations. Checkpoints and history isolated by tenant and conversation. Backend resolves authority. No raw WAHA data and no provider secrets. |
+| Landing | Only public, enabled and operational numbers. A resource view includes general connections and those that cover the resource. A general view labels each restricted connection with its resource and does not choose one. Exclude paused, retired and non-operational connections. |
 
 ## 6. Communication between modules
 
@@ -214,12 +232,13 @@ A coordinator opens one transaction for a multi-owner operation; an owner opens 
 
 | Operation | Same-transaction effects |
 |---|---|
-| Create booking/HOLD | Booking, occupancy, event, applied deposit calculation/snapshot; charge, frozen instruction where applicable, notices and durable expiry intent |
-| Evidence, rejection, partial funds, correction or expiry | Payment/review facts and booking transitions, notices and audit as applicable; recheck funds, review, deadline, start and occupancy before release. For both HOLD and correction-window expiry, the transaction rechecks timely receipt and unresolved screening before any human review exists, so a worker cannot release during analysis (BR-SEN-16, INV-SEN-02/03/10). The receipt and durable screening record commit before the provider call outside any transaction; the result is applied in a new transaction that rechecks current state. Screening never rerolls a HOLD or credits money |
-| Reschedule | New/old claims, booking/event, charge correction, preserved funds, any supplemental instruction and notices; confirmed remains confirmed when applicable; failure preserves original |
+| Create booking or acquire HOLD | Booking, occupancy, event, applied deposit calculation/snapshot; charge, frozen instruction where applicable, and durable expiry intent for a HOLD. Acquiring a HOLD does not generate a notice |
+| Confirm booking | Commit the authorized booking confirmation. An automatic confirmation qualifies for the separate post-commit CRM notice described in §6.3; manual success is visual confirmation only |
+| Evidence, rejection, partial funds, correction or expiry | Payment/review facts and booking transitions, deferred notice intentions and audit as applicable; recheck funds, review, deadline, start and occupancy before release. For both HOLD and correction-window expiry, the transaction rechecks timely receipt and unresolved screening before any human review exists, so a worker cannot release during analysis (BR-SEN-16, INV-SEN-02/03/10). HOLD expiry does not generate an MVP notice. The receipt and durable screening record commit before the provider call outside any transaction; the result is applied in a new transaction that rechecks current state. Screening never rerolls a HOLD or credits money |
+| Reschedule | New/old claims, booking/event, charge correction, preserved funds and any supplemental instruction; confirmed remains confirmed when applicable; failure preserves the original. WhatsApp reschedule checks both connection scopes. Only a committed successful automatic reschedule qualifies for the separate notice; a manual success is visual confirmation only |
 | Cash collection or refund | Payment/refund and movement against an open session, including authorized auto-open where applicable |
 | Early outcome and walk-in reuse | Outcome/history and private residual occupancy; chosen walk-in portion and remaining fragments change atomically |
-| Cancellation or confirmed deletion request | Booking/notice effects and release intent as applicable; deletion immediately closes waitlist entries and priority capacity, and permits the data use required to execute/revert the request or let personnel resolve booking/money |
+| Cancellation or confirmed deletion request | Booking effects and release intent as applicable; deletion immediately closes waitlist entries and priority capacity, and permits the data use required to execute/revert the request or let personnel resolve booking/money. Only a committed successful automatic cancellation qualifies for the separate notice; manual success is visual confirmation only |
 | Notice preference changes | Preferences, entry-specific provenance and scoped audit atomically |
 | Onboarding | Tenant root, roles/first Admin membership, calendar and policy, coordinated together |
 
@@ -229,12 +248,14 @@ A coordinator opens one transaction for a multi-owner operation; an owner opens 
 
 Required delayed work has a transactionally recorded intent or transactional scheduler enqueue, with tenant, IDs and deduplication key; consumers reload and recheck authoritative state and are idempotent. Delayed invalidation never replaces required transactional changes. No mandatory outbox, custom Job or consent entity is implied. Representation and recovery ownership of markers remain T-01/T-05 and CON-03 gates **before the first worker**, not an assertion that a field or event entity exists. No exactly-once delivery claim.
 
+For MVP booking notices, `notifications` projects one internal CRM notice after a successful automatic confirmation, cancellation or reschedule commits. Recovery uses the durable booking result and deduplicates by tenant and operation identity. That projection is not part of the booking transaction: a publication failure never blocks or reverses the booking. NOT-01 defines the projection and recovery mechanism; this rule requires neither a scheduler nor a messaging dependency (BR-NOT-12, INV-NOT-09, [CON-03 §4.4](./integration-contracts.md#44-internal-crm-operation-notices)).
+
 | Trigger | Durable follow-up and owner |
 |---|---|
 | Released booking capacity | `bookings` reevaluates eligible waitlist rounds after rechecking capacity, excluding private remainders |
 | Catalog block removed | A workflow persists a range/resource evaluation intent in `bookings` even without a prior booking or round; recovery reevaluates actual availability |
 | Confirmed second invitation-send failure | The invitation-dispatch ingress lives in `workflows/adapters/in/jobs` and invokes notifications' public prepare/send operations, with the provider call outside any transaction. Its coordinator then opens one transaction, asks `notifications` to record the final outcome and `bookings` to advance or record a durable advancement intent, under MOD-DM-08. Recovery of unfinished attempts uses the same coordinator and correlated facts/IDs; no result-only commit can lose advancement. Do not delete the entry or extend priority. Neither owner imports or calls back into workflows |
-| Unknown send outcome | Recover provider status when possible, otherwise personnel attention; no blind retry |
+| Unknown send outcome | Conversational replies and deferred external sends: recover provider status when possible, otherwise personnel attention; no blind retry. An internal CRM notice does not use provider recovery |
 | Incoming message batch | `messaging` records a durable neutral batch-ready signal; `agent` consumes through its public facade |
 | Deletion execution | Immediate effects remain transactional; owners handle permitted delayed deletion/anonymization with recovery and retention rechecks |
 
@@ -254,9 +275,9 @@ A single-owner job lives in that module's `adapters/in/jobs` and calls its own u
 |---|---|
 | HOLD expiry; initial-evidence correction-window expiry | State, deadline and intent: `bookings`. Inbound adapter and coordinator: `workflows` (with `bookings`, `payments`) |
 | Initial priority expiry, progressive invitation steps, entry expiry | `bookings` (single-owner) |
-| Booking notices: dispatch, one retry after a confirmed failure, status recovery | State and single-owner ingress: `notifications` |
-| Invitation dispatch/recovery that may advance a round | Notice/attempt state: `notifications`; round state: `bookings`; ingress and coordinator: `workflows` |
-| Five-second message grouping; 60-minute AI return | `messaging`; `agent` consumes the durable batch signal |
+| Deferred external booking notices: dispatch, one retry after a confirmed failure, status recovery | State and single-owner ingress: `notifications`. Not active in this increment; not the internal CRM notice |
+| Invitation dispatch/recovery that may advance a round | Notice/attempt state: `notifications`; round state: `bookings`; ingress and coordinator: `workflows`. Deferred with the waitlist |
+| Five-second message grouping; persisted conversation-control expiry | `messaging`. No timer per human reply. `agent` consumes the durable batch signal and does not start one for input received during handoff |
 | Deletion execution on day 30 | `workflows`, with owning participants |
 | Reconciliation of durable intents | The module that produced each intent |
 
@@ -295,7 +316,7 @@ Domain imports no framework, provider or foreign domain types. Application depen
 | Outbound persistence | Owner-only tables, transaction scope binding, exclusion-conflict translation |
 | Public contracts | Typed commands/queries and neutral outcomes; no finance port or notice guard |
 
-For a WhatsApp HOLD, the agent invokes the protected workflow with conversation-derived context. The workflow opens the shared scope; `bookings` rechecks restrictions, catalog compatibility, policy and windows inside it, acquires occupancy and calculates the applied requirement; `payments` and `notifications` contribute charge/instruction and notices where needed. Commit is atomic; an overlap yields conflict. No external provider is awaited in the transaction.
+For a WhatsApp HOLD, the agent invokes the protected workflow with conversation-derived context. The workflow opens the shared scope; `bookings` rechecks restrictions, catalog compatibility, policy and connection scope inside it, acquires occupancy and calculates the applied requirement; `payments` contributes charge and instruction where needed. Commit is atomic; an overlap yields conflict. No external provider is awaited in the transaction. Acquiring or expiring the HOLD generates no notice, and a suppressed WhatsApp reply does not cancel it. If a later automatic booking confirmation commits successfully, its result, not the HOLD, is eligible for the internal CRM notice in §6.3.
 
 ## 8. Integration points for CON-02 and CON-03
 
@@ -308,7 +329,7 @@ Issue [#11](https://github.com/nanonoir/Agendoxa/issues/11).
 | Topic | CON-02 defines | Constraint from this document |
 |---|---|---|
 | CRM endpoints | Routes, methods, inputs and outputs per operation | Each endpoint invokes an owner command or the multi-owner coordinator in [§4](#4-operations-by-module); it never writes tables itself |
-| Public endpoints | The read-only landing data | Proposed read composition above owners: `tenants` public profile and address, `catalog` active services and availability rules for regular hours, and `messaging` connected tenant number for the WhatsApp link. Each owner writes only its own data; an explicit public DTO allowlist excludes channel secrets and personnel fields. No public booking, cancellation or rescheduling (BR-CH-02, [architecture §11](./target-architecture.md#11-internal-api-and-integration-boundaries)). This composition remains a technical proposal, not team ratification. |
+| Public endpoints | The read-only landing data | Proposed read composition above owners: `tenants` public profile and address, `catalog` active services and availability rules for regular hours, and `messaging` public, enabled, operational numbers. A resource view includes general connections and those covering that resource; a general view labels each restricted connection with its resource and does not select one. Paused, retired and non-operational connections stay out. Each owner writes only its own data; an explicit public DTO allowlist excludes channel secrets and personnel fields. No public booking, cancellation or rescheduling (BR-CH-02, [architecture §11](./target-architecture.md#11-internal-api-and-integration-boundaries)). This composition remains a technical proposal, not team ratification. |
 | Authentication and tenant selection | Session or token, and how the CRM selects a business | Resolved by `identity`; a selected tenant only selects, it never authorizes (BR-TEN-02) |
 | Errors | HTTP mapping of the error categories | `not_found` for another tenant's record (EJ-01); `conflict` for occupancy races (EJ-08) |
 | Shared schemas | Which request and response schemas live in `packages/shared` | Only HTTP contracts used by `apps/web` and `apps/api`; never entities, database rows or domain objects. Inbound adapters validate with them and map to use-case inputs |
@@ -323,10 +344,10 @@ Issue [#12](https://github.com/nanonoir/Agendoxa/issues/12).
 
 | Integration | Port owned by | CON-03 defines | Constraint from this document |
 |---|---|---|---|
-| WhatsApp provider (Evolution API) | `messaging` | Send, webhook verification and normalization, connection status, provider identifiers and deduplication, status recovery | Only `messaging` talks to the provider. The tenant comes from the connection (INV-MSG-02). Provider capabilities are unvalidated (T-04) |
+| WhatsApp provider (WAHA, neutral port) | `messaging` | Authenticated intake, normalization, explicit connection, declared capabilities, correlated acceptance, definitive failure and uncertain result | Only `messaging` talks to WAHA. The tenant comes from the authenticated connection (INV-MSG-02). No fallback. Documentary approval does not certify the provider (MSG-03). Historical Evolution/Baileys direction is not this port |
 | Conversation runtime (LangGraph) | `agent` | Runtime adapter, tool input and output schemas, failures and escalation | Tools are inbound adapters of `agent` over the allowlist below. Tenant and requester come from the conversation (BR-AGT-02) |
 | Job scheduler (pg-boss) | Platform code | Schedule and cancel by deduplication key, transactional enqueue or durable intent with reconciliation, retries | Payload is `tenant_id` plus record IDs; handlers recheck state ([MOD-DM-09](#mod-dm-09-events-are-notifications-required-follow-ups-are-durable)); jobs per module in [§6.6](#66-jobs) |
-| Notice dispatch | `notifications` uses the `messaging` facade | How a notice becomes a message and how outcomes return | Internal calls and recoverable outcomes as in [§6.3](#63-events-and-durable-intents); no provider details in `notifications` |
+| Internal CRM notices | `notifications`, fed by a confirmed booking result | Idempotent projection and authorized read. No connection, phone, provider confirmation or transport `UNKNOWN` | Does not call `messaging`. A publication failure does not change the booking. pg-boss is not required unless that projection needs it. Deferred external dispatch, if later activated, is the separate `notifications` → `messaging` edge |
 | Private file storage | `assets` | Store, read through authorized access, delete; MIME and size validation | No public links (DM-14); deletion is decided by the record owners |
 | Receipt screening | `agent` adapter | Replaceable `receipt-screening` port; Gemini Flash is the requested direction and five seconds a latency objective, not a guarantee. CON-03 defines model, results, failures and recovery | Protected workflow accepts trusted screening outcomes; no bank-credit decision, payment rule or false rejection by AI. See [UC-03](../product-specs/uc-03/business-rules.md) |
 | Payments | — | **No bank-verification provider port** | The MVP has manual transfers verified by a person and cash (BR-SEN-07, BR-SEN-08, MVP §5.3); screening is not bank verification. |
@@ -347,7 +368,7 @@ Screening checks only whether an image/PDF is plausibly transfer evidence. The f
 
 Never exposed to the agent: verifying or allocating money, recording outcomes, cash operations, restrictions, exceptions, configuration and roles (BR-AGT-04, BR-IAM-07).
 
-**Simulated implementations for parallel work:** a fake WhatsApp provider that records sends and replays webhooks, a scripted conversation runtime, a scheduler that runs jobs on demand in tests, and in-memory storage. CON-03 decides their exact form.
+**Simulated implementations for parallel work:** a fake WhatsApp provider that records sends and replays webhooks, a scripted conversation runtime, a scheduler that runs jobs on demand in tests, and in-memory storage. CON-03 decides their exact form. The double does not certify WAHA. NOT-01 can project internal notices from simulated confirmed booking results and does not need the provider double.
 
 ## 9. Technical autonomy and shared changes
 
@@ -398,7 +419,7 @@ All decisions are **Proposed**, subject to team review, not implemented.
 
 ## 11. Reconciliation with sources
 
-The [ERD](./erd.md) groups data conceptually; §3 assigns all 38 entities without changing physical schema. REP-02 has implemented the seven-value `booking_status` enum, but not the proposed workflows. Pending review, partial-deposit waiting and operational close are conditions, not new statuses. `ExclusiveOffer` is a legacy conceptual name; bookings owns invitations and any initial-priority claim. Public landing remains read-only and no bank/payment-gateway integration is implied. CON-02/03 specify contracts, not new product scope.
+The [ERD](./erd.md) groups data conceptually; §3 assigns all 38 entities without changing physical schema. REP-02 has implemented the seven-value `booking_status` enum, but not the proposed workflows. Pending review, partial-deposit waiting and operational close are conditions, not new statuses. `ExclusiveOffer` is a legacy conceptual name; bookings owns invitations and any initial-priority claim. Public landing remains read-only and no bank/payment-gateway integration is implied. CON-02/03 specify contracts, not new product scope. MSG-01 replaces the Evolution target and the single fixed 60-minute return with the proposal in §5.4. That proposal is pending the team vote and does not change deposit rules.
 
 ## 12. Traceability
 
