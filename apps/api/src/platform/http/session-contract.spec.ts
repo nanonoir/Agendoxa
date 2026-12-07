@@ -10,6 +10,7 @@ import {
   problemSchema,
   sessionClearCookieSchema,
   sessionSetCookieSchema,
+  revokeOtherSessionsRequestSchema,
   sessionViewSchema,
   signInPasswordSchema,
   signInRequestSchema,
@@ -168,6 +169,11 @@ describe('CRM session contracts (IAM-03 / CON-02)', () => {
         'forbidden',
         SESSION_FORBIDDEN_REASONS.csrfTokenInvalid,
       ],
+      reauthenticationFailed: [
+        403,
+        'forbidden',
+        SESSION_FORBIDDEN_REASONS.reauthenticationFailed,
+      ],
       passwordTooLong: [400, 'validation', undefined],
       unavailable: [503, 'external_dependency', undefined],
     };
@@ -194,6 +200,94 @@ describe('CRM session contracts (IAM-03 / CON-02)', () => {
     expect(problem).not.toHaveProperty('reason');
     expect(headers['Retry-After']).toMatch(/^[1-9]\d*$/);
     expect(headers['Cache-Control']).toBe('no-store');
+  });
+
+  it('accepts only the current password for revoke-others and does not transform it', () => {
+    const fixture = readFixture(
+      'revoke-other-sessions-request.success.json',
+    ) as { password: string };
+    const request = revokeOtherSessionsRequestSchema.parse(fixture);
+
+    expect(request).toEqual(fixture);
+    expect(request.password).toBe(fixture.password);
+    expect(signInPasswordSchema.parse(request.password)).toBe(request.password);
+    expect(request.password).toMatch(/^ /);
+    expect(request.password).toMatch(/ $/);
+    for (const body of [
+      { ...request, email: 'ana@example.com' },
+      { ...request, tenantId: '2d4c6e8a-1b3d-4f5a-9c7e-0a2b4c6d8e01' },
+      { password: '' },
+      { password: 'a'.repeat(SIGN_IN_PASSWORD_MAX_UTF8_BYTES + 1) },
+      {},
+    ]) {
+      expect(revokeOtherSessionsRequestSchema.safeParse(body).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it('ends other sessions with 204, no body and no Set-Cookie', () => {
+    const success = readFixture('session-revoke-others-success.json') as {
+      status: number;
+      headers: Record<string, unknown>;
+    };
+
+    expect(success).toEqual({
+      status: 204,
+      headers: { 'Cache-Control': 'no-store' },
+    });
+    expect(success).not.toHaveProperty('body');
+    expect(success.headers).not.toHaveProperty('Set-Cookie');
+  });
+
+  it('limits revoke-others with Retry-After and does not invent a reason', () => {
+    const { body, headers } = readFixture(
+      'session-revoke-others-rate-limit.json',
+    ) as {
+      body: unknown;
+      headers: Record<string, unknown>;
+    };
+    const problem = problemSchema.parse(body);
+
+    expect(problem).toMatchObject({ status: 429, code: 'rate_limited' });
+    expect(body).toEqual(problem);
+    expect(problem).not.toHaveProperty('reason');
+    expect(headers['Retry-After']).toMatch(/^[1-9]\d*$/);
+    expect(headers['Cache-Control']).toBe('no-store');
+    expect(headers).not.toHaveProperty('Set-Cookie');
+  });
+
+  it('publishes revoke-others without a tenant, idempotency key or Set-Cookie', () => {
+    const openapi = readFileSync(
+      new URL(
+        '../../../../../docs/design-docs/api-contracts.openapi.yaml',
+        import.meta.url,
+      ),
+      'utf8',
+    );
+    const start = openapi.indexOf('  /session/revoke-others:');
+    const end = openapi.indexOf('  /tenants/{tenantId}/me:', start);
+    const operation = openapi.slice(start, end);
+
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(operation).toContain('operationId: revokeOtherSessions');
+    expect(operation).toContain('RevokeOtherSessionsRequest');
+    expect(operation).toContain("'204':");
+    expect(operation).toContain('reauthentication_failed');
+    expect(operation).toContain('SessionRequired');
+    expect(operation).toContain('SessionUnavailable');
+    expect(operation).toContain('origin_not_allowed');
+    expect(operation).toContain('csrf_token_invalid');
+    expect(operation).toContain('Retry-After:');
+    expect(operation.match(/PrivateCacheControl/g)).toHaveLength(4);
+    expect(operation).toContain('Idempotency-Key');
+    expect(operation).not.toContain('IdempotencyKey');
+    expect(operation).not.toContain('parameters:');
+    expect(operation).not.toContain('Set-Cookie:');
+    expect(operation).not.toContain('tenantId');
+    expect(openapi).toContain('RevokeOtherSessionsRequest:');
+    expect(openapi).toContain('required: [password]');
   });
 
   it('accepts a tenant context view without treating it as the session', () => {

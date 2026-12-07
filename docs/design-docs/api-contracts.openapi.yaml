@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Agendoxa API — initial MVP contracts (CON-02)
-  version: 0.5.1-proposal
+  version: 0.6.0-proposal
   summary: Proposal for team review; no endpoint is implemented.
   description: |
     Design contract for the authenticated CRM and the read-only public landing.
@@ -48,7 +48,7 @@ info:
     sign-in returns the same shape for zero, one or many active memberships, passwords over 72
     UTF-8 bytes are validation failures, a refused origin is `origin_not_allowed`, login
     throttling sends `Retry-After` without a new reason, and a temporary `503` is distinct from
-    `401`. `POST /session` remains the idempotency exception.
+    `401`. At that version, `POST /session` was the only idempotency exception.
 
     The installation selects one cookie profile. HTTP development uses `agendoxa_session`
     without `Secure`. HTTPS staging and production use
@@ -60,8 +60,16 @@ info:
     That rule is not repeated on each operation and does not cover public reads, webhooks or
     server-to-server calls. Cacheable public responses do not read a session, personalize or
     send `Set-Cookie`. Private responses are `no-store`. Cookies, passwords, session identifiers
-    and CSRF tokens are omitted from logs. Ending other sessions is described in the companion
-    document and is not a new path. Idempotency is unchanged.
+    and CSRF tokens are omitted from logs. Ending other sessions was described in the
+    companion document but had no path in version 0.5.1.
+
+    Version 0.6.0 publishes `POST /session/revoke-others` as a proposal, not an implementation.
+    The body is only the current password. The caller is the authenticated global user: there is
+    no tenant selector. Success is `204` with no body and no `Set-Cookie`. Every response is
+    `no-store`. `403` `reauthentication_failed` does not end the current session. `429` sends
+    `Retry-After` and no reason. This operation is an express API-DM-10 exception: no
+    `Idempotency-Key` and no PLT-01 replay. A lost response stays uncertain. `GET /session`
+    confirms only the current session. There is no automatic retry.
 servers:
   - url: /api/v1
     description: Relative to the API origin of each installation.
@@ -268,6 +276,79 @@ paths:
         '403':
           description: 'The CSRF token does not match the live session (`csrf_token_invalid`), or `Origin` is missing or not the installation exact public origin (`origin_not_allowed`).'
           headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/SessionUnavailable'
+  /session/revoke-others:
+    post:
+      tags: [identity]
+      operationId: revokeOtherSessions
+      summary: End every other session of the current user
+      description: |
+        Authenticated global user only. Memberships may be zero, one or many.
+        There is no tenant selector, session list or chosen session. The current
+        session stays. The body is only the current password, with the same
+        1–72 UTF-8 byte rule as sign-in and no trim, normalization or truncation.
+        Exact `Origin`, `X-CSRF-Token` and that password are required. The password
+        check uses the reauthentication limit. A wrong password is `403`
+        `reauthentication_failed` and does not end this session. This operation
+        does not take `Idempotency-Key` and is not replayed (API-DM-10). A lost
+        response stays uncertain: `GET /session` confirms only this session.
+        Do not retry automatically. A later explicit request can end sessions
+        established after the earlier attempt. Every response is `no-store`.
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RevokeOtherSessionsRequest'
+      responses:
+        '204':
+          description: Other sessions ended. No body and no `Set-Cookie`. The current cookie stays.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+        '400':
+          description: Invalid body, including a password outside 1–72 UTF-8 bytes (`errors[].path` is `/password`).
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          description: |
+            `origin_not_allowed`, `csrf_token_invalid`, or `reauthentication_failed`.
+            A refused password does not end the current session and sends no `Set-Cookie`.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: |
+            Reauthentication is in cooldown. `Retry-After` is the remaining time in seconds.
+            `rate_limited` has no `reason`. The current session stays.
+          headers:
+            Retry-After:
+              description: Remaining cooldown in seconds.
+              required: true
+              schema:
+                type: integer
+                minimum: 1
             Cache-Control:
               $ref: '#/components/headers/PrivateCacheControl'
           content:
@@ -3115,6 +3196,13 @@ components:
       properties:
         nextCursor:
           type: [string, 'null']
+    Password:
+      description: |
+        Must not exceed 72 bytes when encoded as UTF-8. Neither the client nor
+        the server trims, normalizes or truncates it. `maxLength` is omitted
+        because it would count characters, not bytes.
+      type: string
+      minLength: 1
     SignInRequest:
       type: object
       required: [email, password]
@@ -3124,12 +3212,15 @@ components:
           format: email
           maxLength: 254
         password:
-          description: |
-            Must not exceed 72 bytes when encoded as UTF-8. Neither the client nor
-            the server trims, normalizes or truncates it. This byte limit is validated
-            separately because the schema's `maxLength` would count characters, not bytes.
-          type: string
-          minLength: 1
+          $ref: '#/components/schemas/Password'
+      additionalProperties: false
+    RevokeOtherSessionsRequest:
+      description: Current password only. Same value as sign-in, with no transformation.
+      type: object
+      required: [password]
+      properties:
+        password:
+          $ref: '#/components/schemas/Password'
       additionalProperties: false
     MembershipSummary:
       type: object
