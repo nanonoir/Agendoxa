@@ -18,7 +18,7 @@ The writes of #30 and #31 need the query builder (row locks, conditional updates
 
 - `apps/api` declares `drizzle-orm` as a direct dependency. Both `apps/api` and `@agendoxa/database` take its version from the default pnpm catalog in `pnpm-workspace.yaml` (`"drizzle-orm": "catalog:"`), so the version is declared once.
 - Code in `apps/api` imports operators and SQL helpers (`eq`, `and`, `sql`, …) from `drizzle-orm`. `@agendoxa/database` exports only its own surface: the connection, `runTransaction`, the transaction type and the schema. It re-exports no operator.
-- Only persistence adapters (`modules/*/adapters/out/persistence`) and `platform/transactions` import `drizzle-orm`. Application, domain and contract code never do; the boundary grep of the backend guide §12 already enforces it.
+- Only persistence adapters (`modules/*/adapters/out/persistence`), `platform/transactions` and the tests that build query-builder queries import `drizzle-orm`. Application, domain and contract code never do; the boundary grep of the backend guide §12 already enforces it.
 
 ## Alternatives
 
