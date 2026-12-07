@@ -20,7 +20,7 @@ Each invariant states **where it is guaranteed**:
 
 When the concrete mechanism depends on a decision that is still open, the invariant states the guarantee, names the pending decision and does not commit to a mechanism. All such cases are listed in [§14](#14-invariants-that-depend-on-pending-decisions).
 
-Examples `EJ-NN` follow *Given / When / Then* and are written to become tests (ARQ §13). Money amounts are illustrative. Example numbers are stable for review; EJ-48 and EJ-49 were added later and sit in §5 and §4. EJ-50 to EJ-54 sit in §10.
+Examples `EJ-NN` follow *Given / When / Then* and are written to become tests (ARQ §13). Money amounts are illustrative. Example numbers are stable for review; EJ-48 and EJ-49 were added later and sit in §5 and §4. EJ-50 to EJ-53 are in §7, EJ-54 is in §15, and EJ-65 to EJ-69 are in §10.
 
 ## 1. Tenant Isolation
 
@@ -382,15 +382,15 @@ This is the conceptual `PaymentReview` lifecycle; a directly verified CRM `Payme
 
 **EJ-43 · Global AI off.** Given an Admin who disabled global AI, when a temporary expiry passes, then the AI stays paused. Turning global AI back on does not end an indefinite takeover or an ambiguity suspension.
 
-**EJ-50 · Ambiguity is not a timer.** Given the ambiguity policy active and an event whose origin cannot be identified at 10:00, when 30 minutes pass, then automatic communication stays suspended and the human-handoff expiry is unchanged. An authorized review or handback can release that suspension. The event remains recorded.
+**EJ-65 · Ambiguity is not a timer.** Given the ambiguity policy active and an event whose origin cannot be identified at 10:00, when 30 minutes pass, then automatic communication stays suspended and the human-handoff expiry is unchanged. An authorized review or handback can release that suspension. The event remains recorded.
 
-**EJ-51 · Deactivating only the ambiguity policy.** Given evidence that the suspension harms ordinary operation and a reviewed decision to deactivate that policy, when a later ambiguous event arrives, then it is recorded and does not suspend automatic communication. An existing human takeover remains, and a response suppressed during that takeover is not sent.
+**EJ-66 · Deactivating only the ambiguity policy.** Given evidence that the suspension harms ordinary operation and a reviewed decision to deactivate that policy, when a later ambiguous event arrives, then it is recorded and does not suspend automatic communication. An existing human takeover remains, and a response suppressed during that takeover is not sent.
 
-**EJ-52 · Admitted command during takeover.** Given a creation the backend admitted before Staff takes the conversation, when the takeover is recorded, then that creation may finish and be recovered with the same identity. The graph still running may not start another mutation. The not-yet-submitted WhatsApp reply is suppressed. The confirmed creation still produces one internal notice.
+**EJ-67 · Admitted command during takeover.** Given an automatic booking confirmation the backend admitted before Staff takes the conversation, when the takeover is recorded, then that command may finish and be recovered with the same identity. The graph still running may not start another mutation. The not-yet-submitted WhatsApp reply is suppressed. If confirmation commits successfully it still produces one internal notice.
 
-**EJ-53 · Reactivation does not replay suppressed replies.** Given messages received during a takeover and replies suppressed then, when personnel hand the conversation back and a new customer message arrives, then only that new message is eligible for an automatic reply. The earlier messages stay context, and the suppressed replies are not sent.
+**EJ-68 · Reactivation does not replay suppressed replies.** Given messages received during a takeover and replies suppressed then, when personnel hand the conversation back and a new customer message arrives, then only that new message is eligible for an automatic reply. The earlier messages stay context, and the suppressed replies are not sent.
 
-**EJ-54 · Internal notice and manual confirmation.** Given three successful automatic operations — a creation, a cancellation and a reschedule — each produces one internal notice, including when the provider is down, the WhatsApp reply is suppressed, or the same operation is replayed. A successful manual command shows visual confirmation and produces no notice. A failed command produces no success notice. A failure to publish a notice leaves the booking unchanged and does not affect another tenant.
+**EJ-69 · Internal notice and manual confirmation.** Acquiring or expiring a HOLD produces no notice. Given three committed, successful automatic operations — a booking confirmation, a cancellation and a reschedule — each produces one internal CRM notice, including when the provider is down, the WhatsApp reply is suppressed, or the same operation is replayed. A successful manual command shows visual confirmation and produces no notice. A failed command produces no success notice. A failure to publish a notice leaves the booking unchanged and does not affect another tenant.
 
 ## 11. Reminders and Notices
 
@@ -436,8 +436,8 @@ The target architecture v1.2 §13 lists nine outcomes that must be verified.
 | 5. CRM and WhatsApp use the same core; the landing never books | BR-CH-02, BR-CH-05 (checked by contract tests) | EJ-08 |
 | 6. A requester cannot change another sender's bookings, or a booking outside the connection's resource scope, even with a matching attendee name | INV-CAN-01 | EJ-22 |
 | 7. Privileged operations restricted; post-close correction Admin-only with immutable history | INV-CAJA-02, INV-CAJA-05, INV-PAY-06 | EJ-21, EJ-38 |
-| 8. Takeover suppresses new automatic replies; temporary return respects the other controls | INV-MSG-04, INV-MSG-05, INV-MSG-09, INV-MSG-10 | EJ-41, EJ-42, EJ-43, EJ-50, EJ-52, EJ-53 |
-| 9. CRM and core work with the provider or AI down; independent installation | BR-CH-06, INV-NOT-03, INV-NOT-09 | EJ-46, EJ-54 (independent installation: operations, outside UC-03) |
+| 8. Takeover suppresses new automatic replies; temporary return respects the other controls | INV-MSG-04, INV-MSG-05, INV-MSG-09, INV-MSG-10 | EJ-41, EJ-42, EJ-43, EJ-65, EJ-66, EJ-67, EJ-68 |
+| 9. CRM and core work with the provider or AI down; independent installation | BR-CH-06, INV-NOT-03, INV-NOT-09 | EJ-46, EJ-69 (independent installation: operations, outside UC-03) |
 
 ## 14. Invariants That Depend on Pending Decisions
 
