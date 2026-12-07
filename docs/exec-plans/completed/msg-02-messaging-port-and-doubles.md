@@ -1,8 +1,8 @@
 # MSG-02 — Puerto de mensajería neutral y dobles
 
-**Estado:** En ejecución local (no cerrado). Rama local `feat/111-messaging-port` sobre `origin/develop` (`875e516`). Los contratos dependientes de [MSG-01 #110](https://github.com/nanonoir/Agendoxa/issues/110) ([PR #135](https://github.com/nanonoir/Agendoxa/pull/135), `ADR-0002` y `ADR-0003` en estado `Proposed`) requieren reconciliación explícita contra el resultado ratificado de MSG-01 antes de integrar o cerrar [#111](https://github.com/nanonoir/Agendoxa/issues/111).
+**Estado:** Implementado, reconciliado con `origin/develop` (`6d377cd`, incluyendo [MSG-01 #110](https://github.com/nanonoir/Agendoxa/issues/110) / [PR #135](https://github.com/nanonoir/Agendoxa/pull/135) mergeado en `699cea8`) y archivado en `docs/exec-plans/completed/` previo a abrir el PR hacia `develop`. El merge del PR y el cierre de [#111](https://github.com/nanonoir/Agendoxa/issues/111) quedan fuera de este paso hasta autorización y revisión final.
 
-**Issue:** [MSG-02 #111](https://github.com/nanonoir/Agendoxa/issues/111) · **Carril:** B (Mensajería) · **Rama local:** `feat/111-messaging-port` · **Base verificada:** `origin/develop` (`875e516b95bd7744a4f501b4ec4645fca8504888`).
+**Issue:** [MSG-02 #111](https://github.com/nanonoir/Agendoxa/issues/111) · **Carril:** B (Mensajería) · **Rama:** `feat/111-messaging-port` · **Base inicial:** `origin/develop` (`875e516`) · **Base reconciliada:** `origin/develop` (`6d377cd4b9c4da71f269146c7d87b4bd3866211a`).
 
 ## Objetivo
 
@@ -30,16 +30,13 @@ Es obligatorio distinguir tres niveles documentales durante toda la ejecución y
 2. **PR #135 de MSG-01 (`origin/docs/110-messaging-adrs`, commit exacto `36a73a3f119cae019aa75bed8d11edfeb712d56e`)** — **Propuesta arquitectónica de referencia, pendiente de ratificación** (voto de nivel 3 pendiente; 0 revisiones registradas al inicio de MSG-02). No se apila en esta rama ni se duplican sus 22 archivos documentales; se consulta bajo demanda en modo de solo lectura. No considerar `ADR-0002` ni `ADR-0003` formalmente aceptados hasta cumplir la gobernanza vigente.
 3. **Este ExecPlan (`docs/exec-plans/active/msg-02-messaging-port-and-doubles.md`)** — **Instrucciones y decisiones aprobadas (D1–D5)** por el responsable técnico para este incremento local de MSG-02.
 
-### Actualización verificada de MSG-01 (`3d3d9be` -> `36a73a3`)
+### Reconciliación con MSG-01 y `origin/develop` (`6d377cd`)
 
-El commit `36a73a3` (`docs(messaging): resolve example IDs and CRM notice rules`, sin commits posteriores en `origin/docs/110-messaging-adrs` al verificar el 2026-12-07) actualizó `docs/design-docs/api-contracts.md`, `docs/design-docs/modules.md` y `docs/product-specs/uc-03/invariants.md`:
+Tras la aprobación y merge de [PR #135](https://github.com/nanonoir/Agendoxa/pull/135) en `origin/develop` (`699cea8`, head `36a73a3f119cae019aa75bed8d11edfeb712d56e`), se integró `origin/develop` (`6d377cd`, incluyendo además PR #136 y PR #137 `module-graph.spec.ts`) en `feat/111-messaging-port` sin conflictos:
 
-- Adquirir o expirar un `HOLD` no genera aviso interno de CRM.
-- Una confirmación, cancelación o reprogramación automática exitosa y commiteada genera un aviso interno de CRM recuperable fuera de la transacción de reservas; su fallo nunca bloquea ni revierte la operación.
-- `NOT-01` no depende de Mensajería, WAHA ni de un scheduler obligatorio.
-- Los ejemplos de mensajería anteriormente numerados `EJ-50` a `EJ-54` fueron renumerados como `EJ-65` a `EJ-69`.
-
-Impacto en MSG-02: refuerza el límite de que el puerto de mensajería y su doble **no incorporan ninguna responsabilidad ni tipo de `NOT-01`**.
+- **Diff entre `36a73a3` y `origin/develop` (`6d377cd`) en documentación de MSG-01:** 0 cambios en [ADR-0002](../../design-docs/decisions/ADR-0002-whatsapp-provider-strategy.md), [ADR-0003](../../design-docs/decisions/ADR-0003-whatsapp-connections-and-handoff.md), [CON-03](../../design-docs/integration-contracts.md), [CON-01](../../design-docs/modules.md), [DOM-02](../../design-docs/tenancy.md) y [UC-03](../../product-specs/uc-03/invariants.md). Todos los contratos de MSG-02 ya coincidían exactamente con la versión mergeada, por lo que no se requirieron cambios de código en los puertos, dobles ni suite de conformidad.
+- **Compatibilidad con PR #137 (`apps/api/src/module-graph.spec.ts`):** verificada en verde; `messaging` aún no declara `messaging.module.ts` en MSG-02 (quien cree `MessagingModule` en MSG-03/04 deberá registrarlo en `allowedImports`).
+- **Nota sobre encabezados de ADR:** `ADR-0002` y `ADR-0003` se mergearon literalmente desde `36a73a3` y conservan su línea `- **Status:** Proposed`; MSG-02 no modifica esos archivos ajenos a su alcance.
 
 ### Acceso documental obligatorio de solo lectura para subagentes
 
@@ -131,35 +128,36 @@ También son equivalentes las lecturas con `origin/docs/110-messaging-adrs:<ruta
 - [x] Incremento 4 — Fixtures separados, suite de conformidad reutilizable (perfiles `qr_managed` y `provider_managed`) y pruebas de fronteras en `apps/api/test/conformance/`.
 - [x] Incremento 5 — Documentación de consumo en `docs/references/messaging-port-reference.md`.
 - [x] Incremento 6 — Validaciones focalizadas en verde, revisión independiente (`PASS` tras corregir los 5 hallazgos iniciales y la nota de `MSG-08`), actualización del ExecPlan y commits locales atómicos.
-- [ ] Reconciliación post-voto con MSG-01 (`#110` / PR `#135`), autorización de publicación/PR/merge y cierre formal de `#111` (pendientes).
+- [x] Reconciliación con `origin/develop` (`6d377cd`, incluyendo MSG-01 mergeado en `699cea8`), revalidación focalizada (incluyendo `src/module-graph.spec.ts`) y archivo de este ExecPlan en `docs/exec-plans/completed/`.
+- [ ] Revisión del PR, merge a `develop` y cierre de `#111` (tracked en GitHub Issue/PR; no ejecutados en esta entrega).
 
 ## Validación
 
-Validación focalizada ejecutada en `@agendoxa/api` tras las correcciones de revisión (prerequisito local: build de `@agendoxa/shared` y `@agendoxa/database`):
+Validación focalizada ejecutada en `@agendoxa/api` tras la reconciliación con `origin/develop` (`6d377cd`):
 
 | Comando | Resultado observado |
 |---|---|
-| `pnpm --filter @agendoxa/api lint` | Exit 0 (`oxlint --type-aware --deny-warnings src/ test/`: 0 warnings, 0 errors en 48 archivos) |
+| `pnpm --filter @agendoxa/api lint` | Exit 0 (`oxlint --type-aware --deny-warnings src/ test/`: 0 warnings, 0 errors en 50 archivos) |
 | `pnpm --filter @agendoxa/api typecheck` | Exit 0 (`tsc --noEmit`: sin errores) |
-| `pnpm --filter @agendoxa/api test test/doubles/messaging-transport.double.spec.ts test/conformance/messaging-transport.conformance.spec.ts` | Exit 0 (2 archivos descubiertos y ejecutados, **57 tests en verde**: 9 en `double.spec.ts` y 48 en `conformance.spec.ts` cubriendo perfiles `qr_managed` y `provider_managed` más fronteras de imports/exports/build) |
-| `pnpm --filter @agendoxa/api build` + inspección de `apps/api/dist/` | Exit 0 (`nest build`: 75 archivos emitidos; de `messaging` solo `dist/modules/messaging/application/ports/*`; **0** archivos de `double`/`conformance`/`fixture`/`spec` en `dist/`) |
+| `pnpm --filter @agendoxa/api test src/module-graph.spec.ts test/doubles/messaging-transport.double.spec.ts test/conformance/messaging-transport.conformance.spec.ts` | Exit 0 (3 archivos descubiertos y ejecutados, **65 tests en verde**: 8 en `module-graph.spec.ts`, 9 en `double.spec.ts` y 48 en `conformance.spec.ts`) |
+| `pnpm --filter @agendoxa/api build` + inspección de `apps/api/dist/` | Exit 0 (`nest build`; de `messaging` solo `dist/modules/messaging/application/ports/*`; **0** archivos de `double`/`conformance`/`fixture`/`spec` en `dist/`) |
 | `pnpm format:check` | Exit 0 (`prettier --check .`: todos los archivos verificados con formato válido) |
-| `git diff --check` | Exit 0 (sin errores de espacios ni fin de línea) |
-| `git cat-file -e 36a73a3:<ruta>` (9 documentos de MSG-01) | Exit 0 (los 9 documentos referenciados son accesibles localmente en solo lectura desde `feat/111-messaging-port`) |
+| `git diff --check origin/develop..HEAD` | Exit 0 (sin errores de espacios ni fin de línea) |
 
 ### No ejecutado (fuera de alcance de MSG-02)
 
 - Pruebas contra WAHA/GOWS en vivo, HMAC criptográfico real, resolución `@lid`, detección humana nativa real, skew de relojes, acks reales `FAILED`, PostgreSQL/Docker o cuentas WhatsApp reales (compuertas en vivo de `MSG-03` / `INT-Q-05`).
-- Suites completas de monorepo, E2E HTTP o integración de base de datos (no corresponde a un cambio de contratos/dobles en rama de feature según `AGENTS.md`).
+- Suites completas de monorepo, E2E HTTP o integración de base de datos (no corresponde a un PR a `develop` según `AGENTS.md`).
 
 ### Revisión independiente
 
 - Primera pasada: `FAIL` por 3 hallazgos mayores (reusabilidad de capacidades opcionales y strings `detail` acoplados en la suite de conformidad; 8 bloques `if` no acotados que podían pasar en silencio con `event.kind` incorrecto; ausencia de aislamiento de media entre conexiones/tenants y casos borde en la suite común) y 2 menores (scoping parcial por `tenantId`/`connectionId` y validación de `maxBodyBytes`/`direction` en dobles; validación de `retired.connectionId`, `failureCode?: never` en variantes no fallidas y regex de imports de efecto lateral).
 - Segunda pasada (tras aplicar todas las correcciones y añadir la nota de webhooks agrupados para `MSG-08`): **`PASS`** sin hallazgos materiales pendientes.
+- Reconciliación con `origin/develop` (`6d377cd` / PR #135 merge `699cea8`): sin cambios materiales de código/contratos respecto a `36a73a3`, por lo que no se repitió la revisión independiente completa conforme a autorización explícita.
 
 ## Resultado final de implementación
 
-Implementación local de MSG-02 (`#111`) completada en la rama `feat/111-messaging-port` (base `origin/develop` `875e516`) y lista para revisión del responsable:
+Implementación y reconciliación de MSG-02 (`#111`) completadas en `feat/111-messaging-port` sobre `origin/develop` (`6d377cd`):
 
-- **Entregado:** contratos internos neutrales (`MessagingTransportPort` + `MessagingSessionLifecyclePort` segregados con tokens `Symbol`), dobles deterministas con registro observable y aislamiento por `(tenantId, connectionId, providerInstanceKey)`, fixtures sintéticos en tres capas (autenticación, identidad/atribución, normalización/transporte), suite de conformidad reutilizable validada contra perfiles `qr_managed` y `provider_managed`, pruebas de fronteras arquitectónicas y guía de consumo (`docs/references/messaging-port-reference.md`).
-- **Pendiente para cierre de `#111`:** ratificación por voto de nivel 3 de MSG-01 (`#110` / PR `#135`), reconciliación explícita de los contratos dependientes con el resultado ratificado de MSG-01, autorización explícita de push/PR/merge y archivo de este ExecPlan a `docs/exec-plans/completed/`. Por eso este documento permanece en `docs/exec-plans/active/`.
+- **Entregado:** contratos internos neutrales (`MessagingTransportPort` + `MessagingSessionLifecyclePort` segregados con tokens `Symbol`), dobles deterministas con registro observable y aislamiento por `(tenantId, connectionId, providerInstanceKey)`, fixtures sintéticos en tres capas (autenticación, identidad/atribución, normalización/transporte), suite de conformidad reutilizable validada contra perfiles `qr_managed` y `provider_managed`, pruebas de fronteras arquitectónicas, guía de consumo (`docs/references/messaging-port-reference.md`) y archivo de este ExecPlan en `docs/exec-plans/completed/msg-02-messaging-port-and-doubles.md`.
+- **Pendiente post-PR:** revisión del PR en GitHub, merge a `develop` y cierre formal de `#111` (no autorizados en esta entrega).
