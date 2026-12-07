@@ -177,6 +177,28 @@ class MemorySessions implements SessionLifecycleStore {
     });
   }
 
+  resetCredential(input: In<'resetCredential'>) {
+    return this.run(input.userId, 'resetCredential', () => {
+      const user = this.accept(input.userId, null);
+      if (!user) return 'rejected';
+      return this.commit(() => {
+        user.credentialRef = input.credentialRef;
+        this.revoke(input.userId, input.at);
+      });
+    });
+  }
+
+  deactivate(input: In<'deactivate'>) {
+    return this.run(input.userId, 'deactivate', () => {
+      const user = this.accept(input.userId, null);
+      if (!user) return 'rejected';
+      return this.commit(() => {
+        user.active = false;
+        this.revoke(input.userId, input.at);
+      });
+    });
+  }
+
   findByDigest(tokenDigest: string) {
     if (this.failRead) return Promise.reject(new Error('read'));
     return Promise.resolve(this.byDigest(tokenDigest));
@@ -840,5 +862,125 @@ describe('current session lifecycle', () => {
     expect(await view(changeFirst, changedFirst.leader.token)).toBe('active');
     expect(await view(changeFirst, anchor.token)).toBe('invalid');
     expect(live(changeFirst, 'user-1')).toHaveLength(1);
+  });
+});
+
+describe('operator session revocation boundary', () => {
+  const actions: ReadonlyArray<{
+    name: 'resetCredential' | 'deactivate';
+    success: { kind: string };
+    run: (env: Env, userId: string) => Promise<{ kind: string }>;
+  }> = [
+    {
+      name: 'resetCredential',
+      success: { kind: 'reset' },
+      run: (env: Env, userId: string) =>
+        env.life.resetCredential(userId, 'fresh'),
+    },
+    {
+      name: 'deactivate',
+      success: { kind: 'deactivated' },
+      run: (env: Env, userId: string) => env.life.deactivate(userId),
+    },
+  ];
+
+  it.each(actions)(
+    '$name commits under the issuance lock or changes nothing',
+    async ({ name, success, run }) => {
+      const first = await open();
+      const old = await issued(first);
+      const foreign = await issued(first, 'bea@example.com');
+      await holds(first, () => run(first, 'missing'), { kind: 'rejected' });
+      first.store.fault = true;
+      await holds(first, () => run(first, 'user-1'), { kind: 'unavailable' });
+      expect(await view(first, old.token)).toBe('active');
+      expect(await view(first, foreign.token)).toBe('active');
+
+      const issueFirst = await raced(
+        first,
+        () => first.life.signIn('ada@example.com', 'secret'),
+        () => run(first, 'user-1'),
+      );
+      expect(issueFirst.follower).toEqual(success);
+      expect(issueFirst.outside.kind).toBe('authenticated');
+      if (issueFirst.leader.kind !== 'authenticated') throw new Error('issue');
+      expect(await view(first, issueFirst.leader.token)).toBe('invalid');
+      expect(await view(first, old.token)).toBe('invalid');
+      expect(await view(first, foreign.token)).toBe('active');
+      expect(live(first, 'user-1')).toHaveLength(0);
+      expect(
+        first.store.sessions.filter(({ userId }) => userId === 'user-1'),
+      ).toHaveLength(2);
+
+      const mutationFirst = await open();
+      const earlier = await issued(mutationFirst);
+      const reverse = await raced(
+        mutationFirst,
+        () => run(mutationFirst, 'user-1'),
+        () => mutationFirst.life.signIn('ada@example.com', 'secret'),
+      );
+      expect(reverse.leader).toEqual(success);
+      expect(reverse.follower).toEqual({ kind: 'rejected' });
+      expect(reverse.outside.kind).toBe('authenticated');
+      expect(await view(mutationFirst, earlier.token)).toBe('invalid');
+      expect(live(mutationFirst, 'user-1')).toHaveLength(0);
+      expect(
+        mutationFirst.store.sessions.filter(
+          ({ userId }) => userId === 'user-1',
+        ),
+      ).toHaveLength(1);
+      expect(named(mutationFirst, name)).toHaveLength(1);
+      const user = mutationFirst.accounts[0];
+      if (name === 'resetCredential') {
+        expect(user?.active).toBe(true);
+        expect(
+          mutationFirst.hasher.matches.get(user?.credentialRef ?? ''),
+        ).toBe('fresh');
+        expect(
+          await mutationFirst.life.signIn('ada@example.com', 'secret'),
+        ).toEqual(BAD);
+        expect(
+          (await mutationFirst.life.signIn('ada@example.com', 'fresh')).kind,
+        ).toBe('authenticated');
+      } else {
+        expect(user).toMatchObject({ active: false, credentialRef: REAL });
+        expect(
+          await mutationFirst.life.signIn('ada@example.com', 'secret'),
+        ).toEqual(BAD);
+      }
+    },
+  );
+
+  it('never writes a reset when the new password is invalid or bcrypt is unavailable', async () => {
+    const env = await open(undefined, {
+      concurrency: 1,
+      queueSize: 0,
+      waitMs: 50,
+    });
+    await issued(env);
+    await holds(env, () => env.life.resetCredential('user-1', 'é'.repeat(37)), {
+      kind: 'validation',
+    });
+    env.hasher.failHash = true;
+    await holds(env, () => env.life.resetCredential('user-1', 'fresh'), {
+      kind: 'unavailable',
+    });
+    env.hasher.failHash = false;
+    env.hasher.hold = true;
+    const ready = new Promise<void>((resolve) => {
+      env.hasher.entered = resolve;
+    });
+    const login = env.life.signIn('bea@example.com', 'secret');
+    await ready;
+    try {
+      await holds(env, () => env.life.resetCredential('user-1', 'fresh'), {
+        kind: 'unavailable',
+      });
+      expect(named(env, 'resetCredential')).toEqual([]);
+      expect(env.drawn).toHaveLength(2);
+    } finally {
+      env.hasher.release();
+      await login;
+    }
   });
 });

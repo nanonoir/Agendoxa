@@ -63,6 +63,8 @@ export type PasswordChangeResult =
   | { kind: 'rejected' }
   | { kind: 'unavailable' };
 
+type OperatorMutationFailure = { kind: 'rejected' | 'unavailable' };
+
 export type ResolveResult =
   | { kind: 'active'; userId: string; csrfToken: string; expiresAt: Date }
   | { kind: 'invalid' }
@@ -221,6 +223,40 @@ export class SessionLifecycle {
       csrfToken: minted.csrfToken,
       expiresAt: minted.expiresAt,
     };
+  }
+
+  /** IAM-01 must authorize and authenticate the operator before calling. */
+  async resetCredential(
+    userId: string,
+    nextPassword: string,
+  ): Promise<OperatorMutationFailure | { kind: 'reset' | 'validation' }> {
+    const hashed = await this.deps.passwords
+      .hash(nextPassword)
+      .catch(() => null);
+    if (!hashed) return { kind: 'unavailable' };
+    if (!hashed.ok) {
+      return {
+        kind: hashed.reason === 'rejected' ? 'validation' : 'unavailable',
+      };
+    }
+    const decision = await this.gate(() =>
+      this.deps.sessions.resetCredential({
+        userId,
+        credentialRef: hashed.verifier,
+        at: this.deps.clock.now(),
+      }),
+    );
+    return { kind: decision === 'committed' ? 'reset' : decision };
+  }
+
+  /** IAM-01 authorizes the operator; its store enforces the last-Admin rule. */
+  async deactivate(
+    userId: string,
+  ): Promise<OperatorMutationFailure | { kind: 'deactivated' }> {
+    const decision = await this.gate(() =>
+      this.deps.sessions.deactivate({ userId, at: this.deps.clock.now() }),
+    );
+    return { kind: decision === 'committed' ? 'deactivated' : decision };
   }
 
   private async proof(

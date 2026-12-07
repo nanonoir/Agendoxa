@@ -1,6 +1,6 @@
 # ExecPlan — IAM-03 authentication and sessions
 
-**State:** Owner accepted all eight local deliveries and authorized reconciliation, push and PR creation only. No merge or delivery 3 is authorized.
+**State:** Deliveries 1, 1B and 2 are complete locally, and the owner authorized reconciliation, push and PR creation. No merge or delivery 3 is authorized.
 
 ## Objective
 
@@ -73,8 +73,8 @@ Report the individual diff and size for each PR against its actual base and the 
 - [x] Owner communicated approval of ADR-0001 and approved the 2A/2B/2C split. Formal vote record not supplied.
 - [x] Delivery 1 review amendments independently reviewed; the only finding was corrected in G-6.
 - [x] 2A carried unchanged onto the updated PR 1 base and verified.
-- [ ] 2B and 2C independently accepted within the per-PR budget.
-- [ ] Deliveries 1 and 2 independently reviewed and checkpoint reported.
+- [x] 2B and 2C independently accepted within the per-PR budget.
+- [x] Deliveries 1, 1B and 2 independently reviewed; local checkpoint ready for owner validation.
 - [ ] INF-01 resolved and continuation authorized.
 - [ ] Deliveries 3 and 4 independently reviewed and accepted with real integration.
 
@@ -101,6 +101,10 @@ Report the individual diff and size for each PR against its actual base and the 
 **Delivery 2C.1 evidence:** 592 lines against `18a3a63`. Atomic issuance, lookup without renewal and current-session revocation with doubles. Node 24.23.0: two focused tests, formatting, API lint/typecheck/build passed. Independent review passed without material findings.
 
 **Delivery 2C.2 evidence:** 592 lines against `dfe744d` after Fix mapped a rejected password hash to `unavailable` before drawing token material or writing. The new regression failed before the fix; after it, 18 focused Identity tests, API lint/typecheck/build and root format check passed in Node 24.23.0. Independent re-review passed. Operator reset and global disable remain together in 2C.3 to retain rollback and race coverage under the ceiling.
+
+**Delivery 2C.3 evidence:** 186 lines against `f25159d`. The orchestrator resumed the slice after two delegated provider capacity failures. On Node 24.23.0, 31 focused Identity and session-contract tests, API lint/typecheck/build, and root formatting passed. Independent review passed without material findings. Doubles cover both commit orders against login, rollback, rejecting invalid/saturated/reset hashing before a write, and preserving a different user's session. IAM-01 operator authorization and last-Admin protection are not implemented by these ports.
+
+**Checkpoint:** no route handler, Nest wiring, PostgreSQL adapter, migration or real write has been introduced. The owner authorized only publication of these increments. The INF-01 compatibility evidence above applies; the transaction entry point for a global user, migration sequencing and production transport must still be confirmed for delivery 3. Separate PostgreSQL connections must verify rollback and lock ordering before claiming PostgreSQL atomicity. Resume only with separate lane-owner authorization.
 
 ## Decisions
 

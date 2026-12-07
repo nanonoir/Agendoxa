@@ -88,6 +88,14 @@ export interface SessionLifecycleStore {
     initiatingDigest: string;
     at: Date;
   }): Promise<CommitResult>;
+  /** Change the credential and revoke every session without issuing one. */
+  resetCredential(input: {
+    userId: string;
+    credentialRef: string;
+    at: Date;
+  }): Promise<CommitResult>;
+  /** Enforce IAM-01's last-Admin invariant in the same write boundary. */
+  deactivate(input: { userId: string; at: Date }): Promise<CommitResult>;
   findByDigest(tokenDigest: string): Promise<StoredSession | null>;
   revokePresented(tokenDigest: string, at: Date): Promise<boolean>;
 }
