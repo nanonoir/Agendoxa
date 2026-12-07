@@ -35,3 +35,15 @@ export interface TransactionRunner {
 }
 
 export const TRANSACTION_RUNNER = Symbol('TRANSACTION_RUNNER');
+
+/**
+ * `runInTenant` found no tenant to guard: a defect of the caller's context.
+ * Part of the plain contract so that callers and the HTTP error mapping can
+ * recognize it without loading a runner implementation.
+ */
+export class TenantNotFoundError extends Error {
+  constructor(readonly tenantId: string) {
+    super('The tenant to lock does not exist');
+    this.name = 'TenantNotFoundError';
+  }
+}
