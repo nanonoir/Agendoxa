@@ -5,9 +5,11 @@ import {
   type RuntimeOutcome,
 } from './contracts/conversation-runtime.js';
 
-/** Work behind the port. The I1 implementation is the test double. */
 export interface ConversationBatchExecutor {
-  execute(batch: ConversationBatch): Promise<RuntimeOutcome>;
+  execute(
+    batch: ConversationBatch,
+    signal?: AbortSignal,
+  ): Promise<RuntimeOutcome>;
 }
 
 /**
@@ -17,9 +19,12 @@ export interface ConversationBatchExecutor {
 export class ConversationRuntimeFacade implements ConversationRuntimePort {
   constructor(private readonly executor: ConversationBatchExecutor) {}
 
-  runBatch(batch: ConversationBatch): Promise<RuntimeOutcome> {
+  runBatch(
+    batch: ConversationBatch,
+    signal?: AbortSignal,
+  ): Promise<RuntimeOutcome> {
     const accepted = acceptConversationBatch(batch);
     if (!accepted.ok) return Promise.resolve(accepted.outcome);
-    return this.executor.execute(accepted.batch);
+    return this.executor.execute(accepted.batch, signal);
   }
 }
