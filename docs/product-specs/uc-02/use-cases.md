@@ -309,7 +309,7 @@ Each case links to its UC-01 summary and diagram; what follows adds numbered ste
 2. The system creates the exclusive **10-minute HOLD**.
 3. The AI shows the summary (service/resource, attendee, date/time, price, cancellation notice) and asks for explicit confirmation.
 4. The customer confirms before the HOLD expires.
-5. Confirm the booking. The conversational reply states the result and is not an independent notice. The successful automatic creation produces one internal personnel notice ([BR-NOT-12](../uc-03/business-rules.md#14-notifications-and-consent-not)); NOT-01 and RES-05 specify the triggering committed fact, not a notice for each intermediate tool step. Once the deferred [CU-19](#cu-19) is active, ask the optional four-option question only if no preferences were recorded. Never re-prompt a recorded refusal or choices. Asking does not send a reminder.
+5. Confirm the booking. The conversational reply states the result and is not an independent notice. The committed automatic confirmation produces one internal personnel notice; acquiring a `HOLD` produces none ([BR-NOT-12](../uc-03/business-rules.md#14-notifications-and-consent-not)). Once the deferred [CU-19](#cu-19) is active, ask the optional four-option question only if no preferences were recorded. Never re-prompt a recorded refusal or choices. Asking does not send a reminder.
 
 #### Alternatives and Exceptions
 - **A1 — Concurrent conflict:** At step 2, if the slot was taken by another booking, HOLD or offer, no HOLD is created and the AI returns to CU-01 A2.

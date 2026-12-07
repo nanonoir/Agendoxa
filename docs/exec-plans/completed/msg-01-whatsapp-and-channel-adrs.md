@@ -45,7 +45,7 @@ Entregar dos ADRs de nivel 3 y reconciliar producto, arquitectura y contratos en
 1. **Salida de ambigüedad (aprobada):** suspensión independiente; se libera por revisión/handback autorizado o al desactivar la política tras evaluar MSG-03. No inicia ni extiende el temporizador humano, no libera tomas confirmadas, no revive respuestas suprimidas ni evita otros controles. Medir frecuencia, hilos/tiempo afectados e impacto sobre el profesional; no fijar un porcentaje sin evidencia ni automatizar la decisión.
 2. **Frontera de operación iniciada (aprobada):** un comando ya admitido por el backend antes de la toma puede finalizar y recuperarse con la misma identidad, respetando autorización, consistencia e idempotencia. Un grafo vivo no puede iniciar una mutación nueva durante la toma. El mecanismo de admisión y la frontera de despacho se diseñan en MSG-05/07 con Reservas/Agente (INT-Q-03).
 3. **Avisos internos: alcance del cambio de ticket.** Coordinar reemplazo del alcance actual de #117 y del contrato para OPE-05. Para el MVP, recomendar una proyección idempotente desde el resultado durable de la operación, consultable por RBAC; no comprometer aún un nuevo worker, estado de lectura, alerta en tiempo real ni dependencia de JOB-01 si la publicación recuperable funciona sin ellos. No usar un fallo de notificación para revertir la reserva.
-4. **Hito exacto del aviso de alta:** el flujo separa HOLD y confirmación. El contrato exige un aviso por alta automática exitosa, no uno por cada paso de herramienta; no se asigna el aviso a un resultado intermedio. Confirmar el hecho disparador con el responsable en NOT-01/RES-05/AGT-03a antes de implementar esa parte. Recomendación: avisar al confirmar la reserva, no al tomar el HOLD.
+4. **Hito del aviso de alta (aprobado antes de publicar):** al confirmar exitosamente la reserva automática, usando el resultado confirmado y la identidad de esa operación. Adquirir o vencer un HOLD no genera aviso de alta. No cambia la decisión para cancelación y reprogramación automáticas exitosas.
 
 Los ajustes de handoff amplían el alcance documental escrito hoy en #110. Se incluyen en este plan por la instrucción del responsable; deberán ser visibles como parte de la propuesta a votar, no como cambios editoriales ni como comportamiento ya implementado.
 
@@ -147,7 +147,7 @@ Revisión independiente inicial sobre borradores ADR y revisión transversal con
 - Publicar rama, PR, aplicar DOC-03 y registrar dos votos favorables de nivel 3 cuando el responsable lo autorice; solo entonces pasar ADRs a `Accepted`.
 - Mantener [#110](https://github.com/nanonoir/Agendoxa/issues/110) abierto hasta criterios de aceptación del issue (no cerrado en este cierre).
 - Coordinar issues consumidores (#112, #114, #116, #117, #101, #129, #130) según la tabla de reconciliación GitHub del plan.
-- Confirmar hito del aviso de alta automática con NOT-01/RES-05/AGT-03a (recomendación documentada: al confirmar reserva, no en HOLD).
+- Coordinar con NOT-01/RES-05/AGT-03a la proyección y recuperación del aviso al confirmar la reserva automática (no al adquirir un HOLD); el hito ya fue aprobado por el responsable, no es una decisión pendiente.
 - Diseñar protocolo INT-Q-03 y fronteras admisión/despacho en MSG-05/MSG-07.
 - Ejecutar calificación real MSG-03 (GOWS/WAHA) en entorno autorizado.
 - Integrar sin colisión el worktree de Identidad (`ADR-0001`, CON-02/OpenAPI) cuando se autorice merge.
