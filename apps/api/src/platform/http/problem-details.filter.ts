@@ -8,6 +8,8 @@ import {
 } from '@nestjs/common';
 import type { Problem, ProblemCode } from '@agendoxa/shared';
 import type { Request, Response } from 'express';
+import { PermissionDeniedError } from '../context/tenant-context.js';
+import { TenantNotFoundError } from '../transactions/transaction-runner.js';
 import { RequestValidationException } from './request-validation.js';
 
 interface Category {
@@ -46,6 +48,64 @@ const frameworkCategories: Record<number, Category> = {
   },
   429: { code: 'rate_limited', title: 'Too many requests' },
 };
+
+// Platform errors any module can raise, mapped by type rather than by an HTTP
+// status (API-DM-09). They come from `platform/`, never from a business module.
+interface PlatformMapping {
+  status: number;
+  category: Category;
+}
+const tenantNotFound: PlatformMapping = {
+  status: 404,
+  category: categories[404],
+};
+const permissionDenied: PlatformMapping = {
+  status: 403,
+  category: {
+    code: 'forbidden',
+    title: 'The operation is not allowed',
+    reason: 'missing_permission',
+  },
+};
+const resourceBusy: PlatformMapping = {
+  status: 409,
+  category: {
+    code: 'conflict',
+    title: 'A resource is busy',
+    reason: 'resource_busy',
+  },
+};
+
+/** PostgreSQL `lock_not_available`, raised when `lock_timeout` expires. */
+const LOCK_NOT_AVAILABLE = '55P03';
+const maxCauseDepth = 10;
+
+/**
+ * Whether the error or any error in its `cause` chain carries `sqlState`.
+ * Drizzle wraps the driver error, so the code is often not on the surface.
+ */
+function hasSqlState(exception: unknown, sqlState: string): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = exception;
+  for (let depth = 0; depth < maxCauseDepth; depth++) {
+    if (typeof current !== 'object' || current === null || seen.has(current)) {
+      return false;
+    }
+    seen.add(current);
+    const { code, cause } = current as { code?: unknown; cause?: unknown };
+    if (code === sqlState) return true;
+    current = cause;
+  }
+  return false;
+}
+
+function platformMapping(exception: unknown): PlatformMapping | undefined {
+  if (exception instanceof TenantNotFoundError) return tenantNotFound;
+  if (exception instanceof PermissionDeniedError) return permissionDenied;
+  if (hasSqlState(exception, LOCK_NOT_AVAILABLE)) return resourceBusy;
+  return undefined;
+}
+
 const otherClientError: Category = {
   code: 'validation',
   title: 'The request cannot be processed',
@@ -71,13 +131,19 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     const requestId =
       incoming && requestIdPattern.test(incoming) ? incoming : randomUUID();
 
+    const platform =
+      exception instanceof HttpException
+        ? undefined
+        : platformMapping(exception);
     const httpStatus =
-      exception instanceof HttpException ? exception.getStatus() : 500;
+      platform?.status ??
+      (exception instanceof HttpException ? exception.getStatus() : 500);
     const category =
+      platform?.category ??
       categories[httpStatus] ??
       frameworkCategories[httpStatus] ??
       (httpStatus >= 400 && httpStatus < 500 ? otherClientError : internal);
-    // Unlisted 5xx and non-HTTP errors are reported as a generic 500.
+    // Unlisted 5xx and other non-HTTP errors are reported as a generic 500.
     const status = category === internal ? 500 : httpStatus;
     if (category === internal) {
       this.logger.error(
