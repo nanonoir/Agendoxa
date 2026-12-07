@@ -226,7 +226,17 @@ describe('ProblemDetailsFilter', () => {
     }
 
     it('maps TenantNotFoundError to 404 not_found without a reason', () => {
+      const warn = vi
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+
       const { captured, problem } = run(new TenantNotFoundError(tenantId));
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      const logged = warn.mock.calls[0].map(String).join(' ');
+      expect(logged).toContain('req_test_01');
+      expect(logged).not.toContain(tenantId);
+      expect(logged).not.toContain('tenant to lock');
 
       expect(captured.status).toBe(404);
       expect(problem).toEqual({

@@ -150,6 +150,13 @@ export class ProblemDetailsFilter implements ExceptionFilter {
         `Unhandled error for ${request.method} ${request.path} (${requestId})`,
         exception instanceof Error ? exception.stack : String(exception),
       );
+    } else if (platform === tenantNotFound) {
+      // A defect of the caller's context, not a client mistake. Only the
+      // request ID is logged: the path, the message and the exception can
+      // carry the tenant ID.
+      this.logger.warn(
+        `No tenant to guard for a transaction (request ${requestId})`,
+      );
     }
 
     // Titles are fixed per status: an exception message is never copied, since
