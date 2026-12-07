@@ -14,6 +14,7 @@ import { resolveAgentProfile, type ResolvedProfile } from './model-profile.js';
 import { ScriptedModel } from './scripted-model.js';
 import {
   ConversationState,
+  batchFingerprint,
   conversationThreadKey,
   type ConversationUpdate,
 } from './runtime-state.js';
@@ -37,6 +38,8 @@ export interface GraphRuntimeOptions {
   control?: (revision: string) => boolean;
   budgetMs?: number;
   now?: () => number;
+  /** Test-only pause after a valid proposal and before the demo tool. */
+  interruptBeforeTool?: boolean;
 }
 
 const timeout = { route: 'failed', failureCode: 'timeout' } as const;
@@ -117,6 +120,7 @@ export function initialConversationState(
   return {
     version: 1,
     batchId: batch.batchId,
+    fingerprint: batchFingerprint(batch),
     controlRevision: batch.context.controlRevision,
     deadlineMs,
     route: 'run',
@@ -199,7 +203,8 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
         >;
         if (
           persisted.version !== 1 ||
-          persisted.batchId !== batch.batchId ||
+          persisted.batchId?.toLowerCase() !== batch.batchId.toLowerCase() ||
+          persisted.fingerprint !== batchFingerprint(batch) ||
           persisted.controlRevision !== controlRevision ||
           typeof persisted.deadlineMs !== 'number' ||
           !Number.isFinite(persisted.deadlineMs)
@@ -223,7 +228,12 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
       } else timer = setTimeout(() => controller.abort(), remaining);
       const state = await this.graph.invoke(
         mode === 'new' ? initialConversationState(batch, deadlineMs) : null,
-        threadRunConfig(threadId, cancel),
+        {
+          ...threadRunConfig(threadId, cancel),
+          ...(mode === 'new' && this.options.interruptBeforeTool
+            ? { interruptBefore: ['tool'] }
+            : {}),
+        },
       );
       if (state.route === 'superseded' || !this.control(controlRevision))
         return { kind: 'superseded' };
