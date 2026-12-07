@@ -2757,7 +2757,7 @@ components:
             otherTenant:
               $ref: '#/components/examples/ProblemNotFound'
     Conflict:
-      description: Current state prevents the operation, such as an occupied slot or a reused idempotency key.
+      description: Current state prevents the operation, such as an occupied slot or a reused idempotency key, or a lock wait timed out (`resource_busy`).
       content:
         application/problem+json:
           schema:
