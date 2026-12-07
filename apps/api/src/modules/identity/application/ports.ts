@@ -13,3 +13,8 @@ export interface BcryptWorkloadLimits {
   queueSize: number;
   waitMs: number;
 }
+
+/** Injected so admission deadlines do not depend on the wall clock. */
+export interface Clock {
+  now(): Date;
+}
