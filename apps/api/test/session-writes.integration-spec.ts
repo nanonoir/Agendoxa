@@ -53,7 +53,7 @@ const failureOf = (work: Promise<unknown>) =>
 /** Only the SQLSTATE survives: no cause, SQL, table or session secrets. */
 const expectRedacted = (
   failure: unknown,
-  sqlState: string,
+  sqlState: string | null,
   secrets: string[],
 ) => {
   expect(failure).toBeInstanceOf(SessionStoreError);
@@ -306,6 +306,22 @@ describe('session writes on PostgreSQL', () => {
     expect(setting.rows[0]).toEqual({ lock_timeout: '0' });
     expect(connection.pool.totalCount).toBe(connection.pool.idleCount);
     await expect(writer.revokePresented(digest, clock)).resolves.toBe(true);
+  });
+
+  it('does not report an EPIPE transport code as SQLSTATE', async () => {
+    const userId = await person();
+    const marker = 'synthetic-transport-details';
+    const transport = Object.assign(new Error(marker), { code: 'EPIPE' });
+    const connect = vi.spyOn(connection.pool, 'connect');
+    try {
+      for (const error of [transport, new Error(marker, { cause: transport })]) {
+        connect.mockRejectedValueOnce(error);
+        expectRedacted(await failureOf(issue(userId)), null, [marker, 'EPIPE']);
+      }
+    } finally {
+      connect.mockRestore();
+    }
+    expect(await stored(userId)).toEqual(new Map());
   });
 
   it('redacts a duplicate digest, whose driver error quotes the insert', async () => {
