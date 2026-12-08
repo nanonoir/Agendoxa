@@ -13,6 +13,16 @@ const TENANT_B = 'a0000000-0000-4000-8000-000000000002';
 const TARGET = 'b0000000-0000-4000-8000-000000000001';
 const OTHER_TARGET = 'b0000000-0000-4000-8000-000000000002';
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('DeterministicSchedulerDouble', () => {
   const initialNow = '2026-12-07T18:00:00.000Z';
 
@@ -108,9 +118,9 @@ describe('DeterministicSchedulerDouble', () => {
         generation: 'hold-1',
         dueAt: initialNow,
       });
-      const staged = Promise.withResolvers<string>();
-      const release = Promise.withResolvers<void>();
-      const attempted = Promise.withResolvers<void>();
+      const staged = deferred<string>();
+      const release = deferred<void>();
+      const attempted = deferred<void>();
       const t1 = runner.runInTenant(TENANT_A, async (scope) => {
         const result = await scheduler.enqueue(scope, action);
         if (result.kind !== 'scheduled') throw new Error('Expected a job');

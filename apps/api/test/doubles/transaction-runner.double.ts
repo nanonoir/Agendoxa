@@ -34,7 +34,10 @@ export class RecordingTransactionRunner implements TransactionRunner {
     const scope = Object.freeze({
       id: this.nextId++,
     }) as unknown as TransactionScope;
-    const { promise: settled, resolve } = Promise.withResolvers<void>();
+    let resolve!: () => void;
+    const settled = new Promise<void>((finish) => {
+      resolve = finish;
+    });
     this.open.set(scope, { tenantId, settled });
     this.events.push({ type: 'lockTenant', tenantId, scope });
     try {
