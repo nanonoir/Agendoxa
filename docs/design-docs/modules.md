@@ -2,7 +2,7 @@
 
 > **Status:** In Review — proposal; **not team-ratified or implemented**.
 > **Prepared:** 2026-11-08, on top of the [DOM-01 ERD](./erd.md), [DOM-02 tenancy](./tenancy.md), [UC-03 rules](../product-specs/uc-03/business-rules.md) and [invariants](../product-specs/uc-03/invariants.md), and the [architecture proposal](./target-architecture.md) v1.2.
-> **MSG-01 (2026-12-07):** channel ownership below follows [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md). Both stay `Proposed` until the team vote. The technical owner's plan does not record that vote and does not implement WAHA.
+> **MSG-01:** channel ownership below follows the accepted [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md). Their acceptance does not implement WAHA or ratify the rest of this document.
 > **Scope:** The functional modules of the NestJS modular monolith: responsibilities, data and operation ownership, allowed and prohibited dependencies, communication between modules, internal hexagonal structure, and the integration points that CON-02 and CON-03 must specify.
 > **Out of scope:** NestJS modules, endpoints, services or repositories as code; detailed API contracts ([CON-02 #11](https://github.com/nanonoir/Agendoxa/issues/11)); provider contracts ([CON-03 #12](https://github.com/nanonoir/Agendoxa/issues/12)); microservices or distributed infrastructure.
 > **Next step:** Team review. Decisions are `MOD-DM-XX`, all **Proposed**; open questions are `MOD-Q-XX` in [§10](#10-decisions-and-open-questions).
@@ -202,9 +202,9 @@ The `notifications --> messaging` edge in the diagram is reserved for those defe
 - External providers, LLM, WhatsApp or human waits inside transactions; a broker to replace local synchronous calls.
 - A provider client, raw WAHA payload or provider secret inside `agent`, `bookings` or `notifications`.
 
-### 5.4 Channel limits proposed by MSG-01
+### 5.4 Channel limits agreed in MSG-01
 
-**Status:** structural limits for [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md). Both stay `Proposed` until the team vote. Behavior and timings live in [architecture §10](./target-architecture.md#10-langgraph-whatsapp-human-handoff-and-durable-jobs). Nothing here is implemented.
+**Status:** structural limits from the accepted [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md). Behavior and timings live in [architecture §10](./target-architecture.md#10-langgraph-whatsapp-human-handoff-and-durable-jobs). Nothing here is implemented.
 
 | Boundary | Owner and rule |
 |---|---|
@@ -419,7 +419,7 @@ All decisions are **Proposed**, subject to team review, not implemented.
 
 ## 11. Reconciliation with sources
 
-The [ERD](./erd.md) groups data conceptually; §3 assigns all 38 entities without changing physical schema. REP-02 has implemented the seven-value `booking_status` enum, but not the proposed workflows. Pending review, partial-deposit waiting and operational close are conditions, not new statuses. `ExclusiveOffer` is a legacy conceptual name; bookings owns invitations and any initial-priority claim. Public landing remains read-only and no bank/payment-gateway integration is implied. CON-02/03 specify contracts, not new product scope. MSG-01 replaces the Evolution target and the single fixed 60-minute return with the proposal in §5.4. That proposal is pending the team vote and does not change deposit rules.
+The [ERD](./erd.md) groups data conceptually; §3 assigns all 38 entities without changing physical schema. REP-02 has implemented the seven-value `booking_status` enum, but not the proposed workflows. Pending review, partial-deposit waiting and operational close are conditions, not new statuses. `ExclusiveOffer` is a legacy conceptual name; bookings owns invitations and any initial-priority claim. Public landing remains read-only and no bank/payment-gateway integration is implied. CON-02/03 specify contracts, not new product scope. MSG-01 replaces the Evolution target and the single fixed 60-minute return with the agreement in §5.4. It does not change deposit rules.
 
 ## 12. Traceability
 
