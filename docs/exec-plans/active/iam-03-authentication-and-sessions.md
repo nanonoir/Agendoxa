@@ -60,6 +60,14 @@ Report the individual diff and size for each PR against its actual base and the 
 - Verify the G-6 transport references and the #87 handoff; update only stale language. Do not change the mock gate, declare wider CON-02 ratification, or add real transport, alerts or credential writes in the contract delivery.
 - Apply team-review feedback to the existing HTTP contract and fixtures: two explicit cookie profiles selected consistently by Nest and Next, exact Origin plus CSRF for cookie-authenticated mutations, public cache independence and secret redaction. Record the close-other-sessions behavior without publishing a route or changing API-DM-10. Coordinate UX and the later wire/retry contract with ACC-01.
 
+### PR #139 review checkpoint (delivery 1 only)
+
+1. Reconcile the existing `/me` operation, CON-02 and fixtures: `200`, `401`, `404` and `503` all use `no-store`; temporary unavailability blocks access without revoking the session or signing the user out.
+2. Verify the exact response matrix and resolved OpenAPI headers/references, run focused shared/API checks, and review the isolated diff against `develop`. No live endpoints, migrations or further IAM-03 deliveries.
+3. Publish the validated correction and the cookie scope agreement in the existing PR. Link the ADR to the verified record without treating it as formal ratification if voting evidence is incomplete.
+
+**Checkpoint outcome:** Closed for delivery 1 only. PR #139's delivery 1 review passed with no material issues. [ADR-0001](../../design-docs/decisions/ADR-0001-crm-session-security.md) links to the verified PR record of the owner-reported cookie-scope agreement. Formal voting evidence and the vote date remain pending, so the ADR remains `Proposed`. This does not advance or authorize any later delivery.
+
 ## Progress
 
 - [x] Reconnaissance of IAM-03, IAM-02, consumers and `develop`.
@@ -69,6 +77,7 @@ Report the individual diff and size for each PR against its actual base and the 
 - [x] Delivery 1 implemented and accepted in independent re-review; local contract handoff prepared.
 - [x] Owner communicated approval of ADR-0001 and approved the 2A/2B/2C split. Formal vote record not supplied.
 - [x] Delivery 1 review amendments independently reviewed; the only finding was corrected in G-6.
+- [x] PR #139 delivery 1 review checkpoint closed; no material issues, with evidence recorded below. This is not delivery advancement.
 - [ ] 2A evidence carried to the updated base and verified.
 - [ ] 2B and 2C independently accepted within the per-PR budget.
 - [ ] Deliveries 1 and 2 independently reviewed and checkpoint reported.
@@ -78,6 +87,8 @@ Report the individual diff and size for each PR against its actual base and the 
 **Delivery 1 evidence:** independent initial review found four contract gaps. Fix preserved `session_required` for absent, expired or revoked sessions, declared `no-store` across all 13 session responses, aligned schema metadata, and removed non-wire public exports. Re-review passed with no blockers. Shared build, shared/API lint and typecheck, and 15 focused session/catalog tests passed. Functional scope: 435 lines including fixtures and tests; no runtime or real writes. ACC-01 confirmation of `origin_not_allowed` remains a coordination item, not a new authentication decision.
 
 **Delivery 1 amendment evidence:** Node 24.23.0: ten contract tests, shared lint/typecheck/build, API lint/typecheck and targeted formatting passed; the cookie fixture round-trip and API typecheck were rerun after adding the fixture. Independent review confirmed the contract at 556 lines of code, tests and fixtures against `develop`, and identified stale language in G-6; G-6 now requires the selected cookie profile and no fallback. No runtime or real writes.
+
+**PR #139 checkpoint evidence:** Commit `236c143` was pushed. On Node 26.13.1 / pnpm 12.16.1, shared build and database prerequisite build, shared/API lint and typecheck, root formatting, ten focused Vitest session tests, `git diff --check`, and a conflict-free `git merge-tree` check against `d359f91` passed. Redocly 2.78.0 lint reported only the preexisting `info-license` informational finding. The `/me` bundle regression was verified for `200`/`401`/`404`/`503`: each requires `no-store`, with no `Set-Cookie`; the bundle has 57 paths, 78 operations and 1020 references, and was identical outside `/me`. The PR contains 566 authored code/test/fixture lines. Independent review passed with no material issues. Cookie scope agreement is verified in the PR reply above, based on the owner's report; formal voting evidence/date remain pending and ADR-0001 is Proposed. No live endpoint, migration, merge, or subsequent delivery is included.
 
 **Reconciliation and delivery:** rebuild approved diffs on `origin/develop` (`6d377cd` at inspection) without rewriting the reviewed local branches. Keep MSG-01 and INF-01 changes from the base. PR 1 targets `develop`; PR 1B and 2A target PR 1; 2B.1 through 2C.3 target their immediate predecessors. Verify each actual-base diff, the 600-line ceiling, and focused local checks. No merge or delivery 3.
 
@@ -107,4 +118,4 @@ Evidence is pending except planning checks recorded on this branch. Do not run f
 
 ## Final implementation outcome
 
-Pending. Before archival, record actual shipped behavior, remaining separately owned commands/alert integrations, verified status of issue acceptance, deviations and real test evidence. Do not close #82 or the alert work based on mock-only results. Archive in the delivery that completes this plan, per [ExecPlan conventions](../../PLANS.md).
+Pending. This plan remains active: the PR #139 delivery 1 review checkpoint is closed, but IAM-03 is not complete and no delivery advancement is authorized. Before archival, record actual shipped behavior, remaining separately owned commands/alert integrations, verified status of issue acceptance, deviations and real test evidence. Do not close #82 or the alert work based on mock-only results. Archive in the delivery that completes this plan, per [ExecPlan conventions](../../PLANS.md).
