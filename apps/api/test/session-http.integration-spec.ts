@@ -463,20 +463,29 @@ describe('session routes on PostgreSQL', () => {
         ).rows as unknown[];
       const before = await stored();
       state.ms += 60_000;
-      // A key is neither required nor replayed: the repeat runs again.
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const closed = await closeOthers(kept, undefined, {
-          'Idempotency-Key': 'synthetic-idempotency-key',
-        });
+      const expectClosed = (
+        closed: Awaited<ReturnType<typeof closeOthers>>,
+      ) => {
         expect(closed.status).toBe(success.status);
         expect(closed.text).toBe('');
         expect(closed.headers['set-cookie']).toBeUndefined();
+      };
+      expectClosed(await closeOthers(kept));
+      for (const ended of others) expect(await alive(ended)).toBe(401);
+
+      // A repeated key must not replay the previous 204: each call has
+      // a newly opened session to revoke.
+      const headers = { 'Idempotency-Key': 'synthetic-idempotency-key' };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const opened = await user.open();
+        expect(await alive(opened)).toBe(200);
+        expectClosed(await closeOthers(kept, undefined, headers));
+        expect(await alive(opened)).toBe(401);
       }
       const after = await stored();
       expect(after).toHaveLength(1);
       expect(before).toContainEqual(after[0]);
       expect(await alive(kept)).toBe(200);
-      for (const ended of others) expect(await alive(ended)).toBe(401);
     }
     expect(await alive(other)).toBe(200);
   });
