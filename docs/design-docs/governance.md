@@ -1,6 +1,8 @@
 # DOC-03 — Gobernanza arquitectónica
 
-> **Estado:** propuesta para revisión del equipo ([Issue #20](https://github.com/nanonoir/Agendoxa/issues/20)); no aprobada. No modifica la arquitectura, no ratifica diseños pendientes ni configura protecciones de ramas.
+> **Estado:** aceptada el 8 de diciembre de 2026 ([Issue #20](https://github.com/nanonoir/Agendoxa/issues/20)). No modifica la arquitectura, no ratifica diseños pendientes ni configura protecciones de ramas.
+>
+> **Acuerdo:** dos de cuatro votos favorables a la adopción general de DOC-03: [Nuria (@Nuriaa05), 30 de noviembre de 2026](https://github.com/nanonoir/Agendoxa/pull/38#pullrequestreview-6121624030) y [Nahuel (@nanonoir, autor), 8 de diciembre de 2026](https://github.com/nanonoir/Agendoxa/pull/38#issuecomment-7534089092). La constancia corresponde al texto integrado por el [PR #38](https://github.com/nanonoir/Agendoxa/pull/38), no a las votaciones puntuales de MSG-01 o JOB-01.
 >
 > **Ubicación:** el Issue nombra `docs/architecture/`, carpeta que el repositorio no usa. Como CON-01 y CON-02 ([API-DM-17](api-contracts.md#api-dm-17-the-openapi-file-lives-in-the-design-catalog-until-code-exists)), este documento y los [ADRs](decisions/README.md) viven en el catálogo de diseño `docs/design-docs/`.
 

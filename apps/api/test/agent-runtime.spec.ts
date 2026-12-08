@@ -366,6 +366,12 @@ it('handles authority revocation, technical failure, business refusal, and v1 ch
     artifacts: { prepareDraft, prepareSummary: () => SUMMARY_ID },
   });
   await expect(legacyRuntime.resume(replyBatch)).resolves.toEqual(unavailable);
+  await expect(
+    legacyRuntime.execute({
+      ...replyBatch,
+      batchId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa99',
+    }),
+  ).resolves.toEqual(unavailable);
   expect(legacyModel.calls).toBe(0);
   expect(prepareDraft).not.toHaveBeenCalled();
 });

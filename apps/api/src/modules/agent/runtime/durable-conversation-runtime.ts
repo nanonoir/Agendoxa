@@ -213,7 +213,8 @@ export class DurableConversationRuntime
             (!stored.batchId ||
               !UUID.test(stored.batchId) ||
               (!stored.retired &&
-                (typeof state.batchId !== 'string' ||
+                (state.version !== CONVERSATION_STATE_VERSION ||
+                  typeof state.batchId !== 'string' ||
                   state.batchId.toLowerCase() !== stored.batchId)))
           )
             return failed('unavailable');
