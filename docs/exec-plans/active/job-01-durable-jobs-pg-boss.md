@@ -218,7 +218,7 @@ Done when all criteria of [JOB-01 #86](https://github.com/nanonoir/Agendoxa/issu
 - [x] Explored `JOB-01 #86`, `CON-03`, `CON-01`, `DOC-03`, `roadmap.md`, `INF-01 #74` (PRs `#136`/`#137`/`#138` merged on `origin/develop` `d359f91`), `MSG-01 #110` (PR `#135` merged as `Proposed`), `AGT-01 #118`, and `IAM-03 #82`.
 - [x] Verified upstream `timgit/pg-boss@12.38.2` source (`src/plans.ts` `exclusive` / `job_i6`, `src/manager.ts` transactional `cancel(..., { db })`, `src/cli.ts` `pg-boss migrate`, `src/adapters/drizzle.ts` `fromDrizzle`).
 - [x] Reconciled `docs/86-pg-boss-adr-0005` with `origin/develop` (`d359f91`), moved `ADR-0005` to `Accepted`, updated `decisions/README.md` (with `ADR-0004` + `ADR-0005`), and lifted resolved Gate A blockers.
-- [ ] Publish chained PRs 1–3 (`docs/86-pg-boss-adr-0005`, `feat/86-scheduler-port-contracts`, `test/86-scheduler-double`, `Refs #86`, no merge).
+- [x] Publish chained PRs 1–3 (`docs/86-pg-boss-adr-0005`, `feat/86-scheduler-port-contracts`, `test/86-scheduler-double`, `Refs #86`, no merge) — Iteration 1 contracts, deterministic double, and validation complete on `origin/develop` `d359f91`.
 - [x] Gate A — Team approval on `ADR-0005` (`Accepted`) + `INF-01` PR `#138` merged on `develop` (`d359f91`).
 - [ ] Iteration 2 — Real `pg-boss@12.38.2` adapter, transactional Drizzle integration, and standalone schema migration script.
 - [ ] Iteration 3 — In-process NestJS worker and lifecycle (`migrate: false`).
@@ -251,7 +251,19 @@ Done when all criteria of [JOB-01 #86](https://github.com/nanonoir/Agendoxa/issu
 - Verified upstream `timgit/pg-boss@12.38.2` source (`src/plans.ts`, `src/manager.ts`, `src/types.ts`, `src/adapters/drizzle.ts`, `src/cli.ts`).
 - Initial ADR/ExecPlan reviewed independently by `reviewer` (`PASS WITH MINOR FINDINGS`; all 3 suggestions addressed); post-reconciliation review will run together with Iteration 1 review before stopping at Gate A.
 
-### Planned validation by implementation iteration
+### Iteration 1 — Platform contracts & deterministic test double (revalidated on `origin/develop` `d359f91`)
+
+- `pnpm install --frozen-lockfile`: **PASS** (synced with `INF-01` PR `#138` / `ADR-0004` pnpm catalog).
+- `pnpm --filter @agendoxa/shared build`, `pnpm --filter @agendoxa/database build`, `pnpm --filter @agendoxa/api build`: **PASS**.
+- `pnpm --filter @agendoxa/api lint` (`oxlint --type-aware --deny-warnings src/ test/`): **0 warnings, 0 errors** (48 files).
+- `pnpm --filter @agendoxa/api typecheck` (`tsc --noEmit`): **PASS**.
+- `pnpm --filter @agendoxa/api test`: **13/13 files, 105/105 tests PASS** (including `scheduled-action.spec.ts` 6/6, `scheduler.double.spec.ts` 11/11, `lane-independence.spec.ts` 7/7, `module-graph.spec.ts` 8/8, and all `INF-01` error-mapping tests).
+- `pnpm --filter @agendoxa/api test:e2e`: **4/4 files, 12/12 tests PASS**.
+- `pnpm format:check`: **PASS**.
+- **Independent review (`reviewer-i1` on `gemini-4-neon-medium`):** **PASS WITH MINOR FINDINGS** (0 blocking defects; all 4 non-blocking findings fixed and re-validated).
+- **Explicit limits (not run and why):** `test:integration` and `test:db` were not run in PRs 1–3 because no `pg-boss` adapter or database mutation code exists yet (covered in Iterations 2–4). Iteration 1 doubles do **not** prove PostgreSQL atomicity, durability, or crash recovery.
+
+### Planned validation for remaining iterations (Iterations 2–5, local)
 
 | Iteration | Commands / Checks | What it proves | Explicit limits |
 | --- | --- | --- | --- |
