@@ -4,7 +4,7 @@
 // MSG-05), bounded retries & observable terminal failures (OPS-03), unknown
 // payload version rejection, external-send no-blind-retry override, reconciler
 // hook, and non-DDL runtime privilege separation (D4).
-import { spawnSync } from 'node:child_process';
+import { fork, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -15,6 +15,7 @@ import {
   type DatabaseConnection,
 } from '@agendoxa/database';
 import { eq } from 'drizzle-orm';
+import { PgBoss } from 'pg-boss';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
 import {
@@ -22,9 +23,11 @@ import {
   EXTERNAL_SEND_NO_BLIND_RETRY_POLICY,
   type JobKind,
   type JobTerminalFailureEvent,
+  type QueueHealthSnapshot,
 } from '../src/platform/jobs/index.js';
 import { migrateJobsSchema } from '../src/platform/jobs/pg-boss-bootstrap.js';
 import {
+  buildExclusiveQueueOptions,
   createRuntimePgBoss,
   readPgBossRuntimeConfig,
   type PgBossRuntimeConfig,
@@ -74,6 +77,7 @@ async function waitFor(
 function fastConfig(): PgBossRuntimeConfig {
   return readPgBossRuntimeConfig({
     NODE_ENV: 'production',
+    JOBS_ENABLED: 'true',
     PGBOSS_SCHEMA: 'pgboss',
     PGBOSS_POOL_MAX: '4',
     PGBOSS_POLLING_INTERVAL_SECONDS: '0.5',
@@ -83,6 +87,63 @@ function fastConfig(): PgBossRuntimeConfig {
     PGBOSS_SUPERVISE_INTERVAL_SECONDS: '1',
     PGBOSS_SHUTDOWN_TIMEOUT_MS: '5000',
   });
+}
+
+function launchCrashWorker(crashBeforeAck: boolean) {
+  const child = fork(
+    fileURLToPath(new URL('./support/jobs-crash-worker.ts', import.meta.url)),
+    {
+      execArgv: [],
+      env: {
+        JOB_TEST_DATABASE_URL: isolatedUrl.toString(),
+        JOB_TEST_CRASH_BEFORE_ACK: String(crashBeforeAck),
+      },
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    },
+  );
+  let committed = false;
+  let exited = false;
+  const exit = new Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }>((resolve) => {
+    child.once('exit', (code, signal) => {
+      exited = true;
+      resolve({ code, signal });
+    });
+    child.once('error', () => {
+      if (child.pid === undefined) {
+        exited = true;
+        resolve({ code: 1, signal: null });
+      }
+    });
+  });
+  child.on('message', (message) => {
+    if (message === 'committed') committed = true;
+  });
+  return {
+    async waitForCommit() {
+      await waitFor(() => {
+        if (exited)
+          throw new Error('Test worker exited before reporting its commit');
+        return committed;
+      }, 5_000);
+    },
+    async terminate(graceful = false) {
+      if (!exited && graceful && child.connected) {
+        child.send('stop', () => {});
+        try {
+          await waitFor(() => exited, 3_000);
+          return await exit;
+        } catch {
+          // Fall through to guaranteed process cleanup if graceful exit stalls.
+        }
+      }
+      if (!exited) child.kill('SIGKILL');
+      await waitFor(() => exited, 3_000);
+      return exit;
+    },
+  };
 }
 
 describe('JOB-01 pg-boss worker & reliability on PostgreSQL 18', () => {
@@ -162,18 +223,24 @@ describe('JOB-01 pg-boss worker & reliability on PostgreSQL 18', () => {
   });
 
   afterAll(async () => {
-    await connection?.close();
-    if (created) {
-      await admin.pool.query(
-        'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1',
-        [databaseName],
-      );
-      await admin.pool.query(`DROP DATABASE IF EXISTS "${databaseName}"`);
+    try {
+      await connection?.close();
+    } finally {
+      try {
+        if (created) {
+          await admin.pool.query(
+            `DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`,
+          );
+        }
+      } finally {
+        try {
+          if (roleCreated)
+            await admin.pool.query(`DROP ROLE IF EXISTS "${runtimeRole}"`);
+        } finally {
+          await admin.close();
+        }
+      }
     }
-    if (roleCreated) {
-      await admin.pool.query(`DROP ROLE IF EXISTS "${runtimeRole}"`);
-    }
-    await admin.close();
   });
 
   it('survives a process restart for delayed work and runs with a non-DDL runtime role (D4)', async () => {
@@ -190,7 +257,6 @@ describe('JOB-01 pg-boss worker & reliability on PostgreSQL 18', () => {
     });
     const adapter1 = new PgBossSchedulerAdapter(boss1);
 
-    await worker1.start();
     const dueAt = new Date(Date.now() + 1_200).toISOString();
     const action = createScheduledAction({
       tenantId,
@@ -199,11 +265,16 @@ describe('JOB-01 pg-boss worker & reliability on PostgreSQL 18', () => {
       generation: 'restart-gen-1',
       dueAt,
     });
-    const scheduled = await runner.runInTenant(tenantId, (scope) =>
-      adapter1.enqueue(scope, action),
-    );
-    expect(scheduled.kind).toBe('scheduled');
-    await worker1.stop();
+    const scheduled = await (async () => {
+      try {
+        await worker1.start();
+        return await runner.runInTenant(tenantId, (scope) =>
+          adapter1.enqueue(scope, action),
+        );
+      } finally {
+        await worker1.stop();
+      }
+    })();
 
     // Instance 2 starts fresh under the non-DDL runtime role and processes the job.
     await writeBranding('HOLD:restart');
@@ -233,15 +304,32 @@ describe('JOB-01 pg-boss worker & reliability on PostgreSQL 18', () => {
     try {
       await worker2.start();
       expect(reconciled).toBe(1);
-      await waitFor(async () => (await readBranding()) === 'EXPIRED:restart');
+      if (scheduled.kind !== 'scheduled')
+        throw new Error('Expected a delayed job');
+      let completedAt = 0;
+      await waitFor(async () => {
+        const [job] = await boss2.findJobs(queue, { id: scheduled.jobId });
+        if (job?.state !== 'completed' || !job.completedOn) return false;
+        completedAt = job.completedOn.getTime();
+        return true;
+      });
+      expect(await readBranding()).toBe('EXPIRED:restart');
       // Regression check (D4): supervision and queue stats under the non-DDL
       // runtime role must succeed with zero DDL (no CREATE/DROP PARTITION or REINDEX).
-      await boss2.supervise(queue);
-      const runtimeStats = await new PgBossSchedulerAdapter(
-        boss2,
-      ).getQueueStats(queue);
-      expect(runtimeStats.kind).toBe(queue);
-      expect(runtimeStats.readyCount).toBe(0);
+      const statsAdapter = new PgBossSchedulerAdapter(boss2);
+      let runtimeStats: QueueHealthSnapshot | undefined;
+      await waitFor(async () => {
+        await boss2.supervise(queue);
+        const snapshot = await statsAdapter.getQueueStats(queue);
+        if (
+          Date.parse(snapshot.capturedAt) < completedAt ||
+          snapshot.activeCount !== 0
+        )
+          return false;
+        runtimeStats = snapshot;
+        return true;
+      });
+      expect(runtimeStats).toMatchObject({ kind: queue, readyCount: 0 });
     } finally {
       await worker2.stop();
     }
@@ -249,72 +337,100 @@ describe('JOB-01 pg-boss worker & reliability on PostgreSQL 18', () => {
 
   it('recovers after a crash between business commit and queue ack with exactly one persisted effect', async () => {
     const queue: JobKind = 'booking.correction-expiry.v1';
-    const config = fastConfig();
-    const boss = createRuntimePgBoss(isolatedUrl.toString(), config);
-    const worker = new PgBossWorkerService(boss, config, { queues: [queue] });
-    const adapter = new PgBossSchedulerAdapter(boss);
-
-    await writeBranding('HOLD:crash-window');
-    let attempts = 0;
-    let appliedEffects = 0;
-
-    worker.registerHandler(
-      queue,
-      async (action) => {
-        attempts += 1;
-        await runner.runInTenant(action.tenantId, async (scope) => {
-          const [row] = await transactionOf(scope)
-            .select({ branding: tenants.branding })
-            .from(tenants)
-            .where(eq(tenants.id, action.tenantId));
-          if (row?.branding === 'HOLD:crash-window') {
-            await transactionOf(scope)
-              .update(tenants)
-              .set({ branding: 'EXPIRED:crash-window' })
-              .where(eq(tenants.id, action.tenantId));
-            appliedEffects += 1;
-          }
-        });
-        // Simulate process crash AFTER business commit and BEFORE pg-boss ack.
-        if (attempts === 1) {
-          throw new Error('simulated crash before queue acknowledgement');
-        }
-      },
-      {
-        retryLimit: 2,
-        retryDelaySeconds: 1,
-        retryBackoff: false,
-        retryDelayMaxSeconds: 1,
-      },
+    const config = { ...fastConfig(), expireInSeconds: 8 };
+    const producer = new PgBoss({
+      connectionString: isolatedUrl.toString(),
+      migrate: false,
+      createSchema: false,
+      supervise: false,
+      schedule: false,
+    });
+    const adapter = new PgBossSchedulerAdapter(producer);
+    const targetId = randomUUID();
+    const generation = 'crash-gen-1';
+    let first: ReturnType<typeof launchCrashWorker> | undefined;
+    let second: ReturnType<typeof launchCrashWorker> | undefined;
+    await connection.pool.query(`
+      CREATE TABLE jobs_crash_state (
+        tenant_id uuid NOT NULL, target_id uuid NOT NULL, generation text NOT NULL,
+        deliveries integer NOT NULL DEFAULT 0, effects integer NOT NULL DEFAULT 0,
+        PRIMARY KEY (tenant_id, target_id)
+      )
+    `);
+    await connection.pool.query(
+      'INSERT INTO jobs_crash_state (tenant_id, target_id, generation) VALUES ($1, $2, $3)',
+      [tenantId, targetId, generation],
     );
-
+    const readEffect = async () => {
+      const { rows } = await connection.pool.query<{
+        deliveries: number;
+        effects: number;
+      }>(
+        'SELECT deliveries, effects FROM jobs_crash_state WHERE tenant_id = $1 AND target_id = $2',
+        [tenantId, targetId],
+      );
+      return rows;
+    };
     try {
-      await worker.start();
+      await producer.start();
+      await producer.createQueue(
+        queue,
+        buildExclusiveQueueOptions(queue, config, {
+          retryLimit: 2,
+          retryDelaySeconds: 0,
+          retryBackoff: false,
+          retryDelayMaxSeconds: 0,
+        }),
+      );
       const action = createScheduledAction({
         tenantId,
         kind: queue,
-        targetId: randomUUID(),
-        generation: 'crash-gen-1',
+        targetId,
+        generation,
         dueAt: new Date().toISOString(),
       });
       const scheduled = await runner.runInTenant(tenantId, (scope) =>
         adapter.enqueue(scope, action),
       );
-      expect(scheduled.kind).toBe('scheduled');
-      if (scheduled.kind !== 'scheduled') return;
+      if (scheduled.kind !== 'scheduled')
+        throw new Error('Expected a crash test job');
+      const readJob = async () =>
+        (await producer.findJobs(queue, { id: scheduled.jobId }))[0];
 
-      await waitFor(async () => {
-        const [job] = await boss.findJobs(queue, { id: scheduled.jobId });
-        return job?.state === 'completed';
+      first = launchCrashWorker(true);
+      await first.waitForCommit();
+      expect(await first.terminate()).toEqual({
+        code: null,
+        signal: 'SIGKILL',
+      });
+      expect(await readEffect()).toEqual([{ deliveries: 1, effects: 1 }]);
+      expect(await readJob()).toMatchObject({
+        state: 'active',
+        retryCount: 0,
+        completedOn: null,
       });
 
-      expect(attempts).toBe(2);
-      expect(appliedEffects).toBe(1);
-      expect(await readBranding()).toBe('EXPIRED:crash-window');
+      second = launchCrashWorker(false);
+      // No fail/resume or manual expiry call: pg-boss maintenance in the
+      // replacement observes the expired active job and performs redelivery.
+      await waitFor(
+        async () => (await readJob())?.state === 'completed',
+        17_000,
+      );
+      expect(await readJob()).toMatchObject({
+        state: 'completed',
+        retryCount: 1,
+      });
+      expect(await readEffect()).toEqual([{ deliveries: 2, effects: 1 }]);
+      expect(await second.terminate(true)).toEqual({ code: 0, signal: null });
     } finally {
-      await worker.stop();
+      try {
+        await Promise.all([first?.terminate(), second?.terminate()]);
+      } finally {
+        await producer.stop({ graceful: true, timeout: 2_000 });
+      }
     }
-  });
+  }, 30_000);
 
   it('handles concurrent cancel racing an active worker and ignores stale generations (RES-05 / MSG-05)', async () => {
     const holdQueue: JobKind = 'waitlist.priority-expiry.v1';
@@ -329,10 +445,7 @@ describe('JOB-01 pg-boss worker & reliability on PostgreSQL 18', () => {
     // RES-05 race: active expiry worker starts, concurrent confirm commits + cancels,
     // then expiry acquires tenant lock and becomes a safe no-op.
     await writeBranding('HOLD:race');
-    let markWorkerEntered!: () => void;
-    const workerEntered = new Promise<void>((resolve) => {
-      markWorkerEntered = resolve;
-    });
+    let workerEntered = false;
     let releaseWorker!: () => void;
     const workerGate = new Promise<void>((resolve) => {
       releaseWorker = resolve;
@@ -340,7 +453,7 @@ describe('JOB-01 pg-boss worker & reliability on PostgreSQL 18', () => {
     let expiryDone = false;
 
     worker.registerHandler(holdQueue, async (action) => {
-      markWorkerEntered();
+      workerEntered = true;
       await workerGate;
       await runner.runInTenant(action.tenantId, async (scope) => {
         const [row] = await transactionOf(scope)
@@ -384,7 +497,7 @@ describe('JOB-01 pg-boss worker & reliability on PostgreSQL 18', () => {
       );
       if (scheduled.kind !== 'scheduled') return;
 
-      await workerEntered;
+      await waitFor(() => workerEntered);
       await runner.runInTenant(tenantId, async (scope) => {
         await transactionOf(scope)
           .update(tenants)
@@ -428,6 +541,7 @@ describe('JOB-01 pg-boss worker & reliability on PostgreSQL 18', () => {
       await waitFor(() => seenGenerations.length === 2);
       expect(appliedGenerations).toEqual(['msg-gen-2']);
     } finally {
+      releaseWorker();
       await worker.stop();
     }
   });
