@@ -467,6 +467,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ServiceList'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -521,6 +523,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Service'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -564,6 +568,7 @@ paths:
       tags: [catalog]
       operationId: listServiceResources
       summary: Resources compatible with a service
+      description: Includes inactive linked resources so they can be managed in the CRM.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/ServiceId'
@@ -574,6 +579,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResourceList'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -595,6 +602,8 @@ paths:
       responses:
         '204':
           description: Linked; repeating the call changes nothing.
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -616,6 +625,8 @@ paths:
       responses:
         '204':
           description: Unlinked; repeating the call changes nothing.
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -637,6 +648,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResourceList'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -691,6 +704,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Resource'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -3531,9 +3546,11 @@ components:
           type: string
           minLength: 1
           maxLength: 120
+          pattern: '^[^\u0000]*$'
         description:
           type: [string, 'null']
           maxLength: 2000
+          pattern: '^[^\u0000]*$'
         durationMinutes:
           type: integer
           minimum: 1
@@ -3549,9 +3566,11 @@ components:
           type: string
           minLength: 1
           maxLength: 120
+          pattern: '^[^\u0000]*$'
         description:
           type: [string, 'null']
           maxLength: 2000
+          pattern: '^[^\u0000]*$'
         durationMinutes:
           type: integer
           minimum: 1
@@ -3577,6 +3596,7 @@ components:
         preferenceOrder:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
       additionalProperties: false
     ResourceList:
       type: object
@@ -3595,12 +3615,14 @@ components:
           type: string
           minLength: 1
           maxLength: 120
+          pattern: '^[^\u0000]*$'
         kind:
           type: string
           enum: [PROFESSIONAL, PHYSICAL]
         preferenceOrder:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
       additionalProperties: false
     UpdateResourceRequest:
       type: object
@@ -3610,11 +3632,13 @@ components:
           type: string
           minLength: 1
           maxLength: 120
+          pattern: '^[^\u0000]*$'
         isActive:
           type: boolean
         preferenceOrder:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
       additionalProperties: false
     DepositRule:
       description: |
