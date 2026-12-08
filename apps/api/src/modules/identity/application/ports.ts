@@ -1,3 +1,5 @@
+import type { SessionView } from '@agendoxa/shared';
+
 /** Replaceable password hash. The pilot uses native bcrypt. */
 export interface PasswordHasher {
   hash(password: string, cost: number): Promise<string>;
@@ -33,6 +35,11 @@ export interface Account {
 export interface UserDirectory {
   findByCanonicalEmail(canonicalEmail: string): Promise<Account | null>;
   findById(userId: string): Promise<Account | null>;
+}
+
+/** Display only. Null for a missing or disabled user; failed reads throw. */
+export interface SessionViewReader {
+  findActive(userId: string): Promise<Omit<SessionView, 'csrfToken'> | null>;
 }
 
 export interface LoginIncidentSignal {

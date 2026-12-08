@@ -247,7 +247,9 @@ The self-service password-change contract must handle a lost replacement cookie 
 
 Run focused checks and independent acceptance review per unit, locally (no CI on `develop`). Planning evidence: Git ancestry and integrated PRs checked against the fetched base; local relative link targets and `git diff --check` passed. Environment inspection found Node 26 on `PATH` and no root `.env`; select Node 24 and set up the isolated PostgreSQL test environment before execution. No functional tests, database startup or migration were performed during planning.
 
-**Delivery 3 baseline:** selected Node 24.23.0 / pnpm 12.16.1 and confirmed PostgreSQL 18.7 in a dedicated loopback-only test Compose project. A stale `shared/dist` initially caused two focused contract failures; after rebuilding `@agendoxa/shared`, all 28 focused admission, lifecycle and contract tests passed. No product data was used.
+**Delivery 3 baseline:** selected Node 24.23.0 / pnpm 12.16.1 and confirmed PostgreSQL 18.7 in a dedicated loopback-only test Compose project. A stale `shared/dist` initially caused two focused contract failures; after rebuilding `@agendoxa/shared`, all 28 focused admission, lifecycle and contract tests passed. The three platform HTTP error tests and ten real transaction-runner integration tests also passed; they are baseline evidence for preserving INF-01, not validation of the new session adapter. No product data was used.
+
+**3A review evidence:** on Node 24.23.0 and PostgreSQL 18.7, independent review passed 92 database integration tests (fresh and upgraded database), 18 API integration tests, 28 focused Identity unit tests, workspace builds, lint, typecheck, format, `db:check`, and a no-op schema generation check. The reviewer requested direct coverage of business-metadata failure and current architecture documentation. The fix now checks error and missing-metadata paths with a healthy database and a tenant-directory double; the four focused Identity read tests, API lint/typecheck and targeted formatting passed after the change. No runtime module/routes or production writes are part of 3A.
 
 ## Final implementation outcome
 
