@@ -16,12 +16,16 @@ import {
   getBookingPolicies,
   getEffectivePolicy,
   getPolicyPermissions,
-  getPolicyResources,
+  getPolicyResourceOptions,
   getPolicyServices,
   policyMockEnabled,
   type PolicyTarget,
 } from "@/lib/api/mock-booking-policies";
-import { saveAssignmentMode, saveBookingPolicy } from "./policy-actions";
+import {
+  loadPolicyResourceOptions,
+  saveAssignmentMode,
+  saveBookingPolicy,
+} from "./policy-actions";
 import {
   assignmentLabels,
   describeDeposit,
@@ -78,9 +82,7 @@ async function loadPolicies(
       ? activeServices[0]
       : activeServices.find(({ id }) => id === filters.service);
   const resources = service
-    ? (await getPolicyResources(tenantId, service.id)).filter(
-        (item) => item.isActive,
-      )
+    ? await getPolicyResourceOptions(tenantId, service.id)
     : [];
   const resource = resources.find(({ id }) => id === filters.resource);
   const scope = policyScopes.find((item) => item === filters.scope) ?? "TENANT";
@@ -153,7 +155,8 @@ async function PolicyDetails({ params, searchParams }: Props) {
       serviceId={service?.id}
       resourceId={resource?.id}
       services={activeServices.map(({ id, name }) => ({ id, name }))}
-      resources={resources.map(({ id, name }) => ({ id, name }))}
+      resources={resources}
+      loadResourcesAction={loadPolicyResourceOptions.bind(null, tenantId)}
     >
       <section aria-labelledby="policy-editor" className={panel}>
         <div className="space-y-1">

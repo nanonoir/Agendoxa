@@ -16,6 +16,7 @@ export function PolicyFilters({
   resourceId,
   services,
   resources,
+  loadResourcesAction,
   children,
 }: {
   scope: PolicyScope;
@@ -23,23 +24,47 @@ export function PolicyFilters({
   resourceId?: string;
   services: CatalogOption[];
   resources: CatalogOption[];
+  loadResourcesAction: (serviceId: string) => Promise<CatalogOption[] | null>;
   children: ReactNode;
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const [pending, startTransition] = useTransition();
-  const [selectionChanged, setSelectionChanged] = useState(false);
+  const [applying, startNavigation] = useTransition();
+  const [loadingResources, startLoadingResources] = useTransition();
+  const [draftScope, setDraftScope] = useState<string>(scope);
+  const [draftService, setDraftService] = useState(serviceId ?? "");
+  const [draftResource, setDraftResource] = useState(resourceId ?? "");
+  const [resourceOptions, setResourceOptions] = useState(resources);
+  const [resourceError, setResourceError] = useState(false);
+  const selectionChanged =
+    draftScope !== scope ||
+    draftService !== (serviceId ?? "") ||
+    draftResource !== (resourceId ?? "");
+
+  function changeService(id: string) {
+    setDraftService(id);
+    setResourceError(false);
+    setResourceOptions([]);
+    startLoadingResources(async () => {
+      const options = await loadResourcesAction(id).catch(() => null);
+      if (!options) {
+        setResourceError(true);
+        return;
+      }
+      setResourceOptions(options);
+      setDraftResource((previous) =>
+        options.some((item) => item.id === previous) ? previous : "",
+      );
+    });
+  }
 
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const submitted = new FormData(event.currentTarget);
-    const query = new URLSearchParams();
-    for (const key of ["scope", "service", "resource"]) {
-      const value = submitted.get(key);
-      if (typeof value === "string" && value) query.set(key, value);
-    }
-    setSelectionChanged(false);
-    startTransition(() =>
+    if (applying || loadingResources || resourceError) return;
+    const query = new URLSearchParams({ scope: draftScope });
+    if (draftService) query.set("service", draftService);
+    if (draftResource) query.set("resource", draftResource);
+    startNavigation(() =>
       router.push(`${pathname}?${query}`, { scroll: false }),
     );
   }
@@ -48,16 +73,16 @@ export function PolicyFilters({
     <>
       <form method="get" onSubmit={apply}>
         <fieldset
-          disabled={pending}
+          disabled={applying || loadingResources}
           className="grid items-end gap-3 sm:grid-cols-3"
         >
           <label className="grid min-w-0 gap-1 text-sm">
             Ámbito de edición
             <select
               name="scope"
-              defaultValue={scope}
+              value={draftScope}
               className={select}
-              onChange={() => setSelectionChanged(true)}
+              onChange={(event) => setDraftScope(event.target.value)}
             >
               {policyScopes.map((item) => (
                 <option key={item} value={item}>
@@ -70,10 +95,10 @@ export function PolicyFilters({
             Servicio
             <select
               name="service"
-              defaultValue={serviceId ?? ""}
+              value={draftService}
               className={select}
               disabled={!services.length}
-              onChange={(event) => event.currentTarget.form?.requestSubmit()}
+              onChange={(event) => changeService(event.target.value)}
             >
               <option value="" disabled>
                 {services.length
@@ -91,17 +116,19 @@ export function PolicyFilters({
             Recurso compatible
             <select
               name="resource"
-              defaultValue={resourceId ?? ""}
+              value={draftResource}
               className={select}
-              disabled={!resources.length}
-              onChange={() => setSelectionChanged(true)}
+              disabled={!resourceOptions.length}
+              onChange={(event) => setDraftResource(event.target.value)}
             >
               <option value="">
-                {resources.length
-                  ? "Elegí un recurso"
-                  : "Sin recursos compatibles"}
+                {loadingResources
+                  ? "Cargando recursos…"
+                  : resourceOptions.length
+                    ? "Elegí un recurso"
+                    : "Sin recursos compatibles"}
               </option>
-              {resources.map((item) => (
+              {resourceOptions.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
                 </option>
@@ -111,6 +138,7 @@ export function PolicyFilters({
           <div>
             <button
               type="submit"
+              disabled={resourceError}
               className="min-h-11 rounded-md border border-border px-3 text-sm font-medium"
             >
               Ver políticas
@@ -119,7 +147,24 @@ export function PolicyFilters({
         </fieldset>
       </form>
 
-      {pending ? (
+      {resourceError ? (
+        <div className="space-y-2">
+          <p role="alert" className="text-sm">
+            No pudimos cargar los recursos compatibles.
+          </p>
+          <button
+            type="button"
+            onClick={() => changeService(draftService)}
+            className="min-h-11 rounded-md border border-border px-3 text-sm font-medium"
+          >
+            Reintentar
+          </button>
+        </div>
+      ) : loadingResources ? (
+        <p role="status" className="text-sm text-muted">
+          Cargando recursos compatibles…
+        </p>
+      ) : applying ? (
         <p role="status" className="text-sm text-muted">
           Cargando políticas…
         </p>

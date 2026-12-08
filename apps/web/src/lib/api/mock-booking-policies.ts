@@ -65,11 +65,15 @@ export async function getPolicyServices(tenantId: string) {
     .items;
 }
 
-export async function getPolicyResources(tenantId: string, serviceId: string) {
+export async function getPolicyResourceOptions(
+  tenantId: string,
+  serviceId: string,
+) {
   const id = uuidSchema.parse(serviceId);
-  return resourceListSchema.parse(
-    await policyRequest(tenantId, `/services/${id}/resources`),
-  ).items;
+  return resourceListSchema
+    .parse(await policyRequest(tenantId, `/services/${id}/resources`))
+    .items.filter((item) => item.isActive)
+    .map(({ id, name }) => ({ id, name }));
 }
 
 export async function getBookingPolicies(tenantId: string) {

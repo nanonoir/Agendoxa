@@ -93,7 +93,7 @@ El ejemplo exitoso del catálogo vive en [`packages/shared/fixtures/public-servi
 
 Con el mock levantado, agregá `CFG_04_MOCK_POLICIES=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
 
-- En el [escenario editable](http://localhost:3000/crm/00000000-0000-4000-8000-000000001060/settings/policies), elegí Negocio, Servicio o Recurso y seleccioná **Ver políticas**. Para editar un recurso o ver la política efectiva, elegí un recurso compatible. Al cambiar de servicio, la lista se actualiza y se limpia una selección que ya no sea compatible.
+- En el [escenario editable](http://localhost:3000/crm/00000000-0000-4000-8000-000000001060/settings/policies), elegí Negocio, Servicio o Recurso y seleccioná **Ver políticas**. Para editar un recurso o ver la política efectiva, elegí un recurso compatible. Al cambiar de servicio, solo se actualiza la lista de recursos y se limpia una selección incompatible. Pulsá **Ver políticas** para confirmar los filtros.
 - Para probar la herencia con **Corte clásico** y **Sillón Norte**, vaciá el aviso previo del recurso. El valor efectivo pasa al servicio. Si también vaciás el aviso del servicio, se toma el valor del negocio o el predeterminado.
 - En **Negocio** podés editar la anticipación mínima, el tope futuro y cambiar entre orden de preferencia y rotación.
 - La seña de Corte clásico se conserva al guardar cambios. La pantalla la muestra en solo lectura e indica que una reserva sin seña queda bloqueada.

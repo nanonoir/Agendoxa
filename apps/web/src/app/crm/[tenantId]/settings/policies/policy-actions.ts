@@ -15,6 +15,7 @@ import {
   findBookingPolicy,
   getBookingPolicies,
   getPolicyPermissions,
+  getPolicyResourceOptions,
   putAssignmentMode,
   putBookingPolicy,
   type PolicyTarget,
@@ -29,6 +30,18 @@ export type PolicyAction = (
 
 function failure(message: string): PolicyResult {
   return { kind: "error", message };
+}
+
+export async function loadPolicyResourceOptions(
+  tenantId: string,
+  serviceId: string,
+) {
+  try {
+    await getPolicyPermissions(tenantId);
+    return await getPolicyResourceOptions(tenantId, serviceId);
+  } catch {
+    return null;
+  }
 }
 
 async function withPolicyPermission(

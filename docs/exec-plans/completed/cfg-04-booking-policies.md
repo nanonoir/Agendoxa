@@ -24,6 +24,7 @@ La asignación usa un contrato provisional de demo con `GET` y `PUT` sobre `/set
 
 - Chromium con Playwright a 390 y 1280 px. La primera prueba detectó que faltaba la ruta. Con el cambio pasaron la carga, el guardado y la recarga, la asignación por rotación, la herencia recurso → servicio → negocio, el cambio de combinación compatible, la protección visible de la seña y el escenario sin permisos de escritura.
 - La regresión del PR #169 cubre una URL con un recurso incompatible, el cambio de servicio con la carga demorada, la selección explícita antes de editar y la conservación de un recurso compatible. Al pasar de Corte clásico a Perfilado de barba se comprobó que Sillón Norte conserva su política y que el guardado solo modifica Sillón Sur después de seleccionarlo.
+- También se probó cambiar de servicio con un ámbito o un recurso todavía pendiente. La consulta de compatibilidad actualiza las opciones y conserva los valores compatibles en el formulario. La URL y la edición solo se actualizan al pulsar **Ver políticas**.
 - `node --test apps/web/scripts/mock-booking-policies.test.mjs apps/web/scripts/mock-customers.test.mjs` pasó. Se verificaron el rechazo de escrituras sin permiso, el tope inválido, la herencia y el rechazo de intentos de quitar la seña por reemplazo o eliminación.
 - Pasaron lint, typecheck y build de `@agendoxa/web`, Prettier en los archivos afectados y `git diff --check`. La ruta de la demo responde `404` con `next start`, incluso con las variables de desarrollo configuradas.
 
