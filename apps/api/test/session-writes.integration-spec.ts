@@ -64,7 +64,7 @@ const expectRedacted = (
   }
 };
 
-describe('session issuance and logout on PostgreSQL', () => {
+describe('session writes on PostgreSQL', () => {
   const admin = createDatabase(testUrl);
   let created = false;
   let connection: DatabaseConnection;
@@ -353,5 +353,225 @@ describe('session issuance and logout on PostgreSQL', () => {
       await observer.pool.query('DROP FUNCTION fail_commit() CASCADE');
     }
     expect(await stored(userId)).toEqual(new Map([[digest, null]]));
+  });
+
+  describe('self-service writes', () => {
+    const operations = ['changePassword', 'closeOthers'] as const;
+    const next = 'synthetic-replacement-marker';
+
+    const run = (
+      operation: (typeof operations)[number],
+      userId: string,
+      initiatingDigest: string,
+      by = clock,
+      replacement = newSession(),
+    ) => {
+      const input = {
+        userId,
+        verifiedSnapshot: verifier,
+        initiatingDigest,
+        clock: by,
+      };
+      return operation === 'closeOthers'
+        ? writer.closeOthers(input)
+        : writer.changePassword({
+            ...input,
+            replacementCredential: next,
+            replacement,
+          });
+    };
+    const credentialOf = async (userId: string) => {
+      const { rows } = await observer.pool.query<{ credential_ref: string }>(
+        'SELECT credential_ref FROM users WHERE id = $1',
+        [userId],
+      );
+      return rows[0].credential_ref;
+    };
+    const read = (digest: string) =>
+      new DrizzleSessionReader(observer.db).findByDigest(digest);
+
+    it('replaces the credential and every session of that user only', async () => {
+      const userId = await person();
+      const otherId = await person();
+      const initiator = await issued(userId);
+      const sibling = await issued(userId);
+      const foreign = await issued(otherId);
+      const replacement = newSession();
+
+      await expect(
+        run('changePassword', userId, initiator, clock, replacement),
+      ).resolves.toBe('committed');
+
+      expect(await credentialOf(userId)).toBe(next);
+      expect(await stored(userId)).toEqual(
+        new Map([
+          [initiator, now],
+          [sibling, now],
+          [replacement.tokenDigest, null],
+        ]),
+      );
+      expect(await read(replacement.tokenDigest)).toEqual({
+        ...replacement,
+        userId,
+        revokedAt: null,
+      });
+      expect(await credentialOf(otherId)).toBe(verifier);
+      expect(await stored(otherId)).toEqual(new Map([[foreign, null]]));
+    });
+
+    it('closes only the other sessions and leaves the initiator as it was', async () => {
+      const userId = await person();
+      const otherId = await person();
+      const initiator = await issued(userId);
+      const sibling = await issued(userId);
+      const earlier = await issued(userId);
+      const foreign = await issued(otherId);
+      const before = new Date(now.getTime() - 1_000);
+      await writer.revokePresented(earlier, { now: () => before });
+      const kept = await read(initiator);
+
+      await expect(run('closeOthers', userId, initiator)).resolves.toBe(
+        'committed',
+      );
+
+      expect(await read(initiator)).toEqual(kept);
+      expect(await stored(userId)).toEqual(
+        new Map([
+          [initiator, null],
+          [sibling, now],
+          [earlier, before],
+        ]),
+      );
+      expect(await credentialOf(userId)).toBe(verifier);
+      expect(await stored(otherId)).toEqual(new Map([[foreign, null]]));
+    });
+
+    it('rechecks initiator, expiry and proof after waiting for the user', async () => {
+      const gone = 'initiator_invalid';
+      for (const operation of operations) {
+        for (const [change, cause] of [
+          ['revoked', gone],
+          ['expired', gone],
+          ['disabled', gone],
+          ['foreign', gone],
+          ['credential', 'proof_stale'],
+        ] as const) {
+          const userId = await person();
+          const session = newSession(new Date(now.getTime() + 1_000));
+          await issued(userId, session);
+          await issued(userId);
+          const digest =
+            change === 'foreign'
+              ? await issued(await person())
+              : session.tokenDigest;
+          let current = now;
+          let result!: Promise<unknown>;
+          // Every variant holds the user row; most also change something.
+          const statement = {
+            revoked: `WITH u AS (SELECT id FROM users WHERE id = $1 FOR UPDATE)
+              UPDATE user_sessions SET revoked_at = now() FROM u
+              WHERE token_digest = '${digest}'`,
+            expired: lockUser,
+            foreign: lockUser,
+            disabled: "UPDATE users SET status = 'DISABLED' WHERE id = $1",
+            credential: "UPDATE users SET credential_ref = 'x' WHERE id = $1",
+          }[change];
+
+          await holding(statement, [userId], async () => {
+            result = run(operation, userId, digest, { now: () => current });
+            await waiting(1);
+            if (change === 'expired') current = session.expiresAt;
+          });
+
+          await expect(result).resolves.toBe(
+            operation === 'closeOthers' ? cause : 'rejected',
+          );
+          const sessions = await stored(userId);
+          expect(sessions.size).toBe(2);
+          expect([...sessions.values()].filter(Boolean)).toHaveLength(
+            change === 'revoked' ? 1 : 0,
+          );
+          expect(await credentialOf(userId)).toBe(
+            change === 'credential' ? 'x' : verifier,
+          );
+        }
+      }
+    });
+
+    it('serializes with issuance in both orders', async () => {
+      for (const operation of operations) {
+        for (const first of ['issue', 'mutation'] as const) {
+          const userId = await person();
+          const initiator = await issued(userId);
+          const session = newSession();
+          const login = () => issue(userId, session);
+          const mutate = () => run(operation, userId, initiator);
+          let leader!: Promise<unknown>;
+          let follower!: Promise<unknown>;
+          // The leader stops at its session write, holding the user row.
+          await holding(
+            'LOCK TABLE user_sessions IN EXCLUSIVE MODE',
+            [],
+            async () => {
+              leader = first === 'issue' ? login() : mutate();
+              await waiting(1);
+              follower = first === 'issue' ? mutate() : login();
+              await waiting(2);
+            },
+          );
+
+          const stale = first === 'mutation' && operation === 'changePassword';
+          await expect(leader).resolves.toBe('committed');
+          await expect(follower).resolves.toBe(
+            stale ? 'rejected' : 'committed',
+          );
+          const sessions = await stored(userId);
+          expect(sessions.get(session.tokenDigest)).toEqual(
+            stale ? undefined : first === 'issue' ? now : null,
+          );
+          expect(sessions.get(initiator)).toEqual(
+            operation === 'closeOthers' ? null : now,
+          );
+        }
+      }
+    });
+
+    it('rolls back partial writes and reports them without secrets', async () => {
+      const userId = await person();
+      const initiator = await issued(userId);
+      const sibling = await issued(userId);
+      const replacement = newSession();
+      // The change fails at its last insert, after the credential and both
+      // revocations; closing fails at COMMIT, after revoking.
+      await observer.pool.query(`
+        CREATE FUNCTION fail_write() RETURNS trigger LANGUAGE plpgsql
+          AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$;
+        CREATE TRIGGER fail_insert BEFORE INSERT ON user_sessions
+          FOR EACH ROW EXECUTE FUNCTION fail_write();
+        CREATE CONSTRAINT TRIGGER fail_update AFTER UPDATE ON user_sessions
+          DEFERRABLE INITIALLY DEFERRED
+          FOR EACH ROW EXECUTE FUNCTION fail_write()`);
+      try {
+        for (const operation of operations) {
+          const failure = await failureOf(
+            run(operation, userId, initiator, clock, replacement),
+          );
+          expectRedacted(failure, 'P0001', [
+            initiator,
+            replacement.tokenDigest,
+            next,
+          ]);
+        }
+      } finally {
+        await observer.pool.query('DROP FUNCTION fail_write() CASCADE');
+      }
+      expect(await credentialOf(userId)).toBe(verifier);
+      expect(await stored(userId)).toEqual(
+        new Map([
+          [initiator, null],
+          [sibling, null],
+        ]),
+      );
+    });
   });
 });

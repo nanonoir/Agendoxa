@@ -17,6 +17,7 @@ import type {
   Clock,
   CommitResult,
   SessionInsert,
+  SelfServiceRejection,
   SessionLifecycleStore,
   StoredSession,
   UserDirectory,
@@ -56,7 +57,7 @@ export type SignInSessionResult =
 export type CloseOthersResult =
   | { kind: 'closed' }
   | ProofDenied
-  | { kind: 'rejected' }
+  | { kind: 'rejected'; cause: SelfServiceRejection }
   | { kind: 'unavailable' };
 
 export type PasswordChangeResult =
@@ -99,6 +100,19 @@ export function commitAllowsInitiator(
     session.revokedAt === null &&
     session.expiresAt.getTime() > at
   );
+}
+
+/** Both self-service writes call this inside the locked transaction. */
+export function selfServiceRejection(
+  user: Account | null,
+  initiator: StoredSession | null,
+  verifiedSnapshot: string,
+  at: number,
+): SelfServiceRejection | null {
+  if (!user?.active || !commitAllowsInitiator(initiator, user.userId, at)) {
+    return 'initiator_invalid';
+  }
+  return commitAllowsIssue(user, verifiedSnapshot) ? null : 'proof_stale';
 }
 
 /**
@@ -177,6 +191,10 @@ export class SessionLifecycle {
     password: string,
   ): Promise<CloseOthersResult> {
     const ready = await this.proof(actor, password);
+    // A token that cannot be digested is no initiator.
+    if (ready.kind === 'rejected') {
+      return { kind: 'rejected', cause: 'initiator_invalid' };
+    }
     if (ready.kind !== 'ready') return ready;
     const decision = await this.gate(() =>
       this.deps.sessions.closeOthers({
@@ -186,7 +204,9 @@ export class SessionLifecycle {
         clock: this.deps.clock,
       }),
     );
-    return { kind: decision === 'committed' ? 'closed' : decision };
+    if (decision === 'committed') return { kind: 'closed' };
+    if (decision === 'unavailable') return { kind: 'unavailable' };
+    return { kind: 'rejected', cause: decision };
   }
 
   async changeOwnPassword(
@@ -302,9 +322,9 @@ export class SessionLifecycle {
     };
   }
 
-  private async gate(
-    run: () => Promise<CommitResult>,
-  ): Promise<CommitResult | 'unavailable'> {
+  private async gate<T extends string = CommitResult>(
+    run: () => Promise<T>,
+  ): Promise<T | 'unavailable'> {
     try {
       return await run();
     } catch {
