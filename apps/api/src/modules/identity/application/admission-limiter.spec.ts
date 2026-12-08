@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { performance } from 'node:perf_hooks';
+import { describe, expect, it, vi } from 'vitest';
 import {
   AdmissionLimiter,
   type AdmissionOutcome,
@@ -11,12 +12,13 @@ const DAY = 24 * 60 * MINUTE;
 const START = Date.UTC(2026, 0, 1);
 const LOGIN = 'ada@example.com';
 
-function open(maxKeys = 8, maxInflight = 8) {
+function open(maxKeys = 8, maxInflight = 8, maxWaitMs = 1_000) {
   const state = { ms: START };
   const limiter = new AdmissionLimiter(
     { now: () => new Date(state.ms) },
     maxKeys,
     maxInflight,
+    maxWaitMs,
   );
   const run = (
     policy: AdmissionPolicy,
@@ -250,6 +252,58 @@ describe('AdmissionLimiter', () => {
     expect(await broken.run('reauth', 'user-1')).toEqual(throttled(300));
   });
 
+  it.each(['timer', 'handoff'])('expires via %s', async (path) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      const env = open(8, path === 'timer' ? 2 : 4, 20);
+      await repeat(env, 'login', LOGIN, 8);
+      const head = hold(env, 'login', LOGIN);
+      await head.opened;
+      const verify = vi.fn(() =>
+        Promise.resolve({ outcome: 'failure' as const, value: 'failure' }),
+      );
+      const expired = env.limiter.run('login', LOGIN, verify);
+      if (path === 'timer') {
+        expect(await env.run('login', 'other@example.com')).toEqual(
+          unavailable,
+        );
+        clock.mockReturnValue(20);
+        await vi.advanceTimersByTimeAsync(20);
+        expect(await expired).toEqual(unavailable);
+        expect(await env.run('login', 'other@example.com', 'success')).toEqual(
+          succeeded,
+        );
+        const next = env.limiter.run('login', LOGIN, verify);
+        await Promise.resolve();
+        expect(verify).not.toHaveBeenCalled();
+        head.release();
+        expect(await next).toMatchObject({ kind: 'ok' });
+      } else {
+        clock.mockReturnValue(10);
+        const order: string[] = [];
+        const live = ['first', 'second'].map((value) =>
+          env.limiter.run('login', LOGIN, () => {
+            order.push(value);
+            return Promise.resolve({ outcome: 'neutral', value });
+          }),
+        );
+        clock.mockReturnValue(20);
+        head.release();
+        expect(await expired).toEqual(unavailable);
+        expect(verify).not.toHaveBeenCalled();
+        await Promise.all(live);
+        expect(order).toEqual(['first', 'second']);
+        expect(await env.run('login', LOGIN)).toMatchObject({ kind: 'ok' });
+      }
+      await head.running;
+      expect(await env.run('login', LOGIN)).toEqual(throttled(300));
+    } finally {
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('saturates key and inflight caps separately and keeps live blocks', async () => {
     const held = open(4, 1);
     await repeat(held, 'login', LOGIN, 10);
@@ -257,7 +311,7 @@ describe('AdmissionLimiter', () => {
     const inflight = hold(held, 'reauth', 'user-1');
     await inflight.opened;
     const started = Date.now();
-    expect(await held.run('login', LOGIN)).toEqual(unavailable);
+    expect(await held.run('login', LOGIN)).toEqual(throttled(300));
     expect(await held.run('login', 'other@example.com')).toEqual(unavailable);
     expect(Date.now() - started).toBeLessThan(200);
     inflight.release();
