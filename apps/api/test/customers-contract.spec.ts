@@ -48,20 +48,29 @@ describe('CLI-01 customer contracts', () => {
     }
   });
 
-  it('validates decoded list parameters and defaults the page limit to 25', () => {
+  it('defaults the page limit to 25 when omitted', () => {
     expect(customerListQuerySchema.parse({})).toEqual({ limit: 25 });
+  });
+
+  it('decodes a digit string in the customer list query', () => {
     expect(
       customerListQuerySchema.parse({
         query: '+1202',
-        limit: 100,
+        limit: '25',
         cursor: 'next',
       }),
-    ).toEqual({ query: '+1202', limit: 100, cursor: 'next' });
+    ).toEqual({ query: '+1202', limit: 25, cursor: 'next' });
+  });
+
+  it.each(['0', '101', 'abc'])('rejects a page limit of %s', (limit) => {
+    expect(customerListQuerySchema.safeParse({ limit }).success).toBe(false);
+  });
+
+  it('rejects invalid search and cursor lengths', () => {
     expect(customerListQuerySchema.safeParse({ query: 'a' }).success).toBe(
       false,
     );
-    expect(customerListQuerySchema.safeParse({ limit: 0 }).success).toBe(false);
-    expect(customerListQuerySchema.safeParse({ limit: 101 }).success).toBe(
+    expect(customerListQuerySchema.safeParse({ cursor: '' }).success).toBe(
       false,
     );
     expect(

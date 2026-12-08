@@ -16,8 +16,13 @@ const reasonSchema = boundedText(1, 500);
 
 export const customerListQuerySchema = z.strictObject({
   query: boundedText(2, 100).optional(),
-  cursor: boundedText(0, 512).optional(),
-  limit: z.int().min(1).max(100).default(25),
+  cursor: boundedText(1, 512).optional(),
+  limit: z
+    .string()
+    .regex(/^[0-9]+$/, "Must contain only digits")
+    .default("25")
+    .transform(Number)
+    .pipe(z.int().min(1).max(100)),
 });
 
 export const restrictionKindSchema = z.enum(["FULL_PREPAYMENT", "BLOCKED"]);

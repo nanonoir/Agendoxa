@@ -76,11 +76,9 @@ async function parseBody(request, schema) {
 }
 
 function listCustomers(response, url, entries) {
-  const query = Object.fromEntries(url.searchParams);
-  if (query.limit !== undefined) {
-    query.limit = /^[0-9]+$/.test(query.limit) ? Number(query.limit) : NaN;
-  }
-  const parsed = customerListQuerySchema.safeParse(query);
+  const parsed = customerListQuerySchema.safeParse(
+    Object.fromEntries(url.searchParams),
+  );
   if (!parsed.success) return sendProblem(response, "invalidInput");
 
   const { query: search = "", limit, cursor } = parsed.data;

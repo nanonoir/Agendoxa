@@ -1640,7 +1640,14 @@ paths:
             type: string
             minLength: 2
             maxLength: 100
-        - $ref: '#/components/parameters/Cursor'
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque value from `nextCursor`; valid only with the same filters.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
         - $ref: '#/components/parameters/Limit'
       responses:
         '200':
