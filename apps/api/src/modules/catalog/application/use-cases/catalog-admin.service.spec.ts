@@ -3,6 +3,9 @@ import {
   FakePermissionChecker,
   memberContext,
 } from '../../../../../test/doubles/tenant-context.double.js';
+import { RecordingTransactionRunner } from '../../../../../test/doubles/transaction-runner.double.js';
+import { PermissionDeniedError } from '../../../../platform/context/tenant-context.js';
+import type { TransactionScope } from '../../../../platform/transactions/transaction-runner.js';
 import type { CatalogAdminRepository } from '../ports/catalog-admin-repository.js';
 import {
   CatalogAdminService,
@@ -25,32 +28,89 @@ const resource: Resource = {
   preferenceOrder: null,
   isActive: true,
 };
+const serviceInput = {
+  name: 'Corte',
+  durationMinutes: 30,
+  price: '8000.00',
+};
+const resourceInput = { name: 'Puesto 1', kind: 'PHYSICAL' } as const;
+const servicePatch = { description: null, isActive: false };
+const resourcePatch = { preferenceOrder: null, isActive: false };
+
+const writes = [
+  {
+    method: 'createService',
+    execute: (catalog: CatalogAdminService) =>
+      catalog.createService(context, serviceInput),
+    args: [serviceInput],
+  },
+  {
+    method: 'updateService',
+    execute: (catalog: CatalogAdminService) =>
+      catalog.updateService(context, service.id, servicePatch),
+    args: [service.id, servicePatch],
+  },
+  {
+    method: 'createResource',
+    execute: (catalog: CatalogAdminService) =>
+      catalog.createResource(context, resourceInput),
+    args: [resourceInput],
+  },
+  {
+    method: 'updateResource',
+    execute: (catalog: CatalogAdminService) =>
+      catalog.updateResource(context, resource.id, resourcePatch),
+    args: [resource.id, resourcePatch],
+  },
+  {
+    method: 'linkServiceResource',
+    execute: (catalog: CatalogAdminService) =>
+      catalog.linkServiceResource(context, service.id, resource.id),
+    args: [service.id, resource.id],
+  },
+  {
+    method: 'unlinkServiceResource',
+    execute: (catalog: CatalogAdminService) =>
+      catalog.unlinkServiceResource(context, service.id, resource.id),
+    args: [service.id, resource.id],
+  },
+] as const;
 
 function setup(permissions: string[] = ['catalog.manage', 'schedule.view']) {
+  const transactions = new RecordingTransactionRunner();
+  function write<T>(label: string, result: T) {
+    return vi.fn((scope: TransactionScope) => {
+      transactions.use(scope, label);
+      return Promise.resolve(result);
+    });
+  }
   const repository = {
     listServices: vi.fn().mockResolvedValue([service]),
     getService: vi.fn().mockResolvedValue(service),
-    createService: vi.fn().mockResolvedValue(service),
-    updateService: vi.fn().mockResolvedValue(service),
+    createService: write('createService', service),
+    updateService: write<Service | undefined>('updateService', service),
     listResources: vi.fn().mockResolvedValue([resource]),
     getResource: vi.fn().mockResolvedValue(resource),
-    createResource: vi.fn().mockResolvedValue(resource),
-    updateResource: vi.fn().mockResolvedValue(resource),
+    createResource: write('createResource', resource),
+    updateResource: write<Resource | undefined>('updateResource', resource),
     listServiceResources: vi.fn().mockResolvedValue([resource]),
-    linkServiceResource: vi.fn().mockResolvedValue(true),
-    unlinkServiceResource: vi.fn().mockResolvedValue(true),
+    linkServiceResource: write('linkServiceResource', true),
+    unlinkServiceResource: write('unlinkServiceResource', true),
   } satisfies CatalogAdminRepository;
   const checker = new FakePermissionChecker(permissions);
   return {
-    catalog: new CatalogAdminService(repository, checker),
+    catalog: new CatalogAdminService(repository, checker, transactions),
     checker,
     repository,
+    transactions,
   };
 }
 
 describe('CatalogAdminService', () => {
   it('passes the verified tenant and list visibility to scoped reads', async () => {
-    const { catalog, checker, repository } = setup(['schedule.view']);
+    const { catalog, checker, repository, transactions } = setup([
+      'schedule.view',
+    ]);
     await expect(catalog.listServices(context, true)).resolves.toEqual({
       items: [service],
     });
@@ -91,67 +151,54 @@ describe('CatalogAdminService', () => {
     expect(checker.checks.map(({ permission }) => permission)).toEqual(
       Array(5).fill('schedule.view'),
     );
+    expect(transactions.events).toEqual([]);
   });
 
-  it('requires write permission before sending a catalog mutation to storage', async () => {
-    const { catalog, checker, repository } = setup(['schedule.view']);
-    const serviceInput = {
-      name: 'Corte',
-      durationMinutes: 30,
-      price: '8000.00',
-    };
-    const resourceInput = { name: 'Puesto 1', kind: 'PHYSICAL' } as const;
-    const attempts = await Promise.allSettled([
-      catalog.createService(context, serviceInput),
-      catalog.updateService(context, service.id, { isActive: false }),
-      catalog.createResource(context, resourceInput),
-      catalog.updateResource(context, resource.id, { isActive: false }),
-      catalog.linkServiceResource(context, service.id, resource.id),
-      catalog.unlinkServiceResource(context, service.id, resource.id),
+  it('does not open a transaction when write permission is denied', async () => {
+    const { catalog, checker, repository, transactions } = setup([
+      'schedule.view',
     ]);
+    const attempts = await Promise.allSettled(
+      writes.map(({ execute }) => execute(catalog)),
+    );
     expect(attempts.map(({ status }) => status)).toEqual(
-      Array(6).fill('rejected'),
+      Array(writes.length).fill('rejected'),
     );
+    for (const attempt of attempts) {
+      if (attempt.status === 'rejected') {
+        expect(attempt.reason).toBeInstanceOf(PermissionDeniedError);
+      }
+    }
     expect(checker.checks.map(({ permission }) => permission)).toEqual(
-      Array(6).fill('catalog.manage'),
+      Array(writes.length).fill('catalog.manage'),
     );
+    expect(transactions.events).toEqual([]);
     for (const operation of Object.values(repository)) {
       expect(operation).not.toHaveBeenCalled();
     }
   });
 
-  it('applies updates and link changes to the current tenant, preserving clear and deactivate values', async () => {
-    const { catalog, repository } = setup(['catalog.manage']);
-    const servicePatch = { description: null, isActive: false };
-    const resourcePatch = { preferenceOrder: null };
-    await catalog.updateService(context, service.id, servicePatch);
-    await catalog.updateResource(context, resource.id, resourcePatch);
-    await catalog.linkServiceResource(context, service.id, resource.id);
-    await catalog.unlinkServiceResource(context, service.id, resource.id);
-    expect(repository.updateService).toHaveBeenCalledWith(
-      context.tenantId,
-      service.id,
-      servicePatch,
-    );
-    expect(repository.updateResource).toHaveBeenCalledWith(
-      context.tenantId,
-      resource.id,
-      resourcePatch,
-    );
-    expect(repository.linkServiceResource).toHaveBeenCalledWith(
-      context.tenantId,
-      service.id,
-      resource.id,
-    );
-    expect(repository.unlinkServiceResource).toHaveBeenCalledWith(
-      context.tenantId,
-      service.id,
-      resource.id,
-    );
-  });
+  it.each(writes)(
+    '$method writes inside the transaction for the verified tenant',
+    async ({ method, execute, args }) => {
+      const { catalog, repository, transactions } = setup(['catalog.manage']);
+      await execute(catalog);
+      const scope = transactions.events[0]?.scope;
+      expect(transactions.events).toEqual([
+        { type: 'lockTenant', tenantId: context.tenantId, scope },
+        { type: 'use', scope, label: method },
+        { type: 'commit', scope },
+      ]);
+      expect(repository[method]).toHaveBeenCalledExactlyOnceWith(
+        scope,
+        context.tenantId,
+        ...args,
+      );
+    },
+  );
 
   it('reports missing entities and pairs without treating an empty list as missing', async () => {
-    const { catalog, repository } = setup();
+    const { catalog, repository, transactions } = setup();
     repository.getService.mockResolvedValueOnce(undefined);
     repository.updateResource.mockResolvedValueOnce(undefined);
     repository.listServiceResources
@@ -178,5 +225,8 @@ describe('CatalogAdminService', () => {
     await expect(
       catalog.unlinkServiceResource(context, service.id, resource.id),
     ).rejects.toBeInstanceOf(CatalogItemNotFoundError);
+    expect(
+      transactions.events.filter(({ type }) => type === 'rollback'),
+    ).toHaveLength(3);
   });
 });

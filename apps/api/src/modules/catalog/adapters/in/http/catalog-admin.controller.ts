@@ -43,7 +43,7 @@ export interface CatalogRequestContext {
   resolve(request: Request, tenantId: string): Promise<TenantContext>;
 }
 
-// Register when IAM-02 (#81), PLT-01 (#85) and the tenant guard from RES-01 (#31) are wired.
+// Register when IAM-02 (#81) and PLT-01 (#85) are wired.
 @Controller('tenants/:tenantId')
 export class CatalogAdminController {
   constructor(

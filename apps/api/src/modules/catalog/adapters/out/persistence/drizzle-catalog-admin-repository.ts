@@ -1,7 +1,6 @@
 import {
   type DatabaseConnection,
   resources,
-  runTransaction,
   serviceResources,
   services,
 } from '@agendoxa/database';
@@ -12,6 +11,8 @@ import type {
   UpdateServiceRequest,
 } from '@agendoxa/shared';
 import { and, asc, eq } from 'drizzle-orm';
+import { transactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
+import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import type { CatalogAdminRepository } from '../../../application/ports/catalog-admin-repository.js';
 
 const serviceFields = {
@@ -37,7 +38,6 @@ const resourceOrder = [
   asc(resources.id),
 ];
 
-// TODO: Refs #31 — run catalog mutations under the same tenant guard as bookings.
 export class DrizzleCatalogAdminRepository implements CatalogAdminRepository {
   constructor(private readonly connection: DatabaseConnection) {}
 
@@ -62,8 +62,12 @@ export class DrizzleCatalogAdminRepository implements CatalogAdminRepository {
     return service;
   }
 
-  async createService(tenantId: string, input: CreateServiceRequest) {
-    const [service] = await this.connection.db
+  async createService(
+    scope: TransactionScope,
+    tenantId: string,
+    input: CreateServiceRequest,
+  ) {
+    const [service] = await transactionOf(scope)
       .insert(services)
       .values({
         tenantId,
@@ -77,11 +81,12 @@ export class DrizzleCatalogAdminRepository implements CatalogAdminRepository {
   }
 
   async updateService(
+    scope: TransactionScope,
     tenantId: string,
     serviceId: string,
     patch: UpdateServiceRequest,
   ) {
-    const [service] = await this.connection.db
+    const [service] = await transactionOf(scope)
       .update(services)
       .set({
         name: patch.name,
@@ -119,8 +124,12 @@ export class DrizzleCatalogAdminRepository implements CatalogAdminRepository {
     return resource;
   }
 
-  async createResource(tenantId: string, input: CreateResourceRequest) {
-    const [resource] = await this.connection.db
+  async createResource(
+    scope: TransactionScope,
+    tenantId: string,
+    input: CreateResourceRequest,
+  ) {
+    const [resource] = await transactionOf(scope)
       .insert(resources)
       .values({
         tenantId,
@@ -133,11 +142,12 @@ export class DrizzleCatalogAdminRepository implements CatalogAdminRepository {
   }
 
   async updateResource(
+    scope: TransactionScope,
     tenantId: string,
     resourceId: string,
     patch: UpdateResourceRequest,
   ) {
-    const [resource] = await this.connection.db
+    const [resource] = await transactionOf(scope)
       .update(resources)
       .set({
         name: patch.name,
@@ -178,58 +188,75 @@ export class DrizzleCatalogAdminRepository implements CatalogAdminRepository {
       .filter((resource) => resource !== null);
   }
 
-  linkServiceResource(tenantId: string, serviceId: string, resourceId: string) {
-    return this.changeResourceLink(tenantId, serviceId, resourceId, 'link');
-  }
-
-  unlinkServiceResource(
+  linkServiceResource(
+    scope: TransactionScope,
     tenantId: string,
     serviceId: string,
     resourceId: string,
   ) {
-    return this.changeResourceLink(tenantId, serviceId, resourceId, 'unlink');
+    return this.changeResourceLink(
+      scope,
+      tenantId,
+      serviceId,
+      resourceId,
+      'link',
+    );
   }
 
-  private changeResourceLink(
+  unlinkServiceResource(
+    scope: TransactionScope,
+    tenantId: string,
+    serviceId: string,
+    resourceId: string,
+  ) {
+    return this.changeResourceLink(
+      scope,
+      tenantId,
+      serviceId,
+      resourceId,
+      'unlink',
+    );
+  }
+
+  private async changeResourceLink(
+    scope: TransactionScope,
     tenantId: string,
     serviceId: string,
     resourceId: string,
     operation: 'link' | 'unlink',
   ) {
-    // TODO: Refs #31 — perform the pair check and mutation inside the shared guard.
-    return runTransaction(this.connection.pool, async (transaction) => {
-      const [pair] = await transaction
-        .select({ serviceId: services.id })
-        .from(services)
-        .innerJoin(resources, eq(resources.tenantId, services.tenantId))
+    const transaction = transactionOf(scope);
+    const [pair] = await transaction
+      .select({ serviceId: services.id })
+      .from(services)
+      .innerJoin(resources, eq(resources.tenantId, services.tenantId))
+      .where(
+        and(
+          eq(services.tenantId, tenantId),
+          eq(services.id, serviceId),
+          eq(resources.id, resourceId),
+        ),
+      );
+    if (!pair) return false;
+
+    if (operation === 'link') {
+      await transaction
+        .insert(serviceResources)
+        .values({ tenantId, serviceId, resourceId })
+        .onConflictDoNothing({
+          target: [serviceResources.serviceId, serviceResources.resourceId],
+        });
+    } else {
+      await transaction
+        .delete(serviceResources)
         .where(
           and(
-            eq(services.tenantId, tenantId),
-            eq(services.id, serviceId),
-            eq(resources.id, resourceId),
+            eq(serviceResources.tenantId, tenantId),
+            eq(serviceResources.serviceId, serviceId),
+            eq(serviceResources.resourceId, resourceId),
           ),
         );
-      if (!pair) return false;
-
-      if (operation === 'link') {
-        await transaction
-          .insert(serviceResources)
-          .values({ tenantId, serviceId, resourceId })
-          .onConflictDoNothing({
-            target: [serviceResources.serviceId, serviceResources.resourceId],
-          });
-      } else {
-        await transaction
-          .delete(serviceResources)
-          .where(
-            and(
-              eq(serviceResources.tenantId, tenantId),
-              eq(serviceResources.serviceId, serviceId),
-              eq(serviceResources.resourceId, resourceId),
-            ),
-          );
-      }
-      return true;
-    });
+    }
+    return true;
   }
 }

@@ -10,6 +10,10 @@ import type {
   PermissionChecker,
   TenantContext,
 } from '../../../../platform/context/tenant-context.js';
+import type {
+  TransactionRunner,
+  TransactionScope,
+} from '../../../../platform/transactions/transaction-runner.js';
 import type { CatalogAdminRepository } from '../ports/catalog-admin-repository.js';
 
 export class CatalogItemNotFoundError extends Error {
@@ -28,6 +32,7 @@ export class CatalogAdminService {
   constructor(
     private readonly repository: CatalogAdminRepository,
     private readonly permissions: PermissionChecker,
+    private readonly transactions: TransactionRunner,
   ) {}
 
   async listServices(
@@ -51,8 +56,9 @@ export class CatalogAdminService {
   }
 
   async createService(context: TenantContext, input: CreateServiceRequest) {
-    await this.permissions.require(context, 'catalog.manage');
-    return this.repository.createService(context.tenantId, input);
+    return this.write(context, (scope) =>
+      this.repository.createService(scope, context.tenantId, input),
+    );
   }
 
   async updateService(
@@ -60,9 +66,15 @@ export class CatalogAdminService {
     serviceId: string,
     patch: UpdateServiceRequest,
   ) {
-    await this.permissions.require(context, 'catalog.manage');
-    return requireItem(
-      await this.repository.updateService(context.tenantId, serviceId, patch),
+    return this.write(context, async (scope) =>
+      requireItem(
+        await this.repository.updateService(
+          scope,
+          context.tenantId,
+          serviceId,
+          patch,
+        ),
+      ),
     );
   }
 
@@ -87,8 +99,9 @@ export class CatalogAdminService {
   }
 
   async createResource(context: TenantContext, input: CreateResourceRequest) {
-    await this.permissions.require(context, 'catalog.manage');
-    return this.repository.createResource(context.tenantId, input);
+    return this.write(context, (scope) =>
+      this.repository.createResource(scope, context.tenantId, input),
+    );
   }
 
   async updateResource(
@@ -96,9 +109,15 @@ export class CatalogAdminService {
     resourceId: string,
     patch: UpdateResourceRequest,
   ) {
-    await this.permissions.require(context, 'catalog.manage');
-    return requireItem(
-      await this.repository.updateResource(context.tenantId, resourceId, patch),
+    return this.write(context, async (scope) =>
+      requireItem(
+        await this.repository.updateResource(
+          scope,
+          context.tenantId,
+          resourceId,
+          patch,
+        ),
+      ),
     );
   }
 
@@ -119,13 +138,15 @@ export class CatalogAdminService {
     serviceId: string,
     resourceId: string,
   ) {
-    await this.permissions.require(context, 'catalog.manage');
-    const linked = await this.repository.linkServiceResource(
-      context.tenantId,
-      serviceId,
-      resourceId,
-    );
-    if (!linked) throw new CatalogItemNotFoundError();
+    return this.write(context, async (scope) => {
+      const linked = await this.repository.linkServiceResource(
+        scope,
+        context.tenantId,
+        serviceId,
+        resourceId,
+      );
+      if (!linked) throw new CatalogItemNotFoundError();
+    });
   }
 
   async unlinkServiceResource(
@@ -133,12 +154,22 @@ export class CatalogAdminService {
     serviceId: string,
     resourceId: string,
   ) {
+    return this.write(context, async (scope) => {
+      const unlinked = await this.repository.unlinkServiceResource(
+        scope,
+        context.tenantId,
+        serviceId,
+        resourceId,
+      );
+      if (!unlinked) throw new CatalogItemNotFoundError();
+    });
+  }
+
+  private async write<T>(
+    context: TenantContext,
+    work: (scope: TransactionScope) => Promise<T>,
+  ): Promise<T> {
     await this.permissions.require(context, 'catalog.manage');
-    const unlinked = await this.repository.unlinkServiceResource(
-      context.tenantId,
-      serviceId,
-      resourceId,
-    );
-    if (!unlinked) throw new CatalogItemNotFoundError();
+    return this.transactions.runInTenant(context.tenantId, work);
   }
 }

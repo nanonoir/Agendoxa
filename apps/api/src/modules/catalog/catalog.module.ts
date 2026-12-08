@@ -8,6 +8,10 @@ import {
   PERMISSION_CHECKER,
   type PermissionChecker,
 } from '../../platform/context/tenant-context.js';
+import {
+  TRANSACTION_RUNNER,
+  type TransactionRunner,
+} from '../../platform/transactions/transaction-runner.js';
 import { TenantsModule } from '../tenants/index.js';
 import { PublicServicesController } from './adapters/in/http/public-services.controller.js';
 import { DrizzleCatalogAdminRepository } from './adapters/out/persistence/drizzle-catalog-admin-repository.js';
@@ -26,12 +30,14 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
     useFactory: (
       connection: DatabaseConnection,
       permissions: PermissionChecker,
+      transactions: TransactionRunner,
     ) =>
       new CatalogAdminService(
         new DrizzleCatalogAdminRepository(connection),
         permissions,
+        transactions,
       ),
-    inject: [DATABASE_CONNECTION, PERMISSION_CHECKER],
+    inject: [DATABASE_CONNECTION, PERMISSION_CHECKER, TRANSACTION_RUNNER],
   };
 
 // Composition root of `catalog`: the only place that knows which adapter

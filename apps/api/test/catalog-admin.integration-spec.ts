@@ -24,7 +24,7 @@ import {
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { and, eq } from 'drizzle-orm';
-import request from 'supertest';
+import request, { type Test as HttpTest } from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
@@ -38,6 +38,7 @@ import {
   type CatalogRequestContext,
 } from '../src/modules/catalog/adapters/in/http/catalog-admin.controller.js';
 import { catalogAdminServiceProvider } from '../src/modules/catalog/catalog.module.js';
+import { TenantsModule } from '../src/modules/tenants/index.js';
 import {
   PERMISSION_CHECKER,
   type PermissionChecker,
@@ -149,7 +150,7 @@ describe('administrative catalog through NestJS and PostgreSQL', () => {
     );
     vi.stubEnv('DATABASE_URL', isolatedUrl.toString());
     const module = await Test.createTestingModule({
-      imports: [AppModule, DatabaseModule],
+      imports: [AppModule, DatabaseModule, TenantsModule],
       controllers: [CatalogAdminController],
       providers: [
         catalogAdminServiceProvider,
@@ -244,6 +245,183 @@ describe('administrative catalog through NestJS and PostgreSQL', () => {
       await productionApp.close();
     }
   });
+
+  async function expectTenantGuard(
+    tenantId: string,
+    blockedRequest: HttpTest,
+    independentRequest: HttpTest,
+  ) {
+    const holder = await connection.pool.connect();
+    let pending: Promise<void> | undefined;
+    let transactionOpen = false;
+    try {
+      await holder.query('BEGIN');
+      transactionOpen = true;
+      const {
+        rows: [holderBackend],
+      } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      await holder.query(
+        'SELECT id FROM tenants WHERE id = $1 FOR NO KEY UPDATE',
+        [tenantId],
+      );
+
+      // Retain the result even if a regression completes the request early.
+      let finished = false;
+      const result = blockedRequest
+        .timeout({ deadline: 8_000 })
+        .then(
+          () => ({ ok: true }) as const,
+          (error: unknown) => ({ ok: false, error }) as const,
+        )
+        .finally(() => {
+          finished = true;
+        });
+      pending = result.then(() => undefined);
+
+      // Observe this exact blocker from another connection before testing tenant B.
+      await expect
+        .poll(
+          async () => {
+            if (finished) return false;
+            const { rows } = await connection.pool.query<{ waiting: boolean }>(
+              "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND $1::int = ANY(pg_blocking_pids(pid))) AS waiting",
+              [holderBackend.pid],
+            );
+            return rows[0].waiting;
+          },
+          { interval: 20, timeout: 2_000 },
+        )
+        .toBe(true);
+      await independentRequest.timeout({ deadline: 2_000 });
+      expect(
+        finished,
+        'tenant A must still be blocked after tenant B finishes',
+      ).toBe(false);
+
+      await holder.query('COMMIT');
+      transactionOpen = false;
+      const response = await result;
+      if (!response.ok) throw response.error;
+    } finally {
+      try {
+        // Release the lock even when a request or assertion fails.
+        if (transactionOpen) await holder.query('ROLLBACK');
+      } finally {
+        holder.release();
+        await pending;
+      }
+    }
+  }
+
+  async function createGuardTenant() {
+    const tenantId = randomUUID();
+    const actor = 'manager-' + tenantId;
+    const context = memberContext({ tenantId, membershipId: randomUUID() });
+    actors.set(actor, context);
+    permissionsByMembership.set(context.actor.membershipId, managerPermissions);
+    await connection.db.insert(tenants).values({
+      id: tenantId,
+      name: 'Catalog lock test',
+      slug: 'catalog-lock-' + tenantId,
+      timezone: 'UTC',
+      currency: 'ARS',
+    });
+    return { tenantId, actor, base: '/api/v1/tenants/' + tenantId };
+  }
+
+  it.each(['services', 'resources'] as const)(
+    'serializes deactivation of %s in one tenant while another tenant proceeds',
+    async (collection) => {
+      const [firstTenant, secondTenant] = await Promise.all([
+        createGuardTenant(),
+        createGuardTenant(),
+      ]);
+      const create = collection === 'services' ? createService : createResource;
+      const first = await create({}, firstTenant.base, firstTenant.actor);
+      const second = await create({}, secondTenant.base, secondTenant.actor);
+
+      await expectTenantGuard(
+        firstTenant.tenantId,
+        api()
+          .patch(firstTenant.base + '/' + collection + '/' + first.id)
+          .set('x-test-actor', firstTenant.actor)
+          .send({ isActive: false })
+          .expect(200)
+          .expect({ ...first, isActive: false }),
+        api()
+          .patch(secondTenant.base + '/' + collection + '/' + second.id)
+          .set('x-test-actor', secondTenant.actor)
+          .send({ isActive: false })
+          .expect(200)
+          .expect({ ...second, isActive: false }),
+      );
+    },
+    12_000,
+  );
+
+  it('serializes unlinking in one tenant while another tenant proceeds', async () => {
+    const [firstTenant, secondTenant] = await Promise.all([
+      createGuardTenant(),
+      createGuardTenant(),
+    ]);
+    const firstService = await createService(
+      {},
+      firstTenant.base,
+      firstTenant.actor,
+    );
+    const firstResource = await createResource(
+      {},
+      firstTenant.base,
+      firstTenant.actor,
+    );
+    const secondService = await createService(
+      {},
+      secondTenant.base,
+      secondTenant.actor,
+    );
+    const secondResource = await createResource(
+      {},
+      secondTenant.base,
+      secondTenant.actor,
+    );
+    const firstList =
+      firstTenant.base + '/services/' + firstService.id + '/resources';
+    const secondList =
+      secondTenant.base + '/services/' + secondService.id + '/resources';
+    const firstLink = firstList + '/' + firstResource.id;
+    const secondLink = secondList + '/' + secondResource.id;
+
+    await api()
+      .put(firstLink)
+      .set('x-test-actor', firstTenant.actor)
+      .expect(204);
+    await api()
+      .put(secondLink)
+      .set('x-test-actor', secondTenant.actor)
+      .expect(204);
+
+    await expectTenantGuard(
+      firstTenant.tenantId,
+      api()
+        .delete(firstLink)
+        .set('x-test-actor', firstTenant.actor)
+        .expect(204),
+      api()
+        .delete(secondLink)
+        .set('x-test-actor', secondTenant.actor)
+        .expect(204),
+    );
+    await api()
+      .get(firstList)
+      .set('x-test-actor', firstTenant.actor)
+      .expect(200)
+      .expect({ items: [] });
+    await api()
+      .get(secondList)
+      .set('x-test-actor', secondTenant.actor)
+      .expect(200)
+      .expect({ items: [] });
+  }, 12_000);
 
   it('creates, reads, edits and deactivates services without exposing retired services to the public', async () => {
     const created = await createService();
