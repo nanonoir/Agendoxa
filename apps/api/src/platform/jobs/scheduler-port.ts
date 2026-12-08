@@ -2,7 +2,13 @@
 // Plain TypeScript only: consumers depend on these interfaces and tokens, never
 // on NestJS, Drizzle or pg-boss.
 import type { TransactionScope } from '../transactions/transaction-runner.js';
-import type { JobKind, ScheduledAction } from './scheduled-action.js';
+import {
+  InvalidScheduledActionError,
+  isJobKind,
+  normalizeJobUuid,
+  type JobKind,
+  type ScheduledAction,
+} from './scheduled-action.js';
 
 export type ScheduleResult =
   | { readonly kind: 'scheduled'; readonly jobId: string }
@@ -20,6 +26,22 @@ export interface CancelActionRef {
   readonly tenantId: string;
   readonly kind: JobKind;
   readonly jobId: string;
+}
+
+/** Validate and canonicalize a reference at a scheduler adapter boundary. */
+export function validateCancelActionRef(input: unknown): CancelActionRef {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    throw new InvalidScheduledActionError('cancel ref must be an object');
+  }
+  const { tenantId, kind, jobId } = input as Record<string, unknown>;
+  if (!isJobKind(kind)) {
+    throw new InvalidScheduledActionError('cancel ref has an unknown kind');
+  }
+  return {
+    tenantId: normalizeJobUuid(tenantId, 'tenantId'),
+    kind,
+    jobId: normalizeJobUuid(jobId, 'jobId'),
+  };
 }
 
 /**
