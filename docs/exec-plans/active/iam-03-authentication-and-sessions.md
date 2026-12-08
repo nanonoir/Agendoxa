@@ -1,0 +1,121 @@
+# ExecPlan — IAM-03 authentication and sessions
+
+**State:** Owner accepted all eight local deliveries and authorized reconciliation, push and PR creation only. No merge or delivery 3 is authorized.
+
+## Objective
+
+Deliver [IAM-03 #82](https://github.com/nanonoir/Agendoxa/issues/82) as a complete CRM authentication capability. Release the session contract and fixtures first so ACC-01 can build with mocks. Finish with real PostgreSQL sessions, real same-origin web–API transport, and verified recovery from temporary failures. Passing against a double is not evidence of real integration.
+
+## Context
+
+The starting `develop` baseline is `875e516`. `packages/database/src/schema/identity.ts` has users and memberships but no sessions; no API identity module or live login exists. `apps/web/src/lib/api/http-client.ts` does not forward an incoming CRM session. [CON-02 §7.1](../../design-docs/api-contracts.md#71-identity-session-and-tenant-context) and [OpenAPI](../../design-docs/api-contracts.openapi.yaml) provide the baseline session shapes; [CU-17](../../product-specs/uc-02/use-cases.md#cu-17) covers the CRM sign-in flow. BEF-04 already supplies the context and permission seams for [IAM-02 #81](https://github.com/nanonoir/Agendoxa/issues/81).
+
+## Scope
+
+- Sign-in, session lookup and sign-out at `/api/v1/session`; opaque persistent sessions, current-session logout, absolute expiration, active-membership summaries, CSRF, origin checks, progressive login limiting and load protection.
+- SSR session forwarding, no-store behavior, and distinction between confirmed invalid sessions and temporary failures. Document the reference flow and verify it with [ACC-01 #102](https://github.com/nanonoir/Agendoxa/issues/102).
+- Design and prove session issuance/revocation primitives. The password-change, operator-reset, global-disable and sensitive CRM commands remain in their owning stages; no extra public endpoint in IAM-03. Define the alert threshold detection seam; do not ship a placeholder as a persistent or visible alert.
+- No Redis, MFA, email verification, notification channel, offline CRM, production deployment, revocation UI or unrelated schema changes.
+
+### Ownership and gates
+
+| Area | IAM-03 owns | Coordination / gate |
+|---|---|---|
+| HTTP and web | Session shapes, status/reason, cookie, fixtures and a single reference transport | Nuria owns ACC-01 layout and UX; agree who lands the single `next.config`/HTTP-client change. Platform owns production ingress, trusted-proxy configuration and perimeter controls. |
+| Context and errors | Authenticated user/session seam; session/origin/CSRF semantics | IAM-02 owns verified tenant context and permission resolution. Gonza uses BEF-04 and agrees permission keys with IAM-02. Agus owns INF-01 shared mapping for `PermissionDeniedError`, `TenantNotFoundError` and `55P03`; agree the seam for authentication errors without duplicating `platform/http` or treating every database error as temporary unavailability. |
+| Persistence | Identity session schema/adapter and atomic revocation primitives | [INF-01 #74](https://github.com/nanonoir/Agendoxa/issues/74) must be resolved before real writes; no assumption that the tenant-scoped runner can create a global session. Agree the transaction entry point and Drizzle import convention after #74; coordinate migration ordering and module registration. |
+| Dependencies | Bcrypt adapter and benchmark for the API workspace | Coordinate the API manifest/lockfile before editing. Verify asynchronous behavior and install/build on the supported runtime; do not introduce a workspace-wide authentication framework. |
+| Alerts | Detect the transition to 30 failures and keep the block and public response independent of best-effort persistence | AUD-01 plus frontend coordinate the bounded write, database uniqueness, tenant-scoped query and rendering. Loss on infrastructure failure or restart is accepted; audit-only or mock evidence is not acceptance. |
+| Sensitive commands | Reusable credential verification, independent login and reauthentication counters, and atomic session lifecycle interfaces | IAM-01/IAM-04 own command wiring and operation-specific reauthentication contracts. PLT-01 must not store or replay cookies or capture passwords in records or fingerprints. |
+| Operational follow-ups | No scheduler or operator UI in IAM-03 | Session cleanup follows JOB-01 via platform; IAM-01 owns the per-instance CLI/TUI and coordinated, verifiable operator attribution with AUD-01 and platform. Neither blocks IAM-03. |
+
+## Execution plan
+
+Gate 0: the lane owner approved this ExecPlan and communicated team approval of [ADR-0001](../../design-docs/decisions/ADR-0001-crm-session-security.md). The formal GitHub vote record is not available here; do not infer votes or publish. Coordinate shared changes before integration. Work only in the assigned worktree. First base: agreed `develop`; dependent units use their predecessor until integrated. Recheck isolated diffs after any base update.
+
+**Size budget:** target at most **400 authored code lines changed**, with a ceiling of **600 per PR** unless an explicit, justified exception is approved in advance. Count additions and deletions against the actual base, including tests; report documentation, generated files and lockfile changes separately. If a unit would exceed 600, stop and propose a coherent split within the same stage or request an exception. Do not drop validation to meet the budget.
+
+| Delivery and proposed branch | Changes | Acceptance before moving on |
+|---|---|---|
+| **1. Contracts and fixtures** — `feat/82-session-contracts` | Reconcile existing CU-17/CON-02 and OpenAPI as needed. Author schemas/exports and fixtures under `packages/shared`; no live API. Cover 72 UTF-8 bytes, unchanged response shape with 0/1/N memberships, session cookie and logout metadata, no-store, structured errors and uncertain-login recovery. | Validate schemas/fixtures against OpenAPI and existing `Problem`; exact contract and consumers reviewed, including Nuria's mock needs. Record discrepancies; mocks do not claim end-to-end completion. |
+| **2A. Credential verification** | Reuse bounded asynchronous bcrypt, the 72-byte guard and the dummy verifier. | Node 24 validation, queue/capacity tests and bounded cost-12 calibration. |
+| **2B. Login and reauthentication admission** | Independent policies, serialized per-key admission and bounded best-effort incident work. | Verify thresholds, resets, saturation, equivalent public outcomes and independence from slow or failed incident writes. |
+| **2C. Session lifecycle and integration** | Opaque token and digest, current-session and bulk revocation, atomic storage ports for issuance, credential changes and revocation. Add internal close-other-sessions using authenticated context and the reauthentication limiter; no HTTP command or real writes. | Test stale credentials and failed atomic operations with doubles, including rollback and both orders of login vs close-others. Keep current cookie, CSRF and expiry unchanged. Verify the database guarantee only after INF-01. **Stop here.** |
+| **3. Persistence and live API** — `feat/82-session-api` | After #74 resolution **and separate owner authorization**, coordinate the session migration, register API module/wiring, ship PostgreSQL adapter, session endpoints and filters. Revalidate the credential/active state at insertion, implement real lifecycle/revocation primitives and preserve secrets. | Distinct-connection PostgreSQL tests prove old credential cannot race reset/disable to create a surviving session, atomic changes and expiry, logout isolation, 0/1/N memberships, restart persistence and no revocation on recoverable unavailability. HTTP tests verify headers, errors, CSRF/origin and logs; no unauthorized writes. |
+| **4. ACC-01 integration and acceptance** — `feat/82-session-web-integration` | Coordinate one same-origin rewrite/forwarding implementation; document the manual smoke and production requirements without deploying. Integrate actual session and membership dependencies and record acceptance against #82. No polling or new browser automation suite. | Manual browser smoke with real API/DB checks direct entry, internal navigation, two tabs, logout and denial on the next protected request, and outage recovery without false logout. Verify cookie scope, cache behavior and real tenant integration. Archive only after acceptance. |
+
+### Authorized checkpoint after deliveries 1 and 2
+
+After plan approval and applicable ratification, Implementer delivers only units 1 and 2, Reviewer verifies their acceptance independently, and Fix addresses findings. The orchestrator makes atomic local commits and reports branches/SHAs, functional and technical results, tests, review findings and fixes, satisfied and pending criteria, draft PR titles/bodies and the exact INF-01 needs with a draft message to Agus. No push, PR, GitHub comments or edits, integration merges, publication, writes to other worktrees, or unit 3 work. Wait for the owner's authorization.
+
+Keep 2A, 2B and 2C as chained, independently reviewed increments. Report each diff against its actual base plus the cumulative diff against `develop`. Reuse verified code when updating bases; preserve local references rather than rewriting accepted history.
+
+Report the individual diff and size for each PR against its actual base and the accumulated diff against `develop`, identifying base and head SHAs. Before local handoff and again as relevant before integration, complete the affected workspaces' checks and relevant suites; during implementation use focused feedback. Follow repository restrictions on full suites.
+
+### Specification handoff for delivery 1
+
+- In UC-02, correct CU-17's active-membership precondition and tenant-scoped session postcondition: the agreed #82 contract authenticates a global user with zero, one or several active memberships. An active membership is necessary to enter a business, not to obtain a session. Document confirmation via `GET /session` after an uncertain login without treating an already valid session as proof that the attempted login succeeded.
+- In UC-03, record lifecycle, throttling and inline reauthentication as product rules, keeping implementation detail in the technical design. Keep the global security incident separate from the existing audit trail and customer incidents. Do not specify the later sensitive command endpoints here.
+- Reconcile CON-02 and OpenAPI together: API-DM-06/09, the resolved portions of API-Q-08 and the session operations. Keep API-DM-10's existing login exception. Confirm stable origin-denial wording with ACC-01, do not require a new `reason` just to express `429`, and preserve identical account cooldown behavior and `Retry-After` for equivalent attempts against existing and unknown accounts. Apply temporary-failure semantics to the session endpoints now and carry them through authenticated consumers without conflating them with tenant denials.
+- Verify the G-6 transport references and the #87 handoff; update only stale language. Do not change the mock gate, declare wider CON-02 ratification, or add real transport, alerts or credential writes in the contract delivery.
+- Apply team-review feedback to the existing HTTP contract and fixtures: two explicit cookie profiles selected consistently by Nest and Next, exact Origin plus CSRF for cookie-authenticated mutations, public cache independence and secret redaction. Record the close-other-sessions behavior without publishing a route or changing API-DM-10. Coordinate UX and the later wire/retry contract with ACC-01.
+
+### PR #139 review checkpoint (delivery 1 only)
+
+1. Reconcile the existing `/me` operation, CON-02 and fixtures: `200`, `401`, `404` and `503` all use `no-store`; temporary unavailability blocks access without revoking the session or signing the user out.
+2. Verify the exact response matrix and resolved OpenAPI headers/references, run focused shared/API checks, and review the isolated diff against `develop`. No live endpoints, migrations or further IAM-03 deliveries.
+3. Publish the validated correction and the cookie scope agreement in the existing PR. Link the ADR to the verified record without treating it as formal ratification if voting evidence is incomplete.
+
+**Checkpoint outcome:** Closed for delivery 1 only. PR #139's delivery 1 review passed with no material issues. [ADR-0001](../../design-docs/decisions/ADR-0001-crm-session-security.md) links to the verified PR record of the owner-reported cookie-scope agreement. Formal voting evidence and the vote date remain pending, so the ADR remains `Proposed`. This does not advance or authorize any later delivery.
+
+## Progress
+
+- [x] Reconnaissance of IAM-03, IAM-02, consumers and `develop`.
+- [x] Lane-owner direction and four delivery boundaries confirmed.
+- [x] Specs reconciliation and design reviewed for planning; canonical contract changes remain in delivery 1.
+- [x] Owner approved this ExecPlan and confirmed the team approval gate is satisfied for local implementation. No votes or publication are recorded here; GitHub coordination stays with the owner.
+- [x] Delivery 1 implemented and accepted in independent re-review; local contract handoff prepared.
+- [x] Owner communicated approval of ADR-0001 and approved the 2A/2B/2C split. Formal vote record not supplied.
+- [x] Delivery 1 review amendments independently reviewed; the only finding was corrected in G-6.
+- [x] PR #139 delivery 1 review checkpoint closed; no material issues, with evidence recorded below. This is not delivery advancement.
+- [ ] 2A evidence carried to the updated base and verified.
+- [ ] 2B and 2C independently accepted within the per-PR budget.
+- [ ] Deliveries 1 and 2 independently reviewed and checkpoint reported.
+- [ ] INF-01 resolved and continuation authorized.
+- [ ] Deliveries 3 and 4 independently reviewed and accepted with real integration.
+
+**Delivery 1 evidence:** independent initial review found four contract gaps. Fix preserved `session_required` for absent, expired or revoked sessions, declared `no-store` across all 13 session responses, aligned schema metadata, and removed non-wire public exports. Re-review passed with no blockers. Shared build, shared/API lint and typecheck, and 15 focused session/catalog tests passed. Functional scope: 435 lines including fixtures and tests; no runtime or real writes. ACC-01 confirmation of `origin_not_allowed` remains a coordination item, not a new authentication decision.
+
+**Delivery 1 amendment evidence:** Node 24.23.0: ten contract tests, shared lint/typecheck/build, API lint/typecheck and targeted formatting passed; the cookie fixture round-trip and API typecheck were rerun after adding the fixture. Independent review confirmed the contract at 556 lines of code, tests and fixtures against `develop`, and identified stale language in G-6; G-6 now requires the selected cookie profile and no fallback. No runtime or real writes.
+
+**PR #139 checkpoint evidence:** Commit `236c143` was pushed. On Node 26.13.1 / pnpm 12.16.1, shared build and database prerequisite build, shared/API lint and typecheck, root formatting, ten focused Vitest session tests, `git diff --check`, and a conflict-free `git merge-tree` check against `d359f91` passed. Redocly 2.78.0 lint reported only the preexisting `info-license` informational finding. The `/me` bundle regression was verified for `200`/`401`/`404`/`503`: each requires `no-store`, with no `Set-Cookie`; the bundle has 57 paths, 78 operations and 1020 references, and was identical outside `/me`. The PR contains 566 authored code/test/fixture lines. Independent review passed with no material issues. Cookie scope agreement is verified in the PR reply above, based on the owner's report; formal voting evidence/date remain pending and ADR-0001 is Proposed. No live endpoint, migration, merge, or subsequent delivery is included.
+
+**Reconciliation and delivery:** rebuild approved diffs on `origin/develop` (`6d377cd` at inspection) without rewriting the reviewed local branches. Keep MSG-01 and INF-01 changes from the base. PR 1 targets `develop`; PR 1B and 2A target PR 1; 2B.1 through 2C.3 target their immediate predecessors. Verify each actual-base diff, the 600-line ceiling, and focused local checks. No merge or delivery 3.
+
+**INF-01 compatibility:** `develop` contains #136 (platform maps `TenantNotFoundError` to `404`, `PermissionDeniedError` to `403 missing_permission`, and `55P03` to `409 resource_busy`) and #137 (acyclic `TenantsModule` composition and graph check). Reuse that mapping; `resource_busy` is not `401` or a reason to clear a session. The low-level `runTransaction` is available; `runInTenant` requires an existing tenant and is not the global-user session boundary. The owner reports INF-01 resolved, but at inspection GitHub still showed #74 open and #138 (Drizzle operator convention) not integrated. Confirm the final convention on `develop` before wiring the PostgreSQL adapter; await separate authorization regardless.
+
+**Delivery 2 evidence before the base update:** first draft (`4c5d199`) was rejected for exceeding budget and using non-atomic write boundaries. 2A (`a106c38`) passed independent review after routing incompatible bcrypt prefixes through the dummy verifier; Node 24.23.0, six tests, lint/typecheck/build passed (515 lines of code, tests and configuration). The 2B draft (`81e5deb`) passed five tests and lint/typecheck/build on Node 24, but adds 886 lines and is not accepted. Preserve it as source material; reduce duplication or propose a coherent split without dropping coverage or increasing the limit.
+
+## Decisions
+
+See [ADR-0001](../../design-docs/decisions/ADR-0001-crm-session-security.md) for the proposed policy and the [technical design](../../design-docs/iam-03-authentication.md) for implementation constraints. The owner chose atomic new-session issuance on self-service password change, not forced logout from that device; losing the new cookie requires signing in with the new credentials, not reversing the password change. The concrete commands are tracked separately.
+
+The pilot's measured queue, capacity and bcrypt concurrency settings are evidence-driven configuration, not product decisions. Before an affected integration, record resolution of security or compatibility conflicts. With AUD-01, verify the best-effort incident write and query without claiming restart recovery; agree contract interpretations with consumers rather than inventing status reasons silently.
+
+The self-service password-change contract must handle a lost replacement cookie without replaying the secret through PLT-01. This constrains the later command design; it does not add a password-change endpoint or an idempotency exception to the IAM-03 contract.
+
+## Validation
+
+| Stage | Focused verification |
+|---|---|
+| Planning | Inspect new and modified docs, links and scope; `git diff --check`; no functional tests expected. |
+| 1 | Shared lint/typecheck/build; focused contract and fixture validation, including multibyte 72/73-byte boundary and stable errors. Reuse the API contract-test harness if needed; do not introduce a shared test runner just for this change. Existing consumers build against the exports. |
+| 2 | API lint/typecheck/build and focused unit tests for identity. Use a deterministic clock and controlled concurrency; a small bounded measurement on the intended runtime checks cost 12, latency, queue behavior and responsiveness. |
+| 3 | API/DB workspace lint, typecheck and build; `pnpm db:check`; targeted HTTP and PostgreSQL 18 integration in disposable child databases. Verify no password, session identifier, CSRF token or cookies in logs/errors. Simulated unavailability and actual persisted-state checks are reported separately. |
+| 4 | Web lint/typecheck/build; focused same-origin browser smoke with PostgreSQL and API running, including a temporary dependency or transport failure and recovery. Include relevant formatting checks across modified workspaces. |
+
+Evidence is pending except planning checks recorded on this branch. Do not run full suites on the feature branches. Preserve focused evidence for independent review and revalidate only affected work after corrections.
+
+## Final implementation outcome
+
+Pending. This plan remains active: the PR #139 delivery 1 review checkpoint is closed, but IAM-03 is not complete and no delivery advancement is authorized. Before archival, record actual shipped behavior, remaining separately owned commands/alert integrations, verified status of issue acceptance, deviations and real test evidence. Do not close #82 or the alert work based on mock-only results. Archive in the delivery that completes this plan, per [ExecPlan conventions](../../PLANS.md).
