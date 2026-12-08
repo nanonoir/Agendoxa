@@ -8,6 +8,11 @@ import {
 import { DeterministicSchedulerDouble } from './scheduler.double.js';
 import { RecordingTransactionRunner } from './transaction-runner.double.js';
 
+const TENANT_A = 'a0000000-0000-4000-8000-000000000001';
+const TENANT_B = 'a0000000-0000-4000-8000-000000000002';
+const TARGET = 'b0000000-0000-4000-8000-000000000001';
+const OTHER_TARGET = 'b0000000-0000-4000-8000-000000000002';
+
 describe('DeterministicSchedulerDouble', () => {
   const initialNow = '2026-12-07T18:00:00.000Z';
 
@@ -16,15 +21,15 @@ describe('DeterministicSchedulerDouble', () => {
     const scheduler = new DeterministicSchedulerDouble({ initialNow, runner });
 
     const rolledBack = createScheduledAction({
-      tenantId: 'tenant-a',
+      tenantId: TENANT_A,
       kind: 'booking.hold-expiry.v1',
-      targetId: 'booking-1',
+      targetId: TARGET,
       generation: 'hold-1',
       dueAt: '2026-12-07T18:10:15.000Z',
     });
 
     await expect(
-      runner.runInTenant('tenant-a', async (scope) => {
+      runner.runInTenant(TENANT_A, async (scope) => {
         await scheduler.enqueue(scope, rolledBack);
         throw new Error('business write failed');
       }),
@@ -33,14 +38,14 @@ describe('DeterministicSchedulerDouble', () => {
     expect(scheduler.listJobs()).toEqual([]);
 
     const committed = createScheduledAction({
-      tenantId: 'tenant-a',
+      tenantId: TENANT_A,
       kind: 'booking.hold-expiry.v1',
-      targetId: 'booking-2',
+      targetId: OTHER_TARGET,
       generation: 'hold-1',
       dueAt: '2026-12-07T18:10:15.000Z',
     });
 
-    const result = await runner.runInTenant('tenant-a', (scope) =>
+    const result = await runner.runInTenant(TENANT_A, (scope) =>
       scheduler.enqueue(scope, committed),
     );
 
@@ -66,14 +71,14 @@ describe('DeterministicSchedulerDouble', () => {
   it('rejects scopes used outside an open transaction', async () => {
     const runner = new RecordingTransactionRunner();
     const scheduler = new DeterministicSchedulerDouble({ initialNow, runner });
-    const closedScope = await runner.runInTenant('tenant-a', (scope) =>
+    const closedScope = await runner.runInTenant(TENANT_A, (scope) =>
       Promise.resolve(scope),
     );
 
     const action = createScheduledAction({
-      tenantId: 'tenant-a',
+      tenantId: TENANT_A,
       kind: 'booking.hold-expiry.v1',
-      targetId: 'booking-1',
+      targetId: TARGET,
       generation: 'hold-1',
       dueAt: '2026-12-07T18:10:15.000Z',
     });
@@ -81,6 +86,111 @@ describe('DeterministicSchedulerDouble', () => {
     await expect(scheduler.enqueue(closedScope, action)).rejects.toThrow(
       /outside an open transaction/,
     );
+    await expect(
+      scheduler.cancel(closedScope, {
+        tenantId: TENANT_A,
+        kind: action.kind,
+        jobId: TARGET,
+      }),
+    ).rejects.toThrow(/outside an open transaction/);
+    expect(scheduler.listJobs()).toEqual([]);
+  });
+
+  it.each([false, true])(
+    'waits for a concurrent duplicate (rollback=%s)',
+    async (rollback) => {
+      const runner = new RecordingTransactionRunner();
+      const scheduler = new DeterministicSchedulerDouble({ runner });
+      const action = createScheduledAction({
+        tenantId: TENANT_A,
+        targetId: TARGET,
+        kind: 'booking.hold-expiry.v1',
+        generation: 'hold-1',
+        dueAt: initialNow,
+      });
+      const staged = Promise.withResolvers<string>();
+      const release = Promise.withResolvers<void>();
+      const attempted = Promise.withResolvers<void>();
+      const t1 = runner.runInTenant(TENANT_A, async (scope) => {
+        const result = await scheduler.enqueue(scope, action);
+        if (result.kind !== 'scheduled') throw new Error('Expected a job');
+        staged.resolve(result.jobId);
+        await release.promise;
+        if (rollback) throw new Error('rollback T1');
+        return result;
+      });
+      void t1.catch(staged.reject);
+      const firstId = await staged.promise;
+
+      const secondOutcome = vi.fn();
+      const t2 = runner.runInTenant(TENANT_A, async (scope) => {
+        const pending = scheduler.enqueue(scope, action);
+        attempted.resolve();
+        const result = await pending;
+        secondOutcome(result);
+        return result;
+      });
+      try {
+        await attempted.promise;
+        expect(secondOutcome).not.toHaveBeenCalled();
+        expect(scheduler.listJobs()).toEqual([]);
+      } finally {
+        release.resolve();
+        await Promise.allSettled([t1, t2]);
+      }
+      const second = await t2;
+      if (rollback) {
+        await expect(t1).rejects.toThrow('rollback T1');
+        if (second.kind !== 'scheduled')
+          throw new Error('Expected a retried insert');
+        expect(second.jobId).not.toBe(firstId);
+        expect(scheduler.listJobs().map((job) => job.jobId)).toEqual([
+          second.jobId,
+        ]);
+      } else {
+        await expect(t1).resolves.toEqual({
+          kind: 'scheduled',
+          jobId: firstId,
+        });
+        expect(second).toEqual({ kind: 'already_scheduled' });
+        expect(scheduler.listJobs().map((job) => job.jobId)).toEqual([firstId]);
+      }
+    },
+  );
+
+  it('deduplicates within a transaction and can reschedule after transactional cancel', async () => {
+    const runner = new RecordingTransactionRunner();
+    const scheduler = new DeterministicSchedulerDouble({ runner });
+    const action = createScheduledAction({
+      tenantId: TENANT_A,
+      targetId: TARGET,
+      kind: 'booking.hold-expiry.v1',
+      generation: 'hold-1',
+      dueAt: initialNow,
+    });
+    const ids = await runner.runInTenant(
+      TENANT_A.toUpperCase(),
+      async (scope) => {
+        const first = await scheduler.enqueue(scope, action);
+        if (first.kind !== 'scheduled') throw new Error('Expected a job');
+        await expect(scheduler.enqueue(scope, action)).resolves.toEqual({
+          kind: 'already_scheduled',
+        });
+        await scheduler.cancel(scope, {
+          tenantId: TENANT_A,
+          kind: action.kind,
+          jobId: first.jobId,
+        });
+        const replacement = await scheduler.enqueue(scope, action);
+        if (replacement.kind !== 'scheduled')
+          throw new Error('Expected a replacement');
+        return [first.jobId, replacement.jobId];
+      },
+    );
+    expect(scheduler.listJobs().map((job) => [job.jobId, job.state])).toEqual([
+      [ids[0], 'cancelled'],
+      [ids[1], 'created'],
+    ]);
   });
 
   it('deduplicates identical live actions without suppressing newer generations (exclusive policy)', async () => {
@@ -88,27 +198,27 @@ describe('DeterministicSchedulerDouble', () => {
     const scheduler = new DeterministicSchedulerDouble({ initialNow, runner });
 
     const gen1 = createScheduledAction({
-      tenantId: 'tenant-a',
+      tenantId: TENANT_A,
       kind: 'conversation.group.v1',
-      targetId: 'conv-1',
+      targetId: TARGET,
       generation: 'msg-1',
       dueAt: '2026-12-07T18:00:05.000Z',
     });
     const gen2 = createScheduledAction({
-      tenantId: 'tenant-a',
+      tenantId: TENANT_A,
       kind: 'conversation.group.v1',
-      targetId: 'conv-1',
+      targetId: TARGET,
       generation: 'msg-2',
       dueAt: '2026-12-07T18:00:08.000Z',
     });
 
-    const first = await runner.runInTenant('tenant-a', (scope) =>
+    const first = await runner.runInTenant(TENANT_A, (scope) =>
       scheduler.enqueue(scope, gen1),
     );
-    const duplicate = await runner.runInTenant('tenant-a', (scope) =>
+    const duplicate = await runner.runInTenant(TENANT_A, (scope) =>
       scheduler.enqueue(scope, gen1),
     );
-    const newer = await runner.runInTenant('tenant-a', (scope) =>
+    const newer = await runner.runInTenant(TENANT_A, (scope) =>
       scheduler.enqueue(scope, gen2),
     );
 
@@ -116,7 +226,7 @@ describe('DeterministicSchedulerDouble', () => {
     expect(duplicate).toEqual({ kind: 'already_scheduled' });
     expect(newer.kind).toBe('scheduled');
 
-    const latestGenerationByConversation = new Map([['conv-1', 'msg-2']]);
+    const latestGenerationByConversation = new Map([[TARGET, 'msg-2']]);
     const processedGenerations: string[] = [];
 
     scheduler.advanceTo('2026-12-07T18:00:10.000Z');
@@ -141,14 +251,14 @@ describe('DeterministicSchedulerDouble', () => {
     const scheduler = new DeterministicSchedulerDouble({ initialNow, runner });
 
     const holdExpiry = createScheduledAction({
-      tenantId: 'tenant-a',
+      tenantId: TENANT_A,
       kind: 'booking.hold-expiry.v1',
-      targetId: 'booking-99',
+      targetId: TARGET,
       generation: 'hold-v1',
       dueAt: '2026-12-07T18:10:15.000Z',
     });
 
-    const scheduled = await runner.runInTenant('tenant-a', (scope) =>
+    const scheduled = await runner.runInTenant(TENANT_A, (scope) =>
       scheduler.enqueue(scope, holdExpiry),
     );
     expect(scheduled.kind).toBe('scheduled');
@@ -184,13 +294,13 @@ describe('DeterministicSchedulerDouble', () => {
     // Concurrent cancel racing an already-active job: confirmation wins and
     // active expiry rechecks authoritative state as a no-op.
     const racingHold = createScheduledAction({
-      tenantId: 'tenant-a',
+      tenantId: TENANT_A,
       kind: 'booking.hold-expiry.v1',
-      targetId: 'booking-100',
+      targetId: OTHER_TARGET,
       generation: 'hold-v1',
       dueAt: '2026-12-07T18:20:15.000Z',
     });
-    const racingScheduled = await runner.runInTenant('tenant-a', (scope) =>
+    const racingScheduled = await runner.runInTenant(TENANT_A, (scope) =>
       scheduler.enqueue(scope, racingHold),
     );
     if (racingScheduled.kind !== 'scheduled') return;
@@ -206,10 +316,10 @@ describe('DeterministicSchedulerDouble', () => {
         },
       },
       async () => {
-        await runner.runInTenant('tenant-a', async (scope) => {
+        await runner.runInTenant(TENANT_A, async (scope) => {
           racingStatus = 'CONFIRMED';
           await scheduler.cancel(scope, {
-            tenantId: 'tenant-a',
+            tenantId: TENANT_A,
             kind: 'booking.hold-expiry.v1',
             jobId: racingScheduled.jobId,
           });
@@ -225,21 +335,21 @@ describe('DeterministicSchedulerDouble', () => {
     const scheduler = new DeterministicSchedulerDouble({ initialNow, runner });
 
     const action = createScheduledAction({
-      tenantId: 'tenant-a',
+      tenantId: TENANT_A,
       kind: 'booking.hold-expiry.v1',
-      targetId: 'booking-7',
+      targetId: TARGET,
       generation: 'hold-1',
       dueAt: '2026-12-07T18:10:15.000Z',
     });
-    const scheduled = await runner.runInTenant('tenant-a', (scope) =>
+    const scheduled = await runner.runInTenant(TENANT_A, (scope) =>
       scheduler.enqueue(scope, action),
     );
     if (scheduled.kind !== 'scheduled') return;
 
     await expect(
-      runner.runInTenant('tenant-a', async (scope) => {
+      runner.runInTenant(TENANT_A, async (scope) => {
         await scheduler.cancel(scope, {
-          tenantId: 'tenant-a',
+          tenantId: TENANT_A,
           kind: 'booking.hold-expiry.v1',
           jobId: scheduled.jobId,
         });
@@ -252,32 +362,48 @@ describe('DeterministicSchedulerDouble', () => {
     );
   });
 
-  it('keeps unhandled jobs runnable when runDue is called without a matching handler and enforces tenant scoping on same-tx cancel', async () => {
+  it('rejects a mismatched scope and leaves foreign, missing and unowned jobs untouched', async () => {
     const runner = new RecordingTransactionRunner();
     const scheduler = new DeterministicSchedulerDouble({ initialNow, runner });
 
     const action = createScheduledAction({
-      tenantId: 'tenant-a',
+      tenantId: TENANT_A,
       kind: 'booking.hold-expiry.v1',
-      targetId: 'booking-guard',
+      targetId: TARGET,
       generation: 'hold-1',
       dueAt: initialNow,
     });
-    const scheduled = await runner.runInTenant('tenant-a', (scope) =>
+    const scheduled = await runner.runInTenant(TENANT_A, (scope) =>
       scheduler.enqueue(scope, action),
     );
-    if (scheduled.kind !== 'scheduled') return;
+    if (scheduled.kind !== 'scheduled') throw new Error('Expected a job');
 
-    // Wrong-tenant cancel inside a new transaction must not bypass exclusive dedupe.
-    const dupResult = await runner.runInTenant('tenant-b', async (scope) => {
-      await scheduler.cancel(scope, {
-        tenantId: 'tenant-b',
-        kind: 'booking.hold-expiry.v1',
+    const rawId = scheduler.injectRawJob(action.kind, {});
+    await runner.runInTenant(TENANT_B, async (scope) => {
+      const ref = {
+        tenantId: TENANT_A,
+        kind: action.kind,
         jobId: scheduled.jobId,
-      });
-      return scheduler.enqueue(scope, action);
+      };
+      await expect(scheduler.enqueue(scope, action)).rejects.toThrow(
+        'another tenant',
+      );
+      await expect(scheduler.cancel(scope, ref)).rejects.toThrow(
+        'another tenant',
+      );
+      const ownRef = { ...ref, tenantId: TENANT_B };
+      await expect(scheduler.cancel(scope, ownRef)).resolves.toBeUndefined();
+      await expect(
+        scheduler.cancel(scope, { ...ownRef, jobId: OTHER_TARGET }),
+      ).resolves.toBeUndefined();
+      await expect(
+        scheduler.cancel(scope, { ...ownRef, jobId: rawId }),
+      ).resolves.toBeUndefined();
     });
-    expect(dupResult).toEqual({ kind: 'already_scheduled' });
+    expect(scheduler.listJobs().map((job) => job.state)).toEqual([
+      'created',
+      'created',
+    ]);
 
     // Missing handler throws without leaving the job stuck in `active` or incremented attempts.
     await expect(scheduler.runDue({})).rejects.toThrow(/No handler registered/);
@@ -287,8 +413,10 @@ describe('DeterministicSchedulerDouble', () => {
   });
 
   it('applies bounded retries, disables blind retries for external sends, and exposes terminal failures', async () => {
+    const runner = new RecordingTransactionRunner();
     const scheduler = new DeterministicSchedulerDouble({
       initialNow,
+      runner,
       policies: {
         'booking.hold-expiry.v1': {
           ...SAFE_DB_RETRY_POLICY,
@@ -297,24 +425,23 @@ describe('DeterministicSchedulerDouble', () => {
         'notification.dispatch.v1': EXTERNAL_SEND_NO_BLIND_RETRY_POLICY,
       },
     });
-    const runner = new RecordingTransactionRunner();
 
     const dbAction = createScheduledAction({
-      tenantId: 'tenant-a',
+      tenantId: TENANT_A,
       kind: 'booking.hold-expiry.v1',
-      targetId: 'booking-err',
+      targetId: TARGET,
       generation: 'hold-1',
       dueAt: initialNow,
     });
     const sendAction = createScheduledAction({
-      tenantId: 'tenant-a',
+      tenantId: TENANT_A,
       kind: 'notification.dispatch.v1',
-      targetId: 'notice-1',
+      targetId: OTHER_TARGET,
       generation: 'attempt-1',
       dueAt: initialNow,
     });
 
-    await runner.runInTenant('tenant-a', async (scope) => {
+    await runner.runInTenant(TENANT_A, async (scope) => {
       await scheduler.enqueue(scope, dbAction);
       await scheduler.enqueue(scope, sendAction);
     });
