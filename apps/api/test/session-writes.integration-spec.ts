@@ -53,7 +53,7 @@ const failureOf = (work: Promise<unknown>) =>
 /** Only the SQLSTATE survives: no cause, SQL, table or session secrets. */
 const expectRedacted = (
   failure: unknown,
-  sqlState: string,
+  sqlState: string | null,
   secrets: string[],
 ) => {
   expect(failure).toBeInstanceOf(SessionStoreError);
@@ -73,8 +73,7 @@ describe('session writes on PostgreSQL', () => {
   let observer: DatabaseConnection;
   let writer: DrizzleSessionWriter;
 
-  const person = async () => {
-    const id = randomUUID();
+  const person = async (id = randomUUID()) => {
     await observer.pool.query(
       "INSERT INTO users (id, email, full_name, credential_ref) VALUES ($1, $2, 'Synthetic person', $3)",
       [id, `${id}@example.test`, verifier],
@@ -306,6 +305,22 @@ describe('session writes on PostgreSQL', () => {
     expect(setting.rows[0]).toEqual({ lock_timeout: '0' });
     expect(connection.pool.totalCount).toBe(connection.pool.idleCount);
     await expect(writer.revokePresented(digest, clock)).resolves.toBe(true);
+  });
+
+  it('does not report an EPIPE transport code as SQLSTATE', async () => {
+    const userId = await person();
+    const marker = 'synthetic-transport-details';
+    const transport = Object.assign(new Error(marker), { code: 'EPIPE' });
+    const connect = vi.spyOn(connection.pool, 'connect');
+    try {
+      for (const error of [transport, new Error(marker, { cause: transport })]) {
+        connect.mockRejectedValueOnce(error);
+        expectRedacted(await failureOf(issue(userId)), null, [marker, 'EPIPE']);
+      }
+    } finally {
+      connect.mockRestore();
+    }
+    expect(await stored(userId)).toEqual(new Map());
   });
 
   it('redacts a duplicate digest, whose driver error quotes the insert', async () => {
@@ -706,6 +721,18 @@ describe('session writes on PostgreSQL', () => {
         await expect(deactivate(userId)).resolves.toBe('rejected');
         await untouched(userId, digest);
       }
+    });
+
+    it('preserves the last active Admin and sessions with an uppercase UUID', async () => {
+      const userId = await person('abcdefab-1234-4567-8901-abcdefabcdef');
+      await join(userId, await business());
+      const digests = [await issued(userId), await issued(userId)];
+
+      await expect(deactivate(userId.toUpperCase())).resolves.toBe('rejected');
+      expect(await statusOf(userId)).toBe('ACTIVE');
+      expect(await stored(userId)).toEqual(
+        new Map(digests.map((digest) => [digest, null])),
+      );
     });
 
     it('guards every membership in ID order before locking the user', async () => {

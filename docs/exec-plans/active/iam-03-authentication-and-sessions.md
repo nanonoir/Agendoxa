@@ -170,7 +170,9 @@ Carry forward PR #145. Require coordination across all affected businesses in th
 - [x] Lane owner approved delivery 3 (3A–3H) and D1/D2 for local implementation.
 - [x] Refetched `origin/develop` (`b230997` unchanged); checked open `develop` PRs and known lane branch tips for competing database migrations. No competing migration found at inspection; repeat before publication.
 - [ ] Implement and independently validate 3A–3H in order, subject to the coordination gates.
-- [x] 3A schema and reads accepted after independent revalidation; migration `0005` remains local.
+- [x] 3A schema and reads accepted after independent revalidation. `0005` was
+  the local cut's numbering; PR #171 adds `0006_user-sessions` on top of
+  `0005_catalog-query-indexes`, already integrated into `develop`.
 - [x] 3B issue and presented-session revocation accepted after independent revalidation; no HTTP wiring.
 - [x] 3C password change and close-others persistence accepted independently; no HTTP wiring.
 - [x] 3D reset persistence accepted independently; no operator command.
