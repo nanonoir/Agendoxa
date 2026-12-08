@@ -11,6 +11,19 @@ import type { StaffAction, StaffResult } from "./staff-actions";
 const control =
   "min-h-11 w-full min-w-0 rounded-md border border-border bg-background px-3 text-sm";
 
+function useStaffDraft<T>(persistedValue: T, revision: string) {
+  const [baseRevision, setBaseRevision] = useState(revision);
+  const [draft, setDraft] = useState(() => persistedValue);
+
+  // Revalidation may update other records while this form has an unsaved draft.
+  if (revision !== baseRevision) {
+    setBaseRevision(revision);
+    setDraft(() => persistedValue);
+  }
+
+  return [draft, setDraft] as const;
+}
+
 function StaffForm({
   action,
   submitLabel,
@@ -62,13 +75,14 @@ export function RoleNameForm({
   action: StaffAction;
   initialName?: string;
 }) {
-  const [name, setName] = useState(initialName ?? "");
+  const persistedName = initialName ?? "";
+  const [name, setName] = useStaffDraft(persistedName, persistedName);
   const creating = initialName === undefined;
   return (
     <StaffForm
       action={action}
       submitLabel={creating ? "Crear rol" : "Guardar nombre"}
-      onSuccess={() => setName(creating ? "" : name.trim())}
+      onSuccess={creating ? () => setName("") : undefined}
     >
       <label className="grid gap-1 text-sm">
         {creating ? "Nombre del nuevo rol" : "Nombre del rol"}
@@ -94,7 +108,11 @@ export function RolePermissionsForm({
   catalog: StaffPermission[];
   initialPermissions: string[];
 }) {
-  const [selected, setSelected] = useState(initialPermissions);
+  const permissionsRevision = JSON.stringify([...initialPermissions].sort());
+  const [selected, setSelected] = useStaffDraft(
+    initialPermissions,
+    permissionsRevision,
+  );
   return (
     <StaffForm action={action} submitLabel="Guardar permisos">
       <fieldset className="grid gap-2 sm:grid-cols-2">
@@ -136,7 +154,7 @@ export function MembershipRoleForm({
   roleId: string;
   roles: StaffRole[];
 }) {
-  const [selected, setSelected] = useState(roleId);
+  const [selected, setSelected] = useStaffDraft(roleId, roleId);
   return (
     <StaffForm action={action} submitLabel="Guardar rol">
       <label className="grid gap-1 text-sm">

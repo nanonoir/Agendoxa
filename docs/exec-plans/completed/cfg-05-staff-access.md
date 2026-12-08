@@ -22,6 +22,7 @@ Reutilizar el contrato compartido de `/me`. Los formatos de pedido/respuesta de 
 
 - Chromium con Playwright a 390 y 1280 px. La prueba inicial detectó que faltaba la ruta. Con el cambio se verificaron la protección del rol de sistema, la creación y renombrado de roles, la asignación de permisos, el cambio de rol y la desactivación de una membresía con su historial conservado.
 - En navegador se desactivó un segundo Admin mientras otra pantalla seguía abierta. El guardado rechazó el intento de cambiarle el rol al último Admin, y al recargar se ocultaron sus controles. En el escenario Staff apareció el error de permiso.
+- La regresión del PR #170 se probó en dos pestañas de Chromium. En la segunda se editaron el nombre y los permisos de Recepción y se cambió el rol de Sofía Demo. Al crear otro rol en la primera, la revalidación actualizó los tres controles. Volver a guardar conservó los cambios de la segunda pestaña y un borrador de otro rol siguió intacto mientras su valor guardado no cambió.
 - Pasó `node --test apps/web/scripts/mock-staff-access.test.mjs apps/web/scripts/mock-customers.test.mjs`. Se verificó que el mock devuelve `403` para Staff, `404` para identificadores de otro negocio, `409` para cambios al rol protegido y al último Admin, y `400` para permisos desconocidos.
 - Pasaron lint, typecheck y build de `@agendoxa/web`, Prettier de los archivos afectados y `git diff --check`. Con `next start`, la ruta devolvió `404` aun con las variables de la demo.
 
