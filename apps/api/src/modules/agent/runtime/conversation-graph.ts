@@ -4,9 +4,10 @@ import {
   StateGraph,
   type BaseCheckpointSaver,
 } from '@langchain/langgraph';
-import type {
-  ConversationBatch,
-  RuntimeOutcome,
+import {
+  instantMicros,
+  type ConversationBatch,
+  type RuntimeOutcome,
 } from '../contracts/conversation-runtime.js';
 import type { ConversationBatchExecutor } from '../conversation-runtime.facade.js';
 import { acceptDemoProposal, demoSum } from './demo-tool.js';
@@ -30,12 +31,32 @@ export interface ArtifactProducer {
   ): string | null;
 }
 
+export type ConversationControlScope = Readonly<
+  Pick<
+    ConversationBatch['context'],
+    'tenantId' | 'connectionId' | 'conversationId' | 'controlRevision'
+  >
+>;
+
+export function conversationControlScope(
+  batch: ConversationBatch,
+): ConversationControlScope {
+  const { tenantId, connectionId, conversationId, controlRevision } =
+    batch.context;
+  return Object.freeze({
+    tenantId,
+    connectionId,
+    conversationId,
+    controlRevision,
+  });
+}
+
 export interface GraphRuntimeOptions {
   checkpointer: BaseCheckpointSaver;
   profile: unknown;
   model?: ScriptedModel;
   artifacts?: ArtifactProducer | null;
-  control?: (revision: string) => boolean;
+  control?: (scope: ConversationControlScope) => boolean;
   budgetMs?: number;
   now?: () => number;
   /** Test-only pause after a valid proposal and before the demo tool. */
@@ -45,37 +66,53 @@ export interface GraphRuntimeOptions {
 const timeout = { route: 'failed', failureCode: 'timeout' } as const;
 const fallback = { route: 'handoff', failureCode: 'invalid_response' } as const;
 
+/** First millisecond clock tick at or after the exact contractual deadline. */
+export function deadlineClockTick(deadlineAt: string): number | undefined {
+  const micros = instantMicros(deadlineAt);
+  if (micros === undefined) return undefined;
+  return Number(micros / 1000n) + (micros % 1000n > 0n ? 1 : 0);
+}
+
 export function compileConversationGraph(
   checkpointer: BaseCheckpointSaver,
   model: ScriptedModel,
   profile: ResolvedProfile,
   now = Date.now,
-  control = (_revision: string) => true,
 ) {
   const stop = (
     state: typeof ConversationState.State,
-    signal: unknown,
+    context: Record<string, unknown> | undefined,
   ): ConversationUpdate | undefined => {
+    const { cancel: signal, checkControl, deadlineMs } = context ?? {};
+    if (!(signal instanceof AbortSignal))
+      return { route: 'failed', failureCode: 'unavailable' };
+    if (
+      signal.aborted ||
+      now() >=
+        Math.min(
+          state.deadlineMs,
+          typeof deadlineMs === 'number' ? deadlineMs : Infinity,
+        )
+    )
+      return timeout;
     try {
-      if (!control(state.controlRevision)) return { route: 'superseded' };
+      if (typeof checkControl === 'function' && checkControl() !== true)
+        return { route: 'superseded' };
     } catch {
       return { route: 'failed', failureCode: 'unavailable' };
     }
-    if (!(signal instanceof AbortSignal))
-      return { route: 'failed', failureCode: 'unavailable' };
-    if (signal.aborted || now() >= state.deadlineMs) return timeout;
   };
 
   return new StateGraph(ConversationState)
     .addNode('interpret', async (state, runtime) => {
       const signal = runtime.context?.cancel;
-      const stopped = stop(state, signal);
+      const stopped = stop(state, runtime.context);
       if (stopped) return stopped;
       if (!(signal instanceof AbortSignal))
         return { route: 'failed', failureCode: 'unavailable' };
       try {
         const turn = await model.interpret(profile, signal);
-        const late = stop(state, signal);
+        const late = stop(state, runtime.context);
         if (late) return late;
         if (turn.kind === 'reply') return { route: 'reply' };
         const args = acceptDemoProposal(turn.proposal);
@@ -85,11 +122,11 @@ export function compileConversationGraph(
       } catch (error: unknown) {
         if (error instanceof Error && error.name === 'AbortError')
           return timeout;
-        return stop(state, signal) ?? fallback;
+        return stop(state, runtime.context) ?? fallback;
       }
     })
     .addNode('tool', (state, runtime) => {
-      const stopped = stop(state, runtime.context?.cancel);
+      const stopped = stop(state, runtime.context);
       if (stopped) return stopped;
       if (!state.operands)
         return { route: 'failed', failureCode: 'unavailable' };
@@ -107,13 +144,17 @@ export function compileConversationGraph(
     .compile({ checkpointer });
 }
 
-export function threadRunConfig(threadId: string, cancel: AbortSignal) {
+export function threadRunConfig(
+  threadId: string,
+  cancel: AbortSignal,
+  execution?: { deadlineMs: number; checkControl: () => boolean },
+) {
   // Do not abort the graph runner: let the cooperative node write a terminal
   // timeout before returning. The model receives the linked signal explicitly.
   return {
     configurable: { thread_id: threadId },
     durability: 'sync' as const,
-    context: { cancel },
+    context: { cancel, ...execution },
   };
 }
 
@@ -144,7 +185,7 @@ function failed(
 export class GraphConversationRuntime implements ConversationBatchExecutor {
   private readonly graph: ReturnType<typeof compileConversationGraph>;
   private readonly now: () => number;
-  private readonly control: (revision: string) => boolean;
+  private readonly control: NonNullable<GraphRuntimeOptions['control']>;
   private readonly active = new Set<string>();
 
   constructor(private readonly options: GraphRuntimeOptions) {
@@ -155,15 +196,15 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
       options.model ?? new ScriptedModel(),
       resolveAgentProfile(options.profile),
       this.now,
-      this.control,
     );
   }
 
   execute(
     batch: ConversationBatch,
     signal?: AbortSignal,
+    startedAt = this.now(),
   ): Promise<RuntimeOutcome> {
-    return this.run(batch, 'new', signal);
+    return this.run(batch, 'new', startedAt, signal);
   }
 
   /**
@@ -173,8 +214,9 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
   resume(
     batch: ConversationBatch,
     signal?: AbortSignal,
+    startedAt = this.now(),
   ): Promise<RuntimeOutcome> {
-    return this.run(batch, 'resume', signal);
+    return this.run(batch, 'resume', startedAt, signal);
   }
 
   readThread(tenantId: string, conversationId: string) {
@@ -206,11 +248,12 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
       typeof ConversationState.State
     >;
     // The durable saver marks the batch that wrote each checkpoint.
-    const owner = (tuple?.metadata as { agentBatchId?: string } | undefined)
+    const owner = (tuple?.metadata as { agentBatchId?: unknown } | undefined)
       ?.agentBatchId;
     return {
       values,
-      batchId: (owner ?? values.batchId)?.toLowerCase(),
+      batchId: typeof owner === 'string' ? owner.toLowerCase() : undefined,
+      exists: tuple !== undefined,
       unfinished: snapshot.next.length > 0 || snapshot.tasks.length > 0,
     };
   }
@@ -237,19 +280,25 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
   private async run(
     batch: ConversationBatch,
     mode: 'new' | 'resume',
+    startedAt: number,
     signal?: AbortSignal,
   ): Promise<RuntimeOutcome> {
+    const deadline = deadlineClockTick(batch.deadlineAt);
+    if (deadline === undefined) return failed('invalid_response');
+    let deadlineMs = Math.min(
+      deadline,
+      startedAt + (this.options.budgetMs ?? 30_000),
+    );
     const { tenantId, conversationId, controlRevision } = batch.context;
+    const scope = conversationControlScope(batch);
+    const checkControl = () => this.control(scope);
     const threadId = conversationThreadKey(tenantId, conversationId);
     if (this.active.has(threadId)) return failed('unavailable');
     this.active.add(threadId);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const thread = await this.inspectThread(tenantId, conversationId);
-      let deadlineMs = Math.min(
-        Date.parse(batch.deadlineAt),
-        this.now() + (this.options.budgetMs ?? 30_000),
-      );
+      if (this.now() >= deadlineMs) return failed('timeout');
       if (mode === 'resume') {
         const persisted = thread.values;
         if (
@@ -261,9 +310,9 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
           !Number.isFinite(persisted.deadlineMs)
         )
           return failed('unavailable');
-        deadlineMs = persisted.deadlineMs;
+        deadlineMs = Math.min(deadlineMs, persisted.deadlineMs);
         if (persisted.failureCode === 'timeout') return failed('timeout');
-        if (!this.control(controlRevision)) return { kind: 'superseded' };
+        if (!checkControl()) return { kind: 'superseded' };
         if (this.now() >= deadlineMs) return failed('timeout');
         if (!thread.unfinished) return failed('unavailable');
       } else if (thread.unfinished) return failed('unavailable');
@@ -273,20 +322,18 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
         ? AbortSignal.any([signal, controller.signal])
         : controller.signal;
       const remaining = deadlineMs - this.now();
-      if (remaining <= 0) {
-        if (mode === 'resume') return failed('timeout');
-        controller.abort();
-      } else timer = setTimeout(() => controller.abort(), remaining);
+      if (remaining <= 0) return failed('timeout');
+      timer = setTimeout(() => controller.abort(), Math.ceil(remaining));
       const state = await this.graph.invoke(
         mode === 'new' ? initialConversationState(batch, deadlineMs) : null,
         {
-          ...threadRunConfig(threadId, cancel),
+          ...threadRunConfig(threadId, cancel, { deadlineMs, checkControl }),
           ...(mode === 'new' && this.options.interruptBeforeTool
             ? { interruptBefore: ['tool'] }
             : {}),
         },
       );
-      if (state.route === 'superseded' || !this.control(controlRevision))
+      if (state.route === 'superseded' || !checkControl())
         return { kind: 'superseded' };
       if (cancel.aborted || this.now() >= deadlineMs) return failed('timeout');
       if (state.route === 'failed')

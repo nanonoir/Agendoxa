@@ -5,10 +5,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
   createDatabase,
-  eq,
   tenants,
   type DatabaseConnection,
 } from '@agendoxa/database';
+import { eq } from 'drizzle-orm';
 import type { ArgumentsHost } from '@nestjs/common';
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';

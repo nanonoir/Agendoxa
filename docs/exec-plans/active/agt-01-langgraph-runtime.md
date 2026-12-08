@@ -72,6 +72,21 @@ packages/database/                    # solo si se acordara cambiar su flujo exi
 
 **Entrega propuesta:** conservar `nanonoir/agent` para planificación; después de aprobar, `feat/118-agent-runtime-contract`, `feat/118-agent-runtime-graph`, `feat/118-agent-runtime-checkpoints`. Ramas locales encadenadas para revisar cada incremento; en la eventual publicación, integrar en orden y presentar cada unidad final contra `develop`, verificando ancestry/diff si la anterior se integra por squash. Revisar diff individual contra la base real y acumulado contra `develop`. Commits convencionales enfocados, pruebas junto al comportamiento, `Refs #118` en parciales y cierre solo en la entrega completa. Objetivo operativo de 400 líneas y tope de 600 de código manual, contando pruebas para el presupuesto local; no se sacrifica cobertura. Si no entra, dividir por comportamiento o presentar una excepción justificada. Lockfile, artefactos generados y documentación siguen bajo revisión. Reviewer independiente para aceptación, con atención especial a I3; aplicar hallazgos, reconciliar fuentes y archivar el plan en el PR que complete #118. Nada de esto autoriza publicación, merge ni cierre remoto.
 
+### Cadena de revisión
+
+| PR | Incremento y alcance |
+|---|---|
+| [#149](https://github.com/nanonoir/Agendoxa/pull/149) | I1: contrato interno, doble y validación temporal con precisión de microsegundos. |
+| [#150](https://github.com/nanonoir/Agendoxa/pull/150) | I2: grafo en memoria, modelo ficticio y presupuesto desde la lectura inicial. |
+| [#151](https://github.com/nanonoir/Agendoxa/pull/151) | I2: composición de `AppModule` y fachada; contrato y doble independientes. |
+| [#152](https://github.com/nanonoir/Agendoxa/pull/152) | I3: provisión privada y sustitución manual del rol sin solapar permisos. |
+| [#153](https://github.com/nanonoir/Agendoxa/pull/153) | I3: ejecutor durable, control por conversación, exclusión y presupuesto. |
+| [#154](https://github.com/nanonoir/Agendoxa/pull/154) | I3: aceptación en PostgreSQL 18, purga y drenaje ante pérdida de conexión. |
+| [#155](https://github.com/nanonoir/Agendoxa/pull/155) | I3: recuperación de escrituras y rechazo de checkpoints inconsistentes. |
+| [#156](https://github.com/nanonoir/Agendoxa/pull/156) | I3: recuperación desde `source: 'input'`, evidencia acumulada y reconciliación del plan. |
+
+Aplicar las correcciones en ese orden, heredando los cambios de cada rama base sin reescribir el historial. La reconciliación parte de `develop` en `b0eff08` (#139–#146 incluidos); [#138](https://github.com/nanonoir/Agendoxa/pull/138) ya está integrado. Validar cada unidad y, al final, repetir las comprobaciones del carril con PostgreSQL 18 descartable. La coordinación de plataforma para activación real y TD-06/TD-07 siguen pendientes.
+
 ## Progreso
 
 - [x] Explorar el carril, verificar la base y acordar grafo acotado y recuperación durable.

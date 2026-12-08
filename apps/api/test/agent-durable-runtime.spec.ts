@@ -12,6 +12,79 @@ import {
 const failed = { kind: 'failed', failure: { code: 'unavailable' } };
 const superseded = { kind: 'superseded' };
 
+it('distinguishes two conversations with the same control revision', async () => {
+  const blocked = {
+    ...replyBatch,
+    context: {
+      ...replyBatch.context,
+      conversationId: '469eaa3d-da57-4552-87b1-26683ba83b24',
+    },
+  };
+  const prepareDraft = vi.fn(() => DRAFT_ID);
+  const control = vi.fn(
+    ({ conversationId }: Pick<typeof blocked.context, 'conversationId'>) =>
+      conversationId === replyBatch.context.conversationId,
+  );
+  const runtime = new DurableConversationRuntime({
+    resources: { saver: new MemorySaver(), close: () => Promise.resolve() },
+    profile: { provider: 'fake', model: 'scripted-v1', profile: 'direct' },
+    now: () => Date.parse(CLOCK),
+    control,
+    artifacts: { prepareDraft, prepareSummary: () => null },
+  });
+  try {
+    await expect(runtime.execute(blocked)).resolves.toEqual(superseded);
+    await expect(runtime.execute(replyBatch)).resolves.toMatchObject({
+      kind: 'reply_prepared',
+    });
+    for (const { tenantId, connectionId, conversationId, controlRevision } of [
+      blocked.context,
+      replyBatch.context,
+    ]) {
+      expect(control).toHaveBeenCalledWith({
+        tenantId,
+        connectionId,
+        conversationId,
+        controlRevision,
+      });
+    }
+    expect(prepareDraft).toHaveBeenCalledOnce();
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+it('shares one budget across the durable and graph checkpoint reads', async () => {
+  let now = Date.parse(CLOCK);
+  class SlowRead extends MemorySaver {
+    override getTuple(...args: Parameters<MemorySaver['getTuple']>) {
+      now += 6;
+      return super.getTuple(...args);
+    }
+  }
+  const model = new ScriptedModel();
+  const prepareDraft = vi.fn(() => DRAFT_ID);
+  const runtime = new DurableConversationRuntime({
+    resources: { saver: new SlowRead(), close: () => Promise.resolve() },
+    profile: { provider: 'fake', model: 'scripted-v1', profile: 'direct' },
+    now: () => now,
+    budgetMs: 10,
+    model,
+    control: () => true,
+    artifacts: { prepareDraft, prepareSummary: () => null },
+  });
+  try {
+    await expect(runtime.execute(replyBatch)).resolves.toEqual({
+      kind: 'failed',
+      failure: { code: 'timeout' },
+    });
+    expect(model.calls).toBe(0);
+    expect(prepareDraft).not.toHaveBeenCalled();
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
 it('drains a pending checkpoint write even when another write failed', async () => {
   const pending = gate();
   const entered = gate();
@@ -159,8 +232,10 @@ class CutSaver extends MemorySaver {
   }
 }
 
-function cutRuntime() {
-  const saver = new CutSaver();
+function cutRuntime(
+  pending: typeof replyBatch | null = replyBatch,
+  saver = new CutSaver(),
+) {
   const model = new ScriptedModel();
   const prepareDraft = vi.fn(() => DRAFT_ID);
   const clock = { now: Date.parse(CLOCK), revoked: '' };
@@ -170,7 +245,9 @@ function cutRuntime() {
     model,
     budgetMs: 1_000,
     now: () => clock.now,
-    control: (revision) => revision !== clock.revoked,
+    control: ({ controlRevision }) => controlRevision !== clock.revoked,
+    resolvePendingBatch: ({ batchId }) =>
+      pending?.batchId === batchId ? pending : undefined,
     artifacts: { prepareDraft, prepareSummary: () => null },
   });
   const { tenantId, conversationId } = replyBatch.context;
@@ -183,6 +260,61 @@ const newer = {
   batchId: '00000000-0000-4000-8000-0000000000aa',
 };
 const prepared = { kind: 'reply_prepared', draftId: DRAFT_ID };
+
+it('preserves inconsistent pending state instead of retiring it for a newer batch', async () => {
+  class MismatchedSaver extends CutSaver {
+    override put(...args: Parameters<CutSaver['put']>) {
+      const [config, checkpoint, metadata] = args;
+      const mismatched = { ...metadata, agentBatchId: newer.batchId };
+      return super.put(config, checkpoint, mismatched);
+    }
+  }
+  const { saver, model, prepareDraft, clock, runtime, read } = cutRuntime(
+    replyBatch,
+    new MismatchedSaver(),
+  );
+  try {
+    saver.loseFrom(6);
+    await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
+    saver.restore();
+    const { config } = await read();
+    const before = await saver.getTuple(config);
+    expect(before?.metadata).toMatchObject({ agentBatchId: newer.batchId });
+    expect(before?.checkpoint.channel_values).toMatchObject({
+      batchId: replyBatch.batchId,
+    });
+    clock.now += 1_000;
+    await expect(
+      runtime.execute({
+        ...newer,
+        batchId: '00000000-0000-4000-8000-0000000000ab',
+      }),
+    ).resolves.toEqual(failed);
+    await expect(read()).resolves.toMatchObject({ config });
+    await expect(saver.getTuple(config)).resolves.toEqual(before);
+    expect(model.calls).toBe(1);
+    expect(prepareDraft).not.toHaveBeenCalled();
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+it('does not retire expired work without the original trusted batch', async () => {
+  const { saver, model, prepareDraft, clock, runtime, read } = cutRuntime(null);
+  try {
+    saver.loseFrom(6);
+    await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
+    saver.restore();
+    const before = await read();
+    clock.now += 1_000;
+    await expect(runtime.execute(newer)).resolves.toEqual(failed);
+    await expect(read()).resolves.toEqual(before);
+    expect(model.calls).toBe(1);
+    expect(prepareDraft).not.toHaveBeenCalled();
+  } finally {
+    await runtime.shutdown();
+  }
+});
 
 // `cut` is the first write lost. Calculator order: put(input), writes(input),
 // put(step 0), writes(interpret), put(step 1), writes(tool), put(step 2).
@@ -249,11 +381,11 @@ it.each(
 )(
   'retires $reason work cut at write $cut before running a new batch',
   async ({ cut, reason }) => {
-    const { saver, prepareDraft, clock, runtime, read } = cutRuntime();
     const old = {
       ...replyBatch,
       context: { ...replyBatch.context, controlRevision: 'old-revision' },
     };
+    const { saver, prepareDraft, clock, runtime, read } = cutRuntime(old);
     try {
       saver.loseFrom(cut);
       await expect(runtime.execute(old)).resolves.toEqual(failed);

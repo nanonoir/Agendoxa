@@ -61,6 +61,7 @@ async function openRuntime(
   model = new ScriptedModel(),
   control: DurableRuntimeOptions['control'] = () => true,
   authorizePurge?: DurableRuntimeOptions['authorizePurge'],
+  resolvePendingBatch?: DurableRuntimeOptions['resolvePendingBatch'],
 ) {
   const ids = new Map<string, string>();
   const prepareDraft = vi.fn(
@@ -74,6 +75,7 @@ async function openRuntime(
         model,
         control,
         authorizePurge,
+        resolvePendingBatch,
         artifacts: { prepareDraft, prepareSummary: () => null },
       }),
     ],
@@ -202,7 +204,13 @@ it('replaces a pending batch whose control revision has been retired', async () 
   const model = new ScriptedModel();
   const runtime = await openRuntime(
     model,
-    (revision) => revision === 'new-generation',
+    ({ controlRevision, tenantId, connectionId, conversationId }) =>
+      controlRevision === 'new-generation' &&
+      tenantId === fresh.context.tenantId &&
+      connectionId === fresh.context.connectionId &&
+      conversationId === fresh.context.conversationId,
+    undefined,
+    ({ batchId }) => (batchId === old.batchId ? old : undefined),
   );
   runtime.ids.set(fresh.batchId, randomUUID());
   try {
@@ -292,6 +300,35 @@ it('admits independent conversations while holding the first thread, but fences 
     expect(interpret).toHaveBeenCalledTimes(4);
     const admin = new pg.Pool({ connectionString: fixture.provision });
     try {
+      const keys = open.map(({ context }) =>
+        conversationThreadKey(context.tenantId, context.conversationId),
+      );
+      const tableCounts = async () => {
+        const counts = [];
+        for (const table of [
+          'checkpoints',
+          'checkpoint_blobs',
+          'checkpoint_writes',
+        ]) {
+          const { rows } = await admin.query<{
+            thread_id: string;
+            count: number;
+          }>(
+            `SELECT thread_id, count(*)::int AS count FROM agent_checkpoints.${table}
+             WHERE thread_id = ANY($1) GROUP BY thread_id ORDER BY thread_id`,
+            [keys],
+          );
+          expect(rows.every(({ count }) => count > 0)).toBe(true);
+          counts.push(rows);
+        }
+        return counts;
+      };
+      const before = await tableCounts();
+      for (const rows of before) {
+        expect(rows.map(({ thread_id }) => thread_id)).toEqual(
+          [...keys].sort(),
+        );
+      }
       await expect(
         runtime.durable.purge(first.context),
       ).resolves.toBeUndefined();
@@ -304,15 +341,10 @@ it('admits independent conversations while holding the first thread, but fences 
         reason: 'unauthorized',
       });
       await expect(runtime.durable.resume(first)).resolves.toEqual(unavailable);
-      const keys = open.map(({ context }) =>
-        conversationThreadKey(context.tenantId, context.conversationId),
-      );
-      const { rows } = await admin.query<{ thread_id: string }>(
-        'SELECT DISTINCT thread_id FROM agent_checkpoints.checkpoints WHERE thread_id = ANY($1) ORDER BY thread_id',
-        [keys],
-      );
-      expect(rows.map(({ thread_id }) => thread_id)).toEqual(
-        keys.slice(1).sort(),
+      expect(await tableCounts()).toEqual(
+        before.map((rows) =>
+          rows.filter(({ thread_id }) => thread_id !== keys[0]),
+        ),
       );
     } finally {
       await admin.end();
@@ -326,6 +358,101 @@ it('admits independent conversations while holding the first thread, but fences 
     for (const gate of gates) gate.release.resolve();
     await Promise.allSettled(active);
     await runtime.close();
+  }
+}, 15_000);
+
+it('holds the thread until pending writes drain after a PostgreSQL checkpoint write loses its connection', async () => {
+  const owner = new pg.Pool({ connectionString: fixture.provision });
+  const pool = new pg.Pool({
+    connectionString: fixture.runtime,
+    application_name: 'agt-checkpoint-cut-test',
+  });
+  pool.on('error', () => undefined);
+  const lock = await owner.connect();
+  const pending = gate();
+  const release = gate();
+  const lost = gate();
+  class CutSaver extends PostgresSaver {
+    override async put(...args: Parameters<PostgresSaver['put']>) {
+      if (args[2].source === 'input') {
+        const saved = await super.put(...args);
+        // Block the next checkpoint INSERT, not the reads or pending writes.
+        await lock.query('BEGIN');
+        await lock.query(
+          'LOCK TABLE agent_checkpoints.checkpoints IN SHARE MODE',
+        );
+        return saved;
+      }
+      try {
+        return await super.put(...args);
+      } catch (error) {
+        lost.resolve();
+        throw error;
+      }
+    }
+
+    override async putWrites(...args: Parameters<PostgresSaver['putWrites']>) {
+      pending.resolve();
+      await release.promise;
+      return super.putWrites(...args);
+    }
+  }
+  const prepareDraft = vi.fn(() => randomUUID());
+  const finished = vi.fn();
+  const runtime = new DurableConversationRuntime({
+    resources: {
+      saver: new CutSaver(pool, undefined, { schema: 'agent_checkpoints' }),
+      close: () => pool.end(),
+    },
+    profile,
+    control: () => true,
+    authorizePurge: () => true,
+    artifacts: { prepareDraft, prepareSummary: () => null },
+  });
+  const batch = freshBatch();
+  const work = runtime.execute(batch).finally(finished);
+  try {
+    await reach(pending.promise);
+    const until = Date.now() + 5_000;
+    let pid: number | undefined;
+    while (pid === undefined && Date.now() < until) {
+      const { rows } = await owner.query<{ pid: number }>(
+        `SELECT pid FROM pg_stat_activity WHERE datname = current_database()
+         AND application_name = 'agt-checkpoint-cut-test' AND wait_event_type = 'Lock'
+         AND query LIKE '%INSERT INTO%checkpoints%'`,
+      );
+      pid = rows[0]?.pid;
+    }
+    expect(pid).toBeDefined();
+    const { rows } = await owner.query<{ terminated: boolean }>(
+      'SELECT pg_terminate_backend($1) AS terminated',
+      [pid],
+    );
+    expect(rows[0]?.terminated).toBe(true);
+    await reach(lost.promise);
+    expect(finished).not.toHaveBeenCalled();
+    await expect(runtime.purge(batch.context)).rejects.toMatchObject({
+      reason: 'busy',
+    });
+    await expect(runtime.execute(batch)).resolves.toEqual(unavailable);
+    expect(prepareDraft).not.toHaveBeenCalled();
+    release.resolve();
+    await expect(work).resolves.toEqual(unavailable);
+    const thread = conversationThreadKey(
+      batch.context.tenantId,
+      batch.context.conversationId,
+    );
+    const writes = await owner.query(
+      'SELECT 1 FROM agent_checkpoints.checkpoint_writes WHERE thread_id = $1',
+      [thread],
+    );
+    expect(writes.rowCount).toBeGreaterThan(0);
+    expect(prepareDraft).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    await lock.query('ROLLBACK').finally(() => lock.release());
+    await Promise.allSettled([work]);
+    await Promise.all([runtime.shutdown(), owner.end()]);
   }
 }, 15_000);
 

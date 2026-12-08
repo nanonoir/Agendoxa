@@ -3,7 +3,7 @@ import type {
   ConversationRuntimePort,
   IntegrationFailureCode,
   RuntimeOutcome,
-} from '../../src/modules/agent/index.js';
+} from '../../src/modules/agent/conversation-runtime.js';
 
 /** A held result. The probe never sends it. */
 export type PreparedHold =

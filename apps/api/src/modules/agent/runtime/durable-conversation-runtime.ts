@@ -12,6 +12,8 @@ import {
 import { ExecutionCheckpointSaver } from '../infrastructure/checkpoints/execution-checkpoint-saver.js';
 import {
   GraphConversationRuntime,
+  conversationControlScope,
+  deadlineClockTick,
   type GraphRuntimeOptions,
 } from './conversation-graph.js';
 import { batchFingerprint, conversationThreadKey } from './runtime-state.js';
@@ -42,6 +44,10 @@ export type DurableRuntimeOptions = Omit<
   maxConnections?: number;
   resources?: CheckpointResources;
   control: NonNullable<GraphRuntimeOptions['control']>;
+  /** The batch owner may supply the original trusted batch for pending retirement. */
+  resolvePendingBatch?: (
+    scope: Readonly<PurgeContext & { batchId: string }>,
+  ) => ConversationBatch | undefined;
   /** Provided by the owner after authorizing conversation retirement. */
   authorizePurge?: (scope: Readonly<PurgeContext>) => boolean;
 };
@@ -122,6 +128,8 @@ export class DurableConversationRuntime
     state: Awaited<
       ReturnType<GraphConversationRuntime['inspectThread']>
     >['values'],
+    scope: PurgeContext,
+    batchId: string,
     now: number,
   ): boolean {
     const { version, deadlineMs, controlRevision, failureCode } = state;
@@ -132,11 +140,24 @@ export class DurableConversationRuntime
       typeof controlRevision !== 'string'
     )
       return false;
-    return (
-      failureCode === 'timeout' ||
-      now >= deadlineMs ||
-      !this.options.control(controlRevision)
+    const pending = acceptConversationBatch(
+      this.options.resolvePendingBatch?.({ ...scope, batchId }),
     );
+    if (
+      !pending.ok ||
+      pending.batch.batchId.toLowerCase() !== batchId ||
+      conversationThreadKey(
+        pending.batch.context.tenantId,
+        pending.batch.context.conversationId,
+      ) !== conversationThreadKey(scope.tenantId, scope.conversationId) ||
+      pending.batch.context.controlRevision !== controlRevision ||
+      batchFingerprint(pending.batch) !== state.fingerprint
+    )
+      return false;
+    const enabled = this.options.control(
+      conversationControlScope(pending.batch),
+    );
+    return failureCode === 'timeout' || now >= deadlineMs || !enabled;
   }
 
   private acquire<T>(thread: string, body: () => Promise<T>) {
@@ -153,32 +174,45 @@ export class DurableConversationRuntime
     resumeOnly: boolean,
     signal?: AbortSignal,
   ): Promise<RuntimeOutcome> {
+    const now = this.options.now ?? Date.now;
+    const startedAt = now();
     const accepted = acceptConversationBatch(input);
     if (!accepted.ok) return accepted.outcome;
     const batch = accepted.batch;
-    const { tenantId, conversationId, controlRevision } = batch.context;
+    const scope = conversationControlScope(batch);
+    const { tenantId, conversationId } = scope;
+    const deadlineMs = Math.min(
+      deadlineClockTick(batch.deadlineAt) ?? startedAt,
+      startedAt + (this.options.budgetMs ?? 30_000),
+    );
     const thread = conversationThreadKey(tenantId, conversationId);
     const id = batch.batchId.toLowerCase();
     const abort = new AbortController();
     const linked = signal
       ? AbortSignal.any([signal, abort.signal])
       : abort.signal;
+    const exhausted = () => linked.aborted || now() >= deadlineMs;
     const work = this.acquire<RuntimeOutcome>(thread, async () => {
       this.aborts.add(abort);
       try {
         if (this.closing) abort.abort();
         return await this.saver.run(thread, id, async () => {
-          if (linked.aborted) return failed('timeout');
+          if (exhausted()) return failed('timeout');
           const stored = await this.graph.inspectThread(
             tenantId,
             conversationId,
           );
           const state = stored.values;
-          if (linked.aborted) return failed('timeout');
-          if (!this.options.control(controlRevision))
-            return { kind: 'superseded' };
-          const now = (this.options.now ?? Date.now)();
-          if (now >= Date.parse(batch.deadlineAt)) return failed('timeout');
+          if (exhausted()) return failed('timeout');
+          if (
+            stored.exists &&
+            (!stored.batchId ||
+              !UUID.test(stored.batchId) ||
+              typeof state.batchId !== 'string' ||
+              state.batchId.toLowerCase() !== stored.batchId)
+          )
+            return failed('unavailable');
+          if (!this.options.control(scope)) return { kind: 'superseded' };
           if (stored.batchId === id) {
             if (
               state.version !== 1 ||
@@ -188,32 +222,41 @@ export class DurableConversationRuntime
               !Number.isFinite(state.deadlineMs)
             )
               return failed('unavailable');
-            if (state.failureCode === 'timeout' || now >= state.deadlineMs)
+            if (state.failureCode === 'timeout' || now() >= state.deadlineMs)
               return failed('timeout');
-            if (stored.unfinished) return this.graph.resume(batch, linked);
+            if (stored.unfinished)
+              return this.graph.resume(batch, linked, startedAt);
             // A finished checkpoint doesn't prove an artifact exists. Fail
             // without creating one; messaging owns the pending reconciliation.
             return state.route === 'superseded'
               ? { kind: 'superseded' }
               : failed('unavailable');
           }
-          if (
-            resumeOnly ||
-            (stored.unfinished && !this.isAbandoned(state, now))
-          )
-            return failed('unavailable');
-          if (await this.saver.hasBatch(thread, id))
-            return { kind: 'superseded' };
-          if (linked.aborted) return failed('timeout');
+          if (resumeOnly) return failed('unavailable');
+          const alreadySeen = await this.saver.hasBatch(thread, id);
+          if (exhausted()) return failed('timeout');
           if (stored.unfinished) {
-            if (!stored.batchId) return failed('unavailable');
+            if (
+              !stored.batchId ||
+              !this.isAbandoned(
+                state,
+                { tenantId, conversationId },
+                stored.batchId,
+                now(),
+              )
+            )
+              return failed('unavailable');
+          }
+          if (alreadySeen) return { kind: 'superseded' };
+          if (exhausted()) return failed('timeout');
+          if (stored.unfinished && stored.batchId) {
             // Written under the old batch so the new one isn't marked as seen.
             await this.saver.run(thread, stored.batchId, () =>
               this.graph.retireThread(tenantId, conversationId),
             );
-            if (linked.aborted) return failed('timeout');
+            if (exhausted()) return failed('timeout');
           }
-          return this.graph.execute(batch, linked);
+          return this.graph.execute(batch, linked, startedAt);
         });
       } catch {
         return failed('unavailable');

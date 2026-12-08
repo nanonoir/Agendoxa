@@ -1,0 +1,73 @@
+{
+  "invalidCredentials": {
+    "type": "urn:agendoxa:problem:unauthorized",
+    "title": "Sign-in failed",
+    "status": 401,
+    "code": "unauthorized",
+    "reason": "invalid_credentials",
+    "detail": "The email or password is incorrect.",
+    "requestId": "req_session_invalid_credentials"
+  },
+  "sessionRequired": {
+    "type": "urn:agendoxa:problem:unauthorized",
+    "title": "Sign-in required",
+    "status": 401,
+    "code": "unauthorized",
+    "reason": "session_required",
+    "requestId": "req_session_required"
+  },
+  "originNotAllowed": {
+    "type": "urn:agendoxa:problem:forbidden",
+    "title": "The origin is not allowed",
+    "status": 403,
+    "code": "forbidden",
+    "reason": "origin_not_allowed",
+    "detail": "Sign-in was refused before checking the password.",
+    "requestId": "req_session_origin"
+  },
+  "csrfTokenInvalid": {
+    "type": "urn:agendoxa:problem:forbidden",
+    "title": "The CSRF token is invalid",
+    "status": 403,
+    "code": "forbidden",
+    "reason": "csrf_token_invalid",
+    "requestId": "req_session_csrf"
+  },
+  "reauthenticationFailed": {
+    "type": "urn:agendoxa:problem:forbidden",
+    "title": "The current password was refused",
+    "status": 403,
+    "code": "forbidden",
+    "reason": "reauthentication_failed",
+    "detail": "The current session stays.",
+    "requestId": "req_revoke_others_reauthentication"
+  },
+  "passwordTooLong": {
+    "type": "urn:agendoxa:problem:validation",
+    "title": "The request is invalid",
+    "status": 400,
+    "code": "validation",
+    "requestId": "req_session_password_bytes",
+    "errors": [
+      {
+        "path": "/password",
+        "message": "Must be at most 72 UTF-8 bytes"
+      }
+    ]
+  },
+  "tenantNotFound": {
+    "type": "urn:agendoxa:problem:not-found",
+    "title": "Not found",
+    "status": 404,
+    "code": "not_found",
+    "requestId": "req_session_tenant_not_found"
+  },
+  "unavailable": {
+    "type": "urn:agendoxa:problem:external-dependency",
+    "title": "The service is temporarily unavailable",
+    "status": 503,
+    "code": "external_dependency",
+    "detail": "The session cannot be confirmed right now. This is not an authentication failure.",
+    "requestId": "req_session_unavailable"
+  }
+}

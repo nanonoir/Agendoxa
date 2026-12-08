@@ -2,7 +2,7 @@ import type {
   ConversationBatch,
   Instant,
   RuntimeOutcome,
-} from '../../src/modules/agent/index.js';
+} from '../../src/modules/agent/conversation-runtime.js';
 
 /** Ids assigned here. The simulated runtime does not mint replacements. */
 const TENANT_ID = '00000000-0000-4000-8000-0000000000a1';
