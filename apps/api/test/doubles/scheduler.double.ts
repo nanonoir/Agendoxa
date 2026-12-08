@@ -244,17 +244,18 @@ export class DeterministicSchedulerDouble
   /** Executes all eligible `created`/`retry` jobs with `dueAt <= now`. */
   async runDue(handlers: JobHandlerMap): Promise<number> {
     this.reconcileRunnerEvents();
+    const isReady = (job: MutableJobRecord) =>
+      (job.state === 'created' || job.state === 'retry') &&
+      job.dueAtMs <= this.nowMs;
     const eligible = [...this.jobs.values()]
-      .filter(
-        (job) =>
-          (job.state === 'created' || job.state === 'retry') &&
-          job.dueAtMs <= this.nowMs,
-      )
+      .filter(isReady)
       .sort((a, b) => a.dueAtMs - b.dueAtMs || a.sequence - b.sequence);
 
     let executed = 0;
     for (const job of eligible) {
-      if (job.state !== 'created' && job.state !== 'retry') continue;
+      // The preceding handler may have committed a cancellation.
+      this.reconcileRunnerEvents();
+      if (!isReady(job)) continue;
       await this.executeJob(job, handlers);
       executed += 1;
     }

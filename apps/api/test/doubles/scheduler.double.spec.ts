@@ -256,6 +256,70 @@ describe('DeterministicSchedulerDouble', () => {
     expect(processedGenerations).toEqual(['msg-2']);
   });
 
+  it.each([
+    { outcome: 'commit', secondState: 'cancelled', secondAttempts: 0 },
+    { outcome: 'rollback', secondState: 'completed', secondAttempts: 1 },
+  ])(
+    'respects a cancellation with $outcome between candidates in runDue',
+    async ({ outcome, secondState, secondAttempts }) => {
+      const runner = new RecordingTransactionRunner();
+      const scheduler = new DeterministicSchedulerDouble({
+        initialNow,
+        runner,
+      });
+      const first = createScheduledAction({
+        tenantId: TENANT_A,
+        kind: 'booking.hold-expiry.v1',
+        targetId: TARGET,
+        generation: 'hold-1',
+        dueAt: initialNow,
+      });
+      const second = createScheduledAction({
+        ...first,
+        kind: 'conversation.group.v1',
+        targetId: OTHER_TARGET,
+        dedupeKey: undefined,
+      });
+      const secondResult = await runner.runInTenant(TENANT_A, async (scope) => {
+        await scheduler.enqueue(scope, first);
+        return scheduler.enqueue(scope, second);
+      });
+      if (secondResult.kind !== 'scheduled') throw new Error('Expected a job');
+
+      const abort = new Error('rollback cancellation');
+      const cancelSecond = () =>
+        runner.runInTenant(TENANT_A, async (scope) => {
+          await scheduler.cancel(scope, {
+            tenantId: TENANT_A,
+            kind: second.kind,
+            jobId: secondResult.jobId,
+          });
+          if (outcome === 'rollback') throw abort;
+        });
+      const secondHandler = vi.fn(() => Promise.resolve());
+
+      const executed = await scheduler.runDue({
+        [first.kind]: async () => {
+          try {
+            await cancelSecond();
+          } catch (error) {
+            if (error !== abort) throw error;
+          }
+        },
+        [second.kind]: secondHandler,
+      });
+
+      expect(secondHandler).toHaveBeenCalledTimes(secondAttempts);
+      expect(executed).toBe(1 + secondAttempts);
+      expect(scheduler.listJobs(first.kind)).toMatchObject([
+        { state: 'completed', attempts: 1 },
+      ]);
+      expect(scheduler.listJobs(second.kind)).toMatchObject([
+        { state: secondState, attempts: secondAttempts },
+      ]);
+    },
+  );
+
   it('supports delayed HOLD expiry (15 s margin), post-commit redelivery and concurrent cancel races', async () => {
     const runner = new RecordingTransactionRunner();
     const scheduler = new DeterministicSchedulerDouble({ initialNow, runner });
