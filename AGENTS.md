@@ -52,13 +52,15 @@ Run from the repository root:
 | `pnpm test:integration` | Database and API PostgreSQL suites through Turbo; requires DATABASE_URL_TEST |
 | `pnpm db:up` / `pnpm db:test:up` | Start local development/test PostgreSQL; requires root `.env` |
 | `pnpm db:migrate` / `pnpm db:seed` | Apply versioned SQL / load development fixtures |
-| `pnpm --filter @agendoxa/api jobs:migrate` | Bootstrap/migrate the standalone `pg-boss` schema outside Drizzle (requires built API + `DATABASE_URL` or `PGBOSS_DATABASE_URL`) |
+| `pnpm --filter @agendoxa/api jobs:migrate` | Bootstrap/migrate the standalone `pg-boss` schema outside Drizzle (requires built API and `PGBOSS_DATABASE_URL`; `DATABASE_URL` fallback only in explicit `development`/`test`) |
 | `pnpm db:generate` / `pnpm db:check` | Generate schema migrations / check metadata consistency |
 | `pnpm test:db` | Isolated PostgreSQL integration tests; requires DATABASE_URL_TEST |
 
 Turbo tasks depend on `^build`. Direct `pnpm --filter` commands bypass that preparation: run `pnpm --filter @agendoxa/shared build` first when its output is missing or changed.
 
 The API loads root `.env`, requires DATABASE_URL and listens on PORT or 3001. Its database pool is lazy; /health is liveness, not database readiness. Endpoints live under `/api/v1` (except `/health`) through `configureHttp`, which HTTP tests must also apply. Web variables belong in `apps/web/.env.local`; the server-only `API_BASE_URL` defaults to `http://localhost:3001`. See [the environment example](.env.example). The database package must also be built before direct filtered API commands.
+
+Durable jobs are off by default. Before setting `JOBS_ENABLED=true`, follow [provision and start](ARCHITECTURE.md#provision-and-start) for migration credentials, runtime grants and initialization recovery. Consumers and fixtures must follow the [scheduler contract](ARCHITECTURE.md#scheduler-contract); runtime queues never fall back to an in-memory or disabled scheduler after an enabled startup fails.
 
 ## Local conventions and boundaries
 
