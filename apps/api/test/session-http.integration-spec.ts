@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createDatabase } from '@agendoxa/database';
+import { createDatabase, type DatabaseConnection } from '@agendoxa/database';
 import {
   problemSchema,
   sessionViewSchema,
@@ -19,6 +19,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
+import { DATABASE_CONNECTION } from '../src/database/database.module.js';
 import { PasswordVerifier } from '../src/modules/identity/application/password-verifier.js';
 import {
   SESSION_VIEW_READER,
@@ -43,12 +44,16 @@ const isolatedUrl = new URL(testUrl);
 isolatedUrl.pathname = `/${databaseName}`;
 const repository = (path: string) =>
   fileURLToPath(new URL(`../../../${path}`, import.meta.url));
-const fixtures = JSON.parse(
-  readFileSync(
-    repository('packages/shared/fixtures/session-problems.json'),
-    'utf8',
-  ),
-) as Record<string, Record<string, unknown>>;
+const readFixture = (name: string) =>
+  JSON.parse(
+    readFileSync(repository(`packages/shared/fixtures/${name}`), 'utf8'),
+  ) as Record<string, unknown>;
+const fixtures = readFixture('session-problems.json') as Record<
+  string,
+  Record<string, unknown>
+>;
+const current = readFixture('revoke-other-sessions-request.success.json')
+  .password as string;
 
 // Synthetic installation settings: nothing here is a deployment value.
 const origins = {
@@ -98,12 +103,14 @@ describe('session routes on PostgreSQL', () => {
     headers: Record<string, string> = {},
     body?: string | object,
     target = app,
+    suffix = '',
   ) => {
-    const test = request(target.getHttpServer())[method]('/api/v1/session');
+    const path = `/api/v1/session${suffix}`;
+    const test = request(target.getHttpServer())[method](path);
     test.set(headers);
     if (body !== undefined) test.send(body);
     const response = await test;
-    seen.add(`${method} ${response.status}`);
+    seen.add(`${method}${suffix} ${response.status}`);
     expect(response.headers['cache-control']).toBe('no-store');
     if (response.status >= 400) {
       problemSchema.parse(response.body);
@@ -114,8 +121,8 @@ describe('session routes on PostgreSQL', () => {
   const origin = { Origin: origins.http };
   const signIn = (body: string | object = { email, password }) =>
     send('post', origin, body);
-  const open = async () => {
-    const response = await signIn();
+  const open = async (credentials?: object) => {
+    const response = await signIn(credentials);
     expect(response.status).toBe(200);
     const [cookie] = response.headers['set-cookie'] as unknown as string[];
     return {
@@ -140,6 +147,49 @@ describe('session routes on PostgreSQL', () => {
     ]);
     expect(response.status).toBe(status);
   };
+  const alive = async (session: { cookie: string }) =>
+    (await send('get', { Cookie: session.cookie })).status;
+  /** A synthetic account whose password has the untrimmed fixture value. */
+  const account = async (memberships = 0) => {
+    const id = randomUUID();
+    const credentials = { email: `${id}@example.test`, password: current };
+    await observer.pool.query(
+      "INSERT INTO users (id, email, full_name, credential_ref) VALUES ($1, $2, 'Synthetic person', $3)",
+      [id, credentials.email, await hash(current, 4)],
+    );
+    for (let index = 0; index < memberships; index++) await join(id);
+    return { id, open: () => open(credentials) };
+  };
+  const join = async (userId: string, slug: string = randomUUID()) => {
+    const tenantId = randomUUID();
+    await observer.pool.query(
+      "INSERT INTO tenants (id, name, slug, timezone, currency) VALUES ($1, 'Synthetic', $2, 'America/Argentina/Buenos_Aires', 'ARS')",
+      [tenantId, slug],
+    );
+    await observer.pool.query(
+      `WITH role AS (INSERT INTO roles (tenant_id, name) VALUES ($1, 'Desk') RETURNING id)
+       INSERT INTO tenant_memberships (tenant_id, user_id, role_id) SELECT $1, $2, id FROM role`,
+      [tenantId, userId],
+    );
+  };
+  const closeOthers = (
+    session: { cookie: string; csrf: string },
+    body: string | object = { password: current },
+    headers: Record<string, string> = {},
+    target = app,
+  ) =>
+    send(
+      'post',
+      {
+        ...origin,
+        Cookie: session.cookie,
+        'X-CSRF-Token': session.csrf,
+        ...headers,
+      },
+      body,
+      target,
+      '/revoke-others',
+    );
   const rows = async () =>
     (
       await observer.pool.query<{ total: number }>(
@@ -159,20 +209,11 @@ describe('session routes on PostgreSQL', () => {
       migrationsFolder: repository('packages/database/drizzle'),
     });
     const userId = randomUUID();
-    const tenantId = randomUUID();
     await observer.pool.query(
       "INSERT INTO users (id, email, full_name, credential_ref) VALUES ($1, $2, 'Synthetic person', $3)",
       [userId, email, await hash(password, 4)],
     );
-    await observer.pool.query(
-      "INSERT INTO tenants (id, name, slug, timezone, currency) VALUES ($1, 'Synthetic', 'synthetic', 'America/Argentina/Buenos_Aires', 'ARS')",
-      [tenantId],
-    );
-    await observer.pool.query(
-      `WITH role AS (INSERT INTO roles (tenant_id, name) VALUES ($1, 'Desk') RETURNING id)
-       INSERT INTO tenant_memberships (tenant_id, user_id, role_id) SELECT $1, $2, id FROM role`,
-      [tenantId, userId],
-    );
+    await join(userId, 'synthetic');
     vi.stubEnv('DATABASE_URL', isolatedUrl.toString());
     app = await start(AppModule, identity('http'));
     secureApp = await start(identity('https'));
@@ -359,13 +400,17 @@ describe('session routes on PostgreSQL', () => {
       await holder.query('ALTER TABLE hidden RENAME TO user_sessions');
 
       // The view fails after the commit: no cookie and no claim of rollback.
-      await holder.query('ALTER TABLE tenant_memberships RENAME TO hidden');
+      await holder.query('ALTER TABLE tenant_memberships RENAME TO hidden_m');
       problem(await signIn(), 'unavailable');
       problem(await send('get', { Cookie: session.cookie }), 'unavailable');
-      await holder.query('ALTER TABLE hidden RENAME TO tenant_memberships');
+      await holder.query('ALTER TABLE hidden_m RENAME TO tenant_memberships');
       expect(await rows()).toBe(before + 1);
     } finally {
       holder.release(true);
+      // No-ops after a pass: a failed assertion must not leave a table hidden.
+      await observer.pool
+        .query(`ALTER TABLE IF EXISTS hidden RENAME TO user_sessions;
+        ALTER TABLE IF EXISTS hidden_m RENAME TO tenant_memberships`);
     }
     expect((await send('get', { Cookie: session.cookie })).status).toBe(200);
     expect((await logout(session)).status).toBe(204);
@@ -401,6 +446,230 @@ describe('session routes on PostgreSQL', () => {
     }
   });
 
+  it('ends only the other sessions and leaves the current one as it was', async () => {
+    const success = readFixture('session-revoke-others-success.json');
+    const other = await (await account()).open();
+    for (const memberships of [0, 2]) {
+      const user = await account(memberships);
+      const kept = await user.open();
+      const others = [await user.open(), await user.open()];
+      const stored = async () =>
+        (
+          await observer.pool.query(
+            'SELECT * FROM user_sessions WHERE user_id = $1 AND revoked_at IS NULL',
+            [user.id],
+          )
+        ).rows as unknown[];
+      const before = await stored();
+      state.ms += 60_000;
+      // A key is neither required nor replayed: the repeat runs again.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const closed = await closeOthers(kept, undefined, {
+          'Idempotency-Key': 'synthetic-idempotency-key',
+        });
+        expect(closed.status).toBe(success.status);
+        expect(closed.text).toBe('');
+        expect(closed.headers['set-cookie']).toBeUndefined();
+      }
+      const after = await stored();
+      expect(after).toHaveLength(1);
+      expect(before).toContainEqual(after[0]);
+      expect(await alive(kept)).toBe(200);
+      for (const ended of others) expect(await alive(ended)).toBe(401);
+    }
+    expect(await alive(other)).toBe(200);
+  });
+
+  it('refuses without the origin, live session, CSRF and exact body', async () => {
+    const user = await account();
+    const [kept, spare] = [await user.open(), await user.open()];
+    const verify = vi.spyOn(app.get(PasswordVerifier), 'verify');
+    problem(
+      await closeOthers(kept, undefined, { Origin: origins.https }),
+      'originNotAllowed',
+    );
+    problem(
+      await closeOthers(kept, undefined, { 'X-CSRF-Token': spare.csrf }),
+      'csrfTokenInvalid',
+    );
+    const renamed = kept.cookie.replace(
+      'agendoxa_session',
+      '__Host-agendoxa_session',
+    );
+    problem(await closeOthers({ ...kept, cookie: renamed }), 'sessionRequired');
+    const refused = [
+      await closeOthers(kept, { password: current, [marker]: marker }),
+      await closeOthers(kept, `{"password":"${marker}`, {
+        'Content-Type': 'application/json',
+      }),
+      await closeOthers(kept, { password: '' }),
+    ];
+    const tooLong = await closeOthers(kept, { password: 'Ac'.repeat(37) });
+    problem(tooLong, 'passwordTooLong');
+    expect(tooLong.body).toMatchObject({
+      errors: fixtures.passwordTooLong.errors,
+    });
+    for (const response of refused) {
+      expect(response.status).toBe(400);
+      expect(response.text).not.toContain(marker);
+    }
+    expect(verify).not.toHaveBeenCalled();
+    verify.mockRestore();
+    expect(await alive(spare)).toBe(200);
+
+    const secure = await send(
+      'post',
+      { Origin: origins.https },
+      { email, password },
+      secureApp,
+    );
+    const [cookie] = secure.headers['set-cookie'] as unknown as string[];
+    const closed = await closeOthers(
+      {
+        cookie: cookie.split(';')[0],
+        csrf: sessionViewSchema.parse(secure.body).csrfToken,
+      },
+      { password },
+      { Origin: origins.https },
+      secureApp,
+    );
+    expect(closed.status).toBe(204);
+    expect(closed.headers['set-cookie']).toBeUndefined();
+  });
+
+  it('limits reauthentication apart from sign-in and keeps the session', async () => {
+    const user = await account();
+    const [kept, spare] = [await user.open(), await user.open()];
+    // Trimming the password would make it right.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      problem(
+        await closeOthers(kept, { password: current.trim() }),
+        'reauthenticationFailed',
+      );
+    }
+    const fixture = readFixture('session-revoke-others-rate-limit.json');
+    const limited = await closeOthers(spare);
+    expect(limited.headers['retry-after']).toBe(
+      (fixture.headers as Record<string, string>)['Retry-After'],
+    );
+    const { type, status, code } = fixture.body as Record<string, unknown>;
+    expect(limited.body).toMatchObject({ type, status, code });
+    expect(limited.body).not.toHaveProperty('reason');
+    const third = await user.open();
+    expect([await alive(kept), await alive(spare)]).toEqual([200, 200]);
+    state.ms += 5 * 60_000;
+    expect((await closeOthers(kept)).status).toBe(204);
+    expect(await alive(third)).toBe(401);
+  });
+
+  it('tells a lost session from a refused password during a race', async () => {
+    const sessions = app.get(SessionLifecycle);
+    const close = sessions.closeOthers.bind(sessions);
+    const passwords = app.get(PasswordVerifier);
+    const check = passwords.verify.bind(passwords);
+    const closing = vi.spyOn(sessions, 'closeOthers');
+    const verify = vi.spyOn(passwords, 'verify');
+    const reset = 'UPDATE users SET credential_ref = $2 WHERE id = $1';
+    const disable = "UPDATE users SET status = 'DISABLED' WHERE id = $1";
+    const revoke =
+      'UPDATE user_sessions SET revoked_at = issued_at WHERE user_id = $1';
+    const replaced = await hash(marker, 4);
+    const change = (sql: string, userId: string) =>
+      observer.pool.query(sql, sql === reset ? [userId, replaced] : [userId]);
+
+    try {
+      // Each change lands after the session was resolved and before bcrypt.
+      for (const [changes, expected] of [
+        [[reset, revoke], 'sessionRequired'],
+        [[disable], 'sessionRequired'],
+        [[revoke], 'sessionRequired'],
+        [[reset], 'reauthenticationFailed'],
+      ] as const) {
+        const user = await account();
+        const kept = await user.open();
+        closing.mockImplementationOnce(async (...args) => {
+          for (const sql of changes) await change(sql, user.id);
+          return close(...args);
+        });
+        verify.mockClear();
+        problem(await closeOthers(kept), expected);
+        expect(verify).toHaveBeenCalledTimes(1);
+      }
+
+      // The credential changes after bcrypt: the locked read finds it stale.
+      const stale = await account();
+      const [kept, spare] = [await stale.open(), await stale.open()];
+      verify.mockImplementationOnce(async (...args) => {
+        const verdict = await check(...args);
+        await change(reset, stale.id);
+        return verdict;
+      });
+      problem(await closeOthers(kept), 'reauthenticationFailed');
+      expect(await alive(spare)).toBe(200);
+
+      // A failed second read of the session is an outage, not a logout.
+      closing.mockImplementationOnce(async (...args) => {
+        const result = await close(...args);
+        await observer.pool.query('ALTER TABLE user_sessions RENAME TO hidden');
+        return result;
+      });
+      problem(await closeOthers(kept), 'unavailable');
+      await observer.pool.query('ALTER TABLE hidden RENAME TO user_sessions');
+      expect(await alive(kept)).toBe(200);
+    } finally {
+      closing.mockRestore();
+      verify.mockRestore();
+      await observer.pool.query(
+        'ALTER TABLE IF EXISTS hidden RENAME TO user_sessions',
+      );
+    }
+  });
+
+  it('answers 503 on contention and on a lost commit acknowledgement', async () => {
+    const user = await account();
+    const [kept, spare] = [await user.open(), await user.open()];
+    const holder = await observer.pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT id FROM users FOR UPDATE');
+      problem(await closeOthers(kept), 'unavailable');
+      await holder.query('ROLLBACK');
+    } finally {
+      holder.release(true);
+    }
+    expect([await alive(kept), await alive(spare)]).toEqual([200, 200]);
+
+    const { pool } = app.get<DatabaseConnection>(DATABASE_CONNECTION);
+    const connect = pool.connect.bind(pool);
+    const spy = vi.spyOn(pool, 'connect').mockImplementation(((
+      callback?: Parameters<typeof pool.connect>[0],
+    ) => {
+      // `pool.query` passes a callback; only transactions are tampered with.
+      if (callback) return connect(callback);
+      return connect().then((client) => {
+        const query = client.query.bind(client) as (
+          ...args: unknown[]
+        ) => Promise<unknown>;
+        client.query = (async (...args: unknown[]) => {
+          const result = await query(...args);
+          if ((args[0] as { text?: string }).text !== 'commit') return result;
+          throw Object.assign(new Error(marker), { code: 'ECONNRESET' });
+        }) as typeof client.query;
+        return client;
+      });
+    }) as typeof pool.connect);
+    try {
+      problem(await closeOthers(kept), 'unavailable');
+    } finally {
+      spy.mockRestore();
+    }
+    // It did commit: `503` does not claim that nothing happened.
+    expect([await alive(kept), await alive(spare)]).toEqual([200, 401]);
+    for (const secret of [current, marker, kept.csrf, kept.cookie]) {
+      expect(logged.join('\n')).not.toContain(secret);
+    }
+  });
+
   it('leaves public reads alone and answers only documented statuses', async () => {
     const { cookie } = await open();
     const resolve = vi.spyOn(app.get(SessionLifecycle), 'resolve');
@@ -416,17 +685,19 @@ describe('session routes on PostgreSQL', () => {
       repository('docs/design-docs/api-contracts.openapi.yaml'),
       'utf8',
     ).replaceAll('\r\n', '\n');
-    const operations = contract
-      .slice(
-        contract.indexOf('\n  /session:'),
-        contract.indexOf('\n  /session/revoke-others:'),
-      )
-      .split(/\n {4}(?=(?:post|get|delete):\n)/)
-      .slice(1);
-    const documented = operations.flatMap((operation) =>
-      [...operation.matchAll(/\n {8}'(\d{3})':/g)].map(
-        ([, status]) => `${operation.split(':')[0]} ${status}`,
-      ),
+    const documented = [
+      ['/session:', '/session/revoke-others:', ''],
+      ['/session/revoke-others:', '/tenants/{tenantId}/me:', '/revoke-others'],
+    ].flatMap(([from, to, suffix]) =>
+      contract
+        .slice(contract.indexOf(`\n  ${from}`), contract.indexOf(`\n  ${to}`))
+        .split(/\n {4}(?=(?:post|get|delete):\n)/)
+        .slice(1)
+        .flatMap((operation) =>
+          [...operation.matchAll(/\n {8}'(\d{3})':/g)].map(
+            ([, status]) => `${operation.split(':')[0]}${suffix} ${status}`,
+          ),
+        ),
     );
     // Needs the whole file: exact both ways for the session states exercised
     // above. The framework-wide 413 and 415 are not sent to these operations.

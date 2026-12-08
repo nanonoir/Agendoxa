@@ -10,6 +10,8 @@ import {
   Res,
 } from '@nestjs/common';
 import {
+  revokeOtherSessionsRequestSchema,
+  SESSION_FORBIDDEN_REASONS,
   SESSION_UNAUTHORIZED_REASONS,
   sessionViewSchema,
   signInRequestSchema,
@@ -31,10 +33,16 @@ const sessionRequired = () =>
     reason: SESSION_UNAUTHORIZED_REASONS.sessionRequired,
   });
 const unavailable = () => new SessionProblemException({ status: 503 });
+const throttled = (retryAfterSeconds: number) =>
+  new SessionProblemException({ status: 429, retryAfterSeconds });
+const passwordRefused = () =>
+  new RequestValidationException([
+    { path: '/password', message: 'The password cannot be used' },
+  ]);
 
 /**
- * `signIn`, `getSession` and `signOut` (CON-02 §7.1). A cookie is written only
- * after the store committed and the response is complete.
+ * The session operations of CON-02 §7.1. A cookie is written only after the
+ * store committed and the response is complete.
  */
 @Controller('session')
 export class SessionController {
@@ -66,14 +74,9 @@ export class SessionController {
           reason: SESSION_UNAUTHORIZED_REASONS.invalidCredentials,
         });
       case 'validation':
-        throw new RequestValidationException([
-          { path: '/password', message: 'The password cannot be used' },
-        ]);
+        throw passwordRefused();
       case 'throttled':
-        throw new SessionProblemException({
-          status: 429,
-          retryAfterSeconds: result.retryAfterSeconds,
-        });
+        throw throttled(result.retryAfterSeconds);
       case 'unavailable':
         throw unavailable();
     }
@@ -113,6 +116,45 @@ export class SessionController {
     if (result.kind === 'invalid') throw sessionRequired();
     if (result.kind === 'unavailable') throw unavailable();
     response.setHeader('Set-Cookie', this.http.cookie('', 0));
+  }
+
+  /** Ends the user's other sessions. No cookie is written on any outcome. */
+  @Post('revoke-others')
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  async revokeOthers(@Req() request: Request): Promise<void> {
+    this.http.assertOrigin(request);
+    const session = await this.authenticate(request);
+    this.http.assertCsrf(request, session.csrfToken);
+    const { password } = parseSessionBody(
+      revokeOtherSessionsRequestSchema,
+      request,
+    );
+    const result = await this.sessions.closeOthers(
+      { userId: session.userId, sessionToken: session.token },
+      password,
+    );
+    switch (result.kind) {
+      case 'closed':
+        return;
+      case 'validation':
+        throw passwordRefused();
+      case 'throttled':
+        throw throttled(result.retryAfterSeconds);
+      case 'unavailable':
+        throw unavailable();
+      case 'invalid_credentials':
+        // A reset or deactivation can land before the password is read. Only
+        // the session is read again; the password is not verified twice.
+        await this.authenticate(request);
+        break;
+      case 'rejected':
+        if (result.cause === 'initiator_invalid') throw sessionRequired();
+    }
+    throw new SessionProblemException({
+      status: 403,
+      reason: SESSION_FORBIDDEN_REASONS.reauthenticationFailed,
+    });
   }
 
   private async authenticate(request: Request) {
