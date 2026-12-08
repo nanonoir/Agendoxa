@@ -26,16 +26,22 @@ This is the active execution plan for the second review pass. The implementation
 - [x] Fetched and inspected all seven open PRs, bases and reviews; merged `origin/develop` at `b230997` into the first local branch. The index's only delta against `develop` is ADR-0005.
 - [x] Recorded author vote and linked Nuria's approval. INF-01's HTTP mapping, module cycle verification and Drizzle operator rule are on `develop` via #136, #137 and #138. [#138's validation](https://github.com/nanonoir/Agendoxa/pull/138#validation) reports lint, types, unit, E2E and real PG18 integration; no missing INF-01 technical deliverable was identified. The cycle guard covers current modules and the synthetic Identity/Tenants cycle; real Identity and Bookings module wiring must still pass it when those modules land. Tracking/checklist and closure of [#74](https://github.com/nanonoir/Agendoxa/issues/74) remain with its owner.
 - [x] Notified affected lanes in [#158](https://github.com/nanonoir/Agendoxa/pull/158#issuecomment-7511408991) and [#160](https://github.com/nanonoir/Agendoxa/pull/160#issuecomment-7511406117).
-- [ ] Merge each corrected predecessor into its successor without rewriting published history. Verify each PR's incremental diff and that the final head includes current `develop`.
-- [ ] Run frozen install, check both resolved Drizzle instances, build, lint, typecheck, format and diff checks, API unit/E2E/module checks, migration metadata and three real PG18 integration runs. Validate ADR and documentation links.
-- [ ] Obtain independent architecture and acceptance review; fix and revalidate objective findings; publish and request team re-review. No merge, issue closure, Projects updates, CI edits or OPS-01 work is authorized.
+- [x] Merged each corrected predecessor into its successor without rewriting published history. Verified that each diff contains only its own scope and that the last head includes `develop` at `b230997`.
+- [x] Validated the reconciled chain: frozen install, matching Drizzle instances, builds, lint, typecheck, format and diff checks, API unit/E2E/module checks, migration metadata, links and three consecutive final PG18 integration runs.
+- [x] Completed independent architecture and acceptance review and revalidated the fixes (including the final focused check on the double).
+- [x] PRs #157–#162 were merged into `develop` on 2026-12-08. PR #163 now targets `develop` and contains only the documentation handoff.
+- [ ] Obtain final team review of [#163](https://github.com/nanonoir/Agendoxa/pull/163). No merge, issue closure, Projects updates, CI edits or OPS-01 work is authorized in this correction pass.
 
 ## Context
 
-- **Base branch and commit:** `origin/develop` at `d359f91` (includes `PR #135` `ADR-0002`/`ADR-0003`, `PR #136` `INF-01` HTTP error mapping, `PR #137` `INF-01` module cycle check, and `PR #138` `INF-01` `ADR-0004` direct `drizzle-orm` via pnpm catalog). Chained delivery branches (PRs 1–3, `Refs #86`):
-  - `docs/86-pg-boss-adr-0005` → `develop`: `ADR-0005` (`Accepted`), `decisions/README.md`, and this ExecPlan.
-  - `feat/86-scheduler-port-contracts` → `docs/86-pg-boss-adr-0005`: platform contracts and `SchedulerPort` (`apps/api/src/platform/jobs/`).
-  - `test/86-scheduler-double` → `feat/86-scheduler-port-contracts`: deterministic test double and specs (`apps/api/test/doubles/scheduler.double*`).
+- **Base for this review pass:** `origin/develop` at `b230997` (#147), preserving the newer IAM-03 and MSG-02 work and the existing ADR-0001–0004 entries. Chained delivery branches (7 PRs):
+  - PR `#157` (`docs/86-pg-boss-adr-0005` → `develop`, `Refs #86`): `ADR-0005` (`Accepted`), `decisions/README.md`, and this ExecPlan.
+  - PR `#158` (`feat/86-scheduler-port-contracts` → `docs/86-pg-boss-adr-0005`, `Refs #86`): platform contracts and `SchedulerPort` (`apps/api/src/platform/jobs/`).
+  - PR `#159` (`test/86-scheduler-double` → `feat/86-scheduler-port-contracts`, `Refs #86`): deterministic test double and specs (`apps/api/test/doubles/scheduler.double*`).
+  - I2 (`feat/86-pg-boss-adapter-delivery` → `test/86-scheduler-double`, `Refs #86`): `pg-boss@12.38.2` transactional adapter, `@opentelemetry/api` workspace peer alignment, standalone `jobs:migrate` bootstrap, and PG18 adapter tests.
+  - I3 (`feat/86-nestjs-jobs-worker-delivery` → `feat/86-pg-boss-adapter-delivery`, `Refs #86`): `PgBossWorkerService`, lazy `JobsModule`, `AppModule` wiring, `.env.example`.
+  - I4 (`test/86-pg-boss-postgres-integration-delivery` → `feat/86-nestjs-jobs-worker-delivery`, `Refs #86`): full PG18 reliability, non-DDL runtime role, and cross-lane integration suite.
+  - I5 ([#163](https://github.com/nanonoir/Agendoxa/pull/163), `docs/86-job-01-observability-closure` → `develop` after #162 merged, `Refs #86`): `ARCHITECTURE.md`, `AGENTS.md`, and the active ExecPlan validation record.
 - **Current state:** `apps/api` runs NestJS 12 with a lazy PostgreSQL 18 pool (`apps/api/src/database/database.module.ts`), `TenantsModule` composing `DrizzleTransactionRunner` (`apps/api/src/platform/transactions/drizzle-transaction-runner.ts`), `apps/api/src/module-graph.spec.ts` enforcing an acyclic NestJS module graph (`forwardRef` forbidden; platform modules like `DatabaseModule` checked for cycles without entering business `allowedImports`), and platform test doubles in `apps/api/test/doubles/`. No queue package, job port, or background worker exists yet.
 - **Authoritative references:**
   - [ADR-0005](../../design-docs/decisions/ADR-0005-adopt-pg-boss-for-durable-jobs.md) (`Accepted`, Level 3).
@@ -46,7 +52,7 @@ This is the active execution plan for the second review pass. The implementation
   - [Functional increment 01 roadmap](../../references/roadmap.md).
 - **Verified upstream `pg-boss@12.38.2` facts (`timgit/pg-boss` tag `12.38.2`, inspected 2026-12-07):**
   - **Deduplication (`src/plans.ts`):** `standard` queues have **no** unique index on `singleton_key`. Only `policy: 'exclusive'` creates `job_i6`: `UNIQUE (name, COALESCE(singleton_key, '')) WHERE state <= 'active' AND policy = 'exclusive'` (where `JOB_STATES` order is `created < retry < active < completed < cancelled < failed`). Therefore every JOB-01 queue must use `policy: 'exclusive'` with a mandatory non-empty `singletonKey` bound to the full logical identity `(tenantId, kind, targetId, generation)`.
-  - **Transactional cancellation (`src/manager.ts`, `src/types.ts`):** `cancel(name, id, options: ConnectionOptions = {})` explicitly accepts `{ db }` (`fromDrizzle(tx, sql)`) and runs `plans.cancelJobs` via `db.executeSql(...)`. Because `cancel` reads `getQueueCache(name)` before executing SQL, pre-warming queues at startup ensures no extra pool call occurs inside `TransactionScope`.
+  - **Transactional cancellation (`dist/manager.js`, `dist/plans.js`, pinned `12.38.2`):** `cancel(..., { db })` uses the supplied connection for the update but a cache miss may use the pool to resolve the queue. `getQueue()` does not fill that cache. The adapter therefore locks and validates the owned row on the caller's transaction and applies the pinned SQL state transition on that same connection. No post-commit fallback is used.
   - **Schema migration separation (`src/cli.ts`):** `pg-boss` ships a standalone CLI (`pg-boss migrate`, `create`, `version`, `doctor`) and supports `migrate: false` on runtime `PgBoss` instances so NestJS needs no DDL privileges during normal execution.
 - **Concurrent lane & `INF-01` status (verified 2026-12-07):**
   - [INF-01 #74](https://github.com/nanonoir/Agendoxa/issues/74): PRs [#136](https://github.com/nanonoir/Agendoxa/pull/136) (HTTP error mapping), [#137](https://github.com/nanonoir/Agendoxa/pull/137) (`TenantsModule` runner composition + `module-graph.spec.ts` cycle check), and [#138](https://github.com/nanonoir/Agendoxa/pull/138) ([ADR-0004](../../design-docs/decisions/ADR-0004-drizzle-orm-in-api-adapters.md): direct `drizzle-orm` operators via `"catalog:"` in `pnpm-workspace.yaml`) are **all merged on `develop` (`d359f91`)**, fully lifting the `INF-01` dependency.
@@ -88,13 +94,15 @@ This is the active execution plan for the second review pass. The implementation
 | Dependency / Gate | Type | Blocks | Does NOT block | Status / Coordination |
 | --- | --- | --- | --- | --- |
 | Technical owner approval of ADR-0005 & ExecPlan | Checkpoint gate | Iteration 1 code changes | Iteration 0 docs | **Satisfied (`2026-12-07`)** — authorized D1–D6 with ADR-0005 renumbering |
-| Level 3 vote & acceptance of `ADR-0005` ([DOC-03 §6](../../design-docs/governance.md#6-acuerdos-y-desacuerdos)) | **Gate A** | Iterations 2–5 (`pg-boss` dependency, real adapter, worker, PostgreSQL integration) | Iteration 1 | **Satisfied (`2026-12-07`)** — team approval confirmed by `@nanonoir`, `ADR-0005` moved to `Accepted` (explicit GitHub vote confirmation requested on PR 1 before merge) |
+| Level 3 vote & acceptance of `ADR-0005` ([DOC-03 §6](../../design-docs/governance.md#6-acuerdos-y-desacuerdos)) | **Gate A** | Iterations 2–5 (`pg-boss` dependency, real adapter, worker, PostgreSQL integration) | Iteration 1 | **Satisfied** — author vote confirmed Dec 7; Nuria's formal approval published Dec 8. See the [agreement record](../../design-docs/decisions/ADR-0005-adopt-pg-boss-for-durable-jobs.md#agreement-record) |
 | `INF-01 #74` PRs `#136`, `#137`, and `#138` (`ADR-0004`, `module-graph.spec.ts`, direct `drizzle-orm` via pnpm catalog) | **Gate A prerequisite** | Iteration 2–3 wiring & `fromDrizzle(tx, sql)` | Iteration 1 | **Satisfied (`origin/develop` `d359f91`)** — all `INF-01` blockers lifted |
 | Shared files (`decisions/README.md`, `apps/api/package.json`, `pnpm-lock.yaml`, `apps/api/src/app.module.ts`, `.env.example`) | Shared-surface coordination | Uncoordinated merges | Isolated local branch work | `decisions/README.md` reconciled with `ADR-0004` on `d359f91`; coordinate remaining `ADR-0001` (`IAM-03`) and I2–I3 shared files in PR descriptions |
 | Standalone `pgboss` schema bootstrap & DB role privileges | Cross-lane DB/infra coordination | Staging/production rollout | Local/test isolated child DBs | Coordinate non-Drizzle schema provisioning pattern with `AGT-01` (`agent_checkpoints`) and `OPS-01`/`OPS-03` |
 | Consumers (`RES-05 #95`, `MSG-05 #114`, `NOT-01 #117`, `OPS-03 #128`) | Integration compatibility | Closing consumer integration criteria | Iteration 1 contract delivery | Share `SchedulerPort` + double immediately with `@gonzaloogv` (`RES-05`) and messaging lane (`MSG-05`); keep `NOT-01` optional; align metrics contract with `OPS-03` |
 
-### Remaining technical verification gates (Iteration 2)
+### Original delivery milestones and verification gates
+
+The milestones below record the first delivery pass. The correction table and revised findings above supersede any earlier implementation detail, validation result or status that differs, including cache pre-warming for `boss.cancel`, the simulated crash, and plan archival before integration.
 
 1. **PostgreSQL 18 verification of `boss.cancel(name, id, { db: fromDrizzle(tx, sql) })`:** Upstream `12.38.2` source (`src/manager.ts`) confirms `{ db }` support, so `SchedulerPort.cancel(scope, ref)` is frozen in Iteration 1. Iteration 2 must prove real transactional commit and rollback on PostgreSQL 18 (with pre-warmed queue cache so `getQueueCache` performs no separate pool query). Only if runtime testing reveals an incompatibility will the pre-authorized post-commit fallback be triggered (and escalated before breaking any delivered consumer contract).
 2. **PostgreSQL 18 verification of `policy: 'exclusive'` + full-identity `singletonKey`:** Upstream `12.38.2` source (`src/plans.ts`, `job_i6`) confirms uniqueness across `state <= 'active'`. Iteration 2 & 4 must prove on PostgreSQL 18 that duplicate enqueues return `already_scheduled` and newer generations for the same `targetId` are never suppressed. If native deduplication fails the contract, STOP and present evidence and alternatives before adding any custom mechanism.
@@ -152,21 +160,22 @@ This is the active execution plan for the second review pass. The implementation
 
 ---
 
-### Gate A — Satisfied (`2026-12-07`)
+### Gate A
 
-- [x] [ADR-0005](../../design-docs/decisions/ADR-0005-adopt-pg-boss-for-durable-jobs.md) approved collectively by the team (`Accepted`, 2026-12-07; explicit GitHub vote confirmation requested on PR 1 before merge).
+- [x] [ADR-0005](../../design-docs/decisions/ADR-0005-adopt-pg-boss-for-durable-jobs.md#agreement-record) `Accepted`, with two documented favorable positions on #157.
 - [x] `INF-01 #74` PRs `#136`, `#137`, and [#138](https://github.com/nanonoir/Agendoxa/pull/138) ([ADR-0004](../../design-docs/decisions/ADR-0004-drizzle-orm-in-api-adapters.md), direct `drizzle-orm` catalog dependency in `apps/api`) merged on `origin/develop` (`d359f91`).
-- [ ] Shared-file impact (`apps/api/package.json`, `pnpm-lock.yaml`, `apps/api/src/app.module.ts`, `.env.example`) communicated to active lanes when I2–I3 PRs are authorized for publication.
+- [x] Shared-file, runner and provisioning impact communicated in [#160](https://github.com/nanonoir/Agendoxa/pull/160#issuecomment-7511406117) and [#161](https://github.com/nanonoir/Agendoxa/pull/161#issuecomment-7511510878).
 
 ---
 
-### Iteration 2 — Real `pg-boss` `12.38.2` adapter and transactional Drizzle integration (BLOCKED by Gate A)
+### Iteration 2 — Real `pg-boss` `12.38.2` adapter and transactional Drizzle integration (`feat/86-pg-boss-adapter-delivery`)
 
-*Target files:*
-- `apps/api/package.json`, `pnpm-lock.yaml` (pin `pg-boss@12.38.2` — only after Gate A)
-- `apps/api/src/platform/jobs/pg-boss-config.ts`
+*Delivered files:*
+- `package.json`, `apps/api/package.json`, `pnpm-lock.yaml` (`pg-boss@12.38.2` pinned + `"@opentelemetry/api": "^1.10.0"` at workspace root preserving single `drizzle-orm@0.45.4` per `ADR-0004`)
+- `apps/api/src/platform/jobs/pg-boss-config.ts` & `pg-boss-config.spec.ts`
+- `apps/api/src/platform/jobs/pg-boss-bootstrap.ts` & `pg-boss-migrate.cli.ts` (`pnpm --filter @agendoxa/api jobs:migrate`, with `migrate: false`, `createSchema: false`, `persistQueueStats: false`, `reindex: false` at runtime)
 - `apps/api/src/platform/jobs/pg-boss-scheduler.adapter.ts`
-- `apps/api/scripts/migrate-jobs.ts` (standalone bootstrap/migration script wrapping `pg-boss migrate`, invoked via `pnpm --filter @agendoxa/api jobs:migrate`, with no DDL at API runtime)
+- `apps/api/test/jobs-pg-boss-adapter.integration-spec.ts`
 
 *Concrete steps:*
 1. Pin `pg-boss` to exact version `12.38.2` in `apps/api/package.json` and import `sql` directly from `drizzle-orm` (catalog-pinned per `ADR-0004` / PR `#138`).
@@ -188,17 +197,17 @@ This is the active execution plan for the second review pass. The implementation
 
 ---
 
-### Iteration 3 — In-process NestJS worker, lifecycle, and handler guardrails (BLOCKED by Gate A)
+### Iteration 3 — In-process NestJS worker, lifecycle, and handler guardrails (`feat/86-nestjs-jobs-worker-delivery`)
 
-*Target files:*
+*Delivered files:*
 - `apps/api/src/platform/jobs/pg-boss-worker.service.ts`
-- `apps/api/src/platform/jobs/jobs.module.ts`
-- `apps/api/src/app.module.ts` (coordinated registration)
-- `.env.example` (bounded worker config vars, coordinated)
+- `apps/api/src/platform/jobs/jobs.module.ts` & `jobs.module.spec.ts`
+- `apps/api/src/app.module.ts`
+- `.env.example`
 
 *Concrete steps:*
 1. **NestJS composition (`JobsModule`):**
-   - Compose `PgBoss` (`migrate: false`), `SCHEDULER_PORT`, `JOB_OBSERVABILITY_PORT`, and `PgBossWorkerService` importing `DatabaseModule` and `TenantsModule` (for `TRANSACTION_RUNNER`), verified by `apps/api/src/module-graph.spec.ts` (zero cycles, zero `forwardRef`).
+   - Compose `PgBoss` (`migrate: false`, `createSchema: false`, `persistQueueStats: false`, `reindex: false`), `SCHEDULER_PORT`, `JOB_OBSERVABILITY_PORT`, and `PgBossWorkerService` as a pure platform module importing no business modules (verified by `apps/api/src/module-graph.spec.ts`: zero cycles, zero `forwardRef`).
    - Keep provider construction **100% lazy / zero I/O** so `database.module.spec.ts`, `module-graph.spec.ts`, `GET /health`, and in-memory E2E tests (`AppModule` with overridden `DATABASE_CONNECTION`) continue passing without connecting to PostgreSQL.
    - Start `boss.start()`, ensure registered `exclusive` queues exist and are cached, and start workers in `onApplicationBootstrap` only when jobs are enabled.
    - Implement `onApplicationShutdown` calling `boss.stop({ graceful: true, timeout })`.
@@ -211,7 +220,7 @@ This is the active execution plan for the second review pass. The implementation
 
 ---
 
-### Iteration 4 — Real PostgreSQL 18 integration test suite (BLOCKED by Gate A)
+### Iteration 4 — Real PostgreSQL 18 integration test suite (`test/86-pg-boss-postgres-integration-delivery`)
 
 *Target files:*
 - `apps/api/test/jobs-pg-boss.integration-spec.ts`
@@ -227,24 +236,25 @@ This is the active execution plan for the second review pass. The implementation
 
 ---
 
-### Iteration 5 — Observability hooks, reconciliation contract, docs closure, and archival (BLOCKED by Gate A)
+### Iteration 5 — Observability hooks, reconciliation contract, and documentation (`docs/86-job-01-observability-closure`)
 
 1. Finalize `JobObservabilityPort` (`getQueueStats` snapshot + terminal failure counts/oldest ready age) for `OPS-03 (#128)`.
 2. Wire optional startup/periodic `ReconciliationRunner` registration hook per CON-03 §9 without implementing consumer-specific business queries in `JOB-01`.
 3. Update canonical documentation once real implementation is verified: `ARCHITECTURE.md`, `AGENTS.md`, `docs/references/backend-module-reference.md`, and `docs/design-docs/decisions/README.md` (`Accepted` status after team vote).
-4. Record final validation evidence and move this file to `docs/exec-plans/completed/job-01-durable-jobs-pg-boss.md` in the PR closing `#86`.
+4. Record validation evidence in #163. Keep the plan in `active/` until the chain is integrated and verified; archival and issue closure are outside this review pass.
 
 ## Progress
 
 - [x] Explored `JOB-01 #86`, `CON-03`, `CON-01`, `DOC-03`, `roadmap.md`, `INF-01 #74` (PRs `#136`/`#137`/`#138` merged on `origin/develop` `d359f91`), `MSG-01 #110` (PR `#135` merged as `Proposed`), `AGT-01 #118`, and `IAM-03 #82`.
 - [x] Verified upstream `timgit/pg-boss@12.38.2` source (`src/plans.ts` `exclusive` / `job_i6`, `src/manager.ts` transactional `cancel(..., { db })`, `src/cli.ts` `pg-boss migrate`, `src/adapters/drizzle.ts` `fromDrizzle`).
 - [x] Reconciled `docs/86-pg-boss-adr-0005` with `origin/develop` (`d359f91`), moved `ADR-0005` to `Accepted`, updated `decisions/README.md` (with `ADR-0004` + `ADR-0005`), and lifted resolved Gate A blockers.
-- [x] Publish chained PRs 1–3 (`docs/86-pg-boss-adr-0005`, `feat/86-scheduler-port-contracts`, `test/86-scheduler-double`, `Refs #86`, no merge) — Iteration 1 contracts, deterministic double, and validation complete on `origin/develop` `d359f91`.
-- [x] Gate A — Team approval on `ADR-0005` (`Accepted`) + `INF-01` PR `#138` merged on `develop` (`d359f91`).
-- [ ] Iteration 2 — Real `pg-boss@12.38.2` adapter, transactional Drizzle integration, and standalone schema migration script.
-- [ ] Iteration 3 — In-process NestJS worker and lifecycle (`migrate: false`).
-- [ ] Iteration 4 — Real PostgreSQL 18 integration test suite (7 mandatory verifications).
-- [ ] Iteration 5 — `OPS-03` observability hooks, canonical docs updates, and plan archival.
+- [x] Publish chained PRs 1–3 (`#157` `docs/86-pg-boss-adr-0005`, `#158` `feat/86-scheduler-port-contracts`, `#159` `test/86-scheduler-double`, `Refs #86`, reconciled with `origin/develop` `5ddbd07`).
+- [x] Gate A — Team approval on `ADR-0005` (`Accepted`) + `INF-01` PR `#138` merged on `develop`.
+- [x] Iteration 2 (`feat/86-pg-boss-adapter-delivery`, `Refs #86`) — Pinned `pg-boss@12.38.2`, aligned `@opentelemetry/api` (`^1.10.0`) at workspace root preserving single `drizzle-orm@0.45.4` (`ADR-0004`), implemented `PgBossSchedulerAdapter` (`fromDrizzle(transactionOf(scope), sql)`), standalone `jobs:migrate`, zero-DDL runtime config, and PG18 adapter integration tests (`3/3` PASS).
+- [x] Iteration 3 (`feat/86-nestjs-jobs-worker-delivery`, `Refs #86`) — Implemented `PgBossWorkerService` (`exclusive` pre-warmed queues, `perJobResults: true` + `deadletter` for unknown versions/kind mismatch, guarded `ReconciliationRunner`, graceful shutdown) and lazy `JobsModule` in `AppModule` + `.env.example`.
+- [x] Iteration 4 (`test/86-pg-boss-postgres-integration-delivery`, `Refs #86`) — Implemented `apps/api/test/jobs-pg-boss.integration-spec.ts` proving all 7 mandatory reliability, non-DDL runtime role (`supervise` + `getQueueStats`), and cross-lane criteria on PostgreSQL 18 (`4/4` PASS; full API integration `21/21` PASS).
+- [x] Iteration 5 (`docs/86-job-01-observability-closure`, `Refs #86`) — Updated `ARCHITECTURE.md` (preserving PR `#139`), `AGENTS.md`, and this active ExecPlan; independent review (`reviewer-i2-i5`) findings resolved and revalidated.
+- [ ] Final integration & archival — Obtain approval for #163, integrate it in a separately authorized step, and verify the full chain and acceptance criteria on `develop`. Only then archive this ExecPlan and close #86. The PR itself does not close the issue.
 
 ## Decisions
 
@@ -258,13 +268,24 @@ This is the active execution plan for the second review pass. The implementation
 6. Use a standalone bootstrap/migration command (`pg-boss migrate`) outside Drizzle migrations, keeping normal NestJS runtime on `migrate: false` without DDL privileges (D4).
 7. Deliver the platform port and deterministic test double first (Iteration 1) to unblock `RES-05` and `MSG-05` before formal ADR acceptance; execute Iterations 2–5 **only** after Gate A is satisfied (D6).
 
-### Pending cross-lane coordination & runtime gates
+### Cross-lane coordination & runtime gates
 
-- **GitHub vote confirmation on PR 1:** record explicit team confirmations on the `ADR-0005` PR thread before merging to `develop` (per `DOC-03 §6`).
+- **Governance:** [PR #157](https://github.com/nanonoir/Agendoxa/pull/157) records the ADR vote. This approval does not substitute for re-review of the corrected PRs or general approval of DOC-03.
 - **ADR index merge order:** `docs/design-docs/decisions/README.md` is reconciled with `ADR-0002`, `ADR-0003`, and `ADR-0004` on `d359f91`; coordinate remaining `ADR-0001` (`IAM-03`).
 - **Fallback escalation rules:** stop and escalate if Iteration 2 real PostgreSQL 18 tests fail atomicity (`fromDrizzle`), native `exclusive` deduplication, or transactional `cancel(..., { db })`.
 
 ## Validation
+
+### Review pass on `origin/develop` b230997
+
+- On Windows with Node 24.23.0 and pnpm 12.16.1: frozen install, all four workspace builds, workspace types, `format:check`, `db:check`, and `git diff --check` passed. Both Drizzle importers resolve to the same physical `drizzle-orm@0.45.4` peer instance.
+- API unit tests: 22 files / 242 tests passed, including the contract, double, module graph and worker opt-in checks. API HTTP E2E: 4 files / 12 tests passed.
+- After the independent-review fixes, `pnpm test:integration` ran three consecutive times against PostgreSQL 18.7 without integration cache. Each passed 25 API + 90 database tests. Each run proved that the first process died abruptly before ACK, the second recovered the active job through pg-boss maintenance, and two deliveries left one persisted effect. Three successful runs are not evidence of zero flakiness.
+- Root lint passed after marking the double's synchronous scope check as intentionally not awaiting settlement; its focused unit tests and module graph passed again.
+- CLI smoke on the isolated PostgreSQL service: production rejected implicit `DATABASE_URL`, used explicit migration credentials to provision a temporary schema, and redacted a simulated connection failure.
+- Independent review reproduced two issues beyond the original comments: existing queues silently retained outdated retry settings, and non-persisted pg-boss snapshots omitted lag and failure deltas. #160 adds a read-only supplement without DDL or a durable counter. #161 reconciles mutable queue defaults and enforces the stricter retry limit for already-queued jobs; a stale retry cannot invoke a handler that forbids it. Both regressions passed their focused real PostgreSQL tests.
+- Independent re-review passed both pg-boss suites (11 checks) and the restricted-role probes. It confirmed both blockers fixed. The remaining warning about the double's first `failedDelta` is addressed in #159; the first reading now establishes a baseline on either implementation. The operating guide records the sampling and rolling-deploy limitations. Final team re-review should explicitly check the ADR's transaction-only cancellation clarification.
+- Checked 80 local Markdown links and anchors and verified the seven incremental branch diffs. Remote CI did not run: the repository workflow is limited to PRs to staging/main.
 
 ### Iteration 0 — Documentation & upstream verification (`docs/86-pg-boss-adr-0005`)
 
@@ -284,14 +305,22 @@ This is the active execution plan for the second review pass. The implementation
 - **Independent review (`reviewer-i1` on `gemini-4-neon-medium`):** **PASS WITH MINOR FINDINGS** (0 blocking defects; all 4 non-blocking findings fixed and re-validated).
 - **Explicit limits (not run and why):** `test:integration` and `test:db` were not run in PRs 1–3 because no `pg-boss` adapter or database mutation code exists yet (covered in Iterations 2–4). Iteration 1 doubles do **not** prove PostgreSQL atomicity, durability, or crash recovery.
 
-### Planned validation for remaining iterations (Iterations 2–5, local)
+### Iterations 2–5 — Real `pg-boss@12.38.2` adapter, NestJS worker, PG18 integration & closure (reconciled on `origin/develop` `5ddbd07`)
 
-| Iteration | Commands / Checks | What it proves | Explicit limits |
-| --- | --- | --- | --- |
-| **Iteration 1** | `pnpm --filter @agendoxa/api lint`, `typecheck`, `test src/platform/jobs`, `test test/doubles/scheduler.double.spec.ts`, `test src/module-graph.spec.ts`, `pnpm format:check` | Contract types, canonical `dedupeKey`, payload version rejection, `exclusive` & transactional-staging double behavior, zero Nest/Drizzle/pg-boss coupling, acyclic Nest graph preserved | Does **not** prove PostgreSQL atomicity, durability, crash recovery, or `pg-boss` runtime behavior |
-| **Iterations 2–4** | `pnpm db:test:up`, `pnpm --filter @agendoxa/database build`, `pnpm --filter @agendoxa/shared build`, `pnpm --filter @agendoxa/api lint`, `typecheck`, `test`, `test:e2e`, `test:integration` (`DATABASE_URL_TEST`), `pnpm db:check`, `pnpm format:check` | All 7 mandatory PostgreSQL 18 checks (atomicity, `exclusive` dedupe & generation independence, restart survival, post-commit/pre-ack crash recovery, concurrent cancel & stale generations, bounded retries/terminal failures, privilege separation & cross-lane compatibility) | Does **not** prove production VPS capacity, Cloudflare/Nginx edge, or backup/restore execution (`OPS-01`/`OPS-03`) |
-| **Iteration 5** | Full focused API + docs checks (`git diff --check`, link verification, `ARCHITECTURE.md`/`AGENTS.md` accuracy) | Documentation reconciled with real implementation | Remote CI runs on PRs to `staging`/`main` only (`DOC-02`) |
+- **Key runtime discoveries resolved during implementation & independent review:**
+  1. `pg-boss@12.38.2` statically imports `@opentelemetry/api` (`dist/telemetry.js`), which caused pnpm to split `drizzle-orm@0.45.4` into two peer instances (`@agendoxa/api` vs `@agendoxa/database`). Declaring `"@opentelemetry/api": "^1.10.0"` in the workspace root `package.json` restored a single instance (`pnpm -r why drizzle-orm` → `Found 1 version of drizzle-orm`), preserving [ADR-0004](../../design-docs/decisions/ADR-0004-drizzle-orm-in-api-adapters.md).
+  2. `pg-boss@12.38.2` `validateRetryConfig` rejects `retryDelayMax` even when set to `undefined` if `retryBackoff: false`; `buildExclusiveQueueOptions` omits `retryDelayMax` unless `retryBackoff` is `true` and `retryDelayMaxSeconds > 0`.
+  3. Independent review (`reviewer-i2-i5`, `gemini-4-neon-medium`) identified a critical runtime DDL issue: `persistQueueStats: true` and default `reindex: true` execute `CREATE/DROP TABLE` partitions and `REINDEX` during `#supervisePass()`, which would fail on UTC day rollover under a non-DDL runtime role. Setting `persistQueueStats: false` and `reindex: false` in `createRuntimePgBoss` makes runtime execution and supervision 100% DDL-free (verified on PostgreSQL 18 by calling `boss.supervise(queue)` + `getQueueStats(queue)` under the restricted non-DDL `runtimeRole`), while `getQueueStats` passes `{ limit: 1, force: true }` (internally rate-limited and vacuum-safe in `pg-boss`). All 5 non-blocking review suggestions were also applied (`isJobKind` check in `cancel`, `{ limit: 1 }` in `getQueueStats`, post-startup & reentrancy guards in `PgBossWorkerService` reconcilers, `action.kind === registered.kind` `deadletter` guard, and ExecPlan alignment).
+  4. Using `perJobResults: true` in `boss.work` allows unknown/invalid payload versions and queue-kind mismatches to return `{ id, status: 'deadletter' }`, failing terminally on attempt 1 with zero retries and zero domain handler calls.
+- **Actual checks executed on reconciled `origin/develop` (`5ddbd07`) with real PostgreSQL 18 (`DATABASE_URL_TEST`, isolated disposable child DBs):**
+  - `pnpm -r why drizzle-orm`: **PASS** (`Found 1 version of drizzle-orm`: `0.45.4`).
+  - `pnpm --filter @agendoxa/shared build`, `pnpm --filter @agendoxa/database build`, `pnpm --filter @agendoxa/api build`: **PASS**.
+  - `pnpm --filter @agendoxa/api test:integration`: **5/5 files, 21/21 tests PASS** (`database` 1/1, `jobs-pg-boss-adapter` 3/3, `jobs-pg-boss` 4/4, `public-services` 3/3, `transaction-runner` 10/10).
+  - `pnpm --filter @agendoxa/api test`: **PASS** (all unit specs including PR `#139` `session-contract.spec.ts`, `module-graph.spec.ts`, `jobs.module.spec.ts`, `pg-boss-config.spec.ts`, `scheduled-action.spec.ts`, `scheduler.double.spec.ts`).
+  - `pnpm --filter @agendoxa/api test:e2e`: **4/4 files, 12/12 tests PASS**.
+  - `pnpm --filter @agendoxa/api lint` (`oxlint --type-aware --deny-warnings`), `typecheck`, `pnpm db:check`, `pnpm format:check`, `git diff --check`: **PASS**.
+- **Explicit limits (not run and why):** GitHub Actions CI runs only on PRs to `staging`/`main` (`DOC-02`); production VPS capacity, Cloudflare/Nginx edge, and backup/restore drills belong to `OPS-01`/`OPS-03`.
 
 ## Final implementation outcome
 
-In progress — Gate A satisfied (`2026-12-07`). Chained PRs 1–3 deliver `ADR-0005` (`Accepted`), this ExecPlan, `SchedulerPort` contracts, and `DeterministicSchedulerDouble`; Iterations 2–5 continue locally after PRs 1–3 are published.
+PRs #157–#162 are on `develop`; the documentation handoff (#163) still awaits approval and integration. Keep this plan in `active/` and JOB-01 #86 open until the full chain is verified on `develop`. The platform does not deliver OPS-01 deployment/credentials provisioning, OPS-03 monitoring/restore, or RES-05 and MSG-05 business handlers. See [operating instructions](../../../ARCHITECTURE.md#durable-jobs-contracts-and-operation).
