@@ -248,13 +248,24 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
       typeof ConversationState.State
     >;
     // The durable saver marks the batch that wrote each checkpoint.
-    const owner = (tuple?.metadata as { agentBatchId?: unknown } | undefined)
-      ?.agentBatchId;
+    const metadata = tuple?.metadata as
+      | (NonNullable<typeof tuple>['metadata'] & {
+          agentBatchId?: unknown;
+          agentRetiredBatchId?: unknown;
+        })
+      | undefined;
+    const owner = metadata?.agentBatchId;
+    const unfinished = snapshot.next.length > 0 || snapshot.tasks.length > 0;
     return {
       values,
       batchId: typeof owner === 'string' ? owner.toLowerCase() : undefined,
       exists: tuple !== undefined,
-      unfinished: snapshot.next.length > 0 || snapshot.tasks.length > 0,
+      unfinished,
+      retired:
+        !unfinished &&
+        metadata?.source === 'update' &&
+        typeof owner === 'string' &&
+        metadata.agentRetiredBatchId === owner,
     };
   }
 

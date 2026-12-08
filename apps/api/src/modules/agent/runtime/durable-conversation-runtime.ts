@@ -208,12 +208,14 @@ export class DurableConversationRuntime
             stored.exists &&
             (!stored.batchId ||
               !UUID.test(stored.batchId) ||
-              typeof state.batchId !== 'string' ||
-              state.batchId.toLowerCase() !== stored.batchId)
+              (!stored.retired &&
+                (typeof state.batchId !== 'string' ||
+                  state.batchId.toLowerCase() !== stored.batchId)))
           )
             return failed('unavailable');
           if (!this.options.control(scope)) return { kind: 'superseded' };
           if (stored.batchId === id) {
+            if (stored.retired) return { kind: 'superseded' };
             if (
               state.version !== 1 ||
               state.batchId?.toLowerCase() !== id ||
@@ -251,8 +253,11 @@ export class DurableConversationRuntime
           if (exhausted()) return failed('timeout');
           if (stored.unfinished && stored.batchId) {
             // Written under the old batch so the new one isn't marked as seen.
-            await this.saver.run(thread, stored.batchId, () =>
-              this.graph.retireThread(tenantId, conversationId),
+            await this.saver.run(
+              thread,
+              stored.batchId,
+              () => this.graph.retireThread(tenantId, conversationId),
+              true,
             );
             if (exhausted()) return failed('timeout');
           }

@@ -261,6 +261,51 @@ const newer = {
 };
 const prepared = { kind: 'reply_prepared', draftId: DRAFT_ID };
 
+it.each([false, true])(
+  'retries a new batch after input-only retirement and a failed write (prior completed batch: %s)',
+  async (hasHistory) => {
+    let cutNewInput = false;
+    class InputCutSaver extends CutSaver {
+      override put(...args: Parameters<CutSaver['put']>) {
+        if (cutNewInput && args[2].source === 'input') {
+          return Promise.reject(new Error('new checkpoint connection lost'));
+        }
+        return super.put(...args);
+      }
+    }
+    const { runtime, saver, prepareDraft, clock, read } = cutRuntime(
+      replyBatch,
+      new InputCutSaver(),
+    );
+    try {
+      if (hasHistory) {
+        const prior = {
+          ...replyBatch,
+          batchId: '00000000-0000-4000-8000-0000000000ac',
+        };
+        await expect(runtime.execute(prior)).resolves.toMatchObject(prepared);
+        prepareDraft.mockClear();
+      }
+      saver.loseFrom(2);
+      await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
+      saver.restore();
+      await expect(read()).resolves.toMatchObject({
+        metadata: { source: 'input' },
+      });
+      clock.now += 1_000;
+      cutNewInput = true;
+      await expect(runtime.execute(newer)).resolves.toEqual(failed);
+      expect(prepareDraft).not.toHaveBeenCalled();
+      cutNewInput = false;
+      await expect(runtime.resume(replyBatch)).resolves.toEqual(superseded);
+      await expect(runtime.execute(newer)).resolves.toMatchObject(prepared);
+      expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(newer, { sum: 5 });
+    } finally {
+      await runtime.shutdown();
+    }
+  },
+);
+
 it('preserves inconsistent pending state instead of retiring it for a newer batch', async () => {
   class MismatchedSaver extends CutSaver {
     override put(...args: Parameters<CutSaver['put']>) {
