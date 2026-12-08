@@ -95,7 +95,7 @@ export class SessionController {
   async current(@Req() request: Request): Promise<SessionView> {
     const session = await this.authenticate(request);
     const view = await this.views.findActive(session.userId);
-    if (!view) throw sessionRequired();
+    if (!view || this.http.isExpired(session.expiresAt)) throw sessionRequired();
     return sessionViewSchema.parse({ ...view, csrfToken: session.csrfToken });
   }
 

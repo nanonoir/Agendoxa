@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createDatabase } from '@agendoxa/database';
 import {
   problemSchema,
+  SESSION_ABSOLUTE_LIFETIME_SECONDS,
   sessionViewSchema,
   type SessionCookieProfile,
 } from '@agendoxa/shared';
@@ -395,6 +396,31 @@ describe('session routes on PostgreSQL', () => {
       });
       problem(await signIn(), 'unavailable');
       expect(await rows()).toBe(before + 2);
+    } finally {
+      state.ms = started;
+      find.mockRestore();
+    }
+  });
+
+  it('checks exact session expiry after the view read', async () => {
+    const views = app.get<SessionViewReader>(SESSION_VIEW_READER);
+    const read = views.findActive.bind(views);
+    const started = state.ms;
+    const { cookie } = await open();
+    const expiresAt = started + SESSION_ABSOLUTE_LIFETIME_SECONDS * 1000;
+    const find = vi.spyOn(views, 'findActive');
+    const readAt = (ms: number) =>
+      find.mockImplementationOnce(async (userId) => {
+        const view = await read(userId);
+        state.ms = ms;
+        return view;
+      });
+    try {
+      readAt(expiresAt - 1);
+      expect((await send('get', { Cookie: cookie })).status).toBe(200);
+      readAt(expiresAt);
+      problem(await send('get', { Cookie: cookie }), 'sessionRequired');
+      expect(find).toHaveBeenCalledTimes(2);
     } finally {
       state.ms = started;
       find.mockRestore();
