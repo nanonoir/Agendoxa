@@ -103,6 +103,11 @@ class MemorySessions implements SessionLifecycleStore {
   readonly attempts: string[] = [];
   readonly snapshots: string[] = [];
   fault = false;
+  failDuringOperatorRevoke = false;
+  readonly memberships = new Map<
+    string,
+    Readonly<Record<string, 'admin' | 'member'>>
+  >();
   pause = false;
   drift: (Partial<Account> & { userId: string }) | null = null;
   failRead = false;
@@ -186,21 +191,74 @@ class MemorySessions implements SessionLifecycleStore {
     return this.run(input.userId, 'resetCredential', () => {
       const user = this.accept(input.userId, null);
       if (!user) return 'rejected';
-      return this.commit(() => {
+      return this.operatorWrite(user, input.at, () => {
         user.credentialRef = input.credentialRef;
-        this.revoke(input.userId, input.at);
       });
     });
   }
 
   deactivate(input: In<'deactivate'>) {
-    return this.run(input.userId, 'deactivate', () => {
-      const user = this.accept(input.userId, null);
-      if (!user) return 'rejected';
-      return this.commit(() => {
-        user.active = false;
-        this.revoke(input.userId, input.at);
-      });
+    const guarded = this.businessesFor(input.userId);
+    return this.withBusinessLocks(guarded, () =>
+      this.run(input.userId, 'deactivate', async () => {
+        const user = this.accept(input.userId, null);
+        const affected = this.businessesFor(input.userId);
+        if (affected.some((id) => !guarded.includes(id))) return 'rejected';
+        const protectsAdmins = affected.every((id) => {
+          const members = this.memberships.get(id);
+          return (
+            members?.[input.userId] !== 'admin' ||
+            this.accounts.some(
+              (other) =>
+                other.userId !== input.userId &&
+                other.active &&
+                members[other.userId] === 'admin',
+            )
+          );
+        });
+        if (!user || !protectsAdmins) return 'rejected';
+        // Model the gap between reading eligibility and writing in a store.
+        await Promise.resolve();
+        return this.operatorWrite(user, input.at, () => {
+          user.active = false;
+        });
+      }),
+    );
+  }
+
+  private businessesFor(userId: string) {
+    return [...this.memberships]
+      .filter(([, members]) => Object.hasOwn(members, userId))
+      .map(([id]) => id)
+      .sort();
+  }
+
+  private withBusinessLocks<T>(
+    ids: readonly string[],
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const [next, ...rest] = ids;
+    return next === undefined
+      ? work()
+      : this.lock(`tenant\0${next}`, () => this.withBusinessLocks(rest, work));
+  }
+
+  private operatorWrite(user: Account, at: Date, mutate: () => void) {
+    const previous = { ...user };
+    const sessions = this.sessions
+      .filter((row) => row.userId === user.userId)
+      .map((row) => ({ row, revokedAt: row.revokedAt }));
+    return this.commit(() => {
+      try {
+        mutate();
+        const fail = this.failDuringOperatorRevoke;
+        this.failDuringOperatorRevoke = false;
+        this.revoke(user.userId, at, undefined, fail);
+      } catch (error) {
+        Object.assign(user, previous);
+        for (const { row, revokedAt } of sessions) row.revokedAt = revokedAt;
+        throw error;
+      }
     });
   }
 
@@ -230,7 +288,11 @@ class MemorySessions implements SessionLifecycleStore {
     this.resume?.();
   }
 
-  private run(userId: string, kind: string, apply: () => CommitResult) {
+  private run(
+    userId: string,
+    kind: string,
+    apply: () => CommitResult | Promise<CommitResult>,
+  ) {
     return this.lock(userId, async () => {
       this.attempts.push(kind);
       await this.barrier();
@@ -276,7 +338,7 @@ class MemorySessions implements SessionLifecycleStore {
     return stored;
   }
 
-  private revoke(userId: string, at: Date, except?: string) {
+  private revoke(userId: string, at: Date, except?: string, fail = false) {
     for (const row of this.sessions) {
       if (
         row.userId === userId &&
@@ -284,6 +346,7 @@ class MemorySessions implements SessionLifecycleStore {
         row.tokenDigest !== except
       ) {
         row.revokedAt = at;
+        if (fail) throw new Error('rollback after partial revocation');
       }
     }
   }
@@ -908,6 +971,14 @@ describe('operator session revocation boundary', () => {
       expect(await view(first, old.token)).toBe('active');
       expect(await view(first, foreign.token)).toBe('active');
 
+      const partial = await open();
+      await issued(partial);
+      await issued(partial);
+      await issued(partial, 'bea@example.com');
+      partial.store.failDuringOperatorRevoke = true;
+      await holds(partial, () => run(partial, 'user-1'), DOWN);
+      expect(partial.store.failDuringOperatorRevoke).toBe(false);
+
       const issueFirst = await raced(
         first,
         () => first.life.signIn('ada@example.com', 'secret'),
@@ -962,6 +1033,40 @@ describe('operator session revocation boundary', () => {
       }
     },
   );
+
+  it('keeps an active Admin in every affected business under concurrent deactivation', async () => {
+    const env = await open();
+    const ada = await issued(env);
+    const bea = await issued(env, 'bea@example.com');
+    const both = { 'user-1': 'admin', 'user-2': 'admin' } as const;
+    env.store.memberships.set('tenant-b', both);
+    env.store.memberships.set('tenant-a', { 'user-1': 'admin', off: 'admin' });
+    await holds(env, () => env.life.deactivate('user-1'), { kind: 'rejected' });
+    env.store.memberships.set('tenant-a', both);
+    expect(
+      await Promise.all([
+        env.life.deactivate('user-1'),
+        env.life.deactivate('user-2'),
+      ]),
+    ).toEqual([{ kind: 'deactivated' }, { kind: 'rejected' }]);
+    expect(env.accounts[1]).toMatchObject({
+      active: true,
+      credentialRef: OTHER,
+    });
+    expect(row(env, ada.token).revokedAt).not.toBeNull();
+    expect(row(env, bea.token).revokedAt).toBeNull();
+  });
+
+  it('rejects if a new business appears outside the acquired guards', async () => {
+    const env = await open();
+    await issued(env);
+    env.store.pause = true;
+    env.store.entered = () => {
+      env.store.memberships.set('new-business', { 'user-1': 'member' });
+      env.store.release();
+    };
+    await holds(env, () => env.life.deactivate('user-1'), { kind: 'rejected' });
+  });
 
   it('never writes a reset when the new password is invalid or bcrypt is unavailable', async () => {
     const env = await open(undefined, {

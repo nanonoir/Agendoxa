@@ -95,7 +95,15 @@ export interface SessionLifecycleStore {
     credentialRef: string;
     at: Date;
   }): Promise<CommitResult>;
-  /** Enforce IAM-01's last-Admin invariant in the same write boundary. */
+  /**
+   * In one transaction, acquire shared tenant guards in stable order for every
+   * business where the user has a membership, then acquire the user lock.
+   * Membership-set changes must share that user guard or equivalent predicate
+   * protection. If the under-lock re-read finds an unguarded business, abort
+   * without writing; any retry starts a new transaction.
+   * Re-read eligible Admins under those guards and reject without changing the
+   * user or sessions if any business would lose its last active Admin.
+   */
   deactivate(input: { userId: string; at: Date }): Promise<CommitResult>;
   findByDigest(tokenDigest: string): Promise<StoredSession | null>;
   /** Check presence, revocation and expiry using the clock under the user lock. */
