@@ -280,12 +280,34 @@ it('handles authority revocation, technical failure, business refusal, and v1 ch
     code: 'not_found',
   });
 
-  // Authority takeover during tool execution returns superseded without creating a draft
-  prepareDraft.mockClear();
+  // Authority takeover, pause, retirement, and AI disablement return superseded with no draft
+  for (const patch of [
+    { takeoverActive: true },
+    { takeoverActive: false, paused: true },
+    { paused: false, retired: true },
+    { retired: false, globalAiEnabled: false },
+  ]) {
+    prepareDraft.mockClear();
+    authority.patchConnection(
+      replyBatch.context.tenantId,
+      replyBatch.context.connectionId,
+      patch,
+    );
+    await expect(
+      runtime({
+        profile: profile('tools'),
+        tools,
+        artifacts: { prepareDraft, prepareSummary: () => SUMMARY_ID },
+      }).execute(replyBatch),
+    ).resolves.toEqual({ kind: 'superseded' });
+    expect(prepareDraft).not.toHaveBeenCalled();
+  }
+
+  // Unauthorized connection/requester fails closed as unavailable with no draft
   authority.patchConnection(
     replyBatch.context.tenantId,
     replyBatch.context.connectionId,
-    { takeoverActive: true },
+    { globalAiEnabled: true, activeRequesters: [] },
   );
   await expect(
     runtime({
@@ -293,14 +315,14 @@ it('handles authority revocation, technical failure, business refusal, and v1 ch
       tools,
       artifacts: { prepareDraft, prepareSummary: () => SUMMARY_ID },
     }).execute(replyBatch),
-  ).resolves.toEqual({ kind: 'superseded' });
+  ).resolves.toEqual(unavailable);
   expect(prepareDraft).not.toHaveBeenCalled();
 
   // Authority technical failure returns failed: unavailable (distinct from business refusal)
   authority.patchConnection(
     replyBatch.context.tenantId,
     replyBatch.context.connectionId,
-    { takeoverActive: false },
+    { activeRequesters: [replyBatch.context.requesterId] },
   );
   authority.setTechnicalFailure('unavailable');
   await expect(
