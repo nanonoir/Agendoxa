@@ -61,6 +61,20 @@ Report the individual diff and size for each PR against its actual base and the 
 - Verify the G-6 transport references and the #87 handoff; update only stale language. Do not change the mock gate, declare wider CON-02 ratification, or add real transport, alerts or credential writes in the contract delivery.
 - Apply team-review feedback to the existing HTTP contract and fixtures: two explicit cookie profiles selected consistently by Nest and Next, exact Origin plus CSRF for cookie-authenticated mutations, public cache independence and secret redaction. Record the close-other-sessions behavior without publishing a route or changing API-DM-10. Coordinate UX and the later wire/retry contract with ACC-01.
 
+### PR #139 review checkpoint (delivery 1 only)
+
+1. Reconcile the existing `/me` operation, CON-02 and fixtures: `200`, `401`, `404` and `503` all use `no-store`; temporary unavailability blocks access without revoking the session or signing the user out.
+2. Verify the exact response matrix and resolved OpenAPI headers/references, run focused shared/API checks, and review the isolated diff against `develop`. No live endpoints, migrations or further IAM-03 deliveries.
+3. Publish the validated correction and the cookie scope agreement in the existing PR. Link the ADR to the verified record without treating it as formal ratification if voting evidence is incomplete.
+
+**Checkpoint outcome:** Closed for delivery 1 only. PR #139's delivery 1 review passed with no material issues. [ADR-0001](../../design-docs/decisions/ADR-0001-crm-session-security.md) links to the verified PR record of the owner-reported cookie-scope agreement. Formal voting evidence and the vote date remain pending, so the ADR remains `Proposed`. This does not advance or authorize any later delivery.
+
+### PR #141 review checkpoint (delivery 2A only)
+
+Reconcile with PR #139 without rewriting either branch. Reject expired waiters at handoff using monotonic time and reject invalid bcrypt costs before hashing the decoy. Document the fixed-cost policy after issuance, with any transition deferred. Verify delayed-timer handoff, invalid costs and the focused verifier/session checks. No live API, migrations or later IAM-03 deliveries.
+
+**Checkpoint outcome:** Closed for delivery 2A only. The local branch was reconciled with #139 commit `cda24b2` (base integration commit `351776e`) without rewriting either branch. The delayed-timer handoff and invalid-cost regression tests both failed before the fix and passed afterward. Fixed bcrypt cost 12 applies after issuance; any future cost transition is deferred. Independent review passed; the optional slot-recovery assertion was applied and its focused rerun passed. No live API, migrations, or later IAM-03 delivery is included or authorized.
+
 ## Progress
 
 - [x] Reconnaissance of IAM-03, IAM-02, consumers and `develop`.
@@ -70,7 +84,8 @@ Report the individual diff and size for each PR against its actual base and the 
 - [x] Delivery 1 implemented and accepted in independent re-review; local contract handoff prepared.
 - [x] Owner communicated approval of ADR-0001 and approved the 2A/2B/2C split. Formal vote record not supplied.
 - [x] Delivery 1 review amendments independently reviewed; the only finding was corrected in G-6.
-- [x] 2A carried unchanged onto the updated PR 1 base and verified.
+- [x] PR #139 delivery 1 review checkpoint closed; no material issues, with evidence recorded below. This is not delivery advancement.
+- [x] 2A evidence carried to the updated base and verified; PR #141 review checkpoint closed for delivery 2A only.
 - [ ] 2B and 2C independently accepted within the per-PR budget.
 - [ ] Deliveries 1 and 2 independently reviewed and checkpoint reported.
 - [ ] INF-01 resolved and continuation authorized.
@@ -80,11 +95,15 @@ Report the individual diff and size for each PR against its actual base and the 
 
 **Delivery 1 amendment evidence:** Node 24.23.0: ten contract tests, shared lint/typecheck/build, API lint/typecheck and targeted formatting passed; the cookie fixture round-trip and API typecheck were rerun after adding the fixture. Independent review confirmed the contract at 556 lines of code, tests and fixtures against `develop`, and identified stale language in G-6; G-6 now requires the selected cookie profile and no fallback. No runtime or real writes.
 
+**PR #139 checkpoint evidence:** Commit `236c143` was pushed. On Node 26.13.1 / pnpm 12.16.1, shared build and database prerequisite build, shared/API lint and typecheck, root formatting, ten focused Vitest session tests, `git diff --check`, and a conflict-free `git merge-tree` check against `d359f91` passed. Redocly 2.78.0 lint reported only the preexisting `info-license` informational finding. The `/me` bundle regression was verified for `200`/`401`/`404`/`503`: each requires `no-store`, with no `Set-Cookie`; the bundle has 57 paths, 78 operations and 1020 references, and was identical outside `/me`. The PR contains 566 authored code/test/fixture lines. Independent review passed with no material issues. Cookie scope agreement is verified in the PR reply above, based on the owner's report; formal voting evidence/date remain pending and ADR-0001 is Proposed. No live endpoint, migration, merge, or subsequent delivery is included.
+
 **Reconciliation and delivery:** rebuild approved diffs on `origin/develop` (`6d377cd` at inspection) without rewriting the reviewed local branches. Keep MSG-01 and INF-01 changes from the base. PR 1 targets `develop`; PR 1B and 2A target PR 1; 2B.1 through 2C.3 target their immediate predecessors. Verify each actual-base diff, the 600-line ceiling, and focused local checks. No merge or delivery 3.
 
 **INF-01 compatibility:** `develop` contains #136 (platform maps `TenantNotFoundError` to `404`, `PermissionDeniedError` to `403 missing_permission`, and `55P03` to `409 resource_busy`) and #137 (acyclic `TenantsModule` composition and graph check). Reuse that mapping; `resource_busy` is not `401` or a reason to clear a session. The low-level `runTransaction` is available; `runInTenant` requires an existing tenant and is not the global-user session boundary. The owner reports INF-01 resolved, but at inspection GitHub still showed #74 open and #138 (Drizzle operator convention) not integrated. Confirm the final convention on `develop` before wiring the PostgreSQL adapter; await separate authorization regardless.
 
 **Delivery 2 evidence before the base update:** first draft (`4c5d199`) was rejected for exceeding budget and using non-atomic write boundaries. 2A (`a106c38`) passed independent review after routing incompatible bcrypt prefixes through the dummy verifier; Node 24.23.0, six tests, lint/typecheck/build passed (515 lines of code, tests and configuration). The 2B draft (`81e5deb`) passed five tests and lint/typecheck/build on Node 24, but adds 886 lines and is not accepted. Preserve it as source material; reduce duplication or propose a coherent split without dropping coverage or increasing the limit.
+
+**PR #141 delivery 2A checkpoint evidence:** On Node 24.23.0, the shared/database prerequisite and API builds, 18 focused verifier/session tests, shared/API lint and typecheck, root format check, and `git diff --check` passed. Both new regression tests (delayed-timer handoff and invalid bcrypt cost) were confirmed failing before the fix and passing after it. Independent review passed; the optional slot-recovery assertion was applied and its focused rerun passed. The fixed bcrypt cost is 12 after issuance; a future transition remains deferred. This closes only the 2A review checkpoint; no API, migration, or subsequent IAM-03 work is advanced.
 
 **Updated delivery chain:** PR 1 `94ff24b`; 2A `d9b98f7` on `feat/82-credential-verifier-reconciled`, with identical code, configuration and lockfile to the previously reviewed 2A. Node 24.23.0 installed the native module and all six verifier tests passed against the new base. Reconciled 2B draft `6320e4a` passed 11 focused tests and API lint/typecheck/build on Node 24 but remains over budget at 827 lines. Deliver the limiter and integration separately rather than delivering the draft.
 
@@ -112,4 +131,4 @@ Evidence is pending except planning checks recorded on this branch. Do not run f
 
 ## Final implementation outcome
 
-Pending. Before archival, record actual shipped behavior, remaining separately owned commands/alert integrations, verified status of issue acceptance, deviations and real test evidence. Do not close #82 or the alert work based on mock-only results. Archive in the delivery that completes this plan, per [ExecPlan conventions](../../PLANS.md).
+Pending. This plan remains active: the PR #139 delivery 1 review checkpoint is closed, but IAM-03 is not complete and no delivery advancement is authorized. Before archival, record actual shipped behavior, remaining separately owned commands/alert integrations, verified status of issue acceptance, deviations and real test evidence. Do not close #82 or the alert work based on mock-only results. Archive in the delivery that completes this plan, per [ExecPlan conventions](../../PLANS.md).

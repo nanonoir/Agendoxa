@@ -13,7 +13,9 @@
 
 ## Credential verification and write ordering
 
-Use async bcrypt with configurable cost, initially **12**, measured on the intended runtime. Validate the UTF-8 byte length server-side: reject passwords over **72 bytes** before bcrypt, without normalizing, trimming or truncating the value. Keep lookups and bcrypt behind account admission; nonexistent, inactive and credential-less accounts use a precomputed dummy verifier at the configured cost. Usable credentials with the wrong password and unusable accounts get the same public failure. The dummy path reduces timing differences; it does not replace admission limits.
+Use async bcrypt at cost **12** for the pilot, measured on the intended runtime. Validate the configured cost before hashing the decoy. Once credentials are issued, keep that cost fixed across restarts and deployments: the verifier accepts only hashes at the configured cost. Changing it requires a transition strategy that preserves access for existing accounts; no transition is implemented here.
+
+Validate the UTF-8 byte length server-side: reject passwords over **72 bytes** before bcrypt, without normalizing, trimming or truncating the value. Keep lookups and bcrypt behind account admission; nonexistent, inactive and credential-less accounts use a precomputed dummy verifier at the configured cost. Usable credentials with the wrong password and unusable accounts get the same public failure. The dummy path reduces timing differences; it does not replace admission limits.
 
 **Login.** Verify against a credential snapshot without holding a write transaction or locks. In a short transaction lock the global user row, reread the active status and credential, and require the exact verified snapshot before inserting the session. A stale comparison cannot issue a session; do not silently verify again inside the transaction. Return the cookie and CSRF value only after commit. A lost response may leave a live session the browser never received; a digest cannot be used to recover the raw token.
 
