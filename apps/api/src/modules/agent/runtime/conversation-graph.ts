@@ -203,13 +203,18 @@ export function compileConversationGraph(
         }
         if (
           result.error.reason === 'control_superseded' ||
-          result.error.reason === 'takeover_active'
+          result.error.reason === 'takeover_active' ||
+          result.error.reason === 'connection_paused' ||
+          result.error.reason === 'connection_retired' ||
+          result.error.reason === 'ai_disabled'
         ) {
           return { route: 'superseded', pendingTool: null, toolCalls };
         }
         if (
           result.error.code === 'external_dependency' ||
-          result.error.code === 'internal'
+          result.error.code === 'internal' ||
+          result.error.code === 'unauthorized' ||
+          result.error.code === 'forbidden'
         ) {
           return {
             route: 'failed',

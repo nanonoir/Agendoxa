@@ -196,6 +196,21 @@ describe('AGT-02 I4 — prepareCustomerAction & createHold (doubles)', () => {
       ),
     ).resolves.toEqual(refused('not_found'));
 
+    // Incompatible service/resource selection -> incompatible_resource
+    await expect(
+      executor.execute(
+        'createHold',
+        {
+          slot: {
+            serviceId: SVC_DEPOSIT,
+            resource: { mode: 'SPECIFIC', resourceId: RES_2 },
+            startAt: '2026-12-12T13:00:00Z',
+          },
+        },
+        makeContext({}, OP_1),
+      ),
+    ).resolves.toEqual(refused('rule_violation', 'incompatible_resource'));
+
     // Missing backend operationId fails closed before authority
     await expect(
       executor.execute('createHold', { slot }, makeContext({}, null)),
@@ -296,6 +311,31 @@ describe('AGT-02 I5 — confirmHoldWithoutDeposit & D3A recovery', () => {
         makeContext({ requesterId: REQ_A2 }, confirmOp),
       ),
     ).resolves.toEqual(refused('not_found'));
+
+    // Expired confirmation fails with confirmation_expired (prepared token has 5m TTL)
+    const expPrep = await executor.execute(
+      'prepareCustomerAction',
+      {
+        action: { kind: 'CONFIRM_HOLD', bookingId: freeHold.value.booking.id },
+      },
+      makeContext(),
+    );
+    expect(expPrep.kind).toBe('ok');
+    if (expPrep.kind === 'ok') {
+      const savedNow = env.nowMs;
+      env.nowMs += 6 * 60_000;
+      await expect(
+        executor.execute(
+          'confirmHoldWithoutDeposit',
+          {
+            bookingId: freeHold.value.booking.id,
+            confirmationId: expPrep.value.confirmationId,
+          },
+          makeContext({}, confirmOp),
+        ),
+      ).resolves.toEqual(refused('conflict', 'confirmation_expired'));
+      env.nowMs = savedNow;
+    }
 
     const confirmed = await executor.execute(
       'confirmHoldWithoutDeposit',
