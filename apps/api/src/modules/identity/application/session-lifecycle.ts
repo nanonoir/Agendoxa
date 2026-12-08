@@ -32,8 +32,7 @@ export type IssuedSession = {
 export type SignInSessionResult =
   | ({ kind: 'authenticated'; userId: string } & IssuedSession)
   | Denied
-  | { kind: 'rejected' }
-  | { kind: 'unavailable' };
+  | { kind: 'rejected' };
 
 export type ResolveResult =
   | { kind: 'active'; userId: string; csrfToken: string; expiresAt: Date }
@@ -99,7 +98,8 @@ export class SessionLifecycle {
         return { kind: 'invalid' };
       }
       const user = await this.deps.users.findById(session.userId);
-      if (!user?.active) return { kind: 'invalid' };
+      if (!user?.active || session.expiresAt <= this.deps.clock.now())
+        return { kind: 'invalid' };
       return {
         kind: 'active',
         userId: session.userId,
@@ -117,7 +117,7 @@ export class SessionLifecycle {
     try {
       const revoked = await this.deps.sessions.revokePresented(
         digest,
-        this.deps.clock.now(),
+        this.deps.clock,
       );
       return { kind: revoked ? 'revoked' : 'invalid' };
     } catch {

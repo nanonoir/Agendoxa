@@ -88,6 +88,12 @@ Reconcile with PR #142 and supply the new per-key wait setting in the test compo
 
 **Checkpoint outcome:** Closed for delivery 2B.2 only. The branch integrates #142 commit `7e23a76` via `62e08f5` without conflicts; the existing limiter and verifier were left untouched. Password-validation ordering and incident-deferral regressions failed before the fix and passed afterward. On Node 24.23.0, 28 focused tests passed; four admission tests were rerun after adding slot-release assertions for success and failure. API lint/typecheck/build, root format check and `git diff --check` passed. Independent review passed and optional coverage was improved. The isolated PR is 587 code/test lines. No wiring, infrastructure, persistence, or later delivery is included or authorized.
 
+### PR #144 review checkpoint (delivery 2C.1 only)
+
+Carry forward PR #143 and configure the limiter test seam. Test expiry while resolving the user and while waiting to revoke a presented session; enforce the deadline at each decision without introducing a persistence adapter.
+
+**Checkpoint outcome:** Closed for delivery 2C.1 only. #143 commit `197a4bd` was integrated via `54320e2`. On Node 24, six focused lifecycle/admission tests passed; API lint, typecheck and build passed (rebuilding the database prerequisite first), as did the root format check and `git diff --check`. Independent review passed. The delivery is 600 authored code/test lines. This checkpoint adds no persistence adapter or live API and does not advance or authorize later IAM-03 stages.
+
 ## Progress
 
 - [x] Reconnaissance of IAM-03, IAM-02, consumers and `develop`.
@@ -101,6 +107,7 @@ Reconcile with PR #142 and supply the new per-key wait setting in the test compo
 - [x] 2A evidence carried to the updated base and verified; PR #141 review checkpoint closed for delivery 2A only.
 - [x] PR #142 delivery 2B.1 review checkpoint closed; admission policy evidence and independent review recorded below. No later delivery is advanced.
 - [x] PR #143 delivery 2B.2 review checkpoint closed; focused ordering/incident evidence and independent review recorded below. No later delivery is advanced.
+- [x] PR #144 delivery 2C.1 review checkpoint closed; expiry lifecycle evidence and independent review recorded below. No later delivery is advanced.
 - [ ] 2B and 2C independently accepted within the per-PR budget.
 - [ ] Deliveries 1 and 2 independently reviewed and checkpoint reported.
 - [ ] INF-01 resolved and continuation authorized.
@@ -131,6 +138,8 @@ Reconcile with PR #142 and supply the new per-key wait setting in the test compo
 **Delivery 2C draft:** preserved locally as `6613f95` after four focused tests and API checks passed on Node 24.23.0. It is not accepted: 1,164 lines exceed the per-PR ceiling. Split current-session lifecycle from atomic session management without splitting any atomic operation or reducing coverage. The draft is source material, not a delivery ancestor.
 
 **Delivery 2C.1 evidence:** 592 lines against `18a3a63`. Atomic issuance, lookup without renewal and current-session revocation with doubles. Node 24.23.0: two focused tests, formatting, API lint/typecheck/build passed. Independent review passed without material findings.
+
+**PR #144 checkpoint evidence:** #143 commit `197a4bd` integrated via `54320e2`. Node 24: six focused lifecycle/admission tests; API lint/typecheck/build (database prerequisite rebuilt first), root format check and `git diff --check` passed. Independent review passed. The delivery contains 600 authored code/test lines. This closes only delivery 2C.1's review checkpoint; this ExecPlan remains active and later stages remain pending.
 
 ## Decisions
 
