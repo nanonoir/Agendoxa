@@ -150,6 +150,8 @@ RLS is not active ([REP-02](../design-docs/rep-02-core-persistence.md)). Only th
 
 ## 9. Persistence adapter
 
+IAM-03 global session writes lock the user, not a synthetic tenant. A global session lock timeout (`55P03`) is sanitized and translated at the Identity boundary to the existing `503 external_dependency` session response, not the `409 resource_busy` used by the shared tenant runner. See [API-DM-06](../design-docs/api-contracts.md#api-dm-06-the-crm-uses-an-opaque-server-side-session-cookie).
+
 - It uses Drizzle's relational query API (`db.query.services.findMany`) with the operators passed to its callbacks, and only the owner's adapter names its tables. A query the relational API cannot express, such as the row lock of `DrizzleTenantGuard`, uses the query builder.
 - **Drizzle operators** ([ADR-0004](../design-docs/decisions/ADR-0004-drizzle-orm-in-api-adapters.md), proposed): adapters import operators and SQL helpers (`eq`, `and`, `sql`, …) from `drizzle-orm`, which `apps/api` declares with `"drizzle-orm": "catalog:"`. The version lives once, in the pnpm catalog of `pnpm-workspace.yaml`, so `apps/api` and `@agendoxa/database` share one instance. `@agendoxa/database` re-exports no operator, and none is added there. Only persistence adapters, `platform/transactions` and the tests that build query-builder queries import `drizzle-orm`.
 - Inside a runner transaction, an adapter runs every statement on `transactionOf(scope)` from `platform/transactions/drizzle-transaction-runner.ts`, never on the pool. Only persistence adapters import that file.

@@ -13,9 +13,14 @@ import {
 import { vi } from 'vitest';
 import { problemSchema, type Problem } from '@agendoxa/shared';
 import { PermissionDeniedError } from '../context/tenant-context.js';
+import { DependencyUnavailableError } from '../errors/dependency-unavailable.js';
 import { TenantNotFoundError } from '../transactions/transaction-runner.js';
 import { ProblemDetailsFilter } from './problem-details.filter.js';
 import { RequestValidationException } from './request-validation.js';
+import {
+  type SessionProblem,
+  SessionProblemException,
+} from './session-problem.js';
 
 interface Captured {
   status?: number;
@@ -322,6 +327,96 @@ describe('ProblemDetailsFilter', () => {
       const { captured } = run(first);
 
       expect(captured.status).toBe(500);
+    });
+
+    it('renders session outcomes with only their allowed reason', () => {
+      const outcomes: [SessionProblem, string, string?][] = [
+        [
+          { status: 401, reason: 'session_required' },
+          'unauthorized',
+          'session_required',
+        ],
+        [
+          { status: 403, reason: 'csrf_token_invalid' },
+          'forbidden',
+          'csrf_token_invalid',
+        ],
+        [{ status: 429, retryAfterSeconds: 300 }, 'rate_limited'],
+        [{ status: 503 }, 'external_dependency'],
+      ];
+      for (const [outcome, code, reason] of outcomes) {
+        const { captured, problem } = run(new SessionProblemException(outcome));
+
+        expect(problem).toMatchObject({ status: outcome.status, code });
+        expect(problem.reason).toBe(reason);
+        expect(captured.headers['Retry-After']).toBe(
+          outcome.status === 429 ? 300 : undefined,
+        );
+        expectSafe(captured, 'refused');
+      }
+    });
+
+    it('maps a classified dependency failure to 503, not to a busy tenant', () => {
+      // This cause alone maps to 409, as the wrapped lock timeout above shows.
+      const failure = new DependencyUnavailableError('down', {
+        cause: lockTimeout(),
+      });
+      const { captured, problem } = run(failure);
+
+      expect(problem).toMatchObject({
+        status: 503,
+        code: 'external_dependency',
+      });
+      expect(problem.reason).toBeUndefined();
+      expectSafe(captured, 'down', '55P03', 'tenants');
+    });
+
+    // A message line shaped like a stack frame cannot be told apart from one.
+    const secret = 'secret-marker\n    at secret-marker (query.sql:1:1)';
+    const driverError = (fields: object) =>
+      Object.assign(new Error(secret), { detail: secret }, fields);
+    const wrapped = (cause?: Error) =>
+      Object.assign(new Error(`Failed query: ${secret}`, { cause }), {
+        params: [secret],
+      });
+    const postgres = (code: string) => driverError({ severity: 'ERROR', code });
+
+    it.each([
+      ['SQLSTATE 23505', wrapped(postgres('23505'))],
+      ['SQLSTATE 23505', postgres('23505')],
+      [
+        'transport ECONNREFUSED',
+        wrapped(driverError({ code: 'ECONNREFUSED' })),
+      ],
+      ['transport ECONNRESET', driverError({ code: 'ECONNRESET' })],
+      ['transport EPIPE', wrapped(driverError({ code: 'EPIPE' }))],
+      // Five characters, but no `severity`: not trusted as an SQLSTATE.
+      ['unclassified', wrapped(driverError({ code: 'EPERM' }))],
+      ['unclassified', wrapped(driverError({ code: '23505' }))],
+      ['unclassified', postgres(secret)],
+      ['unclassified', wrapped()],
+      ['unclassified', new Error(secret, { cause: wrapped() })],
+    ])('logs only the category %s of a failure', (category, failure) => {
+      const error = vi.spyOn(Logger.prototype, 'error');
+
+      run(failure);
+
+      expect(error.mock.calls).toEqual([
+        [
+          'Unhandled error for GET /x (req_test_01)',
+          `Error: ${category}, detail withheld`,
+        ],
+      ]);
+    });
+
+    it('keeps the stack of an error unrelated to a dependency', () => {
+      const failure = new Error('defect');
+
+      const error = vi.spyOn(Logger.prototype, 'error');
+
+      run(failure);
+
+      expect(error.mock.calls[0][1]).toBe(failure.stack);
     });
 
     it('lets an HttpException keep its own mapping', () => {
