@@ -1,0 +1,88 @@
+import { bookingEvents, bookings, slotClaims } from '@agendoxa/database';
+import { and, count, eq, gt, inArray } from 'drizzle-orm';
+import { transactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
+import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
+import type { BookingCreationRepository } from '../../../application/ports/booking-creation-repository.js';
+import { BookingChangeError } from '../../../contracts/booking-change-error.js';
+
+export class DrizzleBookingCreationRepository implements BookingCreationRepository {
+  async countFutureBookings(
+    scope: TransactionScope,
+    { tenantId, customerId, now }: {
+      tenantId: string;
+      customerId: string;
+      now: Date;
+    },
+  ): Promise<number> {
+    const [result] = await transactionOf(scope)
+      .select({ total: count() })
+      .from(bookings)
+      .innerJoin(
+        slotClaims,
+        and(
+          eq(slotClaims.tenantId, bookings.tenantId),
+          eq(slotClaims.bookingId, bookings.id),
+        ),
+      )
+      .where(
+        and(
+          eq(bookings.tenantId, tenantId),
+          eq(bookings.customerId, customerId),
+          inArray(bookings.status, ['HOLD', 'PENDING_PAYMENT_REVIEW', 'CONFIRMED']),
+          eq(slotClaims.kind, 'BOOKING'),
+          eq(slotClaims.status, 'ACTIVE'),
+          gt(slotClaims.startAt, now),
+        ),
+      );
+    return result.total;
+  }
+
+  async insertConfirmedCrmBooking(
+    scope: TransactionScope,
+    input: Parameters<BookingCreationRepository['insertConfirmedCrmBooking']>[1],
+  ): Promise<string> {
+    const [booking] = await transactionOf(scope)
+      .insert(bookings)
+      .values({ ...input, status: 'CONFIRMED', origin: 'CRM' })
+      .returning({ id: bookings.id });
+    return booking.id;
+  }
+
+  async insertBookingClaim(
+    scope: TransactionScope,
+    input: Parameters<BookingCreationRepository['insertBookingClaim']>[1],
+  ): Promise<void> {
+    try {
+      await transactionOf(scope)
+        .insert(slotClaims)
+        .values({ ...input, kind: 'BOOKING', status: 'ACTIVE' });
+    } catch (error) {
+      const cause: unknown = error instanceof Error ? error.cause : undefined;
+      if (
+        typeof cause === 'object' &&
+        cause !== null &&
+        'code' in cause &&
+        cause.code === '23P01' &&
+        'constraint' in cause &&
+        cause.constraint === 'slot_claims_no_active_overlap'
+      ) {
+        throw new BookingChangeError('slot_unavailable', { cause: error });
+      }
+      throw error;
+    }
+  }
+
+  async appendBookingCreated(
+    scope: TransactionScope,
+    input: Parameters<BookingCreationRepository['appendBookingCreated']>[1],
+  ): Promise<void> {
+    await transactionOf(scope)
+      .insert(bookingEvents)
+      .values({
+        ...input,
+        eventType: 'CREATED',
+        toStatus: 'CONFIRMED',
+        actorKind: 'MEMBER',
+      });
+  }
+}

@@ -17,6 +17,12 @@ export {
   type Uuid,
 } from "./contracts/common.js";
 export {
+  confirmedCrmBookingWithoutDepositSchema,
+  createCrmBookingWithoutDepositRequestSchema,
+  type ConfirmedCrmBookingWithoutDeposit,
+  type CreateCrmBookingWithoutDepositRequest,
+} from "./contracts/bookings.js";
+export {
   publicServiceListSchema,
   publicServiceSchema,
   type PublicService,
