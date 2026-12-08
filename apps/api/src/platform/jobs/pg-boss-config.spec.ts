@@ -3,6 +3,7 @@ import {
   buildExclusiveQueueOptions,
   DEFAULT_PGBOSS_SCHEMA,
   defaultRetryPolicyFor,
+  readPgBossMigrationConfig,
   readPgBossRuntimeConfig,
   validatePgBossSchemaName,
 } from './pg-boss-config.js';
@@ -12,19 +13,35 @@ import {
 } from './index.js';
 
 describe('pg-boss runtime configuration', () => {
-  it('applies bounded MVP defaults and disables workers by default in test env', () => {
+  it('applies bounded MVP defaults without enabling workers', () => {
     const devConfig = readPgBossRuntimeConfig({ NODE_ENV: 'development' });
     expect(devConfig).toMatchObject({
-      enabled: true,
+      enabled: false,
       schema: DEFAULT_PGBOSS_SCHEMA,
       maxConnections: 4,
       pollingIntervalSeconds: 2,
       localConcurrency: 2,
       expireInSeconds: 60,
     });
+  });
 
-    const testConfig = readPgBossRuntimeConfig({ NODE_ENV: 'test' });
-    expect(testConfig.enabled).toBe(false);
+  it.each(['development', 'test', 'staging', 'production', undefined])(
+    'requires explicit opt-in in %s',
+    (NODE_ENV) => {
+      expect(readPgBossRuntimeConfig({ NODE_ENV }).enabled).toBe(false);
+      expect(
+        readPgBossRuntimeConfig({ NODE_ENV, JOBS_ENABLED: 'false' }).enabled,
+      ).toBe(false);
+      expect(
+        readPgBossRuntimeConfig({ NODE_ENV, JOBS_ENABLED: 'true' }).enabled,
+      ).toBe(true);
+    },
+  );
+
+  it('rejects ambiguous flags without reporting the value', () => {
+    expect(() => readPgBossRuntimeConfig({ JOBS_ENABLED: '1' })).toThrow(
+      /^JOBS_ENABLED must be true or false$/,
+    );
   });
 
   it('rejects public or invalid schema identifiers', () => {
@@ -65,4 +82,35 @@ describe('pg-boss runtime configuration', () => {
       retryBackoff: false,
     });
   });
+});
+
+describe('pg-boss migration credentials', () => {
+  it.each(['development', 'test'])(
+    'allows local fallback in %s',
+    (NODE_ENV) => {
+      expect(
+        readPgBossMigrationConfig({ NODE_ENV, DATABASE_URL: 'local' }),
+      ).toEqual({ connectionString: 'local', schema: DEFAULT_PGBOSS_SCHEMA });
+    },
+  );
+
+  it.each(['staging', 'production', 'preview', undefined])(
+    'requires explicit migration credentials in %s',
+    (NODE_ENV) => {
+      expect(() =>
+        readPgBossMigrationConfig({
+          NODE_ENV,
+          DATABASE_URL: 'runtime-credential',
+          PGBOSS_DATABASE_URL: ' ',
+        }),
+      ).toThrow(/^PGBOSS_DATABASE_URL is required for jobs schema migration$/);
+      expect(
+        readPgBossMigrationConfig({
+          NODE_ENV,
+          DATABASE_URL: 'runtime',
+          PGBOSS_DATABASE_URL: 'migrator',
+        }).connectionString,
+      ).toBe('migrator');
+    },
+  );
 });

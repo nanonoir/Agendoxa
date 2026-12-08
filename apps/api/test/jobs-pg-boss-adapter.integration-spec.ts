@@ -14,7 +14,7 @@ import {
 } from '@agendoxa/database';
 import { eq } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
 import {
   createScheduledAction,
@@ -27,6 +27,7 @@ import {
   readPgBossRuntimeConfig,
 } from '../src/platform/jobs/pg-boss-config.js';
 import { PgBossSchedulerAdapter } from '../src/platform/jobs/pg-boss-scheduler.adapter.js';
+import { PgBossWorkerService } from '../src/platform/jobs/pg-boss-worker.service.js';
 import {
   DrizzleTransactionRunner,
   transactionOf,
@@ -50,6 +51,7 @@ const databasePackage = fileURLToPath(
 );
 
 const tenantId = randomUUID();
+const otherTenantId = randomUUID();
 const HOLD_QUEUE: JobKind = 'booking.hold-expiry.v1';
 
 describe('PgBossSchedulerAdapter on PostgreSQL 18', () => {
@@ -90,14 +92,16 @@ describe('PgBossSchedulerAdapter on PostgreSQL 18', () => {
     expect(migrated.schemaVersion).toBeTypeOf('number');
 
     connection = createDatabase(isolatedUrl.toString());
-    await connection.db.insert(tenants).values({
-      id: tenantId,
-      name: 'Jobs Adapter Test Tenant',
-      slug: `jobs-adapter-${tenantId.slice(0, 8)}`,
-      timezone: 'America/Argentina/Buenos_Aires',
-      currency: 'ARS',
-      branding: 'initial',
-    });
+    await connection.db.insert(tenants).values(
+      [tenantId, otherTenantId].map((id) => ({
+        id,
+        name: 'Jobs Adapter Test Tenant',
+        slug: `jobs-adapter-${id}`,
+        timezone: 'America/Argentina/Buenos_Aires',
+        currency: 'ARS',
+        branding: 'initial',
+      })),
+    );
 
     runner = new DrizzleTransactionRunner(
       connection.pool,
@@ -132,6 +136,52 @@ describe('PgBossSchedulerAdapter on PostgreSQL 18', () => {
       await admin.pool.query(`DROP DATABASE IF EXISTS "${databaseName}"`);
     }
     await admin.close();
+  });
+
+  it('closes the real pg-boss pool after a queue preparation failure and safely restarts', async () => {
+    const config = readPgBossRuntimeConfig({ JOBS_ENABLED: 'true' });
+    const runtime = createRuntimePgBoss(isolatedUrl.toString(), config);
+    const worker = new PgBossWorkerService(runtime, config, {
+      queues: [HOLD_QUEUE],
+    });
+    const failPreparation = vi.spyOn(runtime, 'createQueue');
+    let backendPid: number | undefined;
+    failPreparation.mockImplementationOnce(async () => {
+      const result = await runtime
+        .getDb()
+        .executeSql('SELECT pg_backend_pid() AS pid');
+      const [row] = result.rows as { pid: number }[];
+      backendPid = row?.pid;
+      throw new Error('queue preparation failed');
+    });
+    try {
+      const start = worker.start();
+      expect(worker.start()).toBe(start);
+      const stop = worker.stop();
+      await expect(start).rejects.toThrow('queue preparation failed');
+      await stop;
+      expect(failPreparation).toHaveBeenCalledTimes(1);
+      expect(runtime.listenerCount('error')).toBe(0);
+      expect(backendPid).toBeTypeOf('number');
+      await vi.waitFor(async () => {
+        const { rows } = await admin.pool.query(
+          'SELECT pid FROM pg_stat_activity WHERE pid = $1',
+          [backendPid],
+        );
+        expect(rows).toEqual([]);
+      });
+
+      await worker.start();
+      expect(runtime.listenerCount('error')).toBe(1);
+      expect(failPreparation).toHaveBeenCalledTimes(2);
+      await worker.start();
+      expect(failPreparation).toHaveBeenCalledTimes(2);
+      await worker.stop();
+      expect(runtime.listenerCount('error')).toBe(0);
+    } finally {
+      failPreparation.mockRestore();
+      await worker.stop();
+    }
   });
 
   it('commits business writes and enqueue atomically and rolls back both on failure', async () => {
@@ -246,7 +296,7 @@ describe('PgBossSchedulerAdapter on PostgreSQL 18', () => {
     ).toHaveLength(1);
   });
 
-  it('executes boss.cancel transactionally inside TransactionScope with rollback support (D3)', async () => {
+  it('cancels transactionally inside TransactionScope with rollback support (D3)', async () => {
     const action = createScheduledAction({
       tenantId,
       kind: HOLD_QUEUE,
@@ -291,5 +341,74 @@ describe('PgBossSchedulerAdapter on PostgreSQL 18', () => {
       id: scheduled.jobId,
     });
     expect(afterCommit[0]?.state).toBe('cancelled');
+  });
+
+  it('rejects foreign scopes and keeps foreign, unowned and missing cancellations indistinguishable', async () => {
+    const action = createScheduledAction({
+      tenantId,
+      kind: HOLD_QUEUE,
+      targetId: randomUUID(),
+      generation: 'ownership',
+      dueAt: '2099-01-01T00:00:00.000Z',
+    });
+    const otherAction = createScheduledAction({
+      ...action,
+      tenantId: otherTenantId,
+      dedupeKey: undefined,
+    });
+    const first = await runner.runInTenant(tenantId.toUpperCase(), (scope) =>
+      adapter.enqueue(scope, action),
+    );
+    const second = await runner.runInTenant(otherTenantId, (scope) =>
+      adapter.enqueue(scope, otherAction),
+    );
+    if (first.kind !== 'scheduled' || second.kind !== 'scheduled') {
+      throw new Error('Expected a job for each tenant');
+    }
+    const unowned = await boss.send(
+      HOLD_QUEUE,
+      {},
+      { singletonKey: 'unowned' },
+    );
+    if (unowned === null) throw new Error('Expected a raw test job');
+    const ref = { tenantId, kind: HOLD_QUEUE, jobId: first.jobId };
+
+    await runner.runInTenant(otherTenantId, async (scope) => {
+      await expect(
+        adapter.enqueue(
+          scope,
+          createScheduledAction({
+            ...action,
+            generation: 'unauthorized',
+            dedupeKey: undefined,
+          }),
+        ),
+      ).rejects.toThrow('does not protect');
+      await expect(adapter.cancel(scope, ref)).rejects.toThrow(
+        'does not protect',
+      );
+      for (const jobId of [ref.jobId, unowned, randomUUID()]) {
+        await expect(
+          adapter.cancel(scope, {
+            ...ref,
+            jobId,
+            tenantId: otherTenantId,
+          }),
+        ).resolves.toBeUndefined();
+      }
+    });
+    const jobs = await boss.findJobs(HOLD_QUEUE);
+    expect(
+      jobs
+        .filter((job) => [first.jobId, second.jobId, unowned].includes(job.id))
+        .map((job) => job.state),
+    ).toEqual(['created', 'created', 'created']);
+    expect(jobs).not.toContainEqual(
+      expect.objectContaining({
+        data: expect.objectContaining({ generation: 'unauthorized' }),
+      }),
+    );
+    const closed = await runner.runInTenant(tenantId, async (scope) => scope);
+    await expect(adapter.cancel(closed, ref)).rejects.toThrow('not open');
   });
 });

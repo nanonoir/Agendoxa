@@ -1,6 +1,6 @@
 // In-process NestJS worker runtime for `pg-boss@12.38.2` (JOB-01, ADR-0005).
-// Uses `migrate: false` (no runtime DDL), `exclusive` queues pre-warmed at
-// startup, `perJobResults: true` so unknown payload versions fail terminally
+// Uses `migrate: false` (no runtime DDL), verifies `exclusive` queues at
+// startup and uses `perJobResults: true` so unknown payload versions fail terminally
 // without retries, bounded concurrency, secret-free error logs, and graceful
 // shutdown (`boss.stop`).
 import type {
@@ -82,8 +82,16 @@ export class PgBossWorkerService
   private readonly reconciliationIntervalMs: number;
   private readonly logger: JobRuntimeLogger;
   private started = false;
-  private reconciling = false;
+  private cleanupPending = false;
+  private transition?: { kind: 'start' | 'stop'; result: Promise<void> };
+  private reconciliation?: Promise<void>;
   private reconciliationTimer: ReturnType<typeof setInterval> | undefined;
+  private readonly onBossError = (error: unknown): void => {
+    this.logger.onRuntimeError({
+      phase: 'pg_boss_event',
+      errorName: error instanceof Error ? error.name : 'unknown_error',
+    });
+  };
 
   constructor(
     private readonly boss: PgBoss | null,
@@ -100,7 +108,7 @@ export class PgBossWorkerService
     handler: JobHandler,
     retryPolicy: JobRetryPolicy = defaultRetryPolicyFor(kind),
   ): void {
-    if (this.started) {
+    if (this.cleanupPending || this.transition) {
       throw new Error(
         `Cannot register handler for "${kind}" after worker startup`,
       );
@@ -109,7 +117,7 @@ export class PgBossWorkerService
   }
 
   registerReconciler(reconciler: ReconciliationRunner): void {
-    if (this.started) {
+    if (this.cleanupPending || this.transition) {
       throw new Error(
         `Cannot register reconciler "${reconciler.name}" after worker startup`,
       );
@@ -125,21 +133,67 @@ export class PgBossWorkerService
     await this.stop();
   }
 
-  async start(): Promise<void> {
-    if (!this.config.enabled || !this.boss || this.started) {
-      return;
+  start(): Promise<void> {
+    if (!this.config.enabled) return Promise.resolve();
+    return this.requestTransition('start', () => this.initialize());
+  }
+
+  stop(): Promise<void> {
+    return this.requestTransition('stop', () => this.dispose(true));
+  }
+
+  // Callers requesting the same transition share its outcome. Opposite
+  // transitions run in request order, including after a rejected start.
+  private requestTransition(
+    kind: 'start' | 'stop',
+    run: () => Promise<void>,
+  ): Promise<void> {
+    const previous = this.transition;
+    if (previous?.kind === kind) return previous.result;
+    const result = (previous?.result ?? Promise.resolve()).then(run, run);
+    const current = { kind, result };
+    this.transition = current;
+    const clear = () => {
+      if (this.transition === current) this.transition = undefined;
+    };
+    void result.then(clear, clear);
+    return result;
+  }
+
+  private async initialize(): Promise<void> {
+    if (this.started) return;
+    if (!this.boss)
+      throw new Error('Durable jobs are enabled but pg-boss is unavailable');
+    if (this.cleanupPending) await this.dispose(false);
+    this.cleanupPending = true;
+    this.boss.on('error', this.onBossError);
+    try {
+      await this.boss.start();
+      await this.prepareQueuesAndHandlers(this.boss);
+      if (this.reconcilers.length > 0) {
+        await this.runReconcilers();
+        if (this.reconciliationIntervalMs > 0) {
+          this.reconciliationTimer = setInterval(() => {
+            void this.runReconcilers();
+          }, this.reconciliationIntervalMs);
+          this.reconciliationTimer.unref();
+        }
+      }
+      this.started = true;
+    } catch (error) {
+      try {
+        await this.dispose(false);
+      } catch (cleanupError) {
+        throw new AggregateError(
+          [error, cleanupError],
+          'pg-boss startup and cleanup failed',
+        );
+      }
+      throw error;
     }
+  }
 
-    this.boss.on('error', (error) => {
-      this.logger.onRuntimeError({
-        phase: 'pg_boss_event',
-        errorName: error instanceof Error ? error.name : 'unknown_error',
-      });
-    });
-
-    await this.boss.start();
-    this.started = true;
-
+  private async prepareQueuesAndHandlers(boss: PgBoss): Promise<void> {
     const allQueues = new Set<JobKind>([
       ...this.queues,
       ...this.handlers.keys(),
@@ -151,14 +205,15 @@ export class PgBossWorkerService
         this.config,
         registered?.retryPolicy,
       );
-      await this.boss.createQueue(kind, options);
-      // Pre-warm queue cache so transactional `cancel(..., { db })` never
-      // performs an uncached pool lookup inside an open `TransactionScope`.
-      await this.boss.getQueue(kind);
+      await boss.createQueue(kind, options);
+      const queue = await boss.getQueue(kind);
+      if (queue?.policy !== 'exclusive') {
+        throw new Error(`Durable queue "${kind}" is missing or not exclusive`);
+      }
     }
 
     for (const registered of this.handlers.values()) {
-      await this.boss.work<unknown>(
+      await boss.work<unknown>(
         registered.kind,
         {
           batchSize: 1,
@@ -169,31 +224,22 @@ export class PgBossWorkerService
         (jobs) => this.handleBatch(registered, jobs),
       );
     }
-
-    if (this.reconcilers.length > 0) {
-      await this.runReconcilers();
-      if (this.reconciliationIntervalMs > 0) {
-        this.reconciliationTimer = setInterval(() => {
-          void this.runReconcilers();
-        }, this.reconciliationIntervalMs);
-        this.reconciliationTimer.unref();
-      }
-    }
   }
 
-  async stop(): Promise<void> {
+  private async dispose(graceful: boolean): Promise<void> {
     if (this.reconciliationTimer) {
       clearInterval(this.reconciliationTimer);
       this.reconciliationTimer = undefined;
     }
-    if (!this.started || !this.boss) {
-      return;
-    }
     this.started = false;
+    if (!this.cleanupPending || !this.boss) return;
+    await this.reconciliation;
     await this.boss.stop({
-      graceful: true,
+      graceful,
       timeout: this.config.shutdownTimeoutMs,
     });
+    this.boss.off('error', this.onBossError);
+    this.cleanupPending = false;
   }
 
   private async handleBatch(
@@ -282,9 +328,16 @@ export class PgBossWorkerService
     }
   }
 
-  private async runReconcilers(): Promise<void> {
-    if (this.reconciling) return;
-    this.reconciling = true;
+  private runReconcilers(): Promise<void> {
+    if (this.reconciliation) return this.reconciliation;
+    this.reconciliation = this.reconcile();
+    return this.reconciliation;
+  }
+
+  private async reconcile(): Promise<void> {
+    // Defer execution until runReconcilers has stored the promise (also when
+    // a reconciler throws synchronously).
+    await Promise.resolve();
     try {
       for (const reconciler of this.reconcilers) {
         try {
@@ -297,7 +350,7 @@ export class PgBossWorkerService
         }
       }
     } finally {
-      this.reconciling = false;
+      this.reconciliation = undefined;
     }
   }
 }
