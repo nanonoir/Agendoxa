@@ -43,7 +43,8 @@ Gate 0: the lane owner approved this ExecPlan and communicated team approval of 
 | **2B.1 Admission policies** | Independent login and reauthentication counters, serialized per-key admission and bounded slots. | Test thresholds, resets, `Retry-After`, serialization, saturation and retention of live blocks directly against the limiter. |
 | **2B.2 Credential admission and incident signal** | Connect those policies to the verified credential flow and bounded best-effort incident work. | Test equivalent public outcomes, independent policy routing, non-counting of verification overload/failure and independence from slow or failed incident writes. Do not retest the full threshold table here. |
 | **2C.1 Current-session lifecycle** | Issue a fresh opaque token and persist its digest only; lookup and revoke the current session. Keep atomic issuance tied to the verified credential and active user. | With doubles, verify successful/denied issuance, stale snapshot and failed commit, independent simultaneous sessions, expiry without renewal and current-session logout. |
-| **2C.2 Atomic session management** | Add port operations for own password change, operator reset/global deactivation, and closing other sessions from authenticated context after reauthentication. No HTTP command or real writes. | Test rollback of each port operation with doubles, both orders of login versus closing others, rejection before writing, and preservation of the current token, CSRF and expiry. Verify PostgreSQL only after INF-01. **Stop here.** |
+| **2C.2 Atomic self-service session management** | Add atomic own-password change and closing other sessions from authenticated context after reauthentication. No HTTP command or real writes. | Test rollback with doubles, both orders versus login, rejection before writing and preservation of the current session when closing others. |
+| **2C.3 Atomic operator reset and global disable** | Complete the application/store boundary for operator reset and global disable: update the credential or user and revoke all sessions without replacement. Do not wire IAM-01 commands. | Test rollback, no replacement session, and both orders versus login with doubles. Verify PostgreSQL only after INF-01. **Stop here.** |
 | **3. Persistence and live API** — `feat/82-session-api` | After #74 resolution **and separate owner authorization**, coordinate the session migration, register API module/wiring, ship PostgreSQL adapter, session endpoints and filters. Revalidate the credential/active state at insertion, implement real lifecycle/revocation primitives and preserve secrets. | Distinct-connection PostgreSQL tests prove old credential cannot race reset/disable to create a surviving session, atomic changes and expiry, logout isolation, 0/1/N memberships, restart persistence and no revocation on recoverable unavailability. HTTP tests verify headers, errors, CSRF/origin and logs; no unauthorized writes. |
 | **4. ACC-01 integration and acceptance** — `feat/82-session-web-integration` | Coordinate one same-origin rewrite/forwarding implementation; document the manual smoke and production requirements without deploying. Integrate actual session and membership dependencies and record acceptance against #82. No polling or new browser automation suite. | Manual browser smoke with real API/DB checks direct entry, internal navigation, two tabs, logout and denial on the next protected request, and outage recovery without false logout. Verify cookie scope, cache behavior and real tenant integration. Archive only after acceptance. |
 
@@ -95,6 +96,12 @@ Carry forward PR #143 and configure the limiter test seam. Test expiry while res
 
 **Checkpoint outcome:** Closed for delivery 2C.1 only. #143 commit `197a4bd` was integrated via `54320e2`. On Node 24, six focused lifecycle/admission tests passed; API lint, typecheck and build passed (rebuilding the database prerequisite first), as did the root format check and `git diff --check`. Independent review passed. The delivery is 600 authored code/test lines. This checkpoint adds no persistence adapter or live API and does not advance or authorize later IAM-03 stages.
 
+### PR #145 review checkpoint (delivery 2C.2 only)
+
+Carry forward PR #144. Revalidate the initiating session with the current clock under the user lock for both self-service mutations. Reject an invalid replacement password before reauthentication. Exercise both lock-time expiries and validation precedence without HTTP or persistence changes.
+
+**Checkpoint outcome:** Closed for delivery 2C.2 only. #144 commit `aa7b3d1` was integrated via `14e81bf`; conflicts were resolved while preserving the base. On Node 24, nine focused session lifecycle/admission tests passed. API lint, typecheck and build, root format check, and `git diff --check` passed. Independent review passed. The isolated change is 600 authored code/test lines against the actual #144 base. No HTTP or persistence changes were included. This closes only this checkpoint; later IAM-03 stages remain active and unauthorized.
+
 ## Progress
 
 - [x] Reconnaissance of IAM-03, IAM-02, consumers and `develop`.
@@ -112,6 +119,7 @@ Carry forward PR #143 and configure the limiter test seam. Test expiry while res
 - [x] PR #142 delivery 2B.1 review checkpoint closed; admission policy evidence and independent review recorded below. No later delivery is advanced.
 - [x] PR #143 delivery 2B.2 review checkpoint closed; focused ordering/incident evidence and independent review recorded below. No later delivery is advanced.
 - [x] PR #144 delivery 2C.1 review checkpoint closed; expiry lifecycle evidence and independent review recorded below. No later delivery is advanced.
+- [x] PR #145 delivery 2C.2 review checkpoint closed; lock-time expiry and validation-precedence evidence and independent review recorded below. No later delivery is advanced.
 - [ ] 2B and 2C independently accepted within the per-PR budget.
 - [ ] Deliveries 1 and 2 independently reviewed and checkpoint reported.
 - [ ] INF-01 resolved and continuation authorized.
@@ -146,6 +154,10 @@ Carry forward PR #143 and configure the limiter test seam. Test expiry while res
 **Delivery 2C.1 evidence:** 592 lines against `18a3a63`. Atomic issuance, lookup without renewal and current-session revocation with doubles. Node 24.23.0: two focused tests, formatting, API lint/typecheck/build passed. Independent review passed without material findings.
 
 **PR #144 checkpoint evidence:** #143 commit `197a4bd` integrated via `54320e2`. Node 24: six focused lifecycle/admission tests; API lint/typecheck/build (database prerequisite rebuilt first), root format check and `git diff --check` passed. Independent review passed. The delivery contains 600 authored code/test lines. This closes only delivery 2C.1's review checkpoint; this ExecPlan remains active and later stages remain pending.
+
+**PR #145 checkpoint evidence:** #144 commit `aa7b3d1` integrated via `14e81bf`, resolving conflicts while preserving the base. On Node 24, nine focused session lifecycle/admission tests, API lint/typecheck/build, root format check, and `git diff --check` passed. Independent review passed. The isolated delivery is 600 authored code/test lines against the actual #144 base. No HTTP or persistence changes were made. This closes only delivery 2C.2's review checkpoint; the ExecPlan remains active and later stages remain pending.
+
+**Delivery 2C.2 evidence:** 592 lines against `dfe744d` after Fix mapped a rejected password hash to `unavailable` before drawing token material or writing. The new regression failed before the fix; after it, 18 focused Identity tests, API lint/typecheck/build and root format check passed in Node 24.23.0. Independent re-review passed. Operator reset and global disable remain together in 2C.3 to retain rollback and race coverage under the ceiling.
 
 ## Decisions
 
