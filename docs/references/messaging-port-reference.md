@@ -12,6 +12,7 @@
 | Core transport port + DI token | `apps/api/src/modules/messaging/application/ports/messaging-transport.port.ts` | Included (pure TypeScript) |
 | Optional session/QR lifecycle port + DI token | `apps/api/src/modules/messaging/application/ports/messaging-session-lifecycle.port.ts` | Included (pure TypeScript) |
 | Ports barrel | `apps/api/src/modules/messaging/application/ports/index.ts` | Included |
+| Authenticated ingress factory (inbound adapters and test fixtures only) | `apps/api/src/modules/messaging/adapters/in/webhook/authenticated-webhook-ingress.factory.ts` | Included (pure TypeScript) |
 | Deterministic doubles + unit tests | `apps/api/test/doubles/messaging-transport.double{.ts,.spec.ts}` | Excluded (`tsconfig.build.json`) |
 | Separated synthetic fixtures | `apps/api/test/conformance/messaging-transport.fixtures.ts` | Excluded (`tsconfig.build.json`) |
 | Reusable conformance suite + boundary tests | `apps/api/test/conformance/messaging-transport.conformance{.ts,.spec.ts}` | Excluded (`tsconfig.build.json`) |
@@ -28,7 +29,7 @@ Neither port is exported from `@agendoxa/shared` (not an HTTP API contract).
 ### Raw-body webhook authentication before normalization (`D4`)
 
 1. The HTTP ingress layer (future `MSG-03/04`) resolves the connection's `TrustedConnectionAssignment` and `WebhookCredentialRef` **once** from backend state, never from payload body fields (`tenantId`, `phone`, `apiKey`, `displayName`).
-2. `verifyWebhookIngress(input)` checks `rawBody.byteLength <= maxBodyBytes` first, authenticates the exact `Uint8Array` bytes and `headers` against `credential` without copying `rawBody`, parses JSON once, and returns a branded `AuthenticatedWebhookIngress` (`AUTHENTICATED_WEBHOOK_INGRESS`).
+2. `verifyWebhookIngress(input)` checks `rawBody.byteLength <= maxBodyBytes` first, authenticates the exact `Uint8Array` bytes and `headers` against `credential` without copying `rawBody`, parses JSON once, and returns a branded `AuthenticatedWebhookIngress` (`AUTHENTICATED_WEBHOOK_INGRESS`). Adapters build it with `createAuthenticatedWebhookIngress` only there, after authenticating the body. The factory lives in `messaging/adapters/in/`, is not exported by the ports barrel, and only inbound adapters and test fixtures import it.
 3. `normalizeEvent(ingress)` accepts only `AuthenticatedWebhookIngress`. Any assignment in `retired`, `stale_binding` (including a mismatched payload instance key), or `ambiguous` state returns `{ kind: 'ignored', reason }` and never becomes a command. A `paused` connection still normalizes inbound events; blocking outbound sends belongs to `messaging`.
 
 ### Pure normalization, scoped identity, and authorship (`D2`)
@@ -41,7 +42,8 @@ Neither port is exported from `@agendoxa/shared` (not an HTTP API contract).
   - `technicalOrigin`: `'customer_inbound' | 'api_echo' | 'native_client' | 'provider_system' | 'unknown'`
   - `authorshipEvidence`: `'customer_inbound_signal' | 'provider_confirmed_self_echo' | 'provider_confirmed_native_human' | 'provider_ambiguous_outbound' | 'insufficient_provider_signal'`
 - An API-sent outbound echo (`technicalOrigin: 'api_echo'`) is reported with `author: 'UNRESOLVED'` and `authorshipEvidence: 'provider_confirmed_self_echo'` — never blindly labeled `AI` (it could be a CRM operator) and never mistaken for native `HUMAN` intervention. Durable correlation belongs to `messaging` (`MSG-05/07`).
-- `providerSentAt` and trusted `receivedAt` remain separate; an invalid or absent `providerSentAt` is omitted (`undefined`), never fabricated from `receivedAt`.
+- Contradictory signals (an inbound direction with a self-echo or other non-customer origin) stay indeterminate: the existing `OUTBOUND` / `UNRESOLVED` fallback does not confirm an outbound message and never becomes a customer command.
+- `providerSentAt` and trusted `receivedAt` remain separate; an absent or invalid `providerSentAt` (including a non-existent calendar date such as February 30) is omitted (`undefined`), never fabricated from `receivedAt`. Intake applies the CON-03 `receivedAt` fallback.
 
 ### Sending, uncertainty, and explicit failure evidence (`D3`)
 

@@ -2,7 +2,7 @@
 // in both `qr_managed` and `provider_managed` capability profiles, and verifies
 // architectural import/export/build boundaries for MSG-02 (#111).
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   DOUBLE_WEBHOOK_SIGNATURE_HEADER,
@@ -128,7 +128,7 @@ function buildDoublePayload(
           identityAndAttributionFixtures.senders.withoutPhoneLid
             .externalSenderId,
         direction: 'INBOUND',
-        providerSentAt: 'not-a-valid-timestamp',
+        providerSentAt: scenario.providerSentAt,
         contentType: 'text',
         text: 'Timestamp inválido del proveedor.',
       };
@@ -154,6 +154,18 @@ function buildDoublePayload(
         technicalOrigin: 'api_echo',
         contentType: 'text',
         text: 'Eco de envío propio por API.',
+      };
+    case 'inbound_contradicting_self_echo':
+      return {
+        eventType: 'message',
+        providerMessageId: 'wamid-contradiction-1',
+        externalSenderId:
+          identityAndAttributionFixtures.senders.withoutPhoneLid
+            .externalSenderId,
+        direction: 'INBOUND',
+        technicalOrigin: 'api_echo',
+        contentType: 'text',
+        text: 'Entrada que contradice un eco propio.',
       };
     case 'outbound_confirmed_native_human':
       return {
@@ -418,6 +430,37 @@ describe('MSG-02 architectural import, export and build boundaries', () => {
       );
     },
   );
+
+  it('keeps the authenticated ingress factory out of application-facing exports', async () => {
+    const barrel =
+      await import('../../src/modules/messaging/application/ports/index.js');
+
+    expect(Object.keys(barrel)).not.toContain(
+      'createAuthenticatedWebhookIngress',
+    );
+  });
+
+  it('lets only messaging inbound adapters and specs import the ingress factory', () => {
+    const sourceRoot = new URL('../../src/', import.meta.url);
+    const offenders = readdirSync(sourceRoot, {
+      recursive: true,
+      encoding: 'utf8',
+    })
+      .map((file) => file.replaceAll('\\', '/'))
+      .filter(
+        (file) =>
+          file.endsWith('.ts') &&
+          !file.endsWith('.spec.ts') &&
+          !file.startsWith('modules/messaging/adapters/in/'),
+      )
+      .filter((file) =>
+        /['"][^'"]*authenticated-webhook-ingress\.factory(?:\.js)?['"]/.test(
+          readFileSync(new URL(file, sourceRoot), 'utf8'),
+        ),
+      );
+
+    expect(offenders).toEqual([]);
+  });
 
   it('does not export the internal messaging port from @agendoxa/shared', () => {
     const sharedIndex = readFileSync(

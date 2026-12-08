@@ -8,7 +8,6 @@
 
 import {
   DEFAULT_WEBHOOK_MAX_BODY_BYTES,
-  createAuthenticatedWebhookIngress,
   type AuthenticatedWebhookIngress,
   type AuthorshipEvidence,
   type ConnectionObservation,
@@ -43,6 +42,7 @@ import {
   type WebhookHeaders,
   type WebhookIngressVerificationResult,
 } from '../../src/modules/messaging/application/ports/index.js';
+import { createAuthenticatedWebhookIngress } from '../../src/modules/messaging/adapters/in/webhook/authenticated-webhook-ingress.factory.js';
 
 const DEFAULT_SUPPORTED_MEDIA_MIME_TYPES: readonly RequiredMediaMimeType[] =
   Object.freeze(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
@@ -167,6 +167,15 @@ function nonEmptyString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/** `Date.parse` rolls days such as February 30 over instead of rejecting them. */
+function isRealCalendarDate(instant: string): boolean {
+  const date = instant.slice(0, 10);
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return (
+    !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(date)
+  );
+}
+
 function validUtcInstant(value: unknown): UtcInstant | undefined {
   const candidate = nonEmptyString(value);
   if (!candidate || !RFC3339_UTC_PATTERN.test(candidate)) {
@@ -233,11 +242,13 @@ function resolveAuthorship(
   const rawDirection = payload.direction;
   const origin = nonEmptyString(payload.technicalOrigin);
 
-  // Only an explicit INBOUND signal (or omitted direction without outbound origin)
-  // classifies as a customer inbound message. Invalid/contradictory direction
-  // values stay unresolved rather than silently becoming customer commands.
+  // Only an explicit INBOUND signal without a contradicting origin (or omitted
+  // direction and origin) classifies as a customer inbound message.
+  // Invalid/contradictory signals, such as an inbound self-echo, stay
+  // unresolved rather than silently becoming customer commands.
   if (
-    rawDirection === 'INBOUND' ||
+    (rawDirection === 'INBOUND' &&
+      (origin === undefined || origin === 'customer_inbound')) ||
     (rawDirection === undefined && origin === undefined)
   ) {
     return {
@@ -634,7 +645,9 @@ export class FakeMessagingTransportDouble implements MessagingTransportPort {
         rawVerifiedPhone && E164_PATTERN.test(rawVerifiedPhone)
           ? rawVerifiedPhone
           : undefined;
-      const providerSentAt = validUtcInstant(payload.providerSentAt);
+      const candidate = validUtcInstant(payload.providerSentAt);
+      const providerSentAt =
+        candidate && isRealCalendarDate(candidate) ? candidate : undefined;
       const quotedProviderMessageId = nonEmptyString(
         payload.quotedProviderMessageId,
       );

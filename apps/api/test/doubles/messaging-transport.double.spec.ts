@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { createAuthenticatedWebhookIngress } from '../../src/modules/messaging/adapters/in/webhook/authenticated-webhook-ingress.factory.js';
 import {
-  createAuthenticatedWebhookIngress,
   type SendTextCommand,
   type TrustedConnectionAssignment,
 } from '../../src/modules/messaging/application/ports/index.js';
@@ -237,6 +237,74 @@ describe('FakeMessagingTransportDouble', () => {
         },
       },
     });
+  });
+
+  it.each(['api_echo', 'native_client', 'ambiguous'])(
+    'keeps an INBOUND message with contradicting %s origin indeterminate',
+    (technicalOrigin) => {
+      const double = new FakeMessagingTransportDouble();
+      const result = double.normalizeEvent(
+        createAuthenticatedWebhookIngress({
+          provider: 'fake-double',
+          assignment: activeAssignment,
+          receivedAt: '2026-12-07T15:02:40.000Z',
+          authenticationKind: 'simulated_double',
+          parsedPayload: {
+            eventType: 'message',
+            providerMessageId: 'wamid-contradiction',
+            externalSenderId: 'lid-42',
+            direction: 'INBOUND',
+            technicalOrigin,
+            contentType: 'text',
+            text: 'Contradictory signals',
+          },
+        }),
+      );
+
+      expect(result).toMatchObject({
+        event: {
+          message: {
+            direction: 'OUTBOUND',
+            author: 'UNRESOLVED',
+            technicalOrigin: 'unknown',
+            authorshipEvidence: 'insufficient_provider_signal',
+          },
+        },
+      });
+    },
+  );
+
+  it.each([
+    ['2028-02-29T10:00:00Z', '2028-02-29T10:00:00Z'],
+    ['2026-12-31T23:30:00-03:00', '2026-12-31T23:30:00-03:00'],
+    ['2026-02-29T10:00:00Z', undefined],
+    ['2026-02-30T10:00:00Z', undefined],
+    ['2026-04-31T10:00:00-03:00', undefined],
+    ['2026-13-01T10:00:00Z', undefined],
+  ])('validates the calendar date of providerSentAt %s', (sentAt, expected) => {
+    const double = new FakeMessagingTransportDouble();
+    const result = double.normalizeEvent(
+      createAuthenticatedWebhookIngress({
+        provider: 'fake-double',
+        assignment: activeAssignment,
+        receivedAt: '2026-12-07T15:02:50.000Z',
+        authenticationKind: 'simulated_double',
+        parsedPayload: {
+          eventType: 'message',
+          providerMessageId: 'wamid-calendar',
+          externalSenderId: 'lid-42',
+          providerSentAt: sentAt,
+          contentType: 'text',
+          text: 'Calendar check',
+        },
+      }),
+    );
+    if (result.kind !== 'normalized' || result.event.kind !== 'message') {
+      throw new Error('Expected a normalized message');
+    }
+
+    expect(result.event.message.providerSentAt).toBe(expected);
+    expect(result.event.message.receivedAt).toBe('2026-12-07T15:02:50.000Z');
   });
 
   it('normalizes connection and qr events and authenticates raw bytes via simulated header', async () => {

@@ -178,7 +178,11 @@ export type ConformanceProviderEventScenario =
       readonly kind: 'inbound_with_provider_sent_at';
       readonly providerSentAt: string;
     }
-  | { readonly kind: 'inbound_with_invalid_provider_sent_at' }
+  | {
+      readonly kind: 'inbound_with_invalid_provider_sent_at';
+      readonly providerSentAt: string;
+    }
+  | { readonly kind: 'inbound_contradicting_self_echo' }
   | {
       readonly kind: 'inbound_for_shared_sender_id';
       readonly providerMessageId: string;

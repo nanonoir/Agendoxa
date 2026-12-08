@@ -706,19 +706,25 @@ export function runMessagingTransportConformanceSuite(
             }),
           ),
         );
-        const invalid = expectNormalizedMessage(
-          ctx.port.normalizeEvent(
-            await authenticateScenario(ctx, {
-              kind: 'inbound_with_invalid_provider_sent_at',
-            }),
-          ),
-        );
-
         expect(valid.providerSentAt).toBe(FIXTURE_TIMESTAMPS.providerSentAt);
         expect(valid.receivedAt).toBe(FIXTURE_TIMESTAMPS.receivedAt);
 
-        expect(invalid.providerSentAt).toBeUndefined();
-        expect(invalid.receivedAt).toBe(FIXTURE_TIMESTAMPS.receivedAt);
+        for (const providerSentAt of [
+          'not-a-valid-timestamp',
+          '2026-02-30T14:00:00.000Z',
+        ]) {
+          const invalid = expectNormalizedMessage(
+            ctx.port.normalizeEvent(
+              await authenticateScenario(ctx, {
+                kind: 'inbound_with_invalid_provider_sent_at',
+                providerSentAt,
+              }),
+            ),
+          );
+
+          expect(invalid.providerSentAt).toBeUndefined();
+          expect(invalid.receivedAt).toBe(FIXTURE_TIMESTAMPS.receivedAt);
+        }
       });
     });
 
@@ -873,6 +879,24 @@ export function runMessagingTransportConformanceSuite(
           technicalOrigin: 'unknown',
           authorshipEvidence: 'insufficient_provider_signal',
         });
+      });
+    });
+
+    describe('7b. Contradictory inbound and self-echo signals', () => {
+      it('never turns a contradictory event into a customer command', async () => {
+        const ctx = harness.createContext();
+
+        const message = expectNormalizedMessage(
+          ctx.port.normalizeEvent(
+            await authenticateScenario(ctx, {
+              kind: 'inbound_contradicting_self_echo',
+            }),
+          ),
+        );
+
+        expect(['UNRESOLVED', 'AMBIGUOUS']).toContain(message.author);
+        expect(message.authorshipEvidence).not.toBe('customer_inbound_signal');
+        expect(message.technicalOrigin).not.toBe('customer_inbound');
       });
     });
 
