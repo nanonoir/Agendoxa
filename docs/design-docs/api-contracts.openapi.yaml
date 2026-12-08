@@ -297,10 +297,13 @@ paths:
         Exact `Origin`, `X-CSRF-Token` and that password are required. The password
         check uses the reauthentication limit. A wrong password is `403`
         `reauthentication_failed` and does not end this session. This operation
-        does not take `Idempotency-Key` and is not replayed (API-DM-10). A lost
-        response stays uncertain: `GET /session` confirms only this session.
-        Do not retry automatically. A later explicit request can end sessions
-        established after the earlier attempt. Every response is `no-store`.
+        does not take `Idempotency-Key` and is not replayed (API-DM-10).
+        If the response is lost or the result is indeterminate, the CRM keeps
+        the current session and tells the user it could not confirm that the other
+        sessions ended. `GET /session` checks only the current session, not the
+        revocation. Never retry automatically. To repeat, require explicit user
+        confirmation and ask for the current password again. That new request may
+        end sessions established after the earlier attempt. Every response is `no-store`.
       security:
         - sessionCookie: []
           csrfToken: []
@@ -357,6 +360,11 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '503':
           $ref: '#/components/responses/SessionUnavailable'
+          description: |
+            A required dependency or reauthentication admission is temporarily
+            unavailable. Code `external_dependency`, no reason. The outcome can
+            be indeterminate: `503` does not guarantee that revocation did not
+            occur. This operation does not revoke or clear the current session.
   /tenants/{tenantId}/me:
     get:
       tags: [identity]
