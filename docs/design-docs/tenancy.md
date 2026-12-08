@@ -1,6 +1,6 @@
 # DOM-02 — Tenant Isolation, Ownership and Portability
 
-> **Status:** In Review — proposal; **not team-ratified or implemented**. The MSG-01 channel proposal of 2026-12-07 adjusts connection cardinality and entry context below. [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md) are `Proposed`.
+> **Status:** In Review. Connection cardinality and entry context follow the accepted [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md). This does not ratify the rest of this design or imply implementation.
 > **Prepared:** 2026-11-05, on top of the [DOM-01 ERD](./erd.md), itself in review ([PR #26](https://github.com/nanonoir/Agendoxa/pull/26)).
 > **Scope:** How data ownership, isolation and future single-tenant moves work on the logical model, for shared and dedicated installations.
 > **Out of scope:** RLS, guards and authorization policies as implementation; Drizzle schema and migrations; export/import tooling; moves between servers; dedicated infrastructure setup.

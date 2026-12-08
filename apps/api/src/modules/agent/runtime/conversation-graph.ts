@@ -446,7 +446,13 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
         if (!checkControl()) return { kind: 'superseded' };
         if (this.now() >= deadlineMs) return failed('timeout');
         if (!thread.unfinished) return failed('unavailable');
-      } else if (thread.unfinished) return failed('unavailable');
+      } else if (
+        thread.unfinished ||
+        (thread.exists &&
+          !thread.retired &&
+          thread.values.version !== CONVERSATION_STATE_VERSION)
+      )
+        return failed('unavailable');
 
       const controller = new AbortController();
       const cancel = signal
