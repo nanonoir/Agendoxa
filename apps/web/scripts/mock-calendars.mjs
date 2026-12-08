@@ -6,6 +6,7 @@ import {
   problemSchema,
   resourceListSchema,
   tenantContextViewSchema,
+  uuidSchema,
 } from "@agendoxa/shared";
 import {
   isExceptionInput,
@@ -220,7 +221,12 @@ export async function handleMockCalendars(request, response) {
     if (method === "GET")
       return send(response, 200, { rules: demo.rules.get(calendar) });
     const body = await readBody(request).catch(() => null);
-    if (!isObject(body) || weeklyRulesError(body.rules)) return invalid();
+    if (
+      !isObject(body) ||
+      Object.keys(body).length !== 1 ||
+      weeklyRulesError(body.rules)
+    )
+      return invalid();
     if (!demo.calendars.has(calendar)) return missing();
     demo.rules.set(calendar, body.rules);
     return send(response, 200, { rules: body.rules });
@@ -233,14 +239,16 @@ export async function handleMockCalendars(request, response) {
     if (
       !from.success ||
       !to.success ||
-      Date.parse(from.data) >= Date.parse(to.data)
+      Date.parse(from.data) >= Date.parse(to.data) ||
+      (calendarId !== null && !uuidSchema.safeParse(calendarId).success)
     )
       return invalid();
-    if (calendarId && !demo.calendars.has(calendarId)) return missing();
+    if (calendarId !== null && !demo.calendars.has(calendarId))
+      return missing();
     const items = [...demo.exceptions.values()]
       .filter(
         (item) =>
-          (!calendarId || item.calendarId === calendarId) &&
+          (calendarId === null || item.calendarId === calendarId) &&
           Date.parse(item.startAt) < Date.parse(to.data) &&
           Date.parse(item.endAt) > Date.parse(from.data),
       )

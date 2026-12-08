@@ -37,6 +37,7 @@ const localTime = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 export function isWeeklyRule(value) {
   return (
     isObject(value) &&
+    Object.keys(value).length === 3 &&
     weekdays.some((day) => day === value.weekday) &&
     typeof value.startTime === "string" &&
     localTime.test(value.startTime) &&
@@ -71,10 +72,13 @@ export function weeklyRulesError(rules) {
   return null;
 }
 
+const exceptionInputKeys = ["calendarId", "kind", "startAt", "endAt", "reason"];
+
 /** @param {unknown} value @returns {value is ExceptionInput} */
 export function isExceptionInput(value) {
   return (
     isObject(value) &&
+    Object.keys(value).every((key) => exceptionInputKeys.includes(key)) &&
     uuidSchema.safeParse(value.calendarId).success &&
     (value.kind === "BLOCK" || value.kind === "OPENING") &&
     typeof value.startAt === "string" &&
@@ -89,11 +93,12 @@ export function isExceptionInput(value) {
 
 /** @param {unknown} value @returns {value is AvailabilityException} */
 export function isAvailabilityException(value) {
+  if (!isObject(value)) return false;
+  const { id, createdByMembershipId, ...input } = value;
   return (
-    isObject(value) &&
-    uuidSchema.safeParse(value.id).success &&
-    uuidSchema.safeParse(value.createdByMembershipId).success &&
-    value.reason !== undefined &&
-    isExceptionInput(value)
+    uuidSchema.safeParse(id).success &&
+    uuidSchema.safeParse(createdByMembershipId).success &&
+    input.reason !== undefined &&
+    isExceptionInput(input)
   );
 }
