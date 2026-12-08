@@ -1,7 +1,7 @@
 # Messaging port reference (`MSG-02`)
 
 > **Status:** Implemented in [MSG-02 #111](https://github.com/nanonoir/Agendoxa/issues/111) on branch `feat/111-messaging-port`, reconciled against `origin/develop` (`6d377cd`, including [MSG-01 #110](https://github.com/nanonoir/Agendoxa/issues/110) / [PR #135](https://github.com/nanonoir/Agendoxa/pull/135) merged at `699cea8` from `36a73a3`).
-> **Authoritative references:** [ADR-0002](../design-docs/decisions/ADR-0002-whatsapp-provider-strategy.md), [ADR-0003](../design-docs/decisions/ADR-0003-whatsapp-connections-and-handoff.md), [CON-03 integration contracts](../design-docs/integration-contracts.md), [CON-01 modules](../design-docs/modules.md), and the [MSG-02 ExecPlan](../exec-plans/completed/msg-02-messaging-port-and-doubles.md). *(Note: `ADR-0002` and `ADR-0003` were merged verbatim at `699cea8` and still display `Proposed` in their own headers; MSG-02 does not alter MSG-01 ADR files.)*
+> **Authoritative references:** [ADR-0002](../design-docs/decisions/ADR-0002-whatsapp-provider-strategy.md), [ADR-0003](../design-docs/decisions/ADR-0003-whatsapp-connections-and-handoff.md), [CON-03 integration contracts](../design-docs/integration-contracts.md), [CON-01 modules](../design-docs/modules.md), and the [MSG-02 ExecPlan](../exec-plans/completed/msg-02-messaging-port-and-doubles.md). The two ADRs are now `Accepted`; MSG-02's historical record reflects their status when the port was delivered.
 
 ## 1. Purpose and ownership boundary
 
