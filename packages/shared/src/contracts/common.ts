@@ -5,6 +5,15 @@ import { z } from "zod";
 
 export const uuidSchema = z.uuid();
 
+// Instante UTC RFC 3339 con sufijo `Z` (schema `Instant`).
+export const instantSchema = z
+  .string()
+  .regex(
+    /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$/,
+  );
+
+export const phoneE164Schema = z.string().regex(/^\+[1-9][0-9]{1,14}$/);
+
 // Decimal exacto, no negativo, con dos decimales; nunca un número JSON.
 export const moneySchema = z
   .string()
