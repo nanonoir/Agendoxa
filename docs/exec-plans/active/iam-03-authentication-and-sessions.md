@@ -69,6 +69,12 @@ Report the individual diff and size for each PR against its actual base and the 
 
 **Checkpoint outcome:** Closed for delivery 1 only. PR #139's delivery 1 review passed with no material issues. [ADR-0001](../../design-docs/decisions/ADR-0001-crm-session-security.md) links to the verified PR record of the owner-reported cookie-scope agreement. Formal voting evidence and the vote date remain pending, so the ADR remains `Proposed`. This does not advance or authorize any later delivery.
 
+### PR #141 review checkpoint (delivery 2A only)
+
+Reconcile with PR #139 without rewriting either branch. Reject expired waiters at handoff using monotonic time and reject invalid bcrypt costs before hashing the decoy. Document the fixed-cost policy after issuance, with any transition deferred. Verify delayed-timer handoff, invalid costs and the focused verifier/session checks. No live API, migrations or later IAM-03 deliveries.
+
+**Checkpoint outcome:** Closed for delivery 2A only. The local branch was reconciled with #139 commit `cda24b2` (base integration commit `351776e`) without rewriting either branch. The delayed-timer handoff and invalid-cost regression tests both failed before the fix and passed afterward. Fixed bcrypt cost 12 applies after issuance; any future cost transition is deferred. Independent review passed; the optional slot-recovery assertion was applied and its focused rerun passed. No live API, migrations, or later IAM-03 delivery is included or authorized.
+
 ## Progress
 
 - [x] Reconnaissance of IAM-03, IAM-02, consumers and `develop`.
@@ -80,8 +86,9 @@ Report the individual diff and size for each PR against its actual base and the 
 - [x] Documented the lane owner's account of the WhatsApp vote in the PR 1 base; no formal GitHub record or publication performed.
 - [x] Delivery 1 review amendments independently reviewed; the only finding was corrected in G-6.
 - [x] PR #139 delivery 1 review checkpoint closed; no material issues, with evidence recorded below. This is not delivery advancement.
+- [x] 2A evidence carried to the updated base and verified; PR #141 review checkpoint closed for delivery 2A only.
 - [x] Delivery 1B contract implemented and independently accepted.
-- [ ] 2A evidence carried to the updated base and verified.
+- [x] 2A evidence carried to the updated base and verified.
 - [ ] 2B and 2C independently accepted within the per-PR budget.
 - [ ] Deliveries 1 and 2 independently reviewed and checkpoint reported.
 - [ ] INF-01 resolved and continuation authorized.
@@ -100,6 +107,8 @@ Report the individual diff and size for each PR against its actual base and the 
 **Delivery 1B evidence:** on Node 24.23.0, shared build, shared/API lint and typecheck, 14 focused session contract tests and targeted formatting passed. Independent review passed with no material findings; 139 lines of code, tests and fixtures against `a2054ec`. The contract is local only: no endpoint, persistence, retry engine or disclosure of credential material.
 
 **Delivery 2 evidence before the base update:** first draft (`4c5d199`) was rejected for exceeding budget and using non-atomic write boundaries. 2A (`a106c38`) passed independent review after routing incompatible bcrypt prefixes through the dummy verifier; Node 24.23.0, six tests, lint/typecheck/build passed (515 lines of code, tests and configuration). The 2B draft (`81e5deb`) passed five tests and lint/typecheck/build on Node 24, but adds 886 lines and is not accepted. Preserve it as source material; reduce duplication or propose a coherent split without dropping coverage or increasing the limit.
+
+**PR #141 delivery 2A checkpoint evidence:** On Node 24.23.0, the shared/database prerequisite and API builds, 18 focused verifier/session tests, shared/API lint and typecheck, root format check, and `git diff --check` passed. Both new regression tests (delayed-timer handoff and invalid bcrypt cost) were confirmed failing before the fix and passing after it. Independent review passed; the optional slot-recovery assertion was applied and its focused rerun passed. The fixed bcrypt cost is 12 after issuance; a future transition remains deferred. Publication is pending the orchestrator. This closes only the 2A review checkpoint; no API, migration, or subsequent IAM-03 work is advanced.
 
 ## Decisions
 
