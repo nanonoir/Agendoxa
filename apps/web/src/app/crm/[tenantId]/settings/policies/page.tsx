@@ -31,12 +31,11 @@ import {
   policyScopeLabels,
 } from "./policy-copy";
 import { AssignmentForm, PolicyForm } from "./policy-forms";
+import { PolicyFilters } from "./policy-filters";
 
 type Props = PageProps<"/crm/[tenantId]/settings/policies">;
 
 const panel = "space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
-const select =
-  "min-h-11 w-full min-w-0 rounded-md border border-border bg-background px-2 text-sm";
 const button =
   "min-h-11 rounded-md border border-border px-3 text-sm font-medium";
 const headings = {
@@ -75,15 +74,15 @@ async function loadPolicies(
   ]);
   const activeServices = services.filter((item) => item.isActive);
   const service =
-    activeServices.find(({ id }) => id === filters.service) ??
-    activeServices[0];
+    filters.service === undefined
+      ? activeServices[0]
+      : activeServices.find(({ id }) => id === filters.service);
   const resources = service
     ? (await getPolicyResources(tenantId, service.id)).filter(
         (item) => item.isActive,
       )
     : [];
-  const resource =
-    resources.find(({ id }) => id === filters.resource) ?? resources[0];
+  const resource = resources.find(({ id }) => id === filters.resource);
   const scope = policyScopes.find((item) => item === filters.scope) ?? "TENANT";
   let target: PolicyTarget | null = null;
   if (scope === "TENANT") target = { scope };
@@ -148,55 +147,14 @@ async function PolicyDetails({ params, searchParams }: Props) {
       ? [...overrideNumbers, ...tenantNumbers]
       : overrideNumbers;
   return (
-    <>
-      <form method="get" className="grid items-end gap-3 sm:grid-cols-3">
-        <label className="grid min-w-0 gap-1 text-sm">
-          Ámbito de edición
-          <select name="scope" defaultValue={scope} className={select}>
-            {policyScopes.map((item) => (
-              <option key={item} value={item}>
-                {policyScopeLabels[item]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="grid min-w-0 gap-1 text-sm">
-          Servicio
-          <select
-            name="service"
-            defaultValue={service?.id}
-            className={select}
-            disabled={!service}
-          >
-            {activeServices.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="grid min-w-0 gap-1 text-sm">
-          Recurso compatible
-          <select
-            name="resource"
-            defaultValue={resource?.id}
-            className={select}
-            disabled={!resource}
-          >
-            {resources.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div>
-          <button type="submit" className={button}>
-            Ver políticas
-          </button>
-        </div>
-      </form>
-
+    <PolicyFilters
+      key={JSON.stringify([filters.scope, filters.service, filters.resource])}
+      scope={scope}
+      serviceId={service?.id}
+      resourceId={resource?.id}
+      services={activeServices.map(({ id, name }) => ({ id, name }))}
+      resources={resources.map(({ id, name }) => ({ id, name }))}
+    >
       <section aria-labelledby="policy-editor" className={panel}>
         <div className="space-y-1">
           <h2 className="text-lg font-semibold" id="policy-editor">
@@ -212,7 +170,9 @@ async function PolicyDetails({ params, searchParams }: Props) {
         </div>
         {!target ? (
           <p className="text-sm">
-            Elegí un servicio o recurso para consultar su política.
+            {scope === "RESOURCE"
+              ? "Elegí un recurso compatible para editar su política."
+              : "Elegí un servicio disponible para consultar su política."}
           </p>
         ) : canEdit ? (
           <>
@@ -305,7 +265,7 @@ async function PolicyDetails({ params, searchParams }: Props) {
           </p>
         )}
       </section>
-    </>
+    </PolicyFilters>
   );
 }
 
