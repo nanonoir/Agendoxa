@@ -542,7 +542,14 @@ describe('JOB-01 pg-boss worker & reliability on PostgreSQL 18', () => {
       expect(sendAttempts).toBe(1); // 0 blind retries for external sends
       expect(versionHandlerCalls).toBe(0); // unknown version never invokes domain code
 
-      await boss.supervise(dbRetryQueue);
+      // If a background supervise pass was already in flight before the job
+      // reached `failed`, a single `supervise()` call awaits that older pass.
+      // Re-run supervise once settled so cached queue counts reflect the failure.
+      await waitFor(async () => {
+        await boss.supervise(dbRetryQueue);
+        const latest = await adapter.getQueueStats(dbRetryQueue);
+        return latest.failedCount >= 1;
+      });
       const stats = await adapter.getQueueStats(dbRetryQueue);
       expect(stats.kind).toBe(dbRetryQueue);
       expect(stats.failedCount).toBeGreaterThanOrEqual(1);
