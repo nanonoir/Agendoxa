@@ -13,7 +13,7 @@
 | Nahuel Noir (`@nanonoir`, author) | In favor of ADR-0005; expressly approves applying DOC-03 to this decision | Vote confirmed 2026-12-07; [authorized record in PR #157](https://github.com/nanonoir/Agendoxa/pull/157#issuecomment-7511402802) |
 | Nuria (`@Nuriaa05`) | Formal approval of ADR-0005 and the incremental plan | [GitHub APPROVED review, 2026-12-08](https://github.com/nanonoir/Agendoxa/pull/157#pullrequestreview-6233987955) |
 
-No other votes are attributed. [DOC-03 #20](https://github.com/nanonoir/Agendoxa/issues/20) remains open with its general approval criterion pending. [Agustín's vote on MSG-01](https://github.com/nanonoir/Agendoxa/pull/135#pullrequestreview-6228036567) explicitly supports applying DOC-03 to ADR-0002 and ADR-0003, not to ADR-0005 or to DOC-03 globally.
+No other votes are attributed. [Agustín's vote on MSG-01](https://github.com/nanonoir/Agendoxa/pull/135#pullrequestreview-6228036567) explicitly supports applying DOC-03 to ADR-0002 and ADR-0003, not to ADR-0005 or to DOC-03 globally. [DOC-03's general adoption](../governance.md) has a separate record.
 
 ## Context
 
@@ -23,7 +23,7 @@ Functional Increment 01 requires durable delayed and asynchronous work across mu
 
 - **Reservations ([RES-05 #95](https://github.com/nanonoir/Agendoxa/issues/95)):** expire conversational HOLDs after their deadline plus the configurable admission margin without losing expiries across API restarts.
 - **Messaging ([MSG-05 #114](https://github.com/nanonoir/Agendoxa/issues/114)):** group persisted inbound messages after the 5-second quiet window and resume work safely after crashes without blind resends.
-- **Notifications ([NOT-01 #117](https://github.com/nanonoir/Agendoxa/issues/117)):** CON-03 defines durable dispatch/recovery jobs for transactional notices; [MSG-01 #110 / PR #135](https://github.com/nanonoir/Agendoxa/pull/135) (merged on `develop`, ADRs `Proposed` pending team vote) narrows NOT-01 in Increment 01 to internal CRM projections that no longer require JOB-01 as a mandatory gate unless durable projection recovery needs it.
+- **Notifications ([NOT-01 #117](https://github.com/nanonoir/Agendoxa/issues/117)):** CON-03 defines durable dispatch/recovery jobs for transactional notices; [MSG-01 #110](https://github.com/nanonoir/Agendoxa/issues/110) narrows NOT-01 in Increment 01 to internal CRM projections that no longer require JOB-01 as a mandatory gate unless durable projection recovery needs it.
 
 Under [DOC-03 §1](../governance.md#1-niveles-de-decisión), introducing the durable job queue is a **Level 3 (global)** decision because it adds a shared stack component to the platform and interacts with transactional invariants and PostgreSQL capacity.
 
@@ -79,6 +79,6 @@ Without one shared durable scheduling mechanism, each consuming lane would eithe
 ## Relations
 
 - Operationalizes [CON-03 INT-DM-03, INT-DM-04, INT-DM-10, and INT-DM-11](../integration-contracts.md#3-idempotency-transactions-and-recovery) and [roadmap T-4](../../references/roadmap.md#23-decisiones-técnicas-tomadas-en-la-auditoría) while respecting [CON-01 MOD-DM-08](../modules.md#mod-dm-08-the-initiating-use-case-owns-the-transaction); extends the `SchedulerPort` sketch in CON-03 §3 with explicit best-effort cancellation required by [JOB-01 #86](https://github.com/nanonoir/Agendoxa/issues/86).
-- Compatible with [ADR-0002](./ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./ADR-0003-whatsapp-connections-and-handoff.md) (`MSG-01 #110`, merged on `develop` as `Proposed`, pending vote) regarding `NOT-01 #117` without ratifying them.
+- Compatible with [ADR-0002](./ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./ADR-0003-whatsapp-connections-and-handoff.md) regarding `NOT-01 #117`. Those ADRs have their own agreement records.
 - Aligns with `INF-01 #74` PR `#137` (`TenantsModule` runner composition and `module-graph.spec.ts`) and PR `#138` ([ADR-0004](./ADR-0004-drizzle-orm-in-api-adapters.md), merged on `develop`, direct `drizzle-orm` operators via pnpm catalog).
 - **Numbering coordination:** ADR-0001 (`IAM-03 #82`, PR #139), ADR-0002/ADR-0003 (`MSG-01 #110`, PR #135), and ADR-0004 (`INF-01 #74`, PR #138) are already indexed on `develop`. This PR adds ADR-0005 without modifying their status.

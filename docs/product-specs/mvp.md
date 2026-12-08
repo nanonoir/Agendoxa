@@ -26,7 +26,7 @@ Build a **B2B, multi-tenant booking and customer-service platform** for business
 
 1. **Booking core and business management:** A single authoritative engine for availability, bookings, business policies, customer restrictions, payments, and operational records.
 2. **Mobile-first CRM and informational landing page:** Staff/Admin agenda and administration via authenticated web UI; public business details and WhatsApp calls to action, **without web booking**.
-3. **Conversational customer service:** Individual WhatsApp conversations through a provider-neutral messaging boundary. The proposed provider is WAHA, on a private network, with GOWS only after its own qualification and with no automatic fallback. LangGraph calls authorized backend use cases; human intervention remains available. See [ADR-0002](../design-docs/decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](../design-docs/decisions/ADR-0003-whatsapp-connections-and-handoff.md), both `Proposed`.
+3. **Conversational customer service:** Individual WhatsApp conversations through a provider-neutral messaging boundary. The accepted provider strategy is WAHA, on a private network, with GOWS only after its own qualification and with no automatic fallback. LangGraph calls authorized backend use cases; human intervention remains available. See [ADR-0002](../design-docs/decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](../design-docs/decisions/ADR-0003-whatsapp-connections-and-handoff.md), both `Accepted`.
 
 ### 2.2 Initial Validation Verticals
 
