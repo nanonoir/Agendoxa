@@ -67,6 +67,29 @@ export function tenantTransactionOf(
   return entry.transaction;
 }
 
+/**
+ * Takes several tenant guards, in ascending ID order, inside a transaction that
+ * a persistence adapter opened itself for a global operation. Resolves `false`
+ * at the first missing tenant. The scope handed to the guard ends here.
+ */
+export async function lockTenants(
+  transaction: DatabaseTransaction,
+  guard: TenantGuard,
+  tenantIds: readonly string[],
+): Promise<boolean> {
+  const scope = Object.freeze({}) as unknown as TransactionScope;
+  openTransactions.set(scope, transaction);
+  try {
+    // Default sort compares code units: the same order under any process locale.
+    for (const tenantId of [...new Set(tenantIds)].sort()) {
+      if (!(await guard.lock(scope, tenantId))) return false;
+    }
+    return true;
+  } finally {
+    openTransactions.delete(scope);
+  }
+}
+
 export class DrizzleTransactionRunner implements TransactionRunner {
   private readonly current = new AsyncLocalStorage<TransactionScope>();
 

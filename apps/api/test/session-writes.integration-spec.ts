@@ -14,6 +14,7 @@ import {
   DrizzleSessionWriter,
   SessionStoreError,
 } from '../src/modules/identity/adapters/out/persistence/drizzle-session-writer.js';
+import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
 
 const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
@@ -34,6 +35,7 @@ const migrationsFolder = fileURLToPath(
 const verifier = 'synthetic-verifier-marker';
 const now = new Date('2030-01-01T00:00:00Z');
 const clock = { now: () => now };
+const guard = new DrizzleTenantGuard();
 
 const newSession = (expiresAt = new Date('2030-01-31T00:00:00Z')) => ({
   tokenDigest: randomBytes(32).toString('hex'),
@@ -138,7 +140,7 @@ describe('session writes on PostgreSQL', () => {
     connection = createDatabase(isolatedUrl.toString());
     observer = createDatabase(isolatedUrl.toString());
     await migrate(connection.db, { migrationsFolder });
-    writer = new DrizzleSessionWriter(connection.pool);
+    writer = new DrizzleSessionWriter(connection.pool, guard);
   }, 60_000);
 
   afterAll(async () => {
@@ -286,7 +288,7 @@ describe('session writes on PostgreSQL', () => {
   it('bounds the lock wait and leaves sessions and the pool intact', async () => {
     const userId = await person();
     const digest = await issued(userId);
-    const impatient = new DrizzleSessionWriter(connection.pool, 200);
+    const impatient = new DrizzleSessionWriter(connection.pool, guard, 200);
 
     await holding(lockUser, [userId], async () => {
       for (const attempt of [
@@ -361,14 +363,17 @@ describe('session writes on PostgreSQL', () => {
 
     const reset = (userId: string) =>
       writer.resetCredential({ userId, credentialRef: next, at: now });
+    const deactivate = (userId: string, by = writer) =>
+      by.deactivate({ userId, at: now });
     const run = (
-      operation: (typeof operations)[number] | 'resetCredential',
+      operation: (typeof operations)[number] | 'resetCredential' | 'deactivate',
       userId: string,
       initiatingDigest: string,
       by = clock,
       replacement = newSession(),
     ) => {
       if (operation === 'resetCredential') return reset(userId);
+      if (operation === 'deactivate') return deactivate(userId);
       const input = {
         userId,
         verifiedSnapshot: verifier,
@@ -502,7 +507,8 @@ describe('session writes on PostgreSQL', () => {
     });
 
     it('serializes with issuance in both orders', async () => {
-      for (const operation of [...operations, 'resetCredential'] as const) {
+      const global = ['resetCredential', 'deactivate'] as const;
+      for (const operation of [...operations, ...global]) {
         for (const first of ['issue', 'mutation'] as const) {
           const userId = await person();
           const initiator = await issued(userId);
@@ -523,7 +529,7 @@ describe('session writes on PostgreSQL', () => {
             },
           );
 
-          // A new credential makes a later login's verification stale.
+          // A new credential or a disabled user rejects a later login.
           const stale = first === 'mutation' && operation !== 'closeOthers';
           await expect(leader).resolves.toBe('committed');
           await expect(follower).resolves.toBe(
@@ -578,19 +584,20 @@ describe('session writes on PostgreSQL', () => {
       expect(await stored(otherId)).toEqual(new Map([[foreign, null]]));
     });
 
-    it('rolls back a reset that fails after revoking only some sessions', async () => {
+    it('rolls back operator writes that fail after revoking only some sessions', async () => {
       const userId = await person();
       const digests = [await issued(userId), await issued(userId)];
       const row = () =>
         observer.pool.query('SELECT * FROM users WHERE id = $1', [userId]);
       const { rows: before } = await row();
-      // Raises PT001 only on reaching a second session, with the new
-      // credential and the first revocation already written.
+      // Raises PT001 only on reaching a second session, with the user change
+      // and the first revocation already written.
       await observer.pool.query(`
         CREATE FUNCTION fail_partial() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
           IF EXISTS (SELECT 1 FROM user_sessions s JOIN users u ON u.id = s.user_id
-            WHERE u.id = NEW.user_id AND u.credential_ref = '${next}'
+            WHERE u.id = NEW.user_id
+              AND (u.credential_ref = '${next}' OR u.status = 'DISABLED')
               AND s.revoked_at IS NOT NULL)
           THEN RAISE EXCEPTION USING ERRCODE = 'PT001';
           END IF;
@@ -599,10 +606,12 @@ describe('session writes on PostgreSQL', () => {
         CREATE TRIGGER fail_partial BEFORE UPDATE ON user_sessions
           FOR EACH ROW EXECUTE FUNCTION fail_partial()`);
       try {
-        expectRedacted(await failureOf(reset(userId)), 'PT001', [
-          ...digests,
-          next,
-        ]);
+        for (const mutate of [reset, deactivate]) {
+          expectRedacted(await failureOf(mutate(userId)), 'PT001', [
+            ...digests,
+            next,
+          ]);
+        }
       } finally {
         await observer.pool.query('DROP FUNCTION fail_partial() CASCADE');
       }
@@ -611,6 +620,177 @@ describe('session writes on PostgreSQL', () => {
         new Map(digests.map((digest) => [digest, null])),
       );
       expect(connection.pool.totalCount).toBe(connection.pool.idleCount);
+    });
+
+    /** A business with its Admin role and a custom one. */
+    const business = async (id: string = randomUUID()) => {
+      await observer.pool.query(
+        "INSERT INTO tenants (id, name, slug, timezone, currency) VALUES ($1, 'Synthetic', $2, 'America/Argentina/Buenos_Aires', 'ARS')",
+        [id, id],
+      );
+      await observer.pool.query(
+        "INSERT INTO roles (tenant_id, name, system_key, is_protected) VALUES ($1, 'Admin', 'ADMIN', true), ($1, 'Desk', NULL, false)",
+        [id],
+      );
+      return id;
+    };
+    const insertMember = `INSERT INTO tenant_memberships (user_id, tenant_id, role_id, status, deactivated_at)
+      SELECT $1, tenant_id, id, $4::membership_status,
+        CASE WHEN $4 = 'DEACTIVATED' THEN now() END
+      FROM roles WHERE tenant_id = $2 AND name = $3`;
+    const join = (
+      userId: string,
+      tenantId: string,
+      role = 'Admin',
+      status = 'ACTIVE',
+    ) => observer.pool.query(insertMember, [userId, tenantId, role, status]);
+    const statusOf = async (userId: string) => {
+      const { rows } = await observer.pool.query<{ status: string }>(
+        'SELECT status FROM users WHERE id = $1',
+        [userId],
+      );
+      return rows[0].status;
+    };
+    const untouched = async (userId: string, digest: string) => {
+      expect(await statusOf(userId)).toBe('ACTIVE');
+      expect(await stored(userId)).toEqual(new Map([[digest, null]]));
+    };
+
+    it('disables the user and revokes every session without issuing one', async () => {
+      const [userId, otherId] = [await person(), await person()];
+      const [shared, staffed, former] = [
+        await business(),
+        await business(),
+        await business(),
+      ];
+      await join(userId, shared);
+      await join(otherId, shared);
+      await join(userId, staffed, 'Desk');
+      await join(userId, former, 'Admin', 'DEACTIVATED');
+      const digests = [await issued(userId), await issued(userId)];
+      const foreign = await issued(otherId);
+
+      await expect(deactivate(userId)).resolves.toBe('committed');
+
+      expect(await statusOf(userId)).toBe('DISABLED');
+      expect(await stored(userId)).toEqual(
+        new Map(digests.map((digest) => [digest, now])),
+      );
+      await untouched(otherId, foreign);
+      await expect(deactivate(randomUUID())).resolves.toBe('rejected');
+    });
+
+    it('rejects when any business would be left without an active Admin', async () => {
+      for (const other of ['none', 'disabled', 'deactivated', 'staff']) {
+        const [userId, otherId] = [await person(), await person()];
+        const [covered, exposed] = [await business(), await business()];
+        await join(userId, covered);
+        await join(await person(), covered);
+        await join(userId, exposed);
+        if (other !== 'none') {
+          await join(
+            otherId,
+            exposed,
+            other === 'staff' ? 'Desk' : 'Admin',
+            other === 'deactivated' ? 'DEACTIVATED' : 'ACTIVE',
+          );
+        }
+        if (other === 'disabled') {
+          await observer.pool.query(
+            "UPDATE users SET status = 'DISABLED' WHERE id = $1",
+            [otherId],
+          );
+        }
+        const digest = await issued(userId);
+
+        await expect(deactivate(userId)).resolves.toBe('rejected');
+        await untouched(userId, digest);
+      }
+    });
+
+    it('guards every membership in ID order before locking the user', async () => {
+      const userId = await person();
+      // Fixed IDs: `low` sorts first, and is created and joined last.
+      const high = await business('f0000000-0000-4000-8000-000000000000');
+      const low = await business('0f000000-0000-4000-8000-000000000000');
+      await join(userId, high, 'Desk', 'DEACTIVATED');
+      await join(userId, low, 'Desk');
+      const digest = await issued(userId);
+      const impatient = new DrizzleSessionWriter(connection.pool, guard, 200);
+      const tryLock = (table: string, id: string) =>
+        observer.pool.query(
+          `SELECT id FROM ${table} WHERE id = $1 FOR NO KEY UPDATE NOWAIT`,
+          [id],
+        );
+      let result!: Promise<unknown>;
+
+      await holding(
+        'SELECT id FROM tenants WHERE id = $1 FOR NO KEY UPDATE',
+        [high],
+        async () => {
+          expectRedacted(
+            await failureOf(deactivate(userId, impatient)),
+            '55P03',
+            [digest],
+          );
+          await untouched(userId, digest);
+          result = deactivate(userId);
+          await waiting(1);
+          await expect(tryLock('tenants', low)).rejects.toMatchObject({
+            code: '55P03',
+          });
+          await expect(tryLock('users', userId)).resolves.toBeDefined();
+        },
+      );
+
+      await expect(result).resolves.toBe('committed');
+    });
+
+    it('keeps one active Admin when two are disabled concurrently', async () => {
+      const admins = [await person(), await person()];
+      const shared = [await business(), await business()];
+      for (const userId of admins) {
+        for (const tenantId of shared) await join(userId, tenantId);
+      }
+      const digests = [await issued(admins[0]), await issued(admins[1])];
+      let results!: Promise<string[]>;
+
+      await holding(
+        'SELECT id FROM tenants WHERE id = ANY($1) FOR NO KEY UPDATE',
+        [shared],
+        async () => {
+          results = Promise.all(admins.map((userId) => deactivate(userId)));
+          await waiting(2);
+        },
+      );
+
+      const outcomes = await results;
+      expect(outcomes.filter((kind) => kind === 'committed')).toHaveLength(1);
+      const kept = outcomes.indexOf('rejected');
+      await untouched(admins[kept], digests[kept]);
+      expect(await statusOf(admins[1 - kept])).toBe('DISABLED');
+    });
+
+    it('writes nothing when a membership appears outside the guards', async () => {
+      const userId = await person();
+      const late = await business();
+      const digest = await issued(userId);
+      let result!: Promise<unknown>;
+
+      // The uncommitted membership holds a key-share lock on the user.
+      await holding(
+        insertMember,
+        [userId, late, 'Desk', 'DEACTIVATED'],
+        async () => {
+          result = deactivate(userId);
+          await waiting(1);
+        },
+      );
+
+      await expect(result).resolves.toBe('rejected');
+      await untouched(userId, digest);
+      // A new transaction discovers and guards it.
+      await expect(deactivate(userId)).resolves.toBe('committed');
     });
 
     it('rolls back partial writes and reports them without secrets', async () => {
