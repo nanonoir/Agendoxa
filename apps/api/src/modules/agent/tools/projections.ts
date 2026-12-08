@@ -1,13 +1,18 @@
 import { instantMicros } from '../contracts/conversation-runtime.js';
 import type {
+  AcquiredHold,
+  BookingTerms,
   BusinessInformationOutput,
+  ConfirmHoldWithoutDepositOutput,
   CustomerBooking,
   CustomerBookingStatus,
   EnabledToolName,
   FindFreeSlotsOutput,
   FreeSlotItem,
+  HoldPayment,
   ListOwnBookingsOutput,
   ListServicesOutput,
+  PrepareCustomerActionOutput,
   PublicServiceItem,
   Refusal,
   RefusalCode,
@@ -258,6 +263,105 @@ export function projectOwnBookings(raw: unknown): ListOwnBookingsOutput | null {
   return { items };
 }
 
+function projectBookingTerms(raw: unknown): BookingTerms | null {
+  if (!isRecord(raw)) return null;
+  if (
+    typeof raw.totalPrice !== 'string' ||
+    !MONEY_PATTERN.test(raw.totalPrice) ||
+    !isNonEmptyString(raw.currency) ||
+    typeof raw.requiredDeposit !== 'string' ||
+    !MONEY_PATTERN.test(raw.requiredDeposit) ||
+    !isNonEmptyString(raw.cancellationPolicy) ||
+    !isNonEmptyString(raw.reschedulePolicy)
+  ) {
+    return null;
+  }
+  return {
+    totalPrice: raw.totalPrice,
+    currency: raw.currency,
+    requiredDeposit: raw.requiredDeposit,
+    cancellationPolicy: raw.cancellationPolicy,
+    reschedulePolicy: raw.reschedulePolicy,
+  };
+}
+
+function projectHoldPayment(raw: unknown): HoldPayment | null {
+  if (!isRecord(raw)) return null;
+  if (raw.kind === 'NOT_REQUIRED') return { kind: 'NOT_REQUIRED' };
+  if (raw.kind === 'PERSONNEL_REQUIRED') return { kind: 'PERSONNEL_REQUIRED' };
+  return null;
+}
+
+export function projectPrepareCustomerAction(
+  raw: unknown,
+): PrepareCustomerActionOutput | null {
+  if (!isRecord(raw)) return null;
+  if (
+    typeof raw.confirmationId !== 'string' ||
+    !UUID_PATTERN.test(raw.confirmationId) ||
+    !isNonEmptyString(raw.summary)
+  ) {
+    return null;
+  }
+  if (raw.lateConsequence !== undefined) {
+    if (
+      !isRecord(raw.lateConsequence) ||
+      !isNonEmptyString(raw.lateConsequence.notice) ||
+      typeof raw.lateConsequence.acceptanceId !== 'string' ||
+      !UUID_PATTERN.test(raw.lateConsequence.acceptanceId)
+    ) {
+      return null;
+    }
+    return {
+      confirmationId: raw.confirmationId,
+      summary: raw.summary,
+      lateConsequence: {
+        notice: raw.lateConsequence.notice,
+        acceptanceId: raw.lateConsequence.acceptanceId,
+      },
+    };
+  }
+  return { confirmationId: raw.confirmationId, summary: raw.summary };
+}
+
+export function projectAcquiredHold(raw: unknown): AcquiredHold | null {
+  if (!isRecord(raw)) return null;
+  const booking = projectCustomerBooking(raw.booking);
+  const terms = projectBookingTerms(raw.terms);
+  const payment = projectHoldPayment(raw.payment);
+  if (
+    !booking ||
+    !terms ||
+    !payment ||
+    !isInstant(raw.holdExpiresAt) ||
+    typeof raw.confirmationId !== 'string' ||
+    !UUID_PATTERN.test(raw.confirmationId)
+  ) {
+    return null;
+  }
+  return {
+    booking,
+    terms,
+    holdExpiresAt: raw.holdExpiresAt,
+    confirmationId: raw.confirmationId,
+    payment,
+  };
+}
+
+export function projectConfirmHold(
+  raw: unknown,
+): ConfirmHoldWithoutDepositOutput | null {
+  if (
+    !isRecord(raw) ||
+    typeof raw.bookingId !== 'string' ||
+    !UUID_PATTERN.test(raw.bookingId) ||
+    raw.status !== 'CONFIRMED'
+  ) {
+    return null;
+  }
+  return { bookingId: raw.bookingId, status: 'CONFIRMED' };
+}
+
 export function projectToolOutput<K extends EnabledToolName>(
   tool: K,
   raw: unknown,
@@ -271,5 +375,11 @@ export function projectToolOutput<K extends EnabledToolName>(
       return projectFreeSlots(raw) as ToolOutputs[K] | null;
     case 'listOwnBookings':
       return projectOwnBookings(raw) as ToolOutputs[K] | null;
+    case 'prepareCustomerAction':
+      return projectPrepareCustomerAction(raw) as ToolOutputs[K] | null;
+    case 'createHold':
+      return projectAcquiredHold(raw) as ToolOutputs[K] | null;
+    case 'confirmHoldWithoutDeposit':
+      return projectConfirmHold(raw) as ToolOutputs[K] | null;
   }
 }

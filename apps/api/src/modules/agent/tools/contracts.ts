@@ -109,11 +109,76 @@ export interface ListOwnBookingsOutput {
   readonly items: readonly CustomerBooking[];
 }
 
+/** Active customer actions for this increment (I4–I7); deferred kinds excluded. */
+export type CustomerAction =
+  | { readonly kind: 'CONFIRM_HOLD'; readonly bookingId: Uuid }
+  | { readonly kind: 'CANCEL'; readonly bookingId: Uuid }
+  | {
+      readonly kind: 'RESCHEDULE';
+      readonly bookingId: Uuid;
+      readonly slot: SlotSelection;
+    };
+
+export interface PrepareCustomerActionInput {
+  readonly action: CustomerAction;
+}
+
+export interface PrepareCustomerActionOutput {
+  readonly confirmationId: Uuid;
+  readonly summary: string;
+  readonly lateConsequence?: {
+    readonly notice: string;
+    readonly acceptanceId: Uuid;
+  };
+}
+
+export interface CreateHoldInput {
+  readonly slot: SlotSelection;
+  readonly attendeeName?: string;
+}
+
+export interface BookingTerms {
+  readonly totalPrice: Money;
+  readonly currency: string;
+  readonly requiredDeposit: Money;
+  readonly cancellationPolicy: string;
+  readonly reschedulePolicy: string;
+}
+
+export type HoldPayment =
+  { readonly kind: 'NOT_REQUIRED' } | { readonly kind: 'PERSONNEL_REQUIRED' };
+
+export interface AcquiredHold {
+  readonly booking: CustomerBooking;
+  readonly terms: BookingTerms;
+  readonly holdExpiresAt: Instant;
+  readonly confirmationId: Uuid;
+  readonly payment: HoldPayment;
+}
+
+export interface ConfirmHoldWithoutDepositInput {
+  readonly bookingId: Uuid;
+  readonly confirmationId: Uuid;
+}
+
+export interface ConfirmHoldWithoutDepositOutput {
+  readonly bookingId: Uuid;
+  readonly status: 'CONFIRMED';
+}
+
+export interface OperationAdmissionIdentity {
+  readonly operationId: Uuid;
+  readonly inputFingerprint: string;
+}
+
 export interface ToolInputs {
   readonly getBusinessInformation: Record<string, never>;
   readonly listServices: Record<string, never>;
   readonly findFreeSlots: FindFreeSlotsInput;
   readonly listOwnBookings: Record<string, never>;
+  readonly prepareCustomerAction: PrepareCustomerActionInput;
+  readonly createHold: CreateHoldInput;
+  readonly confirmHoldWithoutDeposit: ConfirmHoldWithoutDepositInput;
 }
 
 export interface ToolOutputs {
@@ -121,7 +186,12 @@ export interface ToolOutputs {
   readonly listServices: ListServicesOutput;
   readonly findFreeSlots: FindFreeSlotsOutput;
   readonly listOwnBookings: ListOwnBookingsOutput;
+  readonly prepareCustomerAction: PrepareCustomerActionOutput;
+  readonly createHold: AcquiredHold;
+  readonly confirmHoldWithoutDeposit: ConfirmHoldWithoutDepositOutput;
 }
+
+export type MutatingToolName = 'createHold' | 'confirmHoldWithoutDeposit';
 
 export type EnabledToolName = keyof ToolInputs;
 

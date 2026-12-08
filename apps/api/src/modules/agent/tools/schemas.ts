@@ -64,11 +64,38 @@ const findFreeSlotsArgsSchema = z
     path: ['to'],
   });
 
+export const customerActionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('CONFIRM_HOLD'), bookingId: uuidSchema }),
+  z.strictObject({ kind: z.literal('CANCEL'), bookingId: uuidSchema }),
+  z.strictObject({
+    kind: z.literal('RESCHEDULE'),
+    bookingId: uuidSchema,
+    slot: slotSelectionSchema,
+  }),
+]);
+
+const prepareCustomerActionArgsSchema = z.strictObject({
+  action: customerActionSchema,
+});
+
+const createHoldArgsSchema = z.strictObject({
+  slot: slotSelectionSchema,
+  attendeeName: z.string().trim().min(1).max(120).optional(),
+});
+
+const confirmHoldWithoutDepositArgsSchema = z.strictObject({
+  bookingId: uuidSchema,
+  confirmationId: uuidSchema,
+});
+
 export const ENABLED_TOOL_NAMES = [
   'getBusinessInformation',
   'listServices',
   'findFreeSlots',
   'listOwnBookings',
+  'prepareCustomerAction',
+  'createHold',
+  'confirmHoldWithoutDeposit',
 ] as const satisfies readonly EnabledToolName[];
 
 const ENABLED_TOOL_SET = new Set<string>(ENABLED_TOOL_NAMES);
@@ -80,6 +107,9 @@ export const TOOL_INPUT_SCHEMAS: {
   listServices: emptyArgsSchema,
   findFreeSlots: findFreeSlotsArgsSchema,
   listOwnBookings: emptyArgsSchema,
+  prepareCustomerAction: prepareCustomerActionArgsSchema,
+  createHold: createHoldArgsSchema,
+  confirmHoldWithoutDeposit: confirmHoldWithoutDepositArgsSchema,
 };
 
 const rawProposalSchema = z.strictObject({
