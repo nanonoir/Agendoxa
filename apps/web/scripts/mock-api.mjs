@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { problemSchema, publicServiceListSchema } from "@agendoxa/shared";
+import { handleMockBusinessProfile } from "./mock-business-profile.mjs";
+import { handleMockCustomers } from "./mock-customers.mjs";
 
 const host = "127.0.0.1";
 const port = 3101;
@@ -24,7 +26,10 @@ const notFound = problemSchema.parse({
   requestId: "mock-catalog-not-found",
 });
 
-createServer((request, response) => {
+createServer(async (request, response) => {
+  if (await handleMockBusinessProfile(request, response)) return;
+  if (await handleMockCustomers(request, response)) return;
+
   const [path] = (request.url ?? "").split("?", 1);
   const match = catalogPath.exec(path);
 

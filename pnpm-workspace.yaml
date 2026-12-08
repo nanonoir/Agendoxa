@@ -7,5 +7,6 @@ catalog:
   drizzle-orm: 0.45.4
 
 allowBuilds:
+  bcrypt: true
   esbuild: true
   unrs-resolver: true

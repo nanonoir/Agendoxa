@@ -36,6 +36,13 @@
       "when": 1794056910184,
       "tag": "0004_review-transactional-guards",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796725239196,
+      "tag": "0005_catalog-query-indexes",
+      "breakpoints": true
     }
   ]
 }
