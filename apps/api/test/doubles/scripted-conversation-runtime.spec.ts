@@ -4,7 +4,7 @@ import {
   ConversationRuntimeFacade,
   type ConversationBatch,
   type ConversationBatchExecutor,
-} from '../../src/modules/agent/index.js';
+} from '../../src/modules/agent/conversation-runtime.js';
 import { probeConversationBatch } from './conversation-consumer.probe.js';
 import { ScriptedConversationRuntime } from './scripted-conversation-runtime.js';
 import {
@@ -192,7 +192,7 @@ describe('scripted conversation runtime', () => {
 
 describe('conversation runtime imports', () => {
   const files = [
-    '../../src/modules/agent/index.ts',
+    '../../src/modules/agent/conversation-runtime.ts',
     '../../src/modules/agent/conversation-runtime.facade.ts',
     '../../src/modules/agent/contracts/conversation-runtime.ts',
     './scripted-conversation-runtime.ts',
@@ -209,7 +209,7 @@ describe('conversation runtime imports', () => {
     expect(source).not.toMatch(/randomUUID|Math\.random/);
     for (const specifier of specifiers) {
       expect(specifier).toMatch(
-        /^(\.{1,2}\/)+(src\/modules\/agent\/(?:index|contracts\/conversation-runtime)\.js|scripted-conversation-runtime(?:\.fixtures)?\.js|conversation-runtime(?:\.facade)?\.js|contracts\/conversation-runtime\.js)$/,
+        /^(\.{1,2}\/)+(src\/modules\/agent\/(?:contracts\/)?conversation-runtime\.js|scripted-conversation-runtime(?:\.fixtures)?\.js|conversation-runtime(?:\.facade)?\.js|contracts\/conversation-runtime\.js)$/,
       );
       expect(specifier).not.toMatch(
         /langgraph|langchain|waha|evolution|openai|drizzle|database|nestjs|\bpg\b/,

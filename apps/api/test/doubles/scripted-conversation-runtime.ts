@@ -3,7 +3,7 @@ import type {
   ConversationBatchExecutor,
   Instant,
   RuntimeOutcome,
-} from '../../src/modules/agent/index.js';
+} from '../../src/modules/agent/conversation-runtime.js';
 import { instantMicros } from '../../src/modules/agent/contracts/conversation-runtime.js';
 import {
   assignedRuns,
