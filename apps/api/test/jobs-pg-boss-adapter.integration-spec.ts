@@ -14,10 +14,11 @@ import {
 } from '@agendoxa/database';
 import { eq } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
 import {
   createScheduledAction,
+  EXTERNAL_SEND_NO_BLIND_RETRY_POLICY,
   type JobKind,
 } from '../src/platform/jobs/index.js';
 import { migrateJobsSchema } from '../src/platform/jobs/pg-boss-bootstrap.js';
@@ -27,6 +28,7 @@ import {
   readPgBossRuntimeConfig,
 } from '../src/platform/jobs/pg-boss-config.js';
 import { PgBossSchedulerAdapter } from '../src/platform/jobs/pg-boss-scheduler.adapter.js';
+import { PgBossWorkerService } from '../src/platform/jobs/pg-boss-worker.service.js';
 import {
   DrizzleTransactionRunner,
   transactionOf,
@@ -135,6 +137,120 @@ describe('PgBossSchedulerAdapter on PostgreSQL 18', () => {
       await admin.pool.query(`DROP DATABASE IF EXISTS "${databaseName}"`);
     }
     await admin.close();
+  });
+
+  it('closes the real pg-boss pool after a queue preparation failure and safely restarts', async () => {
+    const config = readPgBossRuntimeConfig({ JOBS_ENABLED: 'true' });
+    const runtime = createRuntimePgBoss(isolatedUrl.toString(), config);
+    const worker = new PgBossWorkerService(runtime, config, {
+      queues: [HOLD_QUEUE],
+    });
+    const failPreparation = vi.spyOn(runtime, 'createQueue');
+    let backendPid: number | undefined;
+    failPreparation.mockImplementationOnce(async () => {
+      const result = await runtime
+        .getDb()
+        .executeSql('SELECT pg_backend_pid() AS pid');
+      const [row] = result.rows as { pid: number }[];
+      backendPid = row?.pid;
+      throw new Error('queue preparation failed');
+    });
+    try {
+      const start = worker.start();
+      expect(worker.start()).toBe(start);
+      const stop = worker.stop();
+      await expect(start).rejects.toThrow('queue preparation failed');
+      await stop;
+      expect(failPreparation).toHaveBeenCalledTimes(1);
+      expect(runtime.listenerCount('error')).toBe(0);
+      expect(backendPid).toBeTypeOf('number');
+      await vi.waitFor(async () => {
+        const { rows } = await admin.pool.query(
+          'SELECT pid FROM pg_stat_activity WHERE pid = $1',
+          [backendPid],
+        );
+        expect(rows).toEqual([]);
+      });
+
+      await worker.start();
+      expect(runtime.listenerCount('error')).toBe(1);
+      expect(failPreparation).toHaveBeenCalledTimes(2);
+      await worker.start();
+      expect(failPreparation).toHaveBeenCalledTimes(2);
+      await worker.stop();
+      expect(runtime.listenerCount('error')).toBe(0);
+    } finally {
+      failPreparation.mockRestore();
+      await worker.stop();
+    }
+  });
+
+  it('applies the registered retry policy even when the queue and pending jobs already exist', async () => {
+    const kind: JobKind = 'invitation.dispatch.v1';
+    await boss.createQueue(kind, {
+      policy: 'exclusive',
+      retryLimit: 5,
+      retryDelay: 0,
+      retryBackoff: true,
+      retryDelayMax: 30,
+      expireInSeconds: 60,
+    });
+    async function schedule(generation: string): Promise<string> {
+      const action = createScheduledAction({
+        tenantId,
+        kind,
+        targetId: randomUUID(),
+        generation,
+        dueAt: new Date().toISOString(),
+      });
+      const result = await runner.runInTenant(tenantId, (scope) =>
+        adapter.enqueue(scope, action),
+      );
+      if (result.kind !== 'scheduled')
+        throw new Error('Expected a legacy queue job');
+      return result.jobId;
+    }
+    const retried = await schedule('previous-attempt');
+    const [claimed] = await boss.fetch(kind);
+    expect(claimed?.id).toBe(retried);
+    await boss.fail(kind, retried);
+    const pending = await schedule('first-attempt');
+    const config = readPgBossRuntimeConfig({
+      JOBS_ENABLED: 'true',
+      PGBOSS_EXPIRE_IN_SECONDS: '120',
+      PGBOSS_POLLING_INTERVAL_SECONDS: '0.5',
+    });
+    const worker = new PgBossWorkerService(boss, config, { queues: [kind] });
+    const handler = vi.fn((action: { generation: string }) =>
+      Promise.reject(new Error(`Uncertain effect: ${action.generation}`)),
+    );
+    worker.registerHandler(kind, handler, EXTERNAL_SEND_NO_BLIND_RETRY_POLICY);
+    try {
+      await worker.start();
+      expect(await boss.getQueue(kind)).toMatchObject({
+        retryLimit: 0,
+        retryBackoff: false,
+        retryDelayMax: null,
+        expireInSeconds: 120,
+      });
+      await vi.waitFor(
+        async () => {
+          const jobs = await boss.findJobs(kind);
+          expect(
+            jobs
+              .filter((job) => [retried, pending].includes(job.id))
+              .map((job) => job.state),
+          ).toEqual(['failed', 'failed']);
+        },
+        { timeout: 3_000 },
+      );
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(handler.mock.calls[0]?.[0].generation).toBe('first-attempt');
+    } finally {
+      // This worker shares the suite's producer, so reopen it for other tests.
+      await worker.stop();
+      await boss.start();
+    }
   });
 
   it('commits business writes and enqueue atomically and rolls back both on failure', async () => {
