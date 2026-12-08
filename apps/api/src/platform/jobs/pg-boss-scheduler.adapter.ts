@@ -18,7 +18,16 @@ import {
   type SchedulerPort,
   type ScheduleResult,
 } from './index.js';
-import { DEFAULT_PGBOSS_SCHEMA } from './pg-boss-config.js';
+import {
+  DEFAULT_PGBOSS_SCHEMA,
+  validatePgBossSchemaName,
+} from './pg-boss-config.js';
+
+interface SupplementalStats {
+  readonly readyOldestSeconds: number | null;
+  readonly failedDelta: number;
+  readonly sampledAt: string;
+}
 
 /**
  * Binds `enqueue` and `cancel` directly to the caller's open Drizzle
@@ -30,10 +39,16 @@ import { DEFAULT_PGBOSS_SCHEMA } from './pg-boss-config.js';
 export class PgBossSchedulerAdapter
   implements SchedulerPort, JobObservabilityPort
 {
+  private readonly schema: string;
+  private readonly lastSample = new Map<JobKind, string>();
+  private readonly sampling = new Map<JobKind, Promise<QueueHealthSnapshot>>();
+
   constructor(
     private readonly boss: PgBoss,
-    private readonly schema: string = DEFAULT_PGBOSS_SCHEMA,
-  ) {}
+    schema: string = DEFAULT_PGBOSS_SCHEMA,
+  ) {
+    this.schema = validatePgBossSchemaName(schema);
+  }
 
   async enqueue(
     scope: TransactionScope,
@@ -91,7 +106,19 @@ export class PgBossSchedulerAdapter
     `);
   }
 
-  async getQueueStats(kind: JobKind): Promise<QueueHealthSnapshot> {
+  getQueueStats(kind: JobKind): Promise<QueueHealthSnapshot> {
+    const previous = this.sampling.get(kind) ?? Promise.resolve();
+    const read = () => this.readQueueStats(kind);
+    const result = previous.then(read, read);
+    this.sampling.set(kind, result);
+    const release = () => {
+      if (this.sampling.get(kind) === result) this.sampling.delete(kind);
+    };
+    void result.then(release, release);
+    return result;
+  }
+
+  private async readQueueStats(kind: JobKind): Promise<QueueHealthSnapshot> {
     const [latest] = await this.boss.getQueueStats(kind, {
       limit: 1,
       force: true,
@@ -109,14 +136,33 @@ export class PgBossSchedulerAdapter
       };
     }
 
+    // With persisted histories disabled, pg-boss only supplies its cached
+    // gauges. Read lag and the visible terminal failures since this reader's
+    // previous sample without enabling partition DDL or storing new history.
+    const { rows } = await this.boss.getDb().executeSql(
+      `SELECT statement_timestamp()::text AS "sampledAt",
+        (SELECT floor(extract(epoch FROM (statement_timestamp() - min(greatest(created_on, start_after)))))::int
+           FROM "${this.schema}".job
+          WHERE name = $1 AND state < 'active' AND NOT blocked
+            AND start_after <= statement_timestamp()) AS "readyOldestSeconds",
+        (SELECT count(*)::int FROM "${this.schema}".job
+          WHERE name = $1 AND state = 'failed'
+            AND completed_on >= $2::timestamptz
+            AND completed_on < statement_timestamp()) AS "failedDelta"`,
+      [kind, this.lastSample.get(kind) ?? null],
+    );
+    const [sample] = rows as SupplementalStats[];
+    if (!sample) throw new Error('Could not sample durable queue metrics');
+    this.lastSample.set(kind, sample.sampledAt);
+
     return {
       kind,
       readyCount: latest.readyCount,
       activeCount: latest.activeCount,
       deferredCount: latest.deferredCount,
       failedCount: latest.failedCount,
-      failedDelta: latest.failedDelta ?? 0,
-      readyOldestSeconds: latest.readyOldestSeconds,
+      failedDelta: sample.failedDelta,
+      readyOldestSeconds: sample.readyOldestSeconds,
       capturedAt:
         latest.capturedOn instanceof Date
           ? latest.capturedOn.toISOString()

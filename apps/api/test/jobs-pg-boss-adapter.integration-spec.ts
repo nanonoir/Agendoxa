@@ -411,4 +411,38 @@ describe('PgBossSchedulerAdapter on PostgreSQL 18', () => {
     const closed = await runner.runInTenant(tenantId, async (scope) => scope);
     await expect(adapter.cancel(closed, ref)).rejects.toThrow('not open');
   });
+
+  it('reports ready lag and successive failure deltas without persisted metrics', async () => {
+    const kind: JobKind = 'notification.dispatch.v1';
+    await boss.createQueue(kind, { policy: 'exclusive', retryLimit: 0 });
+    const action = createScheduledAction({
+      tenantId,
+      kind,
+      targetId: randomUUID(),
+      generation: 'stats',
+      dueAt: new Date(Date.now() - 120_000).toISOString(),
+    });
+    const result = await runner.runInTenant(tenantId, (scope) =>
+      adapter.enqueue(scope, action),
+    );
+    if (result.kind !== 'scheduled') throw new Error('Expected a metrics job');
+    // pg-boss counts ready age since the later of creation and due time.
+    await connection.pool.query(
+      "UPDATE pgboss.job SET created_on = now() - interval '2 minutes' WHERE id = $1",
+      [result.jobId],
+    );
+    const baseline = await adapter.getQueueStats(kind);
+    expect(baseline.readyOldestSeconds).toBeGreaterThanOrEqual(119);
+    expect(baseline.failedDelta).toBe(0);
+    const [job] = await boss.fetch(kind);
+    expect(job?.id).toBe(result.jobId);
+    await boss.fail(kind, result.jobId);
+    const [current, repeated] = await Promise.all([
+      adapter.getQueueStats(kind),
+      adapter.getQueueStats(kind),
+    ]);
+    expect(current.readyOldestSeconds).toBeNull();
+    expect(current.failedDelta).toBe(1);
+    expect(repeated.failedDelta).toBe(0);
+  });
 });
