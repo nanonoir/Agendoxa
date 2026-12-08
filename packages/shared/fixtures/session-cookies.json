@@ -1,0 +1,38 @@
+{
+  "http": {
+    "set": {
+      "name": "agendoxa_session",
+      "secure": false,
+      "httpOnly": true,
+      "sameSite": "Lax",
+      "path": "/",
+      "maxAgeSeconds": 2592000
+    },
+    "clear": {
+      "name": "agendoxa_session",
+      "secure": false,
+      "httpOnly": true,
+      "sameSite": "Lax",
+      "path": "/",
+      "maxAgeSeconds": 0
+    }
+  },
+  "https": {
+    "set": {
+      "name": "__Host-agendoxa_session",
+      "secure": true,
+      "httpOnly": true,
+      "sameSite": "Lax",
+      "path": "/",
+      "maxAgeSeconds": 2592000
+    },
+    "clear": {
+      "name": "__Host-agendoxa_session",
+      "secure": true,
+      "httpOnly": true,
+      "sameSite": "Lax",
+      "path": "/",
+      "maxAgeSeconds": 0
+    }
+  }
+}
