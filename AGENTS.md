@@ -30,11 +30,11 @@ Manifests, lockfile, and configuration are authoritative for dependencies and ve
 |---|---|
 | Workspace | Node.js 24 (`.nvmrc`), pnpm **12.16.1**, Turborepo 2, strict TypeScript 6.0.3 |
 | `apps/web` (`@agendoxa/web`) | Next.js **16.4.6** App Router, React **19.3.0**, Tailwind 4; routes in `src/app`, assets in `public`; no component library |
-| `apps/api` (`@agendoxa/api`) | NestJS 12, ESM/NodeNext; Vitest 4 and Supertest; oxlint with type analysis; local Prettier configuration |
+| `apps/api` (`@agendoxa/api`) | NestJS 12, ESM/NodeNext, `pg-boss` 12.38.2 durable jobs platform (`platform/jobs`); Vitest 4 and Supertest; oxlint with type analysis; local Prettier configuration |
 | `packages/shared` (`@agendoxa/shared`) | Portable Zod 4 contracts and inferred types; `src/index.ts` builds to `dist`; oxlint with type analysis |
 | `packages/database` (`@agendoxa/database`) | Server-only Drizzle 0.45.4/node-postgres 8.23.1, 17-entity core schema, versioned SQL, migration/seed scripts and Vitest integration tests |
 
-Compose provides PostgreSQL 18 for local development and a separate test profile. `.github/workflows/ci.yml` runs jobs `quality` and `database-integration` on pull requests to `staging` and `main` only; PRs to `develop` are validated locally ([DOC-02 design](docs/design-docs/doc-02-quality-ci.md)). pg-boss, any WhatsApp provider, LangGraph, deployment and a `ui` package remain unimplemented. The proposed provider is WAHA on a private network ([ADR-0002](docs/design-docs/decisions/ADR-0002-whatsapp-provider-strategy.md), `Proposed`); Evolution/Baileys is not the target. See [the bounded persistence design](docs/design-docs/rep-02-core-persistence.md); RLS, authorization and full reservation workflows are not delivered by the schema.
+Compose provides PostgreSQL 18 for local development and a separate test profile. `.github/workflows/ci.yml` runs jobs `quality` and `database-integration` on pull requests to `staging` and `main` only; PRs to `develop` are validated locally ([DOC-02 design](docs/design-docs/doc-02-quality-ci.md)). Durable jobs platform (`pg-boss` 12.38.2 on PostgreSQL 18, [ADR-0005](docs/design-docs/decisions/ADR-0005-adopt-pg-boss-for-durable-jobs.md)) is implemented in `apps/api/src/platform/jobs` with standalone schema migration (`jobs:migrate`) and `migrate: false` runtime, without business job handlers yet. Any WhatsApp provider, LangGraph, deployment and a `ui` package remain unimplemented. The proposed provider is WAHA on a private network ([ADR-0002](docs/design-docs/decisions/ADR-0002-whatsapp-provider-strategy.md), `Proposed`); Evolution/Baileys is not the target. See [the bounded persistence design](docs/design-docs/rep-02-core-persistence.md); RLS, authorization and full reservation workflows are not delivered by the schema.
 
 ## Commands and environment
 
@@ -52,6 +52,7 @@ Run from the repository root:
 | `pnpm test:integration` | Database and API PostgreSQL suites through Turbo; requires DATABASE_URL_TEST |
 | `pnpm db:up` / `pnpm db:test:up` | Start local development/test PostgreSQL; requires root `.env` |
 | `pnpm db:migrate` / `pnpm db:seed` | Apply versioned SQL / load development fixtures |
+| `pnpm --filter @agendoxa/api jobs:migrate` | Bootstrap/migrate the standalone `pg-boss` schema outside Drizzle (requires built API + `DATABASE_URL` or `PGBOSS_DATABASE_URL`) |
 | `pnpm db:generate` / `pnpm db:check` | Generate schema migrations / check metadata consistency |
 | `pnpm test:db` | Isolated PostgreSQL integration tests; requires DATABASE_URL_TEST |
 
@@ -82,7 +83,7 @@ Choose checks for the affected workspace; do not run full suites by default on f
 | Shared | `pnpm --filter @agendoxa/shared typecheck` and `pnpm --filter @agendoxa/shared build`; check affected consumers |
 | Database | `pnpm --filter @agendoxa/database lint`, `typecheck` and `build`; `pnpm db:check` |
 | Database integrity | `pnpm db:test:up` then `pnpm test:db`; creates/drops a uniquely named child database only |
-| NestJS/PostgreSQL | `pnpm db:test:up` then `pnpm --filter @agendoxa/api test:integration` with DATABASE_URL_TEST; the catalog test migrates and drops its own child database |
+| NestJS/PostgreSQL | `pnpm db:test:up` then `pnpm --filter @agendoxa/api test:integration` with DATABASE_URL_TEST; catalog, transaction runner and `pg-boss` suites migrate and drop their own child databases |
 | Formatting or tooling | `pnpm format:check`; for workflow changes also run the README full verification |
 | Documentation only | Verify paths, links, and commands; `git diff --check` (also inspect untracked files, which ordinary diffs omit) |
 
