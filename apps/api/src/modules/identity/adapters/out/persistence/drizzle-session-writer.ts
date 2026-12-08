@@ -1,0 +1,141 @@
+import {
+  runTransaction,
+  users,
+  userSessions,
+  type DatabaseConnection,
+  type DatabaseTransaction,
+} from '@agendoxa/database';
+import { eq } from 'drizzle-orm';
+import { LOCK_TIMEOUT_MS } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
+import type {
+  Account,
+  Clock,
+  CommitResult,
+  SessionLifecycleStore,
+} from '../../../application/ports.js';
+import {
+  commitAllowsInitiator,
+  commitAllowsIssue,
+} from '../../../application/session-lifecycle.js';
+
+/**
+ * A session write that did not complete; a failed COMMIT leaves the outcome
+ * unknown. Only the SQLSTATE survives (`55P03` is a lock timeout): the driver
+ * error carries SQL and parameters, so it is not kept as `cause`.
+ */
+export class SessionStoreError extends Error {
+  override readonly name = 'SessionStoreError';
+
+  constructor(readonly sqlState: string | null) {
+    super('Session write did not complete');
+  }
+}
+
+/**
+ * Global session writes. Each runs in one transaction that locks the user row
+ * before writing sessions, never a tenant, and retries nothing.
+ */
+export class DrizzleSessionWriter implements Pick<
+  SessionLifecycleStore,
+  'issue' | 'revokePresented'
+> {
+  constructor(
+    private readonly pool: DatabaseConnection['pool'],
+    private readonly lockTimeoutMs: number = LOCK_TIMEOUT_MS,
+  ) {
+    if (!Number.isInteger(lockTimeoutMs) || lockTimeoutMs <= 0) {
+      throw new Error('lockTimeoutMs must be a positive integer');
+    }
+  }
+
+  issue({
+    userId,
+    verifiedSnapshot,
+    session,
+  }: Parameters<SessionLifecycleStore['issue']>[0]): Promise<CommitResult> {
+    return this.write(async (transaction) => {
+      const user = await lockUser(transaction, userId);
+      if (!commitAllowsIssue(user, verifiedSnapshot)) return 'rejected';
+      await transaction.insert(userSessions).values({
+        tokenDigest: session.tokenDigest,
+        csrfToken: session.csrfToken,
+        userId,
+        issuedAt: session.issuedAt,
+        expiresAt: session.expiresAt,
+      });
+      return 'committed';
+    });
+  }
+
+  revokePresented(tokenDigest: string, clock: Clock): Promise<boolean> {
+    return this.write(async (transaction) => {
+      const presented = eq(userSessions.tokenDigest, tokenDigest);
+      // Unlocked read, only to learn which user row to lock.
+      const [owner] = await transaction
+        .select({ userId: userSessions.userId })
+        .from(userSessions)
+        .where(presented);
+      if (!owner) return false;
+      const user = await lockUser(transaction, owner.userId);
+      if (!user?.active) return false;
+      const [session] = await transaction
+        .select()
+        .from(userSessions)
+        .where(presented);
+      const at = clock.now();
+      if (!commitAllowsInitiator(session ?? null, user.userId, at.getTime())) {
+        return false;
+      }
+      await transaction
+        .update(userSessions)
+        .set({ revokedAt: at })
+        .where(presented);
+      return true;
+    });
+  }
+
+  private async write<T>(
+    work: (transaction: DatabaseTransaction) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await runTransaction(this.pool, async (transaction) => {
+        await transaction.execute(
+          `SET LOCAL lock_timeout = '${this.lockTimeoutMs}ms'`,
+        );
+        return work(transaction);
+      });
+    } catch (error) {
+      throw new SessionStoreError(sqlStateOf(error));
+    }
+  }
+}
+
+/** `FOR NO KEY UPDATE` serializes writers of one user, not foreign-key checks. */
+async function lockUser(
+  transaction: DatabaseTransaction,
+  userId: string,
+): Promise<Account | null> {
+  const [row] = await transaction
+    .select({
+      email: users.email,
+      status: users.status,
+      credentialRef: users.credentialRef,
+    })
+    .from(users)
+    .where(eq(users.id, userId))
+    .for('no key update');
+  if (!row) return null;
+  return {
+    userId,
+    canonicalEmail: row.email,
+    active: row.status === 'ACTIVE',
+    credentialRef: row.credentialRef,
+  };
+}
+
+/** Drizzle wraps the driver error, which stays as its `cause`. */
+function sqlStateOf(error: unknown): string | null {
+  const value = error as { code?: unknown; cause?: { code?: unknown } } | null;
+  const code = value?.code ?? value?.cause?.code;
+  return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : null;
+}
