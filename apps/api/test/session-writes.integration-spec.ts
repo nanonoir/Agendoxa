@@ -73,8 +73,7 @@ describe('session writes on PostgreSQL', () => {
   let observer: DatabaseConnection;
   let writer: DrizzleSessionWriter;
 
-  const person = async () => {
-    const id = randomUUID();
+  const person = async (id = randomUUID()) => {
     await observer.pool.query(
       "INSERT INTO users (id, email, full_name, credential_ref) VALUES ($1, $2, 'Synthetic person', $3)",
       [id, `${id}@example.test`, verifier],
@@ -722,6 +721,18 @@ describe('session writes on PostgreSQL', () => {
         await expect(deactivate(userId)).resolves.toBe('rejected');
         await untouched(userId, digest);
       }
+    });
+
+    it('preserves the last active Admin and sessions with an uppercase UUID', async () => {
+      const userId = await person('abcdefab-1234-4567-8901-abcdefabcdef');
+      await join(userId, await business());
+      const digests = [await issued(userId), await issued(userId)];
+
+      await expect(deactivate(userId.toUpperCase())).resolves.toBe('rejected');
+      expect(await statusOf(userId)).toBe('ACTIVE');
+      expect(await stored(userId)).toEqual(
+        new Map(digests.map((digest) => [digest, null])),
+      );
     });
 
     it('guards every membership in ID order before locking the user', async () => {
