@@ -313,7 +313,10 @@ describe('session writes on PostgreSQL', () => {
     const transport = Object.assign(new Error(marker), { code: 'EPIPE' });
     const connect = vi.spyOn(connection.pool, 'connect');
     try {
-      for (const error of [transport, new Error(marker, { cause: transport })]) {
+      for (const error of [
+        transport,
+        new Error(marker, { cause: transport }),
+      ]) {
         connect.mockRejectedValueOnce(error);
         expectRedacted(await failureOf(issue(userId)), null, [marker, 'EPIPE']);
       }
