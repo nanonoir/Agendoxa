@@ -169,7 +169,9 @@ Carry forward PR #145. Require coordination across all affected businesses in th
 - [x] Lane owner approved delivery 3 (3A–3H) and D1/D2 for local implementation.
 - [x] Refetched `origin/develop` (`b230997` unchanged); checked open `develop` PRs and known lane branch tips for competing database migrations. No competing migration found at inspection; repeat before publication.
 - [ ] Implement and independently validate 3A–3H in order, subject to the coordination gates.
-- [x] 3A schema and reads accepted after independent revalidation; migration `0005` remains local.
+- [x] 3A schema and reads accepted after independent revalidation. `0005` was
+  the local cut's numbering; PR #171 adds `0006_user-sessions` on top of
+  `0005_catalog-query-indexes`, already integrated into `develop`.
 - [ ] Deliveries 3 and 4 independently reviewed and accepted with real integration.
 
 **Delivery 1 evidence:** independent initial review found four contract gaps. Fix preserved `session_required` for absent, expired or revoked sessions, declared `no-store` across all 13 session responses, aligned schema metadata, and removed non-wire public exports. Re-review passed with no blockers. Shared build, shared/API lint and typecheck, and 15 focused session/catalog tests passed. Functional scope: 435 lines including fixtures and tests; no runtime or real writes. ACC-01 confirmation of `origin_not_allowed` remains a coordination item, not a new authentication decision.
