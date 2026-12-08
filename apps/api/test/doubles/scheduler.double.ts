@@ -509,10 +509,10 @@ export class DeterministicSchedulerDouble
 
   private markTerminalFailure(job: MutableJobRecord, reason: string): void {
     job.state = 'failed';
-    this.failedDeltaByKind.set(
-      job.kind,
-      (this.failedDeltaByKind.get(job.kind) ?? 0) + 1,
-    );
+    // A queue's first stats read establishes its baseline, like production.
+    const observed = this.failedDeltaByKind.get(job.kind);
+    if (observed !== undefined)
+      this.failedDeltaByKind.set(job.kind, observed + 1);
     this.terminalFailures.push({
       jobId: job.jobId,
       kind: job.kind,
