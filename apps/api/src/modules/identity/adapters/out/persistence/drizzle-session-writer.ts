@@ -40,7 +40,11 @@ export class SessionStoreError extends Error {
  */
 export class DrizzleSessionWriter implements Pick<
   SessionLifecycleStore,
-  'issue' | 'revokePresented' | 'changePassword' | 'closeOthers'
+  | 'issue'
+  | 'revokePresented'
+  | 'changePassword'
+  | 'closeOthers'
+  | 'resetCredential'
 > {
   constructor(
     private readonly pool: DatabaseConnection['pool'],
@@ -100,6 +104,31 @@ export class DrizzleSessionWriter implements Pick<
             ne(userSessions.tokenDigest, input.initiatingDigest),
           ),
         );
+      return 'committed';
+    });
+  }
+
+  /**
+   * Operator reset: no session is issued. Any existing user is eligible, as
+   * the status is not changed: a disabled user stays disabled.
+   */
+  resetCredential({
+    userId,
+    credentialRef,
+    at,
+  }: Parameters<
+    SessionLifecycleStore['resetCredential']
+  >[0]): Promise<CommitResult> {
+    return this.write(async (transaction) => {
+      if (!(await lockUser(transaction, userId))) return 'rejected';
+      await transaction
+        .update(users)
+        .set({ credentialRef, updatedAt: at })
+        .where(eq(users.id, userId));
+      await transaction
+        .update(userSessions)
+        .set({ revokedAt: at })
+        .where(liveSessionsOf(userId));
       return 'committed';
     });
   }
