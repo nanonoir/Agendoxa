@@ -1,6 +1,7 @@
 import { MemorySaver } from '@langchain/langgraph';
 import {
   compileConversationGraph,
+  GraphConversationRuntime,
   initialConversationState,
   threadRunConfig,
 } from '../src/modules/agent/runtime/conversation-graph.js';
@@ -10,6 +11,41 @@ import {
   CLOCK,
   replyBatch,
 } from './doubles/scripted-conversation-runtime.fixtures.js';
+
+it('includes the first checkpoint read in the budget without running the model or artifacts', async () => {
+  let now = Date.parse(CLOCK);
+  class SlowRead extends MemorySaver {
+    override getTuple(...args: Parameters<MemorySaver['getTuple']>) {
+      now += 10;
+      return super.getTuple(...args);
+    }
+  }
+  const model = new ScriptedModel();
+  const artifactCalls: string[] = [];
+  const runtime = new GraphConversationRuntime({
+    checkpointer: new SlowRead(),
+    profile: { provider: 'fake', model: 'scripted-v1', profile: 'calculator' },
+    model,
+    budgetMs: 10,
+    now: () => now,
+    artifacts: {
+      prepareDraft() {
+        artifactCalls.push('draft');
+        return null;
+      },
+      prepareSummary() {
+        artifactCalls.push('summary');
+        return null;
+      },
+    },
+  });
+  await expect(runtime.execute(replyBatch)).resolves.toEqual({
+    kind: 'failed',
+    failure: { code: 'timeout' },
+  });
+  expect(model.calls).toBe(0);
+  expect(artifactCalls).toEqual([]);
+});
 
 it('persists only validated operands before the tool and resumes without calling the model again', async () => {
   const checkpointer = new MemorySaver();

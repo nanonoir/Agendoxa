@@ -1,0 +1,111 @@
+/** Replaceable password hash. The pilot uses native bcrypt. */
+export interface PasswordHasher {
+  hash(password: string, cost: number): Promise<string>;
+  compare(password: string, passwordHash: string): Promise<boolean>;
+}
+
+/**
+ * Shared capacity for every hash and compare, including decoy work.
+ * The numbers are operational configuration, not a product decision.
+ */
+export interface BcryptWorkloadLimits {
+  concurrency: number;
+  queueSize: number;
+  waitMs: number;
+}
+
+/** Injected so admission deadlines do not depend on the wall clock. */
+export interface Clock {
+  now(): Date;
+}
+
+/** Injected. IAM-01 and IAM-03 still share one canonicalization rule. */
+export type EmailCanonicalizer = (email: string) => string;
+
+export interface Account {
+  userId: string;
+  canonicalEmail: string;
+  active: boolean;
+  /** Null means no usable credential. Unfamiliar values stay unused. */
+  credentialRef: string | null;
+}
+
+export interface UserDirectory {
+  findByCanonicalEmail(canonicalEmail: string): Promise<Account | null>;
+  findById(userId: string): Promise<Account | null>;
+}
+
+export interface LoginIncidentSignal {
+  episodeId: string;
+  canonicalEmail: string;
+}
+
+/** Best-effort. Callers must not await this on the response path. */
+export interface LoginIncidentSink {
+  record(signal: LoginIncidentSignal): void | Promise<void>;
+}
+
+/** Sanitized: no account, password, token or verifier. */
+export interface TechnicalLog {
+  securityIncidentFailed(): void;
+}
+
+/** Digest and CSRF only. The raw token and the credential stay out. */
+export interface StoredSession {
+  tokenDigest: string;
+  csrfToken: string;
+  userId: string;
+  issuedAt: Date;
+  expiresAt: Date;
+  revokedAt: Date | null;
+}
+
+export type SessionInsert = Omit<StoredSession, 'userId' | 'revokedAt'>;
+
+export type CommitResult = 'committed' | 'rejected';
+
+/**
+ * One method is one transaction under the global user-row lock.
+ * Re-read and writes commit together or roll back. No bcrypt here.
+ */
+export interface SessionLifecycleStore {
+  issue(input: {
+    userId: string;
+    verifiedSnapshot: string;
+    session: SessionInsert;
+  }): Promise<CommitResult>;
+  /** Both self-service writes recheck the initiator after acquiring the user lock. */
+  changePassword(input: {
+    userId: string;
+    verifiedSnapshot: string;
+    initiatingDigest: string;
+    replacementCredential: string;
+    replacement: SessionInsert;
+    clock: Clock;
+  }): Promise<CommitResult>;
+  closeOthers(input: {
+    userId: string;
+    verifiedSnapshot: string;
+    initiatingDigest: string;
+    clock: Clock;
+  }): Promise<CommitResult>;
+  /** Change the credential and revoke every session without issuing one. */
+  resetCredential(input: {
+    userId: string;
+    credentialRef: string;
+    at: Date;
+  }): Promise<CommitResult>;
+  /**
+   * In one transaction, acquire shared tenant guards in stable order for every
+   * business where the user has a membership, then acquire the user lock.
+   * Membership-set changes must share that user guard or equivalent predicate
+   * protection. If the under-lock re-read finds an unguarded business, abort
+   * without writing; any retry starts a new transaction.
+   * Re-read eligible Admins under those guards and reject without changing the
+   * user or sessions if any business would lose its last active Admin.
+   */
+  deactivate(input: { userId: string; at: Date }): Promise<CommitResult>;
+  findByDigest(tokenDigest: string): Promise<StoredSession | null>;
+  /** Check presence, revocation and expiry using the clock under the user lock. */
+  revokePresented(tokenDigest: string, clock: Clock): Promise<boolean>;
+}
