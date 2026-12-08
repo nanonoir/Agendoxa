@@ -50,6 +50,7 @@ const databasePackage = fileURLToPath(
 );
 
 const tenantId = randomUUID();
+const otherTenantId = randomUUID();
 const HOLD_QUEUE: JobKind = 'booking.hold-expiry.v1';
 
 describe('PgBossSchedulerAdapter on PostgreSQL 18', () => {
@@ -90,14 +91,16 @@ describe('PgBossSchedulerAdapter on PostgreSQL 18', () => {
     expect(migrated.schemaVersion).toBeTypeOf('number');
 
     connection = createDatabase(isolatedUrl.toString());
-    await connection.db.insert(tenants).values({
-      id: tenantId,
-      name: 'Jobs Adapter Test Tenant',
-      slug: `jobs-adapter-${tenantId.slice(0, 8)}`,
-      timezone: 'America/Argentina/Buenos_Aires',
-      currency: 'ARS',
-      branding: 'initial',
-    });
+    await connection.db.insert(tenants).values(
+      [tenantId, otherTenantId].map((id) => ({
+        id,
+        name: 'Jobs Adapter Test Tenant',
+        slug: `jobs-adapter-${id}`,
+        timezone: 'America/Argentina/Buenos_Aires',
+        currency: 'ARS',
+        branding: 'initial',
+      })),
+    );
 
     runner = new DrizzleTransactionRunner(
       connection.pool,
@@ -246,7 +249,7 @@ describe('PgBossSchedulerAdapter on PostgreSQL 18', () => {
     ).toHaveLength(1);
   });
 
-  it('executes boss.cancel transactionally inside TransactionScope with rollback support (D3)', async () => {
+  it('cancels transactionally inside TransactionScope with rollback support (D3)', async () => {
     const action = createScheduledAction({
       tenantId,
       kind: HOLD_QUEUE,
@@ -291,5 +294,74 @@ describe('PgBossSchedulerAdapter on PostgreSQL 18', () => {
       id: scheduled.jobId,
     });
     expect(afterCommit[0]?.state).toBe('cancelled');
+  });
+
+  it('rejects foreign scopes and keeps foreign, unowned and missing cancellations indistinguishable', async () => {
+    const action = createScheduledAction({
+      tenantId,
+      kind: HOLD_QUEUE,
+      targetId: randomUUID(),
+      generation: 'ownership',
+      dueAt: '2099-01-01T00:00:00.000Z',
+    });
+    const otherAction = createScheduledAction({
+      ...action,
+      tenantId: otherTenantId,
+      dedupeKey: undefined,
+    });
+    const first = await runner.runInTenant(tenantId.toUpperCase(), (scope) =>
+      adapter.enqueue(scope, action),
+    );
+    const second = await runner.runInTenant(otherTenantId, (scope) =>
+      adapter.enqueue(scope, otherAction),
+    );
+    if (first.kind !== 'scheduled' || second.kind !== 'scheduled') {
+      throw new Error('Expected a job for each tenant');
+    }
+    const unowned = await boss.send(
+      HOLD_QUEUE,
+      {},
+      { singletonKey: 'unowned' },
+    );
+    if (unowned === null) throw new Error('Expected a raw test job');
+    const ref = { tenantId, kind: HOLD_QUEUE, jobId: first.jobId };
+
+    await runner.runInTenant(otherTenantId, async (scope) => {
+      await expect(
+        adapter.enqueue(
+          scope,
+          createScheduledAction({
+            ...action,
+            generation: 'unauthorized',
+            dedupeKey: undefined,
+          }),
+        ),
+      ).rejects.toThrow('does not protect');
+      await expect(adapter.cancel(scope, ref)).rejects.toThrow(
+        'does not protect',
+      );
+      for (const jobId of [ref.jobId, unowned, randomUUID()]) {
+        await expect(
+          adapter.cancel(scope, {
+            ...ref,
+            jobId,
+            tenantId: otherTenantId,
+          }),
+        ).resolves.toBeUndefined();
+      }
+    });
+    const jobs = await boss.findJobs(HOLD_QUEUE);
+    expect(
+      jobs
+        .filter((job) => [first.jobId, second.jobId, unowned].includes(job.id))
+        .map((job) => job.state),
+    ).toEqual(['created', 'created', 'created']);
+    expect(jobs).not.toContainEqual(
+      expect.objectContaining({
+        data: expect.objectContaining({ generation: 'unauthorized' }),
+      }),
+    );
+    const closed = await runner.runInTenant(tenantId, async (scope) => scope);
+    await expect(adapter.cancel(closed, ref)).rejects.toThrow('not open');
   });
 });

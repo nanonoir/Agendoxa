@@ -3,6 +3,7 @@ import {
   buildExclusiveQueueOptions,
   DEFAULT_PGBOSS_SCHEMA,
   defaultRetryPolicyFor,
+  readPgBossMigrationConfig,
   readPgBossRuntimeConfig,
   validatePgBossSchemaName,
 } from './pg-boss-config.js';
@@ -65,4 +66,35 @@ describe('pg-boss runtime configuration', () => {
       retryBackoff: false,
     });
   });
+});
+
+describe('pg-boss migration credentials', () => {
+  it.each(['development', 'test'])(
+    'allows local fallback in %s',
+    (NODE_ENV) => {
+      expect(
+        readPgBossMigrationConfig({ NODE_ENV, DATABASE_URL: 'local' }),
+      ).toEqual({ connectionString: 'local', schema: DEFAULT_PGBOSS_SCHEMA });
+    },
+  );
+
+  it.each(['staging', 'production', 'preview', undefined])(
+    'requires explicit migration credentials in %s',
+    (NODE_ENV) => {
+      expect(() =>
+        readPgBossMigrationConfig({
+          NODE_ENV,
+          DATABASE_URL: 'runtime-credential',
+          PGBOSS_DATABASE_URL: ' ',
+        }),
+      ).toThrow(/^PGBOSS_DATABASE_URL is required for jobs schema migration$/);
+      expect(
+        readPgBossMigrationConfig({
+          NODE_ENV,
+          DATABASE_URL: 'runtime',
+          PGBOSS_DATABASE_URL: 'migrator',
+        }).connectionString,
+      ).toBe('migrator');
+    },
+  );
 });
