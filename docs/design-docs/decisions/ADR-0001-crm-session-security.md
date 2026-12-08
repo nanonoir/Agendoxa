@@ -3,7 +3,7 @@
 - **Status:** Proposed
 - **Date:** 2026-12-07
 - **Level:** 3 (cross-cutting security policy)
-- **Agreement:** Nahuel reported that, after the team reviewed ADR-0001, a WhatsApp poll approved it and that he and Agus voted in favor. This is the lane owner's account of the poll; no other votes, date or source link were supplied. The repository status remains `Proposed` pending the formal GitHub record required by the governance conventions.
+- **Agreement:** The [cookie scope agreement in PR #139](https://github.com/nanonoir/Agendoxa/pull/139#issuecomment-7501696047) records the deliberate change to CON-02 and Nahuel's report that the team reviewed this ADR via WhatsApp and that he and Agus voted in favor. The comment is not the formal vote record: no vote date was supplied, and the status remains `Proposed` pending the evidence required by the governance conventions.
 - **References:** [IAM-03 #82](https://github.com/nanonoir/Agendoxa/issues/82), [IAM-02 #81](https://github.com/nanonoir/Agendoxa/issues/81), [IAM-04 #83](https://github.com/nanonoir/Agendoxa/issues/83), [IAM-01 #30](https://github.com/nanonoir/Agendoxa/issues/30), [AUD-01 #87](https://github.com/nanonoir/Agendoxa/issues/87), [ACC-01 #102](https://github.com/nanonoir/Agendoxa/issues/102)
 
 ## Context

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SESSION_ABSOLUTE_LIFETIME_SECONDS } from '@agendoxa/shared';
 import { AdmissionLimiter } from './admission-limiter.js';
 import { AuthenticationCore } from './authentication-core.js';
@@ -7,6 +7,7 @@ import { createPasswordVerifier } from './password-verifier.js';
 import type {
   Account,
   BcryptWorkloadLimits,
+  Clock,
   CommitResult,
   PasswordHasher,
   SessionInsert,
@@ -31,6 +32,8 @@ const OTHER = `$2b$12$${'b'.repeat(22)}${'h'.repeat(31)}`;
 const LIFE = SESSION_ABSOLUTE_LIFETIME_SECONDS * 1000;
 const DAY = 86_400_000;
 const BAD = { kind: 'invalid_credentials' as const };
+const DOWN = { kind: 'unavailable' };
+const INVALID = { kind: 'invalid' };
 
 function account(patch: Partial<Account> = {}): Account {
   return {
@@ -182,7 +185,7 @@ class MemorySessions implements SessionLifecycleStore {
     return Promise.resolve(this.byDigest(tokenDigest));
   }
 
-  revokePresented(tokenDigest: string, at: Date) {
+  revokePresented(tokenDigest: string, clock: Clock) {
     const row = this.byDigest(tokenDigest);
     if (!row) return Promise.resolve(false);
     return this.lock(row.userId, async () => {
@@ -191,7 +194,9 @@ class MemorySessions implements SessionLifecycleStore {
         throw new Error('revoke');
       }
       const current = this.byDigest(tokenDigest);
-      if (!current || current.revokedAt) return false;
+      const at = clock.now();
+      if (!current || current.revokedAt || current.expiresAt <= at)
+        return false;
       current.revokedAt = at;
       return true;
     });
@@ -323,7 +328,7 @@ async function open(
     auth: new AuthenticationCore({
       users,
       passwords,
-      admission: new AdmissionLimiter(clock, 8, 8),
+      admission: new AdmissionLimiter(clock, 8, 8, 1_000),
       incidents: { record() {} },
       log: { securityIncidentFailed() {} },
       canonicalEmail: (email) => email.trim().toLowerCase(),
@@ -409,9 +414,7 @@ describe('current session lifecycle', () => {
       expect(await denied.life.signIn(email, password)).toEqual(want);
     }
     denied.users.fail = true;
-    expect(await denied.life.signIn('ada@example.com', 'secret')).toEqual({
-      kind: 'unavailable',
-    });
+    expect(await denied.life.signIn('ada@example.com', 'secret')).toEqual(DOWN);
     denied.users.fail = false;
     for (let index = 0; index < 9; index += 1) {
       expect(await denied.life.signIn('ada@example.com', 'wrong')).toEqual(BAD);
@@ -427,8 +430,7 @@ describe('current session lifecycle', () => {
     expect(denied.users.ids).toEqual([]);
 
     const env = await open();
-    const first = await env.life.signIn(' Ada@Example.com ', 'secret');
-    if (first.kind !== 'authenticated') throw new Error(first.kind);
+    const first = await issued(env, ' Ada@Example.com ');
     expect(env.drawn).toEqual([32, 32]);
     expect(first.token).toBe(Buffer.alloc(32, 1).toString('base64url'));
     expect(first.csrfToken).toBe(Buffer.alloc(32, 2).toString('base64url'));
@@ -468,18 +470,18 @@ describe('current session lifecycle', () => {
     }
     env.store.drift = null;
     env.store.fault = true;
-    await holds(env, () => env.life.signIn('ada@example.com', 'secret'), {
-      kind: 'unavailable',
-    });
+    await holds(env, () => env.life.signIn('ada@example.com', 'secret'), DOWN);
     expect(env.store.attempts).toEqual(Array(5).fill('issue'));
     expect(env.store.snapshots).toEqual(Array(5).fill(REAL));
     expect(env.store.sessions).toHaveLength(2);
     expect(env.users.ids).toEqual([]);
 
     const short = await open(() => Buffer.alloc(16));
-    await holds(short, () => short.life.signIn('ada@example.com', 'secret'), {
-      kind: 'unavailable',
-    });
+    await holds(
+      short,
+      () => short.life.signIn('ada@example.com', 'secret'),
+      DOWN,
+    );
     expect(short.store.attempts).toEqual([]);
     expect(short.users.ids).toEqual([]);
   });
@@ -502,43 +504,44 @@ describe('current session lifecycle', () => {
     env.state.ms = expiry - 1;
     expect((await env.life.resolve(first.token)).kind).toBe('active');
     env.state.ms = expiry;
-    await holds(env, () => env.life.resolve(first.token), { kind: 'invalid' });
+    await holds(env, () => env.life.resolve(first.token), INVALID);
     env.state.ms = expiry - 1;
     const ada = env.accounts[0];
     if (!ada) throw new Error('missing account');
     ada.active = false;
-    await holds(env, () => env.life.resolve(first.token), { kind: 'invalid' });
+    await holds(env, () => env.life.resolve(first.token), INVALID);
     ada.active = true;
-    env.store.failRead = true;
-    await holds(env, () => env.life.resolve(first.token), {
-      kind: 'unavailable',
+    vi.spyOn(env.users, 'findById').mockImplementationOnce(async () => {
+      env.state.ms = expiry;
+      return ada;
     });
+    await holds(env, () => env.life.resolve(first.token), INVALID);
+    env.state.ms = expiry - 1;
+    env.store.failRead = true;
+    await holds(env, () => env.life.resolve(first.token), DOWN);
     env.store.failRead = false;
     env.users.fail = true;
-    await holds(env, () => env.life.resolve(first.token), {
-      kind: 'unavailable',
-    });
+    await holds(env, () => env.life.resolve(first.token), DOWN);
     env.users.fail = false;
     expect((await env.life.resolve(first.token)).kind).toBe('active');
-    await holds(env, () => env.life.resolve('nope'), { kind: 'invalid' });
-    await holds(env, () => env.life.signOut('nope'), { kind: 'invalid' });
+    await holds(env, () => env.life.resolve('nope'), INVALID);
+    await holds(env, () => env.life.signOut('nope'), INVALID);
     env.store.failRevoke = true;
-    await holds(env, () => env.life.signOut(first.token), {
-      kind: 'unavailable',
-    });
+    await holds(env, () => env.life.signOut(first.token), DOWN);
     expect(await env.life.signOut(first.token)).toEqual({ kind: 'revoked' });
-    await holds(env, () => env.life.signOut(first.token), { kind: 'invalid' });
-    await holds(env, () => env.life.resolve(first.token), { kind: 'invalid' });
+    await holds(env, () => env.life.signOut(first.token), INVALID);
+    await holds(env, () => env.life.resolve(first.token), INVALID);
     expect((await env.life.resolve(second.token)).kind).toBe('active');
     expect((await env.life.resolve(bea.token)).kind).toBe('active');
     await holds(
       env,
       () => env.life.signOut(Buffer.alloc(32, 255).toString('base64url')),
-      { kind: 'invalid' },
+      INVALID,
     );
     expect(env.store.attempts).toEqual(['issue', 'issue', 'issue']);
 
     const race = await open();
+    const old = await issued(race);
     race.store.pause = true;
     const ready = new Promise<void>((resolve) => {
       race.store.entered = resolve;
@@ -546,10 +549,14 @@ describe('current session lifecycle', () => {
     const leader = race.life.signIn('ada@example.com', 'secret');
     await ready;
     const outside = await within(race.life.signIn('bea@example.com', 'secret'));
+    const logout = race.life.signOut(old.token);
+    race.state.ms = old.expiresAt.getTime();
     race.store.release();
+    expect(await logout).toEqual(INVALID);
+    expect(row(race, old.token).revokedAt).toBeNull();
     expect((await leader).kind).toBe('authenticated');
     expect(outside.kind).toBe('authenticated');
-    expect(live(race, 'user-1')).toHaveLength(1);
+    expect(live(race, 'user-1')).toHaveLength(2);
     expect(live(race, 'user-2')).toHaveLength(1);
   });
 

@@ -89,5 +89,6 @@ export interface SessionLifecycleStore {
     at: Date;
   }): Promise<CommitResult>;
   findByDigest(tokenDigest: string): Promise<StoredSession | null>;
-  revokePresented(tokenDigest: string, at: Date): Promise<boolean>;
+  /** Check presence, revocation and expiry using the clock under the user lock. */
+  revokePresented(tokenDigest: string, clock: Clock): Promise<boolean>;
 }
