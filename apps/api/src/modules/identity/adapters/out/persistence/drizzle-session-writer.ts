@@ -26,19 +26,7 @@ import {
   commitAllowsIssue,
   selfServiceRejection,
 } from '../../../application/session-lifecycle.js';
-
-/**
- * A session write that did not complete; a failed COMMIT leaves the outcome
- * unknown. Only the SQLSTATE survives (`55P03` is a lock timeout): the driver
- * error carries SQL and parameters, so it is not kept as `cause`.
- */
-export class SessionStoreError extends Error {
-  override readonly name = 'SessionStoreError';
-
-  constructor(readonly sqlState: string | null) {
-    super('Session write did not complete');
-  }
-}
+import { storeFailure } from './session-store-error.js';
 
 /**
  * Global session writes. Each runs in one transaction that locks the user row
@@ -214,7 +202,7 @@ export class DrizzleSessionWriter implements Omit<
         return work(transaction);
       });
     } catch (error) {
-      throw new SessionStoreError(sqlStateOf(error));
+      throw storeFailure(error);
     }
   }
 }
@@ -330,11 +318,4 @@ async function insertSession(
     issuedAt: session.issuedAt,
     expiresAt: session.expiresAt,
   });
-}
-
-/** Drizzle wraps the driver error, which stays as its `cause`. */
-function sqlStateOf(error: unknown): string | null {
-  const value = error as { code?: unknown; cause?: { code?: unknown } } | null;
-  const code = value?.code ?? value?.cause?.code;
-  return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : null;
 }

@@ -37,6 +37,8 @@ export interface UserDirectory {
   findById(userId: string): Promise<Account | null>;
 }
 
+export const SESSION_VIEW_READER = Symbol('SESSION_VIEW_READER');
+
 /** Display only. Null for a missing or disabled user; failed reads throw. */
 export interface SessionViewReader {
   findActive(userId: string): Promise<Omit<SessionView, 'csrfToken'> | null>;
