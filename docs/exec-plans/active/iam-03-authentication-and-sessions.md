@@ -35,7 +35,13 @@ The database has users and memberships but no sessions; the API has application 
 
 Gate 0: the lane owner approved this ExecPlan and communicated team approval of [ADR-0001](../../design-docs/decisions/ADR-0001-crm-session-security.md). The formal GitHub vote record is not available here; do not infer votes or publish. Coordinate shared changes before integration. Work only in the assigned worktree. First base: agreed `develop`; dependent units use their predecessor until integrated. Recheck isolated diffs after any base update.
 
-**Size budget:** target **400 lines changed**, hard maximum **600 per PR for delivery 3**. Count additions and deletions of code, tests, fixtures and SQL against the actual base; report documentation, generated metadata and lockfiles separately. Do not exclude hand-edited migration logic. Split a unit that exceeds 600 without breaking atomic behavior, exposing an incomplete endpoint or dropping validation.
+**Size budget (publication approval):** target **1,500 lines changed**, hard maximum **2,000 per PR**. Count additions and deletions of code, tests, fixtures and SQL against the actual base; report documentation, generated metadata and lockfiles separately. The previous 400/600 budget is historical evidence, not a publication gate. Preserve the ten existing delivery boundaries, including the 3F and 3G splits.
+
+### Publication checkpoint
+
+The lane owner authorized push and creation of exactly ten chained PRs with `Refs #82`, without merges, default `AppModule` activation or delivery 4. The original branches and reviewed commits through `8897268` remain untouched. Reconcile copies of each commit, in order, onto `origin/develop` at `5dba8d8` and use the immediate predecessor as the base of each dependent PR. Confirm distinct branches and diffs before pushing; no force push.
+
+The base includes CAT-01 #165 (`0005_catalog-query-indexes`), CLI-01, AGT-01, JOB-01 and CFG-01. Preserve upstream `AppModule`, dependencies, lockfile, shared contracts and the tenant-scope transaction protections; reconcile only overlapping changes. Regenerate Identity's still-local migration against the integrated journal and snapshot, not by renaming `0005`. Run fresh and upgrade PostgreSQL 18 checks, relevant API/HTTP and static checks, and `db:check`. Independent review and any necessary fixes must pass before publication.
 
 | Delivery and proposed branch | Changes | Acceptance before moving on |
 |---|---|---|
