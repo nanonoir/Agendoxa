@@ -59,8 +59,9 @@ afterAll(async () => {
 
 async function openRuntime(
   model = new ScriptedModel(),
-  control = () => true,
+  control: DurableRuntimeOptions['control'] = () => true,
   authorizePurge?: DurableRuntimeOptions['authorizePurge'],
+  resolvePendingBatch?: DurableRuntimeOptions['resolvePendingBatch'],
 ) {
   const ids = new Map<string, string>();
   const prepareDraft = vi.fn(
@@ -74,6 +75,7 @@ async function openRuntime(
         model,
         control,
         authorizePurge,
+        resolvePendingBatch,
         artifacts: { prepareDraft, prepareSummary: () => null },
       }),
     ],
@@ -104,28 +106,32 @@ async function reach(barrier: Promise<unknown>) {
   }
 }
 
-it('recovers from an intermediate checkpoint in a fresh OS process', async () => {
-  const batch = freshBatch();
+async function invokeWorker(
+  batch: ConversationBatch,
+  mode: 'pause' | 'recover' | 'crash',
+) {
   const worker = fileURLToPath(
     new URL('./fixtures/agent-runtime-worker.ts', import.meta.url),
   );
-  const invoke = async (mode: 'pause' | 'recover') => {
-    const { stdout } = await promisify(execFile)(
-      process.execPath,
-      ['--import', 'tsx', worker],
-      {
-        env: {
-          ...process.env,
-          AGENT_TEST_DATABASE: fixture.runtime,
-          AGENT_TEST_BATCH: JSON.stringify(batch),
-          AGENT_TEST_MODE: mode,
-        },
-        timeout: 10_000,
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ['--import', 'tsx', worker],
+    {
+      env: {
+        ...process.env,
+        AGENT_TEST_DATABASE: fixture.runtime,
+        AGENT_TEST_BATCH: JSON.stringify(batch),
+        AGENT_TEST_MODE: mode,
       },
-    );
-    return JSON.parse(stdout) as unknown;
-  };
-  const first = await invoke('pause'); // execFile settled only after A exited.
+      timeout: 10_000,
+    },
+  );
+  return JSON.parse(stdout) as unknown;
+}
+
+it('recovers from an intermediate checkpoint in a fresh OS process', async () => {
+  const batch = freshBatch();
+  const first = await invokeWorker(batch, 'pause'); // A fully exited.
   expect(first).toMatchObject({ outcome: unavailable, modelCalls: 1 });
   const saved = PostgresSaver.fromConnString(fixture.runtime, {
     schema: 'agent_checkpoints',
@@ -144,16 +150,7 @@ it('recovers from an intermediate checkpoint in a fresh OS process', async () =>
   } finally {
     await saved.end();
   }
-  const guarded = await openRuntime(new ScriptedModel(), () => false);
-  try {
-    await expect(guarded.durable.resume(batch)).resolves.toEqual({
-      kind: 'superseded',
-    });
-    expect(guarded.prepareDraft).not.toHaveBeenCalled();
-  } finally {
-    await guarded.close();
-  }
-  const second = await invoke('recover');
+  const second = await invokeWorker(batch, 'recover');
   expect(second).toMatchObject({
     outcome: { kind: 'reply_prepared', sourceMessageIds: batch.messageIds },
     modelCalls: 0,
@@ -161,6 +158,77 @@ it('recovers from an intermediate checkpoint in a fresh OS process', async () =>
   });
   expect(second).not.toMatchObject({ pid: (first as { pid: number }).pid });
 }, 25_000);
+
+it('recovers pending writes after process death before the next checkpoint', async () => {
+  const batch = freshBatch();
+  await expect(invokeWorker(batch, 'crash')).rejects.toMatchObject({
+    code: 71,
+  });
+  const saver = PostgresSaver.fromConnString(fixture.runtime, {
+    schema: 'agent_checkpoints',
+  });
+  try {
+    const { tenantId, conversationId } = batch.context;
+    const tuple = await saver.getTuple({
+      configurable: {
+        thread_id: conversationThreadKey(tenantId, conversationId),
+      },
+    });
+    expect(tuple?.checkpoint.channel_values.route).toBe('run');
+    expect(tuple?.pendingWrites).toContainEqual([
+      expect.any(String),
+      'route',
+      'tool',
+    ]);
+  } finally {
+    await saver.end();
+  }
+  await expect(invokeWorker(batch, 'recover')).resolves.toMatchObject({
+    outcome: { kind: 'reply_prepared', sourceMessageIds: batch.messageIds },
+    modelCalls: 0,
+    sum: 5,
+  });
+}, 25_000);
+
+it('replaces a pending batch whose control revision has been retired', async () => {
+  const old = freshBatch();
+  await expect(invokeWorker(old, 'pause')).resolves.toMatchObject({
+    outcome: unavailable,
+  });
+  const fresh = freshBatch();
+  fresh.context = {
+    ...old.context,
+    controlRevision: 'new-generation',
+    sourceMessageIds: fresh.messageIds,
+  };
+  const model = new ScriptedModel();
+  const runtime = await openRuntime(
+    model,
+    ({ controlRevision, tenantId, connectionId, conversationId }) =>
+      controlRevision === 'new-generation' &&
+      tenantId === fresh.context.tenantId &&
+      connectionId === fresh.context.connectionId &&
+      conversationId === fresh.context.conversationId,
+    undefined,
+    ({ batchId }) => (batchId === old.batchId ? old : undefined),
+  );
+  runtime.ids.set(fresh.batchId, randomUUID());
+  try {
+    await expect(runtime.durable.resume(old)).resolves.toEqual({
+      kind: 'superseded',
+    });
+    await expect(runtime.run.runBatch(fresh)).resolves.toMatchObject({
+      kind: 'reply_prepared',
+      sourceMessageIds: fresh.messageIds,
+    });
+    expect(runtime.prepareDraft).toHaveBeenCalledExactlyOnceWith(fresh, {
+      sum: 5,
+    });
+    expect(model.calls).toBe(1);
+  } finally {
+    await runtime.close();
+  }
+}, 20_000);
 
 it('admits independent conversations while holding the first thread, but fences duplicates and purge', async () => {
   const model = new ScriptedModel();
@@ -219,9 +287,7 @@ it('admits independent conversations while holding the first thread, but fences 
         sourceMessageIds: batch.messageIds,
       });
     }
-    await expect(runtime.run.runBatch(first)).resolves.toEqual({
-      kind: 'superseded',
-    });
+    await expect(runtime.run.runBatch(first)).resolves.toEqual(unavailable);
     expect(interpret).toHaveBeenCalledTimes(3);
     const newer = { ...first, batchId: randomUUID() };
     runtime.ids.set(newer.batchId, randomUUID());
@@ -390,7 +456,7 @@ it('holds the thread until pending writes drain after a PostgreSQL checkpoint wr
   }
 }, 15_000);
 
-it('rejects late results, holds the thread through cancellation, and fails safely after connection loss', async () => {
+it('rejects late results and holds the thread through cancellation', async () => {
   const model = new ScriptedModel();
   const entered = gate();
   const release = gate();
@@ -402,7 +468,6 @@ it('rejects late results, holds the thread through cancellation, and fails safel
   const runtime = await openRuntime(model);
   const abort = new AbortController();
   const batch = freshBatch();
-  const owner = new pg.Pool({ connectionString: fixture.provision });
   const work = runtime.run.runBatch(batch, abort.signal);
   try {
     await reach(entered.promise);
@@ -411,17 +476,48 @@ it('rejects late results, holds the thread through cancellation, and fails safel
     release.resolve();
     await expect(work).resolves.toEqual(timeout);
     expect(runtime.prepareDraft).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    await Promise.allSettled([work]);
+    await runtime.close();
+  }
+}, 15_000);
 
+it('holds the same thread during connection loss and recovers after PostgreSQL returns', async () => {
+  const model = new ScriptedModel();
+  const entered = gate();
+  const release = gate();
+  const interpret = vi
+    .spyOn(model, 'interpret')
+    .mockImplementationOnce(async () => {
+      entered.resolve();
+      await release.promise;
+      return { kind: 'reply' };
+    });
+  const runtime = await openRuntime(model);
+  const batch = freshBatch();
+  runtime.ids.set(batch.batchId, randomUUID());
+  const owner = new pg.Pool({ connectionString: fixture.provision });
+  const work = runtime.run.runBatch(batch);
+  try {
+    await reach(entered.promise);
     // Only the synthetic role/connections of this disposable database are touched.
     await owner.query(`ALTER ROLE "${fixture.role}" NOLOGIN`);
-    await owner.query(
-      'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND usename = $1',
+    const terminated = await owner.query<{ stopped: boolean }>(
+      'SELECT pg_terminate_backend(pid, 3000) AS stopped FROM pg_stat_activity WHERE datname = current_database() AND usename = $1',
       [fixture.role],
     );
-    await expect(runtime.run.runBatch(freshBatch())).resolves.toEqual(
-      unavailable,
-    );
+    expect(terminated.rows.some(({ stopped }) => stopped)).toBe(true);
+    await expect(runtime.run.runBatch(batch)).resolves.toEqual(unavailable);
+    expect(interpret).toHaveBeenCalledOnce();
+    release.resolve();
+    await expect(work).resolves.toEqual(unavailable);
     expect(runtime.prepareDraft).not.toHaveBeenCalled();
+    await owner.query(`ALTER ROLE "${fixture.role}" LOGIN`);
+    await expect(runtime.run.runBatch(batch)).resolves.toMatchObject({
+      kind: 'reply_prepared',
+      draftId: runtime.ids.get(batch.batchId),
+    });
   } finally {
     release.resolve();
     await Promise.allSettled([work]);

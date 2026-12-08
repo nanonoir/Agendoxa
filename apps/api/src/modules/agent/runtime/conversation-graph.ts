@@ -227,6 +227,67 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
     });
   }
 
+  /**
+   * An empty `next` is not terminal: writes saved before a failed checkpoint
+   * leave completed tasks that `invoke(null)` still has to commit. An input
+   * checkpoint keeps its batch in `__start__`, while the other channels may
+   * still describe the previous one.
+   */
+  async inspectThread(tenantId: string, conversationId: string) {
+    const tuple = await this.options.checkpointer.getTuple({
+      configurable: {
+        thread_id: conversationThreadKey(tenantId, conversationId),
+      },
+    });
+    const snapshot = await this.readThread(tenantId, conversationId);
+    const input =
+      tuple?.metadata?.source === 'input'
+        ? tuple.checkpoint.channel_values['__start__']
+        : undefined;
+    const values = (input ?? snapshot.values) as Partial<
+      typeof ConversationState.State
+    >;
+    // The durable saver marks the batch that wrote each checkpoint.
+    const metadata = tuple?.metadata as
+      | (NonNullable<typeof tuple>['metadata'] & {
+          agentBatchId?: unknown;
+          agentRetiredBatchId?: unknown;
+        })
+      | undefined;
+    const owner = metadata?.agentBatchId;
+    const unfinished = snapshot.next.length > 0 || snapshot.tasks.length > 0;
+    return {
+      values,
+      batchId: typeof owner === 'string' ? owner.toLowerCase() : undefined,
+      exists: tuple !== undefined,
+      unfinished,
+      retired:
+        !unfinished &&
+        metadata?.source === 'update' &&
+        typeof owner === 'string' &&
+        metadata.agentRetiredBatchId === owner,
+    };
+  }
+
+  /**
+   * Ends scheduled work without running any node. The caller holds the claim
+   * and the write scope of the retired batch.
+   */
+  async retireThread(tenantId: string, conversationId: string): Promise<void> {
+    const config = {
+      configurable: {
+        thread_id: conversationThreadKey(tenantId, conversationId),
+      },
+    };
+    // Committing saved writes can schedule one successor: allow a second pass.
+    for (let pass = 0; pass < 2; pass += 1) {
+      await this.graph.updateState(config, null, END);
+      const thread = await this.inspectThread(tenantId, conversationId);
+      if (!thread.unfinished) return;
+    }
+    throw new Error('Checkpoint retirement incomplete');
+  }
+
   private async run(
     batch: ConversationBatch,
     mode: 'new' | 'resume',
@@ -247,12 +308,10 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
     this.active.add(threadId);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const snapshot = await this.readThread(tenantId, conversationId);
+      const thread = await this.inspectThread(tenantId, conversationId);
       if (this.now() >= deadlineMs) return failed('timeout');
       if (mode === 'resume') {
-        const persisted = snapshot.values as Partial<
-          typeof ConversationState.State
-        >;
+        const persisted = thread.values;
         if (
           persisted.version !== 1 ||
           persisted.batchId?.toLowerCase() !== batch.batchId.toLowerCase() ||
@@ -266,8 +325,8 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
         if (persisted.failureCode === 'timeout') return failed('timeout');
         if (!checkControl()) return { kind: 'superseded' };
         if (this.now() >= deadlineMs) return failed('timeout');
-        if (!snapshot.next.length) return failed('unavailable');
-      } else if (snapshot.next.length) return failed('unavailable');
+        if (!thread.unfinished) return failed('unavailable');
+      } else if (thread.unfinished) return failed('unavailable');
 
       const controller = new AbortController();
       const cancel = signal
