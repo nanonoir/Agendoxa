@@ -9,6 +9,27 @@ Deliver the shared durable job scheduling and execution capability required by [
 
 Done when all criteria of [JOB-01 #86](https://github.com/nanonoir/Agendoxa/issues/86) pass against real PostgreSQL 18, [ADR-0005](../../design-docs/decisions/ADR-0005-adopt-pg-boss-for-durable-jobs.md) is `Accepted` with recorded team votes, and `ARCHITECTURE.md` and `AGENTS.md` reflect the delivered runtime.
 
+## Review corrections (PRs #157–#163)
+
+This is the active execution plan for the second review pass. The implementation and validation records below this section are historical until revalidated against the corrected chain.
+
+| PR | Owns | Acceptance for this pass |
+| --- | --- | --- |
+| [#157](https://github.com/nanonoir/Agendoxa/pull/157) | ADR, index and plan | Document the [approval record](../../design-docs/decisions/ADR-0005-adopt-pg-boss-for-durable-jobs.md#agreement-record), distinguish DOC-03 application from general approval, verify INF-01 delivery, preserve ADR-0001–0004. |
+| [#158](https://github.com/nanonoir/Agendoxa/pull/158) | Scheduler contracts | Normalize and validate UUIDs, preserve full identity and generation, reject invalid references and divergent keys; test the plain contracts. |
+| [#159](https://github.com/nanonoir/Agendoxa/pull/159) | Deterministic double | Enforce open tenant scope and stored ownership; synchronize concurrent deduplication across commit and rollback without clock waits. |
+| [#160](https://github.com/nanonoir/Agendoxa/pull/160) | Production adapter and migration CLI | Bind scope to tenant inside infrastructure, verify stored job ownership transactionally before cancellation, enforce migration credentials by environment, and verify on PG18. |
+| [#161](https://github.com/nanonoir/Agendoxa/pull/161) | Nest worker | Opt in with `JOBS_ENABLED=true`; handle partial start, cleanup, retry and concurrent start/stop without hiding configured startup failures. |
+| [#162](https://github.com/nanonoir/Agendoxa/pull/162) | PG18 reliability tests | Wait for terminal state and a subsequent metrics snapshot. Kill a test child after business commit and before ACK, recover with a fresh child, and verify one persisted effect. Run integration three consecutive times. |
+| [#163](https://github.com/nanonoir/Agendoxa/pull/163) | Operational docs and validation record | Record provisioning, runtime privileges, failure recovery, lane coordination and actual acceptance evidence. Keep this plan active and #86 open until integration. |
+
+- [x] Fetched and inspected all seven open PRs, bases and reviews; merged `origin/develop` at `b230997` into the first local branch. The index's only delta against `develop` is ADR-0005.
+- [x] Recorded author vote and linked Nuria's approval. INF-01's HTTP mapping, module cycle verification and Drizzle operator rule are on `develop` via #136, #137 and #138. [#138's validation](https://github.com/nanonoir/Agendoxa/pull/138#validation) reports lint, types, unit, E2E and real PG18 integration; no missing technical criterion was identified from the issue and merged PRs. Tracking/checklist and closure of [#74](https://github.com/nanonoir/Agendoxa/issues/74) remain with its owner.
+- [x] Notified affected lanes in [#158](https://github.com/nanonoir/Agendoxa/pull/158#issuecomment-7511408991) and [#160](https://github.com/nanonoir/Agendoxa/pull/160#issuecomment-7511406117).
+- [ ] Merge each corrected predecessor into its successor without rewriting published history. Verify each PR's incremental diff and that the final head includes current `develop`.
+- [ ] Run frozen install, check both resolved Drizzle instances, build, lint, typecheck, format and diff checks, API unit/E2E/module checks, migration metadata and three real PG18 integration runs. Validate ADR and documentation links.
+- [ ] Obtain independent architecture and acceptance review; fix and revalidate objective findings; publish and request team re-review. No merge, issue closure, Projects updates, CI edits or OPS-01 work is authorized.
+
 ## Context
 
 - **Base branch and commit:** `origin/develop` at `5ddbd07` (includes `PR #135` `ADR-0002`/`ADR-0003`, `PR #136`–`#138` `INF-01` / `ADR-0004`, and `PR #139` `IAM-03` / `ADR-0001`). Chained delivery branches (7 PRs):

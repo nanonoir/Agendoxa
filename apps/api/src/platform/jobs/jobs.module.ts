@@ -58,11 +58,14 @@ class DisabledJobsPort implements SchedulerPort, JobObservabilityPort {
     },
     {
       provide: PgBossSchedulerAdapter,
-      inject: [PG_BOSS_INSTANCE],
+      inject: [PG_BOSS_INSTANCE, PG_BOSS_RUNTIME_CONFIG],
       useFactory: (
         boss: PgBoss | null,
+        config: PgBossRuntimeConfig,
       ): PgBossSchedulerAdapter | DisabledJobsPort =>
-        boss ? new PgBossSchedulerAdapter(boss) : new DisabledJobsPort(),
+        boss
+          ? new PgBossSchedulerAdapter(boss, config.schema)
+          : new DisabledJobsPort(),
     },
     {
       provide: SCHEDULER_PORT,

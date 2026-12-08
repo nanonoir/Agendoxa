@@ -14,6 +14,25 @@ const PG_IDENTIFIER_PATTERN = /^[a-z_][a-z0-9_]*$/;
 
 export const DEFAULT_PGBOSS_SCHEMA = 'pgboss';
 
+export function readPgBossMigrationConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): { connectionString: string; schema: string } {
+  const local = env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
+  const connectionString =
+    env.PGBOSS_DATABASE_URL?.trim() || (local ? env.DATABASE_URL?.trim() : '');
+  if (!connectionString) {
+    throw new Error(
+      'PGBOSS_DATABASE_URL is required for jobs schema migration',
+    );
+  }
+  return {
+    connectionString,
+    schema: validatePgBossSchemaName(
+      env.PGBOSS_SCHEMA ?? DEFAULT_PGBOSS_SCHEMA,
+    ),
+  };
+}
+
 export interface PgBossRuntimeConfig {
   readonly enabled: boolean;
   readonly schema: string;
@@ -59,19 +78,17 @@ function parsePollingInterval(
   return parsed;
 }
 
-function parseBoolean(raw: string | undefined, fallback: boolean): boolean {
-  if (raw === undefined || raw.trim() === '') return fallback;
-  const normalized = raw.trim().toLowerCase();
-  if (normalized === 'true' || normalized === '1') return true;
-  if (normalized === 'false' || normalized === '0') return false;
-  throw new Error(`Invalid boolean value for JOBS_ENABLED: ${raw}`);
+function jobsEnabled(raw: string | undefined): boolean {
+  if (raw === 'true') return true;
+  if (raw === undefined || raw === '' || raw === 'false') return false;
+  throw new Error('JOBS_ENABLED must be true or false');
 }
 
 export function validatePgBossSchemaName(schema: string): string {
   const trimmed = schema.trim();
   if (!PG_IDENTIFIER_PATTERN.test(trimmed)) {
     throw new Error(
-      `Invalid pg-boss schema name "${schema}": expected lowercase PostgreSQL identifier`,
+      'Invalid pg-boss schema name: expected lowercase PostgreSQL identifier',
     );
   }
   if (trimmed === 'public') {
@@ -85,13 +102,12 @@ export function validatePgBossSchemaName(schema: string): string {
 export function readPgBossRuntimeConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): PgBossRuntimeConfig {
-  const defaultEnabled = env.NODE_ENV !== 'test';
   const schema = validatePgBossSchemaName(
     env.PGBOSS_SCHEMA ?? DEFAULT_PGBOSS_SCHEMA,
   );
 
   return Object.freeze({
-    enabled: parseBoolean(env.JOBS_ENABLED, defaultEnabled),
+    enabled: jobsEnabled(env.JOBS_ENABLED),
     schema,
     maxConnections: parsePositiveInt(env.PGBOSS_POOL_MAX, 4, 'PGBOSS_POOL_MAX'),
     pollingIntervalSeconds: parsePollingInterval(
