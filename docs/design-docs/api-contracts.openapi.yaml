@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Agendoxa API — initial MVP contracts (CON-02)
-  version: 0.5.0-proposal
+  version: 0.5.1-proposal
   summary: Proposal for team review; no endpoint is implemented.
   description: |
     Design contract for the authenticated CRM and the read-only public landing.
@@ -42,12 +42,32 @@ info:
     public, enabled and operational connection (`whatsappLinks`) instead of one implicit number.
     No messaging, handoff or internal-notice route or schema is added. An uncertain
     conversational send is not represented here; `UNKNOWN` transport stays out of this file.
+
+    Version 0.5.1 records the IAM-03 session alignment as a proposal for team review, not a
+    ratification and not an implementation: the lifetime is 30 days and is not extended by use,
+    sign-in returns the same shape for zero, one or many active memberships, passwords over 72
+    UTF-8 bytes are validation failures, a refused origin is `origin_not_allowed`, login
+    throttling sends `Retry-After` without a new reason, and a temporary `503` is distinct from
+    `401`. `POST /session` remains the idempotency exception.
+
+    The installation selects one cookie profile. HTTP development uses `agendoxa_session`
+    without `Secure`. HTTPS staging and production use
+    `__Host-agendoxa_session` with `Secure`. Both are `HttpOnly`, `SameSite=Lax` and `Path=/`,
+    with no `Domain`. OpenAPI `apiKey` has one `name`, so tool metadata uses the HTTPS name;
+    an installation does not accept both. Set and clear use the same selected name, and clear
+    uses `Max-Age=0`. Exact `Origin` is required on sign-in and on every CRM mutation that
+    presents the cookie, including logout (`403` `origin_not_allowed`), in addition to CSRF.
+    That rule is not repeated on each operation and does not cover public reads, webhooks or
+    server-to-server calls. Cacheable public responses do not read a session, personalize or
+    send `Set-Cookie`. Private responses are `no-store`. Cookies, passwords, session identifiers
+    and CSRF tokens are omitted from logs. Ending other sessions is described in the companion
+    document and is not a new path. Idempotency is unchanged.
 servers:
   - url: /api/v1
     description: Relative to the API origin of each installation.
 tags:
   - name: public
-    description: Read-only landing information (owners tenants and catalog; WhatsApp links come from messaging). No booking.
+    description: Read-only landing information (owners tenants and catalog; WhatsApp links come from messaging). No booking. A cacheable response does not read a session, personalize or send Set-Cookie.
   - name: identity
     description: Session and tenant context.
   - name: tenants
@@ -121,7 +141,13 @@ paths:
       tags: [identity]
       operationId: signIn
       summary: Sign in to the CRM
-      description: Sets the session cookie. Invalid credentials never reveal whether the account exists.
+      description: |
+        Establishes a session for the global user. Active memberships may be zero,
+        one or many; the JSON shape does not change. Invalid credentials never
+        reveal whether the account exists. A password over 72 UTF-8 bytes is
+        validation, not a credential failure. The origin must be the configured
+        public origin. After an uncertain sign-in, read `GET /session` before
+        sending the password again.
       security: []
       requestBody:
         required: true
@@ -133,8 +159,10 @@ paths:
         '200':
           description: Session established.
           headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
             Set-Cookie:
-              description: '`agendoxa_session=<opaque>; HttpOnly; Secure; SameSite=Lax; Path=/api`'
+              description: 'HTTPS profile only: `__Host-agendoxa_session=<opaque>; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=<seconds at most 2592000>`. HTTP development sets `agendoxa_session` with the same flags and without `Secure`. One installation sets only its profile. No `Domain`.'
               schema:
                 type: string
           content:
@@ -145,55 +173,146 @@ paths:
                 twoBusinesses:
                   $ref: '#/components/examples/SessionView'
         '400':
-          $ref: '#/components/responses/ValidationError'
+          description: Invalid sign-in request, including a password over 72 UTF-8 bytes (`errors[].path` is `/password`).
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Unauthorized'
+          description: Invalid credentials. Reason `invalid_credentials`, whether or not the account exists.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: The `Origin` is missing, opaque or not the configured public origin. Reason `origin_not_allowed`.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: |
+            Sign-in is in cooldown. `Retry-After` is the remaining time in seconds.
+            The same response is used for an existing account and an unknown account.
+            `rate_limited` has no `reason`.
+          headers:
+            Retry-After:
+              description: Remaining cooldown in seconds.
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/SessionUnavailable'
     get:
       tags: [identity]
       operationId: getSession
       summary: Current user and active memberships
+      description: |
+        Same `SessionView` for zero, one or many active memberships. After an
+        uncertain sign-in, read this before sending credentials again. A valid
+        session shows the current identity; it does not prove that the attempt
+        which failed to return had succeeded.
       responses:
         '200':
           description: Current session.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/SessionView'
+              examples:
+                twoBusinesses:
+                  $ref: '#/components/examples/SessionView'
         '401':
-          $ref: '#/components/responses/Unauthorized'
+          $ref: '#/components/responses/SessionRequired'
+        '503':
+          $ref: '#/components/responses/SessionUnavailable'
     delete:
       tags: [identity]
       operationId: signOut
-      summary: End the session
+      summary: End the current session
+      description: Revokes only the presented session and clears the same selected cookie. Does not end other sessions.
       security:
         - sessionCookie: []
           csrfToken: []
       responses:
         '204':
           description: Session ended and cookie cleared.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+            Set-Cookie:
+              description: 'Same selected name as sign-in. HTTPS: `__Host-agendoxa_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`. HTTP development: `agendoxa_session` with the same flags and without `Secure`. No `Domain`.'
+              schema:
+                type: string
         '401':
-          $ref: '#/components/responses/Unauthorized'
+          $ref: '#/components/responses/SessionRequired'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: 'The CSRF token does not match the live session (`csrf_token_invalid`), or `Origin` is missing or not the installation exact public origin (`origin_not_allowed`).'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/SessionUnavailable'
   /tenants/{tenantId}/me:
     get:
       tags: [identity]
       operationId: getTenantContext
       summary: Membership, role and effective permissions in one business
-      description: For the UI to show allowed actions; the backend still checks every request.
+      description: |
+        For the UI to show allowed actions; the backend still checks every request.
+        If the session store is temporarily unavailable, deny access until the
+        session can be confirmed. The CRM must not treat this as logout.
       parameters:
         - $ref: '#/components/parameters/TenantId'
       responses:
         '200':
           description: Validated tenant context.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/TenantContextView'
         '401':
-          $ref: '#/components/responses/Unauthorized'
+          $ref: '#/components/responses/SessionRequired'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: The tenant does not exist or the authenticated user has no active membership in it.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                otherTenant:
+                  $ref: '#/components/examples/ProblemNotFound'
+        '503':
+          $ref: '#/components/responses/SessionUnavailable'
   /tenants/{tenantId}:
     get:
       tags: [tenants]
@@ -2597,19 +2716,29 @@ components:
     sessionCookie:
       type: apiKey
       in: cookie
-      name: agendoxa_session
-      description: Opaque server-side session set by `POST /session` (API-DM-06).
+      name: __Host-agendoxa_session
+      description: |
+        Opaque server-side session set by `POST /session` (API-DM-06). OpenAPI allows one
+        apiKey `name`; this scheme uses the HTTPS profile for tool metadata. An HTTP
+        development installation uses `agendoxa_session` without `Secure` instead. One
+        installation accepts only its profile (`HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`).
     csrfToken:
       type: apiKey
       in: header
       name: X-CSRF-Token
-      description: Token from the session response; required on every non-safe method.
+      description: Token from the session response, required for authenticated mutations only. Sign-in (`POST /session`) does not send it.
   headers:
     PublicCacheControl:
       description: Public data may be cached briefly.
       schema:
         type: string
         example: public, max-age=300
+    PrivateCacheControl:
+      description: Private session responses, including their errors, are not stored.
+      required: true
+      schema:
+        type: string
+        const: no-store
   parameters:
     TenantId:
       name: tenantId
@@ -2751,13 +2880,37 @@ components:
             invalidPhone:
               $ref: '#/components/examples/ProblemValidation'
     Unauthorized:
-      description: No valid session, or invalid credentials on sign-in.
+      description: No valid session. Reason `session_required`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    SessionRequired:
+      description: The session is missing, expired or revoked. Reason `session_required`.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCacheControl'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    SessionUnavailable:
+      description: |
+        The session store or sign-in admission is temporarily unavailable. Code `external_dependency`, no reason.
+        This is not `401` and does not revoke a session. It is also not a tenant denial.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCacheControl'
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
     Forbidden:
-      description: Valid membership, but the role lacks the permission, or the operation is Admin-only.
+      description: |
+        Valid membership, but the role lacks the permission, or the operation is Admin-only.
+        A CRM mutation that presents the session cookie may also return `origin_not_allowed`
+        when `Origin` is not the installation's exact public origin, in addition to CSRF.
+        Public reads, webhooks and server-to-server calls are outside that check.
       content:
         application/problem+json:
           schema:
@@ -2989,9 +3142,12 @@ components:
           format: email
           maxLength: 254
         password:
+          description: |
+            Must not exceed 72 bytes when encoded as UTF-8. Neither the client nor
+            the server trims, normalizes or truncates it. This byte limit is validated
+            separately because the schema's `maxLength` would count characters, not bytes.
           type: string
           minLength: 1
-          maxLength: 1024
       additionalProperties: false
     MembershipSummary:
       type: object
@@ -3031,6 +3187,7 @@ components:
             $ref: '#/components/schemas/MembershipSummary'
         csrfToken:
           type: string
+          minLength: 1
       additionalProperties: false
     TenantContextView:
       type: object

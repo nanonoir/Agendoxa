@@ -46,6 +46,7 @@ Agregar cada ADR integrado en orden numérico, con enlace, estado y sucesor si c
 
 | ADR | Título | Estado | Reemplazado por |
 | --- | --- | --- | --- |
+| [ADR-0001](./ADR-0001-crm-session-security.md) | CRM session security policy | Proposed | — |
 | [ADR-0002](./ADR-0002-whatsapp-provider-strategy.md) | Use WAHA behind a provider-neutral messaging boundary | Proposed | — |
 | [ADR-0003](./ADR-0003-whatsapp-connections-and-handoff.md) | Isolate WhatsApp connections and separate handoff from business execution | Proposed | — |
 | [ADR-0004](./ADR-0004-drizzle-orm-in-api-adapters.md) | Import Drizzle operators from `drizzle-orm` in API adapters | Proposed | — |
