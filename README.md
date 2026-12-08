@@ -85,9 +85,19 @@ Después de `pnpm install --frozen-lockfile`, ejecutá estos comandos desde la r
 
 Para volver a la API real, quitá el valor de `API_BASE_URL` o apuntalo a la API y reiniciá la web. La web usa el mismo cliente en ambos casos.
 
-Para sumar un endpoint cuando tenga un esquema en `@agendoxa/shared`, agregá un adaptador en [`apps/web/src/lib/api`](apps/web/src/lib/api) que llame a `requestJson`, valide la respuesta y decida qué hacer con los status del endpoint. En [`mock-api.mjs`](apps/web/scripts/mock-api.mjs), agregá el mismo método y ruta que en la API real y validá el ejemplo con ese mismo esquema. El mock actual solo simula el catálogo público; no incluye `/me` ni sesión.
+Para sumar un endpoint cuando tenga un esquema en `@agendoxa/shared`, agregá un adaptador en [`apps/web/src/lib/api`](apps/web/src/lib/api) que llame a `requestJson`, valide la respuesta y decida qué hacer con los status del endpoint. En [`mock-api.mjs`](apps/web/scripts/mock-api.mjs), agregá el mismo método y ruta que en la API real y validá el ejemplo con ese mismo esquema.
 
 El ejemplo exitoso del catálogo vive en [`packages/shared/fixtures/public-service-list.success.json`](packages/shared/fixtures/public-service-list.success.json), fuera de `src` y de los exports del paquete. Lo consumen el mock, que lo valida con `publicServiceListSchema` al arrancar, y la prueba de contrato [`catalog-contract.spec.ts`](apps/api/src/modules/catalog/catalog-contract.spec.ts) de `pnpm test`, que falla si deja de cumplir el esquema. Ambos lo leen con una ruta relativa a su propio archivo. Las pruebas de negocio conservan sus datos y no comparan la API con este ejemplo. Compartí otro ejemplo solo cuando la web y el backend necesiten la misma respuesta válida de un contrato de `@agendoxa/shared`; los casos de error del mock, como su 404, y los datos del seed o de cada test siguen siendo locales.
+
+#### Roles, permisos y membresías con datos de prueba (CFG-05)
+
+Con el mock levantado, agregá `CFG_05_MOCK_STAFF=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
+
+- En el [escenario Admin](http://localhost:3000/crm/00000000-0000-4000-8000-000000001070/settings/staff) podés crear un rol, editar sus permisos, asignarlo a una membresía existente y desactivarla. El rol Admin de sistema aparece protegido.
+- Para comprobar la protección del último Admin, desactivá la membresía de **Leo Demo**. **Ana Demo** queda como última Admin activa y su fila muestra la protección.
+- El [escenario Staff](http://localhost:3000/crm/00000000-0000-4000-8000-000000001071/settings/staff) muestra el error de permiso al entrar.
+
+Los cambios se guardan en memoria hasta reiniciar el mock. El contexto de acceso viene de un `/me` sintético. Los contratos definitivos y la integración con la API real dependen de [IAM-04 #83](https://github.com/nanonoir/Agendoxa/issues/83).
 
 ### Comandos
 
