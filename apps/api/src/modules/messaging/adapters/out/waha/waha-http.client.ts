@@ -144,9 +144,18 @@ export class WahaHttpClient {
     }
 
     const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'));
+    let rawText: string;
+    try {
+      rawText = await response.text();
+    } catch (error) {
+      return {
+        kind: 'network_error',
+        failure: mapNetworkError(error),
+      };
+    }
+
     let parsedBody: unknown;
     try {
-      const rawText = await response.text();
       parsedBody = rawText.length > 0 ? JSON.parse(rawText) : undefined;
     } catch {
       parsedBody = undefined;

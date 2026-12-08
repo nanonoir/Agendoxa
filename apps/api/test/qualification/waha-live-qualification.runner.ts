@@ -148,38 +148,42 @@ async function main(): Promise<void> {
       port: receiverPort,
     });
     const listening = await receiver.start();
-    const ensured = await lifecycle.ensureInstance({
-      tenantId: assignment.tenantId,
-      connectionId: assignment.connectionId,
-      providerInstanceKey: sessionName,
-      webhookCredentialRef: credential,
-    });
-    const status = await lifecycle.readConnection({
-      tenantId: assignment.tenantId,
-      connectionId: assignment.connectionId,
-      providerInstanceKey: sessionName,
-    });
-    const qr = await lifecycle.readQr({
-      tenantId: assignment.tenantId,
-      connectionId: assignment.connectionId,
-      providerInstanceKey: sessionName,
-    });
+    try {
+      const ensured = await lifecycle.ensureInstance({
+        tenantId: assignment.tenantId,
+        connectionId: assignment.connectionId,
+        providerInstanceKey: sessionName,
+        webhookCredentialRef: credential,
+      });
+      const status = await lifecycle.readConnection({
+        tenantId: assignment.tenantId,
+        connectionId: assignment.connectionId,
+        providerInstanceKey: sessionName,
+      });
+      const qr = await lifecycle.readQr({
+        tenantId: assignment.tenantId,
+        connectionId: assignment.connectionId,
+        providerInstanceKey: sessionName,
+      });
 
-    console.log(
-      JSON.stringify(
-        {
-          mode: 'session-setup',
-          receiverListeningOn: listening.url,
-          ensured,
-          status,
-          qrKind: qr.kind,
-          hasQrData: qr.kind === 'challenge' && qr.challenge.qrData.length > 0,
-        },
-        null,
-        2,
-      ),
-    );
-    await receiver.stop();
+      console.log(
+        JSON.stringify(
+          {
+            mode: 'session-setup',
+            receiverListeningOn: listening.url,
+            ensured,
+            status,
+            qrKind: qr.kind,
+            hasQrData:
+              qr.kind === 'challenge' && qr.challenge.qrData.length > 0,
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      await receiver.stop();
+    }
     return;
   }
 

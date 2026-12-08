@@ -127,4 +127,28 @@ describe('WahaHttpClient (MSG-03 I3)', () => {
     ).rejects.toThrow(/safe \/api\//i);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('classifies mid-body timeout during response.text() as network_error/timeout rather than invalid_response', async () => {
+    const midBodyTimeoutResponse = {
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: () =>
+        Promise.reject(new DOMException('body timed out', 'TimeoutError')),
+    } as unknown as Response;
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(midBodyTimeoutResponse);
+    const client = new WahaHttpClient({ config, fetchImpl: fetchMock });
+
+    const res = await client.requestJson({
+      method: 'POST',
+      path: '/api/sendText',
+      body: { session: 'inst-1', chatId: '123@lid', text: 'hola' },
+    });
+    expect(res).toEqual({
+      kind: 'network_error',
+      failure: { code: 'timeout' },
+    });
+  });
 });

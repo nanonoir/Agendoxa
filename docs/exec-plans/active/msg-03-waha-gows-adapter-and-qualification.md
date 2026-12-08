@@ -68,21 +68,41 @@ Inspecting `apps/api/test/conformance/messaging-transport.conformance.ts` on `or
 - [x] **I4 (complete with Decision C-A):**
   - [x] Simulated-HTTP end-to-end integration tests (`apps/api/test/messaging/waha-adapter.http-integration.spec.ts`).
   - [x] Explicit harness capability variants (`qrDeliveryMode: 'pull_only'`, `supportsDefinitiveDeliveryFailure: false`) in `apps/api/test/conformance/messaging-transport.conformance.ts` and `apps/api/test/conformance/waha-transport.conformance.spec.ts`.
-- [x] **I5 (implementation & offline checks complete; independent review pending I4 completion):** `infra/docker-compose.waha-qual.yml`, `apps/api/test/qualification/{waha-webhook-receiver.ts,waha-webhook-receiver.spec.ts,waha-live-qualification.runner.ts,README.md}`.
-- [ ] **Offline review & mandatory checkpoint:** Complete `waha-transport.conformance.spec.ts`, run independent `reviewer` over full I1–I5, apply fixes, re-validate, and stop at the mandatory checkpoint before linking any real WhatsApp account or running `I6`/`I7`.
+- [x] **I5:** `infra/docker-compose.waha-qual.yml`, `apps/api/test/qualification/{waha-webhook-receiver.ts,waha-webhook-receiver.spec.ts,waha-live-qualification.runner.ts,README.md}`, offline validations (Node `24.23.0` & Node `26.13.1`), pinned Docker `amd64` image pull/verification, independent review (`PASS_WITH_MINOR_NOTES`), and minor fixes applied + revalidated.
+- [ ] **Mandatory checkpoint (STOPPED HERE):** Present 10-point Pre-WhatsApp Checkpoint report; do NOT start WAHA sessions, scan QR, link WhatsApp, or run `I6`/`I7` without explicit authorization.
 - [ ] **I6 (gated):** Live `INT-Q-05` qualification against pinned WAHA/GOWS with authorized OnflowLabs test accounts.
 - [ ] **I7 (gated):** Sanitized qualification report (`docs/references/waha-gows-qualification-report.md`), final validation, independent review, and ExecPlan archival if criteria are met.
 
 ## Validation log
 
-*Runtime note: local environment runs Node `v26.13.1` (`win32/x64`), while repository `.nvmrc` baseline is Node `24`. All commands below ran on Node `v26.13.1`.*
+### Node `v24.23.0` (project `.nvmrc` baseline `24`)
 
-- `pnpm --filter @agendoxa/shared build` & `pnpm --filter @agendoxa/database build`: passed.
-- `pnpm --filter @agendoxa/api test`: passed (**26 test files, 233 tests**, including `src/module-graph.spec.ts` [8 tests], MSG-02 conformance + updated boundary tests [53 tests], `waha-config.spec.ts` [5], `messaging-presence.double.spec.ts` [3], `waha-webhook-verifier.spec.ts` [5], `waha-event-normalizer.spec.ts` [6], `waha-http.client.spec.ts` [4], `waha-presence.adapter.spec.ts` [2], `waha-adapter.http-integration.spec.ts` [5], and `waha-webhook-receiver.spec.ts` [1]).
-- `pnpm --filter @agendoxa/api lint` (`oxlint --type-aware --deny-warnings src/ test/`): passed (**0 warnings, 0 errors** on 84 files).
+- `pnpm --filter @agendoxa/api test`: passed (**27 test files, 257 tests**, including `waha-transport.conformance.spec.ts` [23], `messaging-transport.conformance.spec.ts` [53], `src/module-graph.spec.ts` [8], `waha-config.spec.ts` [5], `messaging-presence.double.spec.ts` [3], `waha-webhook-verifier.spec.ts` [5], `waha-event-normalizer.spec.ts` [6], `waha-http.client.spec.ts` [5], `waha-presence.adapter.spec.ts` [2], `waha-adapter.http-integration.spec.ts` [5], and `waha-webhook-receiver.spec.ts` [1]).
+- `pnpm --filter @agendoxa/api lint` (`oxlint --type-aware --deny-warnings src/ test/`): passed (**0 warnings, 0 errors** on 85 files).
 - `pnpm --filter @agendoxa/api typecheck` (`tsc --noEmit`): passed.
 - `pnpm --filter @agendoxa/api build` (`nest build`): passed; verified `apps/api/dist/` contains **0** files matching `test|doubles|conformance|qualification|spec|fixture`.
-- `pnpm format:check`: passed.
-- `git diff --check`: passed.
-- `docker compose -f infra/docker-compose.waha-qual.yml --profile waha-qual config --quiet`: passed (`exit 0`); Docker Engine `29.9.3 (linux/x86_64)` available; no containers started and no WhatsApp session linked.
-- **Not yet run:** `waha-transport.conformance.spec.ts` (paused pending user choice on the two `messaging-transport.conformance.ts` incompatibilities), independent `reviewer` pass over full I1–I5, and live `INT-Q-05` (`I6`/`I7`, strictly gated by checkpoint).
+- `pnpm format:check` & `git diff --check`: passed.
+
+### Node `v26.13.1` (default host runtime)
+
+- `pnpm --filter @agendoxa/shared build` & `pnpm --filter @agendoxa/database build`: passed.
+- `pnpm --filter @agendoxa/api test`: passed (**27 test files, 257 tests**; previous pre-C-A baseline was 26 files / 233 tests -> +23 WAHA conformance tests + 1 mid-body timeout regression test = +24 tests).
+- `pnpm --filter @agendoxa/api lint`, `typecheck`, `build`, `pnpm format:check`, `git diff --check`: passed.
+
+### Docker & image pinning verification (no containers started, no WhatsApp linked)
+
+- `docker compose -f infra/docker-compose.waha-qual.yml --profile waha-qual config --quiet`: passed (`exit 0`).
+- `docker pull --platform linux/amd64 devlikeapro/waha@sha256:21fe3a3be3f500764ab7705609ad045e147845726423e896a90f7ba4ca179b76`: succeeded; `docker image inspect` confirmed `Os/Architecture: linux/amd64` and `RepoDigests: ["devlikeapro/waha@sha256:21fe3a3be3f500764ab7705609ad045e147845726423e896a90f7ba4ca179b76"]`.
+- Docker Engine: `29.9.3 (linux/x86_64)`; **0** WAHA containers running.
+
+### Independent review (`msg03-reviewer`, `gemini-4-neon-medium`)
+
+- **Verdict:** `PASS_WITH_MINOR_NOTES` (0 Blockers, 0 Majors, 2 Minors, 1 Doc Note).
+- **Fixes applied & revalidated:**
+  1. Separated `await response.text()` from `JSON.parse()` in `waha-http.client.ts` so mid-body timeouts/socket drops return `{ kind: 'network_error', failure }` instead of `invalid_response` + added regression test in `waha-http.client.spec.ts`.
+  2. Added `.catch(...)` error boundary around `handleRequest` in `waha-webhook-receiver.ts` and wrapped `receiver.stop()` in `try/finally` in `waha-live-qualification.runner.ts`.
+  3. Updated this validation log with final post-C-A and post-review counts.
+
+### Pending (strictly gated by Pre-WhatsApp Checkpoint)
+
+- Live `INT-Q-05` execution (`I6`) and sanitized qualification report (`I7` -> `docs/references/waha-gows-qualification-report.md`).

@@ -188,7 +188,16 @@ export class WahaQualificationWebhookReceiver {
     }
 
     const server = createServer((req, res) => {
-      void this.handleRequest(req, res);
+      void this.handleRequest(req, res).catch(() => {
+        if (!res.headersSent && !res.writableEnded) {
+          res.writeHead(500, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({ accepted: false, reason: 'internal_error' }),
+          );
+        } else if (!res.writableEnded) {
+          res.end();
+        }
+      });
     });
     this.server = server;
 
