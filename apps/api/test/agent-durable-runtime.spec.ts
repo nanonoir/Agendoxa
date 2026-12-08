@@ -2,6 +2,9 @@ import { emptyCheckpoint, MemorySaver } from '@langchain/langgraph';
 import { ExecutionCheckpointSaver } from '../src/modules/agent/infrastructure/checkpoints/execution-checkpoint-saver.js';
 import { DurableConversationRuntime } from '../src/modules/agent/runtime/durable-conversation-runtime.js';
 import { ScriptedModel } from '../src/modules/agent/runtime/scripted-model.js';
+import { CentralizedCustomerToolExecutor } from '../src/modules/agent/tools/index.js';
+import { FakeCustomerAuthorityResolver } from './doubles/agent-authority.double.js';
+import { FakeServiceCatalogReadPort } from './doubles/agent-read-facades.double.js';
 import { gate } from './fixtures/gate.js';
 import {
   CLOCK,
@@ -232,6 +235,18 @@ class CutSaver extends MemorySaver {
   }
 }
 
+const SERVICE_ID = '99999999-9999-4999-8999-999999999991';
+const RESOURCE_ID = '88888888-8888-4888-8888-888888888881';
+const expectedServicesOutcome = {
+  kind: 'ok',
+  tool: 'listServices',
+  value: {
+    items: [
+      { id: SERVICE_ID, name: 'Corte', durationMinutes: 30, price: '8000.00' },
+    ],
+  },
+} as const;
+
 function cutRuntime(
   pending: typeof replyBatch | null = replyBatch,
   saver = new CutSaver(),
@@ -239,10 +254,34 @@ function cutRuntime(
   const model = new ScriptedModel();
   const prepareDraft = vi.fn(() => DRAFT_ID);
   const clock = { now: Date.parse(CLOCK), revoked: '' };
+  const tools = new CentralizedCustomerToolExecutor({
+    authority: new FakeCustomerAuthorityResolver([
+      {
+        tenantId: replyBatch.context.tenantId,
+        connectionId: replyBatch.context.connectionId,
+        scope: { kind: 'GENERAL' },
+        activeRequesters: [replyBatch.context.requesterId],
+      },
+    ]),
+    ports: {
+      serviceCatalog: new FakeServiceCatalogReadPort([
+        {
+          tenantId: replyBatch.context.tenantId,
+          id: SERVICE_ID,
+          name: 'Corte',
+          durationMinutes: 30,
+          price: '8000.00',
+          active: true,
+          compatibleResourceIds: [RESOURCE_ID],
+        },
+      ]),
+    },
+  });
   const runtime = new DurableConversationRuntime({
     resources: { saver, close: () => Promise.resolve() },
-    profile: { provider: 'fake', model: 'scripted-v1', profile: 'calculator' },
+    profile: { provider: 'fake', model: 'scripted-v1', profile: 'tools' },
     model,
+    tools,
     budgetMs: 1_000,
     now: () => clock.now,
     control: ({ controlRevision }) => controlRevision !== clock.revoked,
@@ -299,7 +338,10 @@ it.each([false, true])(
       cutNewInput = false;
       await expect(runtime.resume(replyBatch)).resolves.toEqual(superseded);
       await expect(runtime.execute(newer)).resolves.toMatchObject(prepared);
-      expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(newer, { sum: 5 });
+      expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(
+        newer,
+        expectedServicesOutcome,
+      );
     } finally {
       await runtime.shutdown();
     }
@@ -384,9 +426,10 @@ it.each([
       await expect(runtime.execute(newer)).resolves.toEqual(failed);
 
       await expect(runtime.resume(replyBatch)).resolves.toMatchObject(prepared);
-      expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(replyBatch, {
-        sum: 5,
-      });
+      expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(
+        replyBatch,
+        expectedServicesOutcome,
+      );
       expect(model.calls).toBe(modelCalls);
       await expect(read()).resolves.toMatchObject({
         next: [],
@@ -440,11 +483,14 @@ it.each(
       await expect(runtime.resume(newer)).resolves.toEqual(failed);
 
       await expect(runtime.execute(newer)).resolves.toMatchObject(prepared);
-      expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(newer, { sum: 5 });
+      expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(
+        newer,
+        expectedServicesOutcome,
+      );
       await expect(runtime.execute(old)).resolves.toEqual(superseded);
 
       // The old tool never ran during retirement: only saved results remain.
-      const oldSums: unknown[] = [];
+      const oldOutcomes: unknown[] = [];
       for await (const tuple of saver.list(
         {
           configurable: {
@@ -453,8 +499,10 @@ it.each(
         },
         { filter: { agentBatchId: old.batchId } },
       ))
-        oldSums.push(tuple.checkpoint.channel_values['toolSum'] ?? null);
-      expect(oldSums.some((sum) => sum !== null)).toBe(cut === 7);
+        oldOutcomes.push(
+          tuple.checkpoint.channel_values['toolOutcome'] ?? null,
+        );
+      expect(oldOutcomes.some((outcome) => outcome !== null)).toBe(cut === 7);
     } finally {
       await runtime.shutdown();
     }
@@ -488,7 +536,10 @@ it('retires a pending timeout before its deadline passes', async () => {
     await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
     saver.restore();
     await expect(runtime.execute(newer)).resolves.toMatchObject(prepared);
-    expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(newer, { sum: 5 });
+    expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(
+      newer,
+      expectedServicesOutcome,
+    );
   } finally {
     await runtime.shutdown();
   }

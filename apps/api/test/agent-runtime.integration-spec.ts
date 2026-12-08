@@ -19,14 +19,19 @@ import { provisionAgentCheckpoints } from '../src/modules/agent/infrastructure/c
 import { ScriptedModel } from '../src/modules/agent/runtime/scripted-model.js';
 import { GraphConversationRuntime } from '../src/modules/agent/runtime/conversation-graph.js';
 import { conversationThreadKey } from '../src/modules/agent/runtime/runtime-state.js';
+import { CentralizedCustomerToolExecutor } from '../src/modules/agent/tools/index.js';
+import { FakeCustomerAuthorityResolver } from './doubles/agent-authority.double.js';
+import { FakeServiceCatalogReadPort } from './doubles/agent-read-facades.double.js';
 import { createAgentCheckpointDatabase } from './fixtures/agent-checkpoint-database.js';
 import { gate } from './fixtures/gate.js';
 
 const profile = {
   provider: 'fake',
   model: 'scripted-v1',
-  profile: 'calculator',
+  profile: 'tools',
 };
+const SERVICE_ID = '99999999-9999-4999-8999-999999999991';
+const RESOURCE_ID = '88888888-8888-4888-8888-888888888881';
 const unavailable = { kind: 'failed', failure: { code: 'unavailable' } };
 const timeout = { kind: 'failed', failure: { code: 'timeout' } };
 let fixture: Awaited<ReturnType<typeof createAgentCheckpointDatabase>>;
@@ -62,17 +67,42 @@ async function openRuntime(
   control: DurableRuntimeOptions['control'] = () => true,
   authorizePurge?: DurableRuntimeOptions['authorizePurge'],
   resolvePendingBatch?: DurableRuntimeOptions['resolvePendingBatch'],
+  authorizedBatches: readonly ConversationBatch[] = [],
 ) {
   const ids = new Map<string, string>();
   const prepareDraft = vi.fn(
     (batch: ConversationBatch) => ids.get(batch.batchId) ?? null,
   );
+  const tools = new CentralizedCustomerToolExecutor({
+    authority: new FakeCustomerAuthorityResolver(
+      authorizedBatches.map((batch) => ({
+        tenantId: batch.context.tenantId,
+        connectionId: batch.context.connectionId,
+        scope: { kind: 'GENERAL' as const },
+        activeRequesters: [batch.context.requesterId],
+      })),
+    ),
+    ports: {
+      serviceCatalog: new FakeServiceCatalogReadPort(
+        authorizedBatches.map((batch) => ({
+          tenantId: batch.context.tenantId,
+          id: SERVICE_ID,
+          name: 'Corte',
+          durationMinutes: 30,
+          price: '8000.00',
+          active: true,
+          compatibleResourceIds: [RESOURCE_ID],
+        })),
+      ),
+    },
+  });
   const ref = await Test.createTestingModule({
     imports: [
       DurableAgentModule.register({
         connectionString: fixture.runtime,
         profile,
         model,
+        tools,
         control,
         authorizePurge,
         resolvePendingBatch,
@@ -145,7 +175,12 @@ it('recovers from an intermediate checkpoint in a fresh OS process', async () =>
       inspect.readThread(batch.context.tenantId, batch.context.conversationId),
     ).resolves.toMatchObject({
       next: ['tool'],
-      values: { batchId: batch.batchId, operands: [2, 3], toolCalls: 0 },
+      values: {
+        version: 2,
+        batchId: batch.batchId,
+        pendingTool: { name: 'listServices', arguments: {} },
+        toolCalls: 0,
+      },
     });
   } finally {
     await saved.end();
@@ -154,7 +189,7 @@ it('recovers from an intermediate checkpoint in a fresh OS process', async () =>
   expect(second).toMatchObject({
     outcome: { kind: 'reply_prepared', sourceMessageIds: batch.messageIds },
     modelCalls: 0,
-    sum: 5,
+    serviceCount: 1,
   });
   expect(second).not.toMatchObject({ pid: (first as { pid: number }).pid });
 }, 25_000);
@@ -186,7 +221,7 @@ it('recovers pending writes after process death before the next checkpoint', asy
   await expect(invokeWorker(batch, 'recover')).resolves.toMatchObject({
     outcome: { kind: 'reply_prepared', sourceMessageIds: batch.messageIds },
     modelCalls: 0,
-    sum: 5,
+    serviceCount: 1,
   });
 }, 25_000);
 
@@ -234,7 +269,7 @@ it('recovers when the input checkpoint is the last one a dead process saved', as
   await expect(invokeWorker(batch, 'recover')).resolves.toMatchObject({
     outcome: { kind: 'reply_prepared', sourceMessageIds: batch.messageIds },
     modelCalls: 1,
-    sum: 5,
+    serviceCount: 1,
     drafts: 1,
   });
   await expect(invokeWorker(batch, 'recover')).resolves.toMatchObject({
@@ -265,6 +300,7 @@ it('replaces a pending batch whose control revision has been retired', async () 
       conversationId === fresh.context.conversationId,
     undefined,
     ({ batchId }) => (batchId === old.batchId ? old : undefined),
+    [fresh],
   );
   runtime.ids.set(fresh.batchId, randomUUID());
   try {
@@ -276,7 +312,18 @@ it('replaces a pending batch whose control revision has been retired', async () 
       sourceMessageIds: fresh.messageIds,
     });
     expect(runtime.prepareDraft).toHaveBeenCalledExactlyOnceWith(fresh, {
-      sum: 5,
+      kind: 'ok',
+      tool: 'listServices',
+      value: {
+        items: [
+          {
+            id: SERVICE_ID,
+            name: 'Corte',
+            durationMinutes: 30,
+            price: '8000.00',
+          },
+        ],
+      },
     });
     expect(model.calls).toBe(1);
   } finally {
@@ -306,6 +353,8 @@ it('admits independent conversations while holding the first thread, but fences 
     (scope) =>
       scope.tenantId === first.context.tenantId &&
       scope.conversationId === first.context.conversationId,
+    undefined,
+    [first],
   );
   const sameTenant = freshBatch();
   sameTenant.context.tenantId = first.context.tenantId;
@@ -548,8 +597,10 @@ it('holds the same thread during connection loss and recovers after PostgreSQL r
       await release.promise;
       return { kind: 'reply' };
     });
-  const runtime = await openRuntime(model);
   const batch = freshBatch();
+  const runtime = await openRuntime(model, () => true, undefined, undefined, [
+    batch,
+  ]);
   runtime.ids.set(batch.batchId, randomUUID());
   const owner = new pg.Pool({ connectionString: fixture.provision });
   const work = runtime.run.runBatch(batch);
