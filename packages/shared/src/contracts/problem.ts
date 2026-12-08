@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { moneySchema } from "./common.js";
+import { instantSchema, moneySchema } from "./common.js";
 
 // Detalles de problema RFC 9457 (API-DM-09), espejo del schema `Problem` del
 // OpenAPI de CON-02. Es estricto: no admite propiedades no declaradas.
@@ -14,13 +14,6 @@ export const problemCodeSchema = z.enum([
   "rate_limited",
   "internal",
 ]);
-
-// Instante UTC RFC 3339 con sufijo `Z` (schema `Instant`).
-const instantSchema = z
-  .string()
-  .regex(
-    /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$/,
-  );
 
 // Con la razón `late_change_requires_acceptance` (schema `LateChangeNotice`).
 export const lateChangeNoticeSchema = z.strictObject({

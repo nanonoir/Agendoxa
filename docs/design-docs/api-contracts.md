@@ -84,7 +84,7 @@
 | Data | Representation | Origin |
 |---|---|---|
 | Identifiers | UUID strings | **Defined:** [TEN-DM-04](./tenancy.md#ten-dm-04-identifiers-are-uuids-not-derived-from-the-installation) |
-| Instants | RFC 3339 in UTC with `Z`, such as `2026-11-10T13:00:00Z` | **Defined:** instants stored unambiguously (BR-TEN-04); format **Proposed** |
+| Instants | RFC 3339 in UTC with `Z` and up to three fractional-second digits, such as `2026-11-10T13:00:00Z` | **Defined:** instants stored unambiguously (BR-TEN-04); format **Proposed** |
 | Intervals | `startAt` and `endAt`, half-open `[startAt, endAt)` | **Defined:** BR-RES-02, INV-DISP-02 |
 | Local dates | `YYYY-MM-DD` in the tenant timezone, for agenda and slot ranges | **Proposed** |
 | Weekly hours | `weekday` as a name (`MONDAY`…`SUNDAY`) with `startTime` and `endTime` as `HH:mm` local times | **Proposed**; the database stores 0–6 with no documented convention ([API-Q-07](#13-decisions-and-open-questions)) |
@@ -517,6 +517,8 @@ HOLD creation, confirmation and expiry have no HTTP endpoint: a HOLD exists only
 | `POST /customers/{customerId}/restrictions/current/removal` | `removeCustomerRestriction` | `customers.restrict` | With a reason; `409 no_active_restriction` if none |
 | `GET`, `POST /customers/{customerId}/incidents` | `listCustomerIncidents`, `createCustomerIncident` | `schedule.view`, `customers.manage` | Other operational incidents, linked to a booking; never a no-show (DM-17) |
 
+- **CLI-01 contract handoff (T-6).** The [shared schemas](../../packages/shared/src/contracts/customers.ts) and [CRM fixtures](../../packages/shared/fixtures/customers.json) cover customer and restriction operations. With `pnpm --filter @agendoxa/web mock:api`, use the fixture `tenantId` and customer IDs to try the routes on port 3101. The fixture `emptyTenantId` starts without customers. Customer incidents remain a separate delivery pending API-Q-19.
+- **Create and update response.** The customer owner commits its command before the detail composition reads. If that read fails, the API responds `500 internal` after the write has committed. Response replay is tracked in API-Q-06 and PLT-01.
 - **Indicators are derived** (**Defined:** [ERD §6.4](./erd.md#64-module-2--customers), BR-CLI-06–07, BR-CLI-12): `noShowCount` counts the customer's current `NO_SHOW` bookings as requester; `lateCancellationCount` and `lateRescheduleCount` come from booking events; `problematic` is `true` from two no-shows and restricts nothing.
 - **Notice preferences are read-only here.** The customer changes them over WhatsApp (CU-19); recording consent given in person from the CRM is still a proposal in UC-02, so no endpoint changes them.
 - **Deletion:** a customer with `deletionStatus: REQUESTED` stays visible so personnel can resolve their bookings and money before `deletionDueAt` (BR-DAT-08). After execution, the name and phone may be `null` (BR-DAT-03).

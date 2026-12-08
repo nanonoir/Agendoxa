@@ -31,6 +31,8 @@ type ModuleClass = abstract new (...args: never[]) => unknown;
 const allowedImports: Readonly<Record<string, readonly string[]>> = {
   TenantsModule: [],
   CatalogModule: ['TenantsModule'],
+  AgentModule: [],
+  DurableAgentModule: [],
 };
 
 interface Edge {
