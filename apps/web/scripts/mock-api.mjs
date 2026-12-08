@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { problemSchema, publicServiceListSchema } from "@agendoxa/shared";
 import { handleMockCustomers } from "./mock-customers.mjs";
+import { handleMockStaffAccess } from "./mock-staff-access.mjs";
 
 const host = "127.0.0.1";
 const port = 3101;
@@ -26,6 +27,7 @@ const notFound = problemSchema.parse({
 });
 
 createServer(async (request, response) => {
+  if (await handleMockStaffAccess(request, response)) return;
   if (await handleMockCustomers(request, response)) return;
 
   const [path] = (request.url ?? "").split("?", 1);
