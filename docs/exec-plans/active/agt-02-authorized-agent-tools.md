@@ -106,11 +106,11 @@ No usar ramas publicadas de #118 como base. Exclusivamente ramas y commits local
 - [x] Reconciliación del ExecPlan con `origin/develop` (`5dba8d8`: AGT-01 e INF-01 integrados, JOB-01 mergeado, MSG-01/02 y CAT-01/CLI-01 parciales) y registro DOC-03 Nivel 2 sin inventar aprobaciones colectivas.
 - [x] Aprobación final del ExecPlan reconciliado, decisiones D4A/D5A/D6A y política de entregas (≤2.000 líneas manuales por PR).
 - [x] PR 1–PR 4 (I1–I7 con dobles): implementación local y pruebas focalizadas en verde.
-- [ ] Revisión independiente de I1–I7 y resolución de hallazgos antes de entrega final.
+- [x] Revisión independiente de I1–I7 y resolución de hallazgos (re-verificada antes de entrega).
 - [ ] I8–I11: resolver gates/coordinaciones pendientes, integrar y validar con dependencias reales.
 - [ ] Reconciliar documentación y registrar resultado antes de archivar el plan en `completed/`.
 
-**Validación realizada en esta fase:** inspección de `origin/develop` (`5dba8d8`), verificación de ausencia de commits posteriores en remoto, contraste contra código real de `agent`, `catalog`, `messaging`, `module-graph.spec.ts` y planes activos/completados, verificación de enlaces locales y `git diff --check`. Sin código implementado ni suites ejecutadas.
+**Validación realizada en esta fase (I1–I7 con dobles):** `pnpm --filter @agendoxa/api typecheck` (0 errores), `pnpm --filter @agendoxa/api lint` (0 warnings/errores), pruebas focalizadas de `@agendoxa/api` (8 suites: `module-graph`, `agent-tools-reads`, `agent-tools-availability-bookings`, `agent-tools-mutations`, `agent-graph`, `agent-runtime`, `agent-durable-runtime`, `scripted-conversation-runtime`, todas en verde), `pnpm --filter @agendoxa/api build` (0 dobles/specs/fixtures en `apps/api/dist/`), formato Prettier en archivos tocados, `git diff --check`, verificación de presupuesto ≤2.000 líneas manuales en PR 1–PR 4 y revisión independiente con correcciones aplicadas. No se ejecutaron suites de PostgreSQL ni fachadas reales porque I8–I11 siguen bloqueadas por sus dependencias externas y fuera del alcance autorizado.
 
 ## Resultado final de implementación
 

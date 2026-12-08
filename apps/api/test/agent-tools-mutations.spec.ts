@@ -698,5 +698,65 @@ describe('AGT-02 I6 & I7 — cancelOwnBooking & rescheduleOwnBooking', () => {
       ),
     ).resolves.toEqual(moved);
     expect(env.effectCounts.rescheduleOwnBooking).toBe(1);
+
+    // Late reschedule requires explicit lateAcceptanceId; reaching maxReschedules returns reschedule_limit_reached
+    env.nowMs = Date.parse('2026-12-12T08:00:00Z');
+    const lateSlot = {
+      serviceId: SVC_FREE,
+      resource: { mode: 'SPECIFIC' as const, resourceId: RES_1 },
+      startAt: '2026-12-12T17:00:00Z',
+    };
+    const latePrep = await executor.execute(
+      'prepareCustomerAction',
+      {
+        action: { kind: 'RESCHEDULE', bookingId: BK_CONFIRMED, slot: lateSlot },
+      },
+      makeContext({ connectionId: CONN_RES }),
+    );
+    expect(latePrep.kind).toBe('ok');
+    if (latePrep.kind !== 'ok' || !latePrep.value.lateConsequence) return;
+
+    const op3 = '77777777-7777-4777-8777-777777777787';
+    await expect(
+      executor.execute(
+        'rescheduleOwnBooking',
+        {
+          bookingId: BK_CONFIRMED,
+          slot: lateSlot,
+          confirmationId: latePrep.value.confirmationId,
+        },
+        makeContext({ connectionId: CONN_RES }, op3),
+      ),
+    ).resolves.toEqual(
+      refused('rule_violation', 'late_change_requires_acceptance'),
+    );
+    await expect(
+      executor.execute(
+        'rescheduleOwnBooking',
+        {
+          bookingId: BK_CONFIRMED,
+          slot: lateSlot,
+          confirmationId: latePrep.value.confirmationId,
+          lateAcceptanceId: latePrep.value.lateConsequence.acceptanceId,
+        },
+        makeContext({ connectionId: CONN_RES }, op3),
+      ),
+    ).resolves.toMatchObject({
+      kind: 'ok',
+      value: { booking: { startAt: '2026-12-12T17:00:00Z' } },
+    });
+
+    const op4 = '77777777-7777-4777-8777-777777777788';
+    await expect(
+      executor.execute(
+        'rescheduleOwnBooking',
+        {
+          bookingId: BK_CONFIRMED,
+          slot: newSlotRes1,
+          confirmationId: latePrep.value.confirmationId,
+        },
+        makeContext({ connectionId: CONN_RES }, op4),
+      ),
+    ).resolves.toEqual(refused('rule_violation', 'reschedule_limit_reached'));
   });
 });
