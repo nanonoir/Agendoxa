@@ -65,14 +65,62 @@ export interface ListServicesOutput {
   readonly items: readonly PublicServiceItem[];
 }
 
+export type ResourceSelection =
+  | { readonly mode: 'ANY' }
+  | { readonly mode: 'SPECIFIC'; readonly resourceId: Uuid };
+
+export interface SlotSelection {
+  readonly serviceId: Uuid;
+  readonly resource: ResourceSelection;
+  readonly startAt: Instant;
+}
+
+export interface FindFreeSlotsInput {
+  readonly serviceId: Uuid;
+  readonly resource: ResourceSelection;
+  readonly from: LocalDate;
+  readonly to: LocalDate;
+}
+
+export interface FreeSlotItem {
+  readonly selection: SlotSelection;
+  readonly endAt: Instant;
+  readonly price: Money;
+}
+
+export interface FindFreeSlotsOutput {
+  readonly items: readonly FreeSlotItem[];
+}
+
+export type CustomerBookingStatus =
+  'HOLD' | 'PENDING_PAYMENT_REVIEW' | 'CONFIRMED';
+
+export interface CustomerBooking {
+  readonly id: Uuid;
+  readonly serviceName: string;
+  readonly resourceName: string;
+  readonly startAt: Instant;
+  readonly endAt: Instant;
+  readonly attendeeName?: string;
+  readonly status: CustomerBookingStatus;
+}
+
+export interface ListOwnBookingsOutput {
+  readonly items: readonly CustomerBooking[];
+}
+
 export interface ToolInputs {
   readonly getBusinessInformation: Record<string, never>;
   readonly listServices: Record<string, never>;
+  readonly findFreeSlots: FindFreeSlotsInput;
+  readonly listOwnBookings: Record<string, never>;
 }
 
 export interface ToolOutputs {
   readonly getBusinessInformation: BusinessInformationOutput;
   readonly listServices: ListServicesOutput;
+  readonly findFreeSlots: FindFreeSlotsOutput;
+  readonly listOwnBookings: ListOwnBookingsOutput;
 }
 
 export type EnabledToolName = keyof ToolInputs;

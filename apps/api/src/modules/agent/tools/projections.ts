@@ -1,10 +1,18 @@
+import { instantMicros } from '../contracts/conversation-runtime.js';
 import type {
   BusinessInformationOutput,
+  CustomerBooking,
+  CustomerBookingStatus,
   EnabledToolName,
+  FindFreeSlotsOutput,
+  FreeSlotItem,
+  ListOwnBookingsOutput,
   ListServicesOutput,
   PublicServiceItem,
   Refusal,
   RefusalCode,
+  ResourceSelection,
+  SlotSelection,
   ToolOutputs,
   Uuid,
 } from './contracts.js';
@@ -153,6 +161,103 @@ export function projectServiceList(raw: unknown): ListServicesOutput | null {
   return { items };
 }
 
+const BOOKING_STATUSES = new Set<CustomerBookingStatus>([
+  'HOLD',
+  'PENDING_PAYMENT_REVIEW',
+  'CONFIRMED',
+]);
+
+function isInstant(value: unknown): value is string {
+  return typeof value === 'string' && instantMicros(value) !== undefined;
+}
+
+function projectResourceSelection(raw: unknown): ResourceSelection | null {
+  if (!isRecord(raw)) return null;
+  if (raw.mode === 'ANY') return { mode: 'ANY' };
+  if (
+    raw.mode === 'SPECIFIC' &&
+    typeof raw.resourceId === 'string' &&
+    UUID_PATTERN.test(raw.resourceId)
+  ) {
+    return { mode: 'SPECIFIC', resourceId: raw.resourceId };
+  }
+  return null;
+}
+
+export function projectSlotSelection(raw: unknown): SlotSelection | null {
+  if (!isRecord(raw)) return null;
+  if (
+    typeof raw.serviceId !== 'string' ||
+    !UUID_PATTERN.test(raw.serviceId) ||
+    !isInstant(raw.startAt)
+  ) {
+    return null;
+  }
+  const resource = projectResourceSelection(raw.resource);
+  if (!resource) return null;
+  return { serviceId: raw.serviceId, resource, startAt: raw.startAt };
+}
+
+export function projectCustomerBooking(raw: unknown): CustomerBooking | null {
+  if (!isRecord(raw)) return null;
+  if (
+    typeof raw.id !== 'string' ||
+    !UUID_PATTERN.test(raw.id) ||
+    !isNonEmptyString(raw.serviceName) ||
+    !isNonEmptyString(raw.resourceName) ||
+    !isInstant(raw.startAt) ||
+    !isInstant(raw.endAt) ||
+    typeof raw.status !== 'string' ||
+    !BOOKING_STATUSES.has(raw.status as CustomerBookingStatus)
+  ) {
+    return null;
+  }
+  if (raw.attendeeName !== undefined && !isNonEmptyString(raw.attendeeName)) {
+    return null;
+  }
+  return {
+    id: raw.id,
+    serviceName: raw.serviceName,
+    resourceName: raw.resourceName,
+    startAt: raw.startAt,
+    endAt: raw.endAt,
+    ...(raw.attendeeName !== undefined
+      ? { attendeeName: raw.attendeeName }
+      : {}),
+    status: raw.status as CustomerBookingStatus,
+  };
+}
+
+export function projectFreeSlots(raw: unknown): FindFreeSlotsOutput | null {
+  if (!isRecord(raw) || !Array.isArray(raw.items)) return null;
+  const items: FreeSlotItem[] = [];
+  for (const entry of raw.items) {
+    if (!isRecord(entry)) return null;
+    const selection = projectSlotSelection(entry.selection);
+    if (
+      !selection ||
+      !isInstant(entry.endAt) ||
+      typeof entry.price !== 'string' ||
+      !MONEY_PATTERN.test(entry.price)
+    ) {
+      return null;
+    }
+    items.push({ selection, endAt: entry.endAt, price: entry.price });
+  }
+  return { items };
+}
+
+export function projectOwnBookings(raw: unknown): ListOwnBookingsOutput | null {
+  if (!isRecord(raw) || !Array.isArray(raw.items)) return null;
+  const items: CustomerBooking[] = [];
+  for (const entry of raw.items) {
+    const projected = projectCustomerBooking(entry);
+    if (!projected) return null;
+    items.push(projected);
+  }
+  return { items };
+}
+
 export function projectToolOutput<K extends EnabledToolName>(
   tool: K,
   raw: unknown,
@@ -162,5 +267,9 @@ export function projectToolOutput<K extends EnabledToolName>(
       return projectBusinessInformation(raw) as ToolOutputs[K] | null;
     case 'listServices':
       return projectServiceList(raw) as ToolOutputs[K] | null;
+    case 'findFreeSlots':
+      return projectFreeSlots(raw) as ToolOutputs[K] | null;
+    case 'listOwnBookings':
+      return projectOwnBookings(raw) as ToolOutputs[K] | null;
   }
 }

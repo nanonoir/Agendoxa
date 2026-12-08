@@ -12,6 +12,7 @@ import type {
   Refusal,
   RefusalCode,
   ToolExecutionOutcome,
+  ToolInputs,
   ToolOutputs,
   ToolResult,
   Uuid,
@@ -113,7 +114,7 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
       return authorityCheck;
     }
 
-    return this.dispatch(name, authorityCheck.value, signal);
+    return this.dispatch(name, parsedInput.value, authorityCheck.value, signal);
   }
 
   async executeProposal(
@@ -214,6 +215,7 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
 
   private async dispatch<K extends EnabledToolName>(
     tool: K,
+    input: ToolInputs[K],
     authorized: AuthorizedToolContext,
     signal?: AbortSignal,
   ): Promise<ToolResult<ToolOutputs[K]>> {
@@ -243,6 +245,34 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
             );
           }
           rawResult = await port.listServices(authorized, signal);
+          break;
+        }
+        case 'findFreeSlots': {
+          const port = this.ports.availability;
+          if (!port) {
+            return refused(
+              'external_dependency',
+              'tool_unavailable',
+              requestId,
+            );
+          }
+          rawResult = await port.findFreeSlots(
+            authorized,
+            input as ToolInputs['findFreeSlots'],
+            signal,
+          );
+          break;
+        }
+        case 'listOwnBookings': {
+          const port = this.ports.ownBookings;
+          if (!port) {
+            return refused(
+              'external_dependency',
+              'tool_unavailable',
+              requestId,
+            );
+          }
+          rawResult = await port.listOwnBookings(authorized, signal);
           break;
         }
       }
