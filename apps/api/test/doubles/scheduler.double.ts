@@ -150,7 +150,9 @@ export class DeterministicSchedulerDouble
     const validated = validateScheduledAction(action);
     this.runner.use(scope, 'scheduler.enqueue', validated.tenantId);
     await this.admit(scope, validated.tenantId);
-    this.runner.settlementOf(scope);
+    // Recheck openness after yielding; awaiting settlement here would
+    // deadlock the very transaction that is attempting the mutation.
+    void this.runner.settlementOf(scope);
 
     if (this.hasLiveDedupeKey(validated.kind, validated.dedupeKey, scope)) {
       return { kind: 'already_scheduled' };
@@ -178,7 +180,7 @@ export class DeterministicSchedulerDouble
     const validated = validateCancelActionRef(ref);
     this.runner.use(scope, 'scheduler.cancel', validated.tenantId);
     await this.admit(scope, validated.tenantId);
-    this.runner.settlementOf(scope);
+    void this.runner.settlementOf(scope);
     this.stageOp(scope, { type: 'cancel', ref: validated });
   }
 
