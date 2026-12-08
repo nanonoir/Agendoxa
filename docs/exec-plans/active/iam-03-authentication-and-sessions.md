@@ -75,6 +75,12 @@ Reconcile with PR #139 without rewriting either branch. Reject expired waiters a
 
 **Checkpoint outcome:** Closed for delivery 2A only. The local branch was reconciled with #139 commit `cda24b2` (base integration commit `351776e`) without rewriting either branch. The delayed-timer handoff and invalid-cost regression tests both failed before the fix and passed afterward. Fixed bcrypt cost 12 applies after issuance; any future cost transition is deferred. Independent review passed; the optional slot-recovery assertion was applied and its focused rerun passed. No live API, migrations, or later IAM-03 delivery is included or authorized.
 
+### PR #142 review checkpoint (delivery 2B.1 only)
+
+Reconcile with PR #141 without rewriting history. Check cooldown before reserving capacity and after acquiring the per-key turn. Expire queued requests against a configurable monotonic deadline, preserving FIFO handoff and releasing global capacity without running the task. Verify both paths with focused regressions and keep later wiring out of scope.
+
+**Checkpoint outcome:** Closed for delivery 2B.1 only. The branch incorporates #141 commit `4eb6ca9` via `a67c41a`; the plan conflict was resolved while preserving existing evidence. On Node 24.23.0, 24 focused admission/verifier/session tests passed, and the six admission tests passed again after the FIFO assertion was added. API lint, typecheck and build, root format check, and `git diff --check` passed. Independent review passed after the FIFO test. The isolated change is 590 code/test lines against #141 and covers configurable per-key deadlines and cooldown precedence. No HTTP wiring or later delivery is included or authorized.
+
 ## Progress
 
 - [x] Reconnaissance of IAM-03, IAM-02, consumers and `develop`.
@@ -86,6 +92,7 @@ Reconcile with PR #139 without rewriting either branch. Reject expired waiters a
 - [x] Delivery 1 review amendments independently reviewed; the only finding was corrected in G-6.
 - [x] PR #139 delivery 1 review checkpoint closed; no material issues, with evidence recorded below. This is not delivery advancement.
 - [x] 2A evidence carried to the updated base and verified; PR #141 review checkpoint closed for delivery 2A only.
+- [x] PR #142 delivery 2B.1 review checkpoint closed; admission policy evidence and independent review recorded below. No later delivery is advanced.
 - [ ] 2B and 2C independently accepted within the per-PR budget.
 - [ ] Deliveries 1 and 2 independently reviewed and checkpoint reported.
 - [ ] INF-01 resolved and continuation authorized.
@@ -107,7 +114,7 @@ Reconcile with PR #139 without rewriting either branch. Reject expired waiters a
 
 **Updated delivery chain:** PR 1 `94ff24b`; 2A `d9b98f7` on `feat/82-credential-verifier-reconciled`, with identical code, configuration and lockfile to the previously reviewed 2A. Node 24.23.0 installed the native module and all six verifier tests passed against the new base. Reconciled 2B draft `6320e4a` passed 11 focused tests and API lint/typecheck/build on Node 24 but remains over budget at 827 lines. Deliver the limiter and integration separately rather than delivering the draft.
 
-**Delivery 2B.1 evidence:** 488 lines against `d9b98f7`. Four direct limiter tests, targeted formatting, API lint/typecheck/build passed on Node 24.23.0. Independent review passed without material findings and reproduced the focused tests. No credential-admission integration or incident writer in this slice.
+**PR #142 delivery 2B.1 evidence:** 590 code/test lines against #141. Configurable per-key deadline and cooldown precedence are covered; no HTTP wiring. Node 24.23.0: 24 focused admission/verifier/session tests passed, with six admission tests rerun after the FIFO assertion. API lint/typecheck/build, root format check and `git diff --check` passed. Independent review passed after the FIFO test. The #141 base was incorporated via `a67c41a`, with the plan conflict resolved while preserving evidence. This closes only the 2B.1 review checkpoint.
 
 ## Decisions
 

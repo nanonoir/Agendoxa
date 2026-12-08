@@ -37,6 +37,8 @@ Reuse the local counter, serialization and clock with distinct policies and key 
 
 Use a bounded in-memory limiter for **one API instance**, not Redis. Key the primary limiter on canonical email, independent of whether a user row exists. Serialize admission, verification and outcome accounting per key, and recheck the block after acquiring the key so queued requests cannot bypass a threshold. Cross-account work is limited by an explicit cap on concurrent bcrypt work and bounded queue size/wait; apply the bcrypt capacity bound to real and dummy work, including other credential paths. Count only conclusive login failures, not validation errors, blocked requests, overload, timeouts without an outcome or storage failures. Supplementary IP limits constrain distributed attempts across accounts without changing account counters. Derive client IP only at the configured proxy trust boundary; arbitrary forwarded headers must never influence admission or incident metadata.
 
+Check an existing block before reserving global capacity and again when the request gets its turn. The per-key queue has a separate configurable maximum wait measured with monotonic time. A request that expires in that queue releases its reservation and returns `503` without entering bcrypt or incrementing a failure counter. It cannot let a later request bypass the active task.
+
 | Counted failures since reset | Block installed at threshold |
 |---|---|
 | 10 | 5 minutes |
