@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import type { Clock } from './ports.js';
 
 export type AdmissionPolicy = 'login' | 'reauth';
@@ -15,14 +16,19 @@ export type AdmissionResult<T> =
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
+interface Waiter {
+  deadline: number;
+  finish: (granted: boolean) => void;
+}
+
 interface Slot {
   policy: AdmissionPolicy;
   key: string;
   failures: number;
   blockedUntil: number | null;
   lastFailureAt: number | null;
-  depth: number;
-  tail: Promise<void>;
+  active: boolean;
+  queue: Waiter[];
 }
 
 function slotId(slot: Pick<Slot, 'policy' | 'key'>): string {
@@ -51,13 +57,27 @@ export class AdmissionLimiter {
     private readonly clock: Clock,
     private readonly maxKeys: number,
     private readonly maxInflight: number,
-  ) {}
+    private readonly maxWaitMs: number,
+  ) {
+    if (
+      !Number.isInteger(maxWaitMs) ||
+      maxWaitMs < 1 ||
+      maxWaitMs > 2 ** 31 - 1
+    )
+      throw new RangeError('admission queue wait is outside the timer range');
+  }
 
   async run<T>(
     policy: AdmissionPolicy,
     key: string,
     task: () => Promise<{ outcome: AdmissionOutcome; value: T }>,
   ): Promise<AdmissionResult<T>> {
+    const existing = this.slots.get(slotId({ policy, key }));
+    const blocked = existing
+      ? this.retryAfter(existing, this.clock.now().getTime())
+      : null;
+    if (blocked !== null)
+      return { kind: 'throttled', retryAfterSeconds: blocked };
     if (this.outstanding >= this.maxInflight) return { kind: 'unavailable' };
     this.outstanding += 1;
     const slot = this.reserve(policy, key);
@@ -65,15 +85,11 @@ export class AdmissionLimiter {
       this.outstanding -= 1;
       return { kind: 'unavailable' };
     }
-    slot.depth += 1;
-    let release: () => void = () => undefined;
-    const turn = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const previous = slot.tail;
-    slot.tail = turn;
+    let acquired = !slot.active;
+    if (acquired) slot.active = true;
     try {
-      await previous;
+      if (!acquired) acquired = await this.wait(slot);
+      if (!acquired) return { kind: 'unavailable' };
       const now = this.clock.now().getTime();
       this.settle(slot, now);
       const retry = this.retryAfter(slot, now);
@@ -82,11 +98,43 @@ export class AdmissionLimiter {
       const result = await task();
       return this.account(slot, result, this.clock.now().getTime());
     } finally {
-      release();
-      slot.depth -= 1;
       this.outstanding -= 1;
-      this.drop(slot);
+      if (acquired) {
+        this.release(slot);
+        this.drop(slot);
+      }
     }
+  }
+
+  private wait(slot: Slot): Promise<boolean> {
+    return new Promise((resolve) => {
+      const waiter: Waiter = {
+        deadline: performance.now() + this.maxWaitMs,
+        finish: (granted) => {
+          clearTimeout(timer);
+          resolve(granted);
+        },
+      };
+      const timer = setTimeout(() => {
+        const index = slot.queue.indexOf(waiter);
+        if (index < 0) return;
+        slot.queue.splice(index, 1);
+        waiter.finish(false);
+      }, this.maxWaitMs);
+      timer.unref();
+      slot.queue.push(waiter);
+    });
+  }
+
+  private release(slot: Slot): void {
+    while (slot.queue.length > 0) {
+      const waiter = slot.queue.shift();
+      if (waiter === undefined) break;
+      const granted = performance.now() < waiter.deadline;
+      waiter.finish(granted);
+      if (granted) return;
+    }
+    slot.active = false;
   }
 
   private reserve(policy: AdmissionPolicy, key: string): Slot | null {
@@ -101,8 +149,8 @@ export class AdmissionLimiter {
       failures: 0,
       blockedUntil: null,
       lastFailureAt: null,
-      depth: 0,
-      tail: Promise.resolve(),
+      active: false,
+      queue: [],
     };
     this.slots.set(id, slot);
     return slot;
@@ -161,7 +209,7 @@ export class AdmissionLimiter {
   private reclaim(): void {
     const now = this.clock.now().getTime();
     for (const [id, slot] of this.slots) {
-      if (slot.depth > 0) continue;
+      if (slot.active) continue;
       this.settle(slot, now);
       if (this.idle(slot, now)) this.slots.delete(id);
     }
@@ -169,7 +217,7 @@ export class AdmissionLimiter {
 
   private drop(slot: Slot): void {
     const now = this.clock.now().getTime();
-    if (slot.depth === 0 && this.idle(slot, now)) {
+    if (!slot.active && this.idle(slot, now)) {
       this.slots.delete(slotId(slot));
     }
   }

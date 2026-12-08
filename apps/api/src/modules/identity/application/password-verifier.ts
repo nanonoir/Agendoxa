@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { signInPasswordSchema } from '@agendoxa/shared';
 import type { BcryptWorkloadLimits, PasswordHasher } from './ports.js';
 
@@ -31,14 +32,17 @@ class BcryptBudget {
       return Promise.resolve(false);
     }
     return new Promise<boolean>((resolve) => {
+      const deadline = performance.now() + this.limits.waitMs;
       let settled = false;
       const waiter = {
         tryAccept: () => {
           if (settled) return false;
           settled = true;
           clearTimeout(timer);
-          resolve(true);
-          return true;
+          // The timeout callback can be delayed past the deadline.
+          const accepted = performance.now() < deadline;
+          resolve(accepted);
+          return accepted;
         },
       };
       const timer = setTimeout(() => {
@@ -124,6 +128,9 @@ export async function createPasswordVerifier(
   limits: BcryptWorkloadLimits,
   cost = DEFAULT_BCRYPT_COST,
 ): Promise<PasswordVerifier> {
+  if (!Number.isInteger(cost) || cost < 4 || cost > 31) {
+    throw new RangeError('bcrypt cost must be an integer from 4 to 31');
+  }
   const decoy = await hasher.hash(randomBytes(32).toString('base64url'), cost);
   return new PasswordVerifier(hasher, decoy, cost, limits);
 }

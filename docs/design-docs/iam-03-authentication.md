@@ -13,7 +13,9 @@
 
 ## Credential verification and write ordering
 
-Use async bcrypt with configurable cost, initially **12**, measured on the intended runtime. Validate the UTF-8 byte length server-side: reject passwords over **72 bytes** before bcrypt, without normalizing, trimming or truncating the value. Keep lookups and bcrypt behind account admission; nonexistent, inactive and credential-less accounts use a precomputed dummy verifier at the configured cost. Usable credentials with the wrong password and unusable accounts get the same public failure. The dummy path reduces timing differences; it does not replace admission limits.
+Use async bcrypt at cost **12** for the pilot, measured on the intended runtime. Validate the configured cost before hashing the decoy. Once credentials are issued, keep that cost fixed across restarts and deployments: the verifier accepts only hashes at the configured cost. Changing it requires a transition strategy that preserves access for existing accounts; no transition is implemented here.
+
+Validate the UTF-8 byte length server-side: reject passwords over **72 bytes** before bcrypt, without normalizing, trimming or truncating the value. Keep lookups and bcrypt behind account admission; nonexistent, inactive and credential-less accounts use a precomputed dummy verifier at the configured cost. Usable credentials with the wrong password and unusable accounts get the same public failure. The dummy path reduces timing differences; it does not replace admission limits.
 
 **Login.** Verify against a credential snapshot without holding a write transaction or locks. In a short transaction lock the global user row, reread the active status and credential, and require the exact verified snapshot before inserting the session. A stale comparison cannot issue a session; do not silently verify again inside the transaction. Return the cookie and CSRF value only after commit. A lost response may leave a live session the browser never received; a digest cannot be used to recover the raw token.
 
@@ -34,6 +36,8 @@ Reuse the local counter, serialization and clock with distinct policies and key 
 ## Login admission and security incidents
 
 Use a bounded in-memory limiter for **one API instance**, not Redis. Key the primary limiter on canonical email, independent of whether a user row exists. Serialize admission, verification and outcome accounting per key, and recheck the block after acquiring the key so queued requests cannot bypass a threshold. Cross-account work is limited by an explicit cap on concurrent bcrypt work and bounded queue size/wait; apply the bcrypt capacity bound to real and dummy work, including other credential paths. Count only conclusive login failures, not validation errors, blocked requests, overload, timeouts without an outcome or storage failures. Supplementary IP limits constrain distributed attempts across accounts without changing account counters. Derive client IP only at the configured proxy trust boundary; arbitrary forwarded headers must never influence admission or incident metadata.
+
+Check an existing block before reserving global capacity and again when the request gets its turn. The per-key queue has a separate configurable maximum wait measured with monotonic time. A request that expires in that queue releases its reservation and returns `503` without entering bcrypt or incrementing a failure counter. It cannot let a later request bypass the active task.
 
 | Counted failures since reset | Block installed at threshold |
 |---|---|
