@@ -78,7 +78,8 @@ export async function lockTenants(
   tenantIds: readonly string[],
 ): Promise<boolean> {
   const scope = Object.freeze({}) as unknown as TransactionScope;
-  openTransactions.set(scope, transaction);
+  // No `tenantId`: the scope serves the guard and never authorizes tenant work.
+  openTransactions.set(scope, { transaction, tenantId: null });
   try {
     // Default sort compares code units: the same order under any process locale.
     for (const tenantId of [...new Set(tenantIds)].sort()) {
