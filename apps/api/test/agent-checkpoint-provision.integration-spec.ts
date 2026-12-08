@@ -75,13 +75,24 @@ it('serializes explicit provisioning and restricts the runtime role', async () =
         REVOKE ALL ON ALL TABLES IN SCHEMA agent_checkpoints FROM ${old};
         REVOKE ALL ON SCHEMA agent_checkpoints FROM ${old};
       `);
-      await owner.query(`GRANT ${replacementSql} TO ${old} WITH INHERIT TRUE`);
-      await expect(
-        provisionAgentCheckpoints(fixture.provision, replacement),
-      ).rejects.toThrow('Unsafe checkpoint runtime role');
-      await expect(privileges(fixture.role)).resolves.toEqual(denied);
-      await expect(privileges(replacement)).resolves.toEqual(denied);
-      await owner.query(`REVOKE ${replacementSql} FROM ${old}`);
+      for (const inherit of [true, false]) {
+        await owner.query(`
+          GRANT ${replacementSql} TO ${old} WITH INHERIT ${inherit};
+          GRANT ${replacementSql} TO ${old} WITH SET ${!inherit};
+        `);
+        const { rows } = await owner.query(
+          `SELECT pg_has_role($1, $2, 'USAGE') AS inherits,
+                  pg_has_role($1, $2, 'SET') AS can_set`,
+          [fixture.role, replacement],
+        );
+        expect(rows[0]).toEqual({ inherits: inherit, can_set: !inherit });
+        await expect(
+          provisionAgentCheckpoints(fixture.provision, replacement),
+        ).rejects.toThrow('Unsafe checkpoint runtime role');
+        await expect(privileges(fixture.role)).resolves.toEqual(denied);
+        await expect(privileges(replacement)).resolves.toEqual(denied);
+        await owner.query(`REVOKE ${replacementSql} FROM ${old}`);
+      }
       await expect(
         provisionAgentCheckpoints(fixture.provision, replacement),
       ).resolves.toBeUndefined();

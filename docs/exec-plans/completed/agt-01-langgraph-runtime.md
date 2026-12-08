@@ -1,6 +1,6 @@
 # AGT-01 — Runtime conversacional LangGraph
 
-**Estado:** implementación y aceptación técnica completadas; correcciones de revisión en #148–#156. Publicación de la corrección #156 pendiente. No habilita integración de consumidores ni activación real.
+**Estado:** implementación y aceptación técnica completadas; #152 y #155 ya integrados y #156 publicado. Reconciliación de este plan pendiente de validación y revisión. No habilita integración de consumidores ni activación real.
 
 ## Objetivo
 
@@ -89,6 +89,8 @@ Aplicar las correcciones en ese orden, heredando los cambios de cada rama base s
 
 ## Progreso
 
+- [x] Seguimiento de #152: portar de #156 el rechazo de membresías entrantes con `INHERIT` o `SET` antes de conceder permisos; PostgreSQL 18.7 reprodujo la regresión antes del fix y pasó después, con ambos casos rechazados sin acceso y reprovisión exitosa tras revocar la membresía. Runbook actualizado; Node 24, typecheck, lint, formato focalizado y `git diff --check` pasaron. Mantener la sustitución manual y publicar solo en #152.
+
 - [x] Explorar el carril, verificar la base y acordar grafo acotado y recuperación durable.
 - [x] Redactar propuesta de implementación y verificación local.
 - [x] Obtener aprobación local de ejecución y registrar TD-06 y TD-07.
@@ -103,8 +105,9 @@ Aplicar las correcciones en ese orden, heredando los cambios de cada rama base s
 - [x] Rebase de las unidades sobre `6d377cd`; preservación del respaldo original y validación de grafo Nest, mapeo HTTP y runner PG de INF-01. TD-06 y TD-07 siguen abiertos y no colisionan con `develop`.
 - [x] Validar en PostgreSQL el corte con solo el checkpoint `source: 'input'`: A termina tras confirmar la entrada, B recupera el mismo lote con una sola llamada ficticia y un artefacto; un tenant distinto no puede reanudarlo y la redelivery terminal no repite el efecto.
 - [x] Revisión independiente de la reconciliación: sin bloqueantes de código; observación documental corregida en este plan.
-- [x] Resolver hallazgos de revisión #148–#156 y validar la cadena de correcciones sobre la rama de trabajo de #156. Aceptación final: PASS tras añadir marcador terminal explícito para retirar un lote cuyo único checkpoint es input (incluidas variantes con y sin batch anterior) y cubrir permisos heredados/asumibles por miembros entrantes del rol PostgreSQL.
-- [x] Ejecutar validación focalizada final y reconciliar/cerrar este ExecPlan. #156 queda pendiente de publicación en su commit único de corrección.
+- [x] Seguimiento de #155: portado el marcador de retiro terminal de #156; ambas regresiones (primera escritura del lote nuevo con y sin historial previo) se reprodujeron antes y pasan tras la corrección, junto con el rechazo de discrepancias reales. Pasaron 47 pruebas focalizadas, 7 pruebas de integración en PostgreSQL 18.7, typecheck, lint, formato focalizado y diff check con Node 24.
+- [x] Resolver los hallazgos de revisión #148–#156; aceptación final: PASS tras añadir marcador terminal explícito para retirar un lote cuyo único checkpoint es input (incluidas variantes con y sin batch anterior) y cubrir permisos heredados/asumibles por miembros entrantes del rol PostgreSQL. #152 y #155 ya están integrados; #156 ya fue publicado.
+- [x] Reconciliar #156 con `develop` (`9ea97ce`): conservar las dos pruebas de membresías de #152 y no duplicar el marcador ni las regresiones ya integrados por #155. Pasaron 77 pruebas focalizadas, 9 de provisión y runtime en PostgreSQL 18.7 descartable (incluida la recuperación desde input), lint, tipos, formato y `git diff --check`.
 - [ ] Resolver coordinaciones de mensajería y plataforma, incluido INF-01, antes de activar consumidores reales.
 
 ## Decisiones
@@ -171,7 +174,7 @@ Validación final de la rama de corrección #156, Node 24.23.0, pnpm 12.16.1 y P
 
 Implementación técnica aceptada en la cadena de correcciones de #148–#156 sobre la base de trabajo declarada en Contexto. #138 está integrado en `d359f91`; #74 continúa abierto. `AgentModule` usa memoria por defecto y `DurableAgentModule` se compone explícitamente para ensayos. Se validó recuperación tras reinicio desde pausas limpias, escrituras de tarea sin checkpoint siguiente y checkpoint que solo contiene input; también retiro terminal explícito del caso input-only y límites de permisos del rol PostgreSQL.
 
-La evidencia final y el alcance no incluyen integración de consumidores, habilitación durable real, activación con conversaciones reales ni coordinación resuelta con mensajería/plataforma. #156 se publicará en un único commit de corrección. TD-06 y TD-07 permanecen abiertos; no se modificó el tracker. La coordinación de plataforma e INF-01/#74 siguen siendo gates de activación, no bloqueantes del cierre técnico. PRs #148–#155 están publicados; #156 no se considera integrado.
+La evidencia final y el alcance no incluyen integración de consumidores, habilitación durable real, activación con conversaciones reales ni coordinación resuelta con mensajería/plataforma. #156 ya fue publicado; #152 y #155 están integrados. TD-06 y TD-07 permanecen abiertos; no se modificó el tracker. La coordinación de plataforma e INF-01/#74 siguen siendo gates de activación, no bloqueantes del cierre técnico.
 
 ## Implementación final
 
@@ -185,8 +188,8 @@ Ninguna desviación funcional del diseño aprobado. La entrega se distribuyó en
 
 ### Validación
 
-Node 24.23.0, pnpm 12.16.1 y PostgreSQL 18.7 descartable: 77 pruebas focalizadas de unidad/contrato/módulo; 19 pruebas PostgreSQL (9 AGT, 10 runner transaccional); typecheck, lint, build, lockfile congelado, formato de archivos cambiados, `db:check` y `git diff --check`. Una E2E de health se ejecutó antes de los últimos cambios durable-only en la misma rama. Revisión independiente aceptada después de las dos correcciones de seguridad indicadas arriba.
+Validación de implementación registrada para la rama #156, con Node 24.23.0, pnpm 12.16.1 y PostgreSQL 18.7 descartable: 77 pruebas focalizadas de unidad/contrato/módulo; 19 pruebas PostgreSQL (9 AGT, 10 runner transaccional), incluidas recuperación y retiro de checkpoint `source: 'input'`; typecheck, lint, build, lockfile congelado, formato de archivos cambiados, `db:check` y `git diff --check`. Una E2E de health se ejecutó antes de los últimos cambios durable-only en la misma rama. Revisión independiente de implementación aceptada después de las dos correcciones de seguridad indicadas arriba. La validación y revisión de esta reconciliación siguen pendientes.
 
 ### Seguimiento
 
-Mensajería y plataforma deben acordar contrato/materialización, provisión y aplicación de INF-01/#74 antes de activar consumidores reales. TD-06 (aislamiento DB) y TD-07 (coordinación horizontal/disponibilidad) siguen abiertos; resolver antes de clientes reales y de múltiples ejecutores activos, respectivamente. La publicación de #156 queda fuera de este cierre local.
+Mensajería y plataforma deben acordar contrato/materialización, provisión y aplicación de INF-01/#74 antes de activar consumidores reales. TD-06 (aislamiento DB) y TD-07 (coordinación horizontal/disponibilidad) siguen abiertos; resolver antes de clientes reales y de múltiples ejecutores activos, respectivamente.
