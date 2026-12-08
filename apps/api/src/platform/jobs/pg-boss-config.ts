@@ -14,6 +14,25 @@ const PG_IDENTIFIER_PATTERN = /^[a-z_][a-z0-9_]*$/;
 
 export const DEFAULT_PGBOSS_SCHEMA = 'pgboss';
 
+export function readPgBossMigrationConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): { connectionString: string; schema: string } {
+  const local = env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
+  const connectionString =
+    env.PGBOSS_DATABASE_URL?.trim() || (local ? env.DATABASE_URL?.trim() : '');
+  if (!connectionString) {
+    throw new Error(
+      'PGBOSS_DATABASE_URL is required for jobs schema migration',
+    );
+  }
+  return {
+    connectionString,
+    schema: validatePgBossSchemaName(
+      env.PGBOSS_SCHEMA ?? DEFAULT_PGBOSS_SCHEMA,
+    ),
+  };
+}
+
 export interface PgBossRuntimeConfig {
   readonly enabled: boolean;
   readonly schema: string;
@@ -71,7 +90,7 @@ export function validatePgBossSchemaName(schema: string): string {
   const trimmed = schema.trim();
   if (!PG_IDENTIFIER_PATTERN.test(trimmed)) {
     throw new Error(
-      `Invalid pg-boss schema name "${schema}": expected lowercase PostgreSQL identifier`,
+      'Invalid pg-boss schema name: expected lowercase PostgreSQL identifier',
     );
   }
   if (trimmed === 'public') {
