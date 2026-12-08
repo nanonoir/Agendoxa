@@ -12,6 +12,79 @@ import {
 const failed = { kind: 'failed', failure: { code: 'unavailable' } };
 const superseded = { kind: 'superseded' };
 
+it('distinguishes two conversations with the same control revision', async () => {
+  const blocked = {
+    ...replyBatch,
+    context: {
+      ...replyBatch.context,
+      conversationId: '469eaa3d-da57-4552-87b1-26683ba83b24',
+    },
+  };
+  const prepareDraft = vi.fn(() => DRAFT_ID);
+  const control = vi.fn(
+    ({ conversationId }: Pick<typeof blocked.context, 'conversationId'>) =>
+      conversationId === replyBatch.context.conversationId,
+  );
+  const runtime = new DurableConversationRuntime({
+    resources: { saver: new MemorySaver(), close: () => Promise.resolve() },
+    profile: { provider: 'fake', model: 'scripted-v1', profile: 'direct' },
+    now: () => Date.parse(CLOCK),
+    control,
+    artifacts: { prepareDraft, prepareSummary: () => null },
+  });
+  try {
+    await expect(runtime.execute(blocked)).resolves.toEqual(superseded);
+    await expect(runtime.execute(replyBatch)).resolves.toMatchObject({
+      kind: 'reply_prepared',
+    });
+    for (const { tenantId, connectionId, conversationId, controlRevision } of [
+      blocked.context,
+      replyBatch.context,
+    ]) {
+      expect(control).toHaveBeenCalledWith({
+        tenantId,
+        connectionId,
+        conversationId,
+        controlRevision,
+      });
+    }
+    expect(prepareDraft).toHaveBeenCalledOnce();
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+it('shares one budget across the durable and graph checkpoint reads', async () => {
+  let now = Date.parse(CLOCK);
+  class SlowRead extends MemorySaver {
+    override getTuple(...args: Parameters<MemorySaver['getTuple']>) {
+      now += 6;
+      return super.getTuple(...args);
+    }
+  }
+  const model = new ScriptedModel();
+  const prepareDraft = vi.fn(() => DRAFT_ID);
+  const runtime = new DurableConversationRuntime({
+    resources: { saver: new SlowRead(), close: () => Promise.resolve() },
+    profile: { provider: 'fake', model: 'scripted-v1', profile: 'direct' },
+    now: () => now,
+    budgetMs: 10,
+    model,
+    control: () => true,
+    artifacts: { prepareDraft, prepareSummary: () => null },
+  });
+  try {
+    await expect(runtime.execute(replyBatch)).resolves.toEqual({
+      kind: 'failed',
+      failure: { code: 'timeout' },
+    });
+    expect(model.calls).toBe(0);
+    expect(prepareDraft).not.toHaveBeenCalled();
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
 it('drains a pending checkpoint write even when another write failed', async () => {
   const pending = gate();
   const entered = gate();

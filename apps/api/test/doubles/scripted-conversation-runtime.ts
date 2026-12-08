@@ -3,7 +3,8 @@ import type {
   ConversationBatchExecutor,
   Instant,
   RuntimeOutcome,
-} from '../../src/modules/agent/index.js';
+} from '../../src/modules/agent/conversation-runtime.js';
+import { instantMicros } from '../../src/modules/agent/contracts/conversation-runtime.js';
 import {
   assignedRuns,
   CLOCK,
@@ -55,7 +56,15 @@ export class ScriptedConversationRuntime implements ConversationBatchExecutor {
     if (batch.context.controlRevision !== controlRevision) {
       return Promise.resolve({ kind: 'superseded' });
     }
-    if (Date.parse(batch.deadlineAt) <= Date.parse(this.clock)) {
+    const deadline = instantMicros(batch.deadlineAt);
+    const now = instantMicros(this.clock);
+    if (deadline === undefined || now === undefined) {
+      return Promise.resolve({
+        kind: 'failed',
+        failure: { code: 'invalid_response' },
+      });
+    }
+    if (deadline <= now) {
       return Promise.resolve({ kind: 'failed', failure: { code: 'timeout' } });
     }
     return Promise.resolve(structuredClone(assigned.outcome));

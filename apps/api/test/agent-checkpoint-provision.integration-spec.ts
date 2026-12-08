@@ -49,6 +49,44 @@ it('serializes explicit provisioning and restricts the runtime role', async () =
         code: '42501',
       });
     }
+    const replacement = `${fixture.role}_next`;
+    const replacementSql = pg.escapeIdentifier(replacement);
+    await owner.query(`CREATE ROLE ${replacementSql} LOGIN`);
+    try {
+      const privileges = async (role: string) =>
+        (
+          await owner.query(
+            `SELECT has_schema_privilege($1, 'agent_checkpoints', 'USAGE') AS usage,
+                  has_table_privilege($1, 'agent_checkpoints.checkpoints', 'SELECT') AS reads,
+                  has_table_privilege($1, 'agent_checkpoints.checkpoints', 'INSERT') AS writes`,
+            [role],
+          )
+        ).rows[0];
+      const granted = { usage: true, reads: true, writes: true };
+      const denied = { usage: false, reads: false, writes: false };
+      await expect(
+        provisionAgentCheckpoints(fixture.provision, replacement),
+      ).rejects.toThrow('Another role still has checkpoint permissions');
+      await expect(privileges(fixture.role)).resolves.toEqual(granted);
+      await expect(privileges(replacement)).resolves.toEqual(denied);
+
+      const old = pg.escapeIdentifier(fixture.role);
+      await owner.query(`
+        REVOKE ALL ON ALL TABLES IN SCHEMA agent_checkpoints FROM ${old};
+        REVOKE ALL ON SCHEMA agent_checkpoints FROM ${old};
+      `);
+      await expect(
+        provisionAgentCheckpoints(fixture.provision, replacement),
+      ).resolves.toBeUndefined();
+      await expect(privileges(fixture.role)).resolves.toEqual(denied);
+      await expect(privileges(replacement)).resolves.toEqual(granted);
+    } finally {
+      await owner.query(`
+        REVOKE ALL ON ALL TABLES IN SCHEMA agent_checkpoints FROM ${replacementSql};
+        REVOKE ALL ON SCHEMA agent_checkpoints FROM ${replacementSql};
+        DROP ROLE ${replacementSql};
+      `);
+    }
   } finally {
     await Promise.allSettled([owner.end(), runtime.end()]);
     await fixture.close();

@@ -12,6 +12,8 @@ import {
 import { ExecutionCheckpointSaver } from '../infrastructure/checkpoints/execution-checkpoint-saver.js';
 import {
   GraphConversationRuntime,
+  conversationControlScope,
+  deadlineClockTick,
   type GraphRuntimeOptions,
 } from './conversation-graph.js';
 import { batchFingerprint, conversationThreadKey } from './runtime-state.js';
@@ -131,22 +133,30 @@ export class DurableConversationRuntime
     resumeOnly: boolean,
     signal?: AbortSignal,
   ): Promise<RuntimeOutcome> {
+    const now = this.options.now ?? Date.now;
+    const startedAt = now();
     const accepted = acceptConversationBatch(input);
     if (!accepted.ok) return accepted.outcome;
     const batch = accepted.batch;
-    const { tenantId, conversationId, controlRevision } = batch.context;
+    const scope = conversationControlScope(batch);
+    const { tenantId, conversationId } = scope;
+    const deadlineMs = Math.min(
+      deadlineClockTick(batch.deadlineAt) ?? startedAt,
+      startedAt + (this.options.budgetMs ?? 30_000),
+    );
     const thread = conversationThreadKey(tenantId, conversationId);
     const id = batch.batchId.toLowerCase();
     const abort = new AbortController();
     const linked = signal
       ? AbortSignal.any([signal, abort.signal])
       : abort.signal;
+    const exhausted = () => linked.aborted || now() >= deadlineMs;
     const work = this.acquire<RuntimeOutcome>(thread, async () => {
       this.aborts.add(abort);
       try {
         if (this.closing) abort.abort();
         return await this.saver.run(thread, id, async () => {
-          if (linked.aborted) return failed('timeout');
+          if (exhausted()) return failed('timeout');
           const snapshot = await this.readThread(tenantId, conversationId);
           const state = snapshot.values as {
             version?: number;
@@ -155,11 +165,8 @@ export class DurableConversationRuntime
             deadlineMs?: number;
             failureCode?: string;
           };
-          if (linked.aborted) return failed('timeout');
-          if (!this.options.control(controlRevision))
-            return { kind: 'superseded' };
-          const now = (this.options.now ?? Date.now)();
-          if (now >= Date.parse(batch.deadlineAt)) return failed('timeout');
+          if (exhausted()) return failed('timeout');
+          if (!this.options.control(scope)) return { kind: 'superseded' };
           if (state.batchId?.toLowerCase() === id) {
             if (
               state.version !== 1 ||
@@ -168,18 +175,18 @@ export class DurableConversationRuntime
               !Number.isFinite(state.deadlineMs)
             )
               return failed('unavailable');
-            if (state.failureCode === 'timeout' || now >= state.deadlineMs)
+            if (state.failureCode === 'timeout' || now() >= state.deadlineMs)
               return failed('timeout');
             // Don't materialize an artifact twice. Messaging owns any later
             // reconciliation of an already prepared result.
             if (!snapshot.next.length) return { kind: 'superseded' };
-            return this.graph.resume(batch, linked);
+            return this.graph.resume(batch, linked, startedAt);
           }
           if (snapshot.next.length || resumeOnly) return failed('unavailable');
-          if (await this.saver.hasBatch(thread, id))
-            return { kind: 'superseded' };
-          if (linked.aborted) return failed('timeout');
-          return this.graph.execute(batch, linked);
+          const alreadySeen = await this.saver.hasBatch(thread, id);
+          if (exhausted()) return failed('timeout');
+          if (alreadySeen) return { kind: 'superseded' };
+          return this.graph.execute(batch, linked, startedAt);
         });
       } catch {
         return failed('unavailable');

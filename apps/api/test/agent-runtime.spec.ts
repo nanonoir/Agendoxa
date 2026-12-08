@@ -1,7 +1,11 @@
 import { MemorySaver } from '@langchain/langgraph';
 import { Test } from '@nestjs/testing';
-import { ConversationRuntimeFacade } from '../src/modules/agent/index.js';
-import { AgentModule } from '../src/modules/agent/agent.module.js';
+import { AppModule } from '../src/app.module.js';
+import { DATABASE_CONNECTION } from '../src/database/database.module.js';
+import {
+  AgentModule,
+  ConversationRuntimeFacade,
+} from '../src/modules/agent/index.js';
 import {
   compileConversationGraph,
   GraphConversationRuntime,
@@ -232,7 +236,8 @@ it('rejects stale control and expired inputs before the model, and rechecks cont
   const prepareDraft = vi.fn(() => DRAFT_ID);
   const executor = runtime({
     model,
-    control: (revision) => revision === replyBatch.context.controlRevision,
+    control: ({ controlRevision }) =>
+      controlRevision === replyBatch.context.controlRevision,
   });
   await expect(executor.execute(staleBatch)).resolves.toEqual({
     kind: 'superseded',
@@ -279,6 +284,20 @@ it('rejects unknown profile inputs before any model or provider call', () => {
     expect(fetch).not.toHaveBeenCalled();
   } finally {
     fetch.mockRestore();
+  }
+});
+
+it('resolves ConversationRuntimeFacade through AppModule without a database connection', async () => {
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(DATABASE_CONNECTION)
+    .useValue({})
+    .compile();
+  try {
+    expect(moduleRef.get(ConversationRuntimeFacade)).toBeInstanceOf(
+      ConversationRuntimeFacade,
+    );
+  } finally {
+    await moduleRef.close();
   }
 });
 
