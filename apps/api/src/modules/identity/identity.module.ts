@@ -62,7 +62,11 @@ function report(operation: string, sqlState: string | null): void {
 }
 
 /** `NaN` and the like would silently disable a bound. */
-function assertLimits({ bcrypt, admission }: IdentityConfig): void {
+function assertLimits({
+  bcrypt,
+  admission,
+  lockTimeoutMs,
+}: IdentityConfig): void {
   const timer = 2 ** 31 - 1;
   const limits: [string, number, number, number?][] = [
     ['bcrypt.concurrency', bcrypt.concurrency, 1],
@@ -73,6 +77,10 @@ function assertLimits({ bcrypt, admission }: IdentityConfig): void {
     ['admission.maxInflight', admission.maxInflight, 1],
     ['admission.maxWaitMs', admission.maxWaitMs, 1, timer],
   ];
+  if (lockTimeoutMs !== undefined) {
+    // PostgreSQL stores lock_timeout in signed 32-bit milliseconds.
+    limits.push(['lockTimeoutMs', lockTimeoutMs, 1, 2 ** 31 - 1]);
+  }
   for (const [name, value, min, max = Number.MAX_SAFE_INTEGER] of limits) {
     if (!Number.isSafeInteger(value) || value < min || value > max) {
       throw new RangeError(`identity ${name} is out of range`);
