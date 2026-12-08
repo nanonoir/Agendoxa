@@ -212,9 +212,17 @@ async function insertSession(
   });
 }
 
-/** Drizzle wraps the driver error, which stays as its `cause`. */
+/**
+ * Drizzle wraps the driver error, which stays as its `cause`. Only a server
+ * error has a `severity`: Node codes such as `EPIPE` also look like SQLSTATE.
+ */
 function sqlStateOf(error: unknown): string | null {
-  const value = error as { code?: unknown; cause?: { code?: unknown } } | null;
-  const code = value?.code ?? value?.cause?.code;
-  return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : null;
+  type Driver = { severity?: unknown; code?: unknown; cause?: unknown };
+  const surface = error as Driver | null;
+  for (const value of [surface, surface?.cause as Driver | undefined]) {
+    if (typeof value?.severity !== 'string') continue;
+    const { code } = value;
+    if (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code)) return code;
+  }
+  return null;
 }
