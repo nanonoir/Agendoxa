@@ -1,6 +1,6 @@
 # UC-03 — Domain Invariants
 
-> **Status:** In Review — product-owner agreements through 2026-11-12 and the MSG-01 channel proposal of 2026-12-07; not collective team approval or implemented behavior. Current [UC-03 rules](./business-rules.md) supersede incompatible historical handoff portions.
+> **Status:** In Review — product-owner agreements through 2026-11-12 and the channel decisions from the [accepted MSG-01 ADRs](../../design-docs/decisions/README.md#índice). ADR acceptance does not ratify the rest of UC-03 or imply implementation. Current [UC-03 rules](./business-rules.md) supersede incompatible historical handoff portions.
 > **Objective:** State what the system must guarantee **always**, regardless of channel, event order, retries or partial failures, with examples that can become tests.
 > **Complements:** [business-rules.md](./business-rules.md) (rules `BR-*` and pending decisions `P-NN`) and [UC-02 use cases](../uc-02/use-cases.md) (`CU-XX`).
 > **References:** [UC-01 actors](../uc-01/actors.md) and [UC-01 flows](../uc-01/flows.md); [MVP definition](../mvp.md) v0.3 §6.3; [target architecture](../../design-docs/target-architecture.md) v1.2 §9, §10, §13 (proposed direction, not the implemented [`ARCHITECTURE.md`](../../../ARCHITECTURE.md)).
