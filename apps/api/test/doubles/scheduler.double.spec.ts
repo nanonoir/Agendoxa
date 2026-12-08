@@ -471,7 +471,16 @@ describe('DeterministicSchedulerDouble', () => {
 
     const sendStats = await scheduler.getQueueStats('notification.dispatch.v1');
     expect(sendStats.failedCount).toBe(1);
-    expect(sendStats.failedDelta).toBe(1);
+    expect(sendStats.failedDelta).toBe(0);
+    scheduler.injectRawJob(sendAction.kind, { ...sendAction, version: 99 });
+    await scheduler.runDue({});
+    expect(await scheduler.getQueueStats(sendAction.kind)).toMatchObject({
+      failedCount: 2,
+      failedDelta: 1,
+    });
+    expect((await scheduler.getQueueStats(sendAction.kind)).failedDelta).toBe(
+      0,
+    );
 
     // Attempt 2 (+1 s) and Attempt 3 (+2 s) exhaust retryLimit: 2.
     scheduler.advanceByMs(1_000);
