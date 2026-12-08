@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   foreignKey,
+  index,
   integer,
   numeric,
   pgEnum,
@@ -42,6 +43,7 @@ export const services = pgTable(
   },
   (t) => [
     unique('services_tenant_id_id_key').on(t.tenantId, t.id),
+    index('services_tenant_active_idx').on(t.tenantId, t.isActive),
     check('services_duration_positive', sql`${t.duration} > 0`),
     check('services_price_nonnegative', sql`${t.price} >= 0`),
     check('services_price_finite', sql`${t.price} <> 'NaN'::numeric`),
@@ -68,6 +70,11 @@ export const resources = pgTable(
   },
   (t) => [
     unique('resources_tenant_id_id_key').on(t.tenantId, t.id),
+    index('resources_tenant_active_preference_idx').on(
+      t.tenantId,
+      t.isActive,
+      t.preferenceOrder,
+    ),
     check(
       'resources_preference_nonnegative',
       sql`${t.preferenceOrder} IS NULL OR ${t.preferenceOrder} >= 0`,
@@ -89,6 +96,7 @@ export const serviceResources = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.serviceId, t.resourceId] }),
+    index('service_resources_tenant_service_idx').on(t.tenantId, t.serviceId),
     foreignKey({
       name: 'service_resources_service_same_tenant_fk',
       columns: [t.tenantId, t.serviceId],
