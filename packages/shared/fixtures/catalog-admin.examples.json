@@ -1,0 +1,68 @@
+{
+  "services": {
+    "items": [
+      {
+        "id": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "name": "Corte",
+        "description": null,
+        "durationMinutes": 30,
+        "price": "7500.00",
+        "isActive": true
+      },
+      {
+        "id": "8ad709b7-5c51-47fa-809a-9a17ed0522ef",
+        "name": "Corte y barba",
+        "description": "Servicio combinado",
+        "durationMinutes": 45,
+        "price": "10500.00",
+        "isActive": false
+      }
+    ]
+  },
+  "resources": {
+    "items": [
+      {
+        "id": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+        "name": "Martín",
+        "kind": "PROFESSIONAL",
+        "isActive": true,
+        "preferenceOrder": 0
+      },
+      {
+        "id": "ffd210f8-7dcc-483d-8c43-2826ee41bf85",
+        "name": "Sala 1",
+        "kind": "PHYSICAL",
+        "isActive": false,
+        "preferenceOrder": null
+      }
+    ]
+  },
+  "serviceResources": {
+    "items": [
+      {
+        "id": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+        "name": "Martín",
+        "kind": "PROFESSIONAL",
+        "isActive": true,
+        "preferenceOrder": 0
+      }
+    ]
+  },
+  "createService": {
+    "name": "Barba",
+    "durationMinutes": 15,
+    "price": "4500.00"
+  },
+  "updateService": {
+    "isActive": false
+  },
+  "createResource": {
+    "name": "Sala 2",
+    "kind": "PHYSICAL",
+    "preferenceOrder": null
+  },
+  "updateResource": {
+    "name": "Sala principal",
+    "preferenceOrder": 1
+  }
+}
