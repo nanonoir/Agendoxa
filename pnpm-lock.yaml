@@ -162,6 +162,12 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+catalogs:
+  default:
+    drizzle-orm:
+      specifier: 0.45.4
+      version: 0.45.4
+
 importers:
 
   .:
@@ -193,6 +199,9 @@ importers:
       bcrypt:
         specifier: ^6.0.0
         version: 6.0.0
+      drizzle-orm:
+        specifier: 'catalog:'
+        version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2
@@ -292,7 +301,7 @@ importers:
   packages/database:
     dependencies:
       drizzle-orm:
-        specifier: 0.45.4
+        specifier: 'catalog:'
         version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
       pg:
         specifier: 8.23.1

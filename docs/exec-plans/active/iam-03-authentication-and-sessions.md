@@ -38,6 +38,7 @@ Gate 0: the lane owner approved this ExecPlan and communicated team approval of 
 | Delivery and proposed branch | Changes | Acceptance before moving on |
 |---|---|---|
 | **1. Contracts and fixtures** — `feat/82-session-contracts` | Reconcile existing CU-17/CON-02 and OpenAPI as needed. Author schemas/exports and fixtures under `packages/shared`; no live API. Cover 72 UTF-8 bytes, unchanged response shape with 0/1/N memberships, session cookie and logout metadata, no-store, structured errors and uncertain-login recovery. | Validate schemas/fixtures against OpenAPI and existing `Problem`; exact contract and consumers reviewed, including Nuria's mock needs. Record discrepancies; mocks do not claim end-to-end completion. |
+| **1B. Close-other-sessions contract** — `feat/82-close-other-sessions-contract` | Supplement to PR 1: OpenAPI, shared schema, fixtures and tests for the global reauthentication action. Define the narrow API-DM-10 exception and recovery after a lost response; no HTTP runtime or dependency on PLT-01. | Independently verify request validation, transport/security requirements, response/error shapes, no-cookie success and no automatic retry. Coordinate with ACC-01; mock evidence is not a working command. This branch does not block work on delivery 2. |
 | **2A. Credential verification** | Reuse bounded asynchronous bcrypt, the 72-byte guard and the dummy verifier. | Node 24 validation, queue/capacity tests and bounded cost-12 calibration. |
 | **2B.1 Admission policies** | Independent login and reauthentication counters, serialized per-key admission and bounded slots. | Test thresholds, resets, `Retry-After`, serialization, saturation and retention of live blocks directly against the limiter. |
 | **2B.2 Credential admission and incident signal** | Connect those policies to the verified credential flow and bounded best-effort incident work. | Test equivalent public outcomes, independent policy routing, non-counting of verification overload/failure and independence from slow or failed incident writes. Do not retest the full threshold table here. |
@@ -59,7 +60,7 @@ Report the individual diff and size for each PR against its actual base and the 
 - In UC-03, record lifecycle, throttling and inline reauthentication as product rules, keeping implementation detail in the technical design. Keep the global security incident separate from the existing audit trail and customer incidents. Do not specify the later sensitive command endpoints here.
 - Reconcile CON-02 and OpenAPI together: API-DM-06/09, the resolved portions of API-Q-08 and the session operations. Keep API-DM-10's existing login exception. Confirm stable origin-denial wording with ACC-01, do not require a new `reason` just to express `429`, and preserve identical account cooldown behavior and `Retry-After` for equivalent attempts against existing and unknown accounts. Apply temporary-failure semantics to the session endpoints now and carry them through authenticated consumers without conflating them with tenant denials.
 - Verify the G-6 transport references and the #87 handoff; update only stale language. Do not change the mock gate, declare wider CON-02 ratification, or add real transport, alerts or credential writes in the contract delivery.
-- Apply team-review feedback to the existing HTTP contract and fixtures: two explicit cookie profiles selected consistently by Nest and Next, exact Origin plus CSRF for cookie-authenticated mutations, public cache independence and secret redaction. Record the close-other-sessions behavior without publishing a route or changing API-DM-10. Coordinate UX and the later wire/retry contract with ACC-01.
+- Apply team-review feedback to the existing HTTP contract and fixtures: two explicit cookie profiles selected consistently by Nest and Next, exact Origin plus CSRF for cookie-authenticated mutations, public cache independence and secret redaction. PR 1 records close-other-sessions behavior without a route or a change to API-DM-10; PR 1B owns that wire contract and its explicit retry exception.
 
 ### PR #139 review checkpoint (delivery 1 only)
 
@@ -89,9 +90,12 @@ Reconcile with PR #141 without rewriting history. Check cooldown before reservin
 - [x] Owner approved this ExecPlan and confirmed the team approval gate is satisfied for local implementation. No votes or publication are recorded here; GitHub coordination stays with the owner.
 - [x] Delivery 1 implemented and accepted in independent re-review; local contract handoff prepared.
 - [x] Owner communicated approval of ADR-0001 and approved the 2A/2B/2C split. Formal vote record not supplied.
+- [x] Documented the lane owner's account of the WhatsApp vote in the PR 1 base; no formal GitHub record or publication performed.
 - [x] Delivery 1 review amendments independently reviewed; the only finding was corrected in G-6.
 - [x] PR #139 delivery 1 review checkpoint closed; no material issues, with evidence recorded below. This is not delivery advancement.
 - [x] 2A evidence carried to the updated base and verified; PR #141 review checkpoint closed for delivery 2A only.
+- [x] Delivery 1B contract implemented and independently accepted.
+- [x] 2A evidence carried to the updated base and verified.
 - [x] PR #142 delivery 2B.1 review checkpoint closed; admission policy evidence and independent review recorded below. No later delivery is advanced.
 - [ ] 2B and 2C independently accepted within the per-PR budget.
 - [ ] Deliveries 1 and 2 independently reviewed and checkpoint reported.
@@ -107,6 +111,8 @@ Reconcile with PR #141 without rewriting history. Check cooldown before reservin
 **Reconciliation and delivery:** rebuild approved diffs on `origin/develop` (`6d377cd` at inspection) without rewriting the reviewed local branches. Keep MSG-01 and INF-01 changes from the base. PR 1 targets `develop`; PR 1B and 2A target PR 1; 2B.1 through 2C.3 target their immediate predecessors. Verify each actual-base diff, the 600-line ceiling, and focused local checks. No merge or delivery 3.
 
 **INF-01 compatibility:** `develop` contains #136 (platform maps `TenantNotFoundError` to `404`, `PermissionDeniedError` to `403 missing_permission`, and `55P03` to `409 resource_busy`) and #137 (acyclic `TenantsModule` composition and graph check). Reuse that mapping; `resource_busy` is not `401` or a reason to clear a session. The low-level `runTransaction` is available; `runInTenant` requires an existing tenant and is not the global-user session boundary. The owner reports INF-01 resolved, but at inspection GitHub still showed #74 open and #138 (Drizzle operator convention) not integrated. Confirm the final convention on `develop` before wiring the PostgreSQL adapter; await separate authorization regardless.
+
+**Delivery 1B evidence:** on Node 24.23.0, shared build, shared/API lint and typecheck, 14 focused session contract tests and targeted formatting passed. Independent review passed with no material findings; 139 lines of code, tests and fixtures against `a2054ec`. The contract is local only: no endpoint, persistence, retry engine or disclosure of credential material.
 
 **Delivery 2 evidence before the base update:** first draft (`4c5d199`) was rejected for exceeding budget and using non-atomic write boundaries. 2A (`a106c38`) passed independent review after routing incompatible bcrypt prefixes through the dummy verifier; Node 24.23.0, six tests, lint/typecheck/build passed (515 lines of code, tests and configuration). The 2B draft (`81e5deb`) passed five tests and lint/typecheck/build on Node 24, but adds 886 lines and is not accepted. Preserve it as source material; reduce duplication or propose a coherent split without dropping coverage or increasing the limit.
 
@@ -129,7 +135,7 @@ The self-service password-change contract must handle a lost replacement cookie 
 | Stage | Focused verification |
 |---|---|
 | Planning | Inspect new and modified docs, links and scope; `git diff --check`; no functional tests expected. |
-| 1 | Shared lint/typecheck/build; focused contract and fixture validation, including multibyte 72/73-byte boundary and stable errors. Reuse the API contract-test harness if needed; do not introduce a shared test runner just for this change. Existing consumers build against the exports. |
+| 1 and 1B | Shared lint/typecheck/build; focused contract and fixture validation, including multibyte 72/73-byte boundary and stable errors. Reuse the API contract-test harness. For 1B, check exact Origin/CSRF requirements, no `Set-Cookie` at success, and lost-response semantics without idempotency material. Existing consumers build against the exports. |
 | 2 | API lint/typecheck/build and focused unit tests for identity. Use a deterministic clock and controlled concurrency; a small bounded measurement on the intended runtime checks cost 12, latency, queue behavior and responsiveness. |
 | 3 | API/DB workspace lint, typecheck and build; `pnpm db:check`; targeted HTTP and PostgreSQL 18 integration in disposable child databases. Verify no password, session identifier, CSRF token or cookies in logs/errors. Simulated unavailability and actual persisted-state checks are reported separately. |
 | 4 | Web lint/typecheck/build; focused same-origin browser smoke with PostgreSQL and API running, including a temporary dependency or transport failure and recovery. Include relevant formatting checks across modified workspaces. |

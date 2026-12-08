@@ -2,6 +2,10 @@ packages:
   - "apps/*"
   - "packages/*"
 
+# One version for packages that must share a single instance (ADR-0004).
+catalog:
+  drizzle-orm: 0.45.4
+
 allowBuilds:
   bcrypt: true
   esbuild: true
