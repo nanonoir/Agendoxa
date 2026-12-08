@@ -2,8 +2,8 @@ import { z } from "zod";
 import { uuidSchema } from "./common.js";
 
 // Contratos portables de la sesión CRM (API-DM-06 / API-DM-14). No hay
-// endpoint, cookie real ni escritura en esta entrega. `TenantContextView`
-// sigue el OpenAPI ya publicado; no agrega un comando nuevo.
+// endpoint, cookie real ni escritura en esta entrega. El cuerpo de
+// `POST /session/revoke-others` reutiliza la contraseña de acceso.
 
 /** Límite de bcrypt. Se mide en bytes UTF-8, sin recortar ni normalizar. */
 export const SIGN_IN_PASSWORD_MAX_UTF8_BYTES = 72;
@@ -53,6 +53,7 @@ export const SESSION_UNAUTHORIZED_REASONS = {
 export const SESSION_FORBIDDEN_REASONS = {
   originNotAllowed: "origin_not_allowed",
   csrfTokenInvalid: "csrf_token_invalid",
+  reauthenticationFailed: "reauthentication_failed",
 } as const;
 
 const utf8ByteLength = (value: string): number => {
@@ -76,6 +77,11 @@ export const signInPasswordSchema = z
 
 export const signInRequestSchema = z.strictObject({
   email: z.email().max(254),
+  password: signInPasswordSchema,
+});
+
+/** Solo `{ password }`. La misma regla de 72 bytes, sin recortar ni normalizar. */
+export const revokeOtherSessionsRequestSchema = z.strictObject({
   password: signInPasswordSchema,
 });
 
@@ -144,6 +150,9 @@ export const sessionClearCookieSchema = z
   });
 
 export type SignInRequest = z.infer<typeof signInRequestSchema>;
+export type RevokeOtherSessionsRequest = z.infer<
+  typeof revokeOtherSessionsRequestSchema
+>;
 export type MembershipSummary = z.infer<typeof membershipSummarySchema>;
 export type SessionView = z.infer<typeof sessionViewSchema>;
 export type TenantContextView = z.infer<typeof tenantContextViewSchema>;
