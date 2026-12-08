@@ -13,19 +13,35 @@ import {
 } from './index.js';
 
 describe('pg-boss runtime configuration', () => {
-  it('applies bounded MVP defaults and disables workers by default in test env', () => {
+  it('applies bounded MVP defaults without enabling workers', () => {
     const devConfig = readPgBossRuntimeConfig({ NODE_ENV: 'development' });
     expect(devConfig).toMatchObject({
-      enabled: true,
+      enabled: false,
       schema: DEFAULT_PGBOSS_SCHEMA,
       maxConnections: 4,
       pollingIntervalSeconds: 2,
       localConcurrency: 2,
       expireInSeconds: 60,
     });
+  });
 
-    const testConfig = readPgBossRuntimeConfig({ NODE_ENV: 'test' });
-    expect(testConfig.enabled).toBe(false);
+  it.each(['development', 'test', 'staging', 'production', undefined])(
+    'requires explicit opt-in in %s',
+    (NODE_ENV) => {
+      expect(readPgBossRuntimeConfig({ NODE_ENV }).enabled).toBe(false);
+      expect(
+        readPgBossRuntimeConfig({ NODE_ENV, JOBS_ENABLED: 'false' }).enabled,
+      ).toBe(false);
+      expect(
+        readPgBossRuntimeConfig({ NODE_ENV, JOBS_ENABLED: 'true' }).enabled,
+      ).toBe(true);
+    },
+  );
+
+  it('rejects ambiguous flags without reporting the value', () => {
+    expect(() => readPgBossRuntimeConfig({ JOBS_ENABLED: '1' })).toThrow(
+      /^JOBS_ENABLED must be true or false$/,
+    );
   });
 
   it('rejects public or invalid schema identifiers', () => {

@@ -14,7 +14,7 @@ import {
 } from '@agendoxa/database';
 import { eq } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
 import {
   createScheduledAction,
@@ -27,6 +27,7 @@ import {
   readPgBossRuntimeConfig,
 } from '../src/platform/jobs/pg-boss-config.js';
 import { PgBossSchedulerAdapter } from '../src/platform/jobs/pg-boss-scheduler.adapter.js';
+import { PgBossWorkerService } from '../src/platform/jobs/pg-boss-worker.service.js';
 import {
   DrizzleTransactionRunner,
   transactionOf,
@@ -135,6 +136,52 @@ describe('PgBossSchedulerAdapter on PostgreSQL 18', () => {
       await admin.pool.query(`DROP DATABASE IF EXISTS "${databaseName}"`);
     }
     await admin.close();
+  });
+
+  it('closes the real pg-boss pool after a queue preparation failure and safely restarts', async () => {
+    const config = readPgBossRuntimeConfig({ JOBS_ENABLED: 'true' });
+    const runtime = createRuntimePgBoss(isolatedUrl.toString(), config);
+    const worker = new PgBossWorkerService(runtime, config, {
+      queues: [HOLD_QUEUE],
+    });
+    const failPreparation = vi.spyOn(runtime, 'createQueue');
+    let backendPid: number | undefined;
+    failPreparation.mockImplementationOnce(async () => {
+      const result = await runtime
+        .getDb()
+        .executeSql('SELECT pg_backend_pid() AS pid');
+      const [row] = result.rows as { pid: number }[];
+      backendPid = row?.pid;
+      throw new Error('queue preparation failed');
+    });
+    try {
+      const start = worker.start();
+      expect(worker.start()).toBe(start);
+      const stop = worker.stop();
+      await expect(start).rejects.toThrow('queue preparation failed');
+      await stop;
+      expect(failPreparation).toHaveBeenCalledTimes(1);
+      expect(runtime.listenerCount('error')).toBe(0);
+      expect(backendPid).toBeTypeOf('number');
+      await vi.waitFor(async () => {
+        const { rows } = await admin.pool.query(
+          'SELECT pid FROM pg_stat_activity WHERE pid = $1',
+          [backendPid],
+        );
+        expect(rows).toEqual([]);
+      });
+
+      await worker.start();
+      expect(runtime.listenerCount('error')).toBe(1);
+      expect(failPreparation).toHaveBeenCalledTimes(2);
+      await worker.start();
+      expect(failPreparation).toHaveBeenCalledTimes(2);
+      await worker.stop();
+      expect(runtime.listenerCount('error')).toBe(0);
+    } finally {
+      failPreparation.mockRestore();
+      await worker.stop();
+    }
   });
 
   it('commits business writes and enqueue atomically and rolls back both on failure', async () => {
