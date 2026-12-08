@@ -25,6 +25,8 @@ The pinned saver owns its migration journal inside `agent_checkpoints`. A nonblo
 
 ## One active executor
 
-Independent threads can run concurrently. Stop admitting work and wait for the process to terminate before starting its replacement; never overlap durable executors during a rolling deployment. Recovery uses a new graph and pool and revalidates the batch against the stored state. Guessing a thread or checkpoint ID grants nothing.
+The local rehearsal registers `DurableAgentModule` explicitly with the runtime connection URL, the validated fake model profile and a trusted control check. `AppModule` still uses `MemorySaver`. The durable pool defaults to two connections and accepts a limit between one and four. Purge is denied unless a trusted owner supplies an authorization check.
+
+Independent threads can run concurrently. Stop admitting work and wait for the process to terminate before starting its replacement; never overlap durable executors during a rolling deployment. Recovery uses a new graph and pool and revalidates the batch against the stored state. Guessing a thread or checkpoint ID grants nothing. The runtime suppresses completed and historical duplicates without re-creating an artifact. Messaging must agree how it reconciles a result already prepared before the caller heard back.
 
 Batching, draft ownership, handoff and dispatch stay with messaging. Purge is a scoped internal operation, not a deletion workflow for drafts, backups or domain data. No automatic retention scheduler is enabled. Review TD-06 before real customer data and resolve TD-07 before allowing multiple durable executors.

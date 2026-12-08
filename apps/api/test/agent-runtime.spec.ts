@@ -236,7 +236,8 @@ it('rejects stale control and expired inputs before the model, and rechecks cont
   const prepareDraft = vi.fn(() => DRAFT_ID);
   const executor = runtime({
     model,
-    control: (revision) => revision === replyBatch.context.controlRevision,
+    control: ({ controlRevision }) =>
+      controlRevision === replyBatch.context.controlRevision,
   });
   await expect(executor.execute(staleBatch)).resolves.toEqual({
     kind: 'superseded',
