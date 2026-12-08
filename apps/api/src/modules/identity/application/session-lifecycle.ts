@@ -1,5 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { SESSION_ABSOLUTE_LIFETIME_SECONDS } from '@agendoxa/shared';
+import {
+  SESSION_ABSOLUTE_LIFETIME_SECONDS,
+  signInPasswordSchema,
+} from '@agendoxa/shared';
 import {
   AuthenticationCore,
   type LoginResult,
@@ -178,7 +181,7 @@ export class SessionLifecycle {
         userId: actor.userId,
         verifiedSnapshot: ready.snapshot,
         initiatingDigest: ready.digest,
-        at: this.deps.clock.now(),
+        clock: this.deps.clock,
       }),
     );
     return { kind: decision === 'committed' ? 'closed' : decision };
@@ -189,6 +192,8 @@ export class SessionLifecycle {
     currentPassword: string,
     nextPassword: string,
   ): Promise<PasswordChangeResult> {
+    if (!signInPasswordSchema.safeParse(nextPassword).success)
+      return { kind: 'validation' };
     const ready = await this.proof(actor, currentPassword);
     if (ready.kind !== 'ready') return ready;
     let hashed: PasswordHashResult;
@@ -211,7 +216,7 @@ export class SessionLifecycle {
         initiatingDigest: ready.digest,
         replacementCredential: hashed.verifier,
         replacement: minted.session,
-        at: minted.issuedAt,
+        clock: this.deps.clock,
       }),
     );
     if (decision !== 'committed') return { kind: decision };

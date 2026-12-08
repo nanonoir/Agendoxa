@@ -150,16 +150,17 @@ class MemorySessions implements SessionLifecycleStore {
 
   changePassword(input: In<'changePassword'>) {
     return this.run(input.userId, 'changePassword', () => {
+      const at = input.clock.now();
       const stored = this.accept(
         input.userId,
         input.verifiedSnapshot,
         input.initiatingDigest,
-        input.at,
+        at,
       );
       if (!stored) return 'rejected' as const;
       return this.commit(() => {
         stored.credentialRef = input.replacementCredential;
-        this.revoke(input.userId, input.at);
+        this.revoke(input.userId, at);
         this.add(input.userId, input.replacement);
       });
     });
@@ -167,15 +168,16 @@ class MemorySessions implements SessionLifecycleStore {
 
   closeOthers(input: In<'closeOthers'>) {
     return this.run(input.userId, 'closeOthers', () => {
+      const at = input.clock.now();
       const stored = this.accept(
         input.userId,
         input.verifiedSnapshot,
         input.initiatingDigest,
-        input.at,
+        at,
       );
       if (!stored) return 'rejected' as const;
       return this.commit(() => {
-        this.revoke(input.userId, input.at, input.initiatingDigest);
+        this.revoke(input.userId, at, input.initiatingDigest);
       });
     });
   }
@@ -401,6 +403,14 @@ async function holds(env: Env, run: () => Promise<unknown>, want: unknown) {
   expect(shot(env)).toBe(before);
 }
 
+function expireAtTurn(env: Env, at: number) {
+  env.store.pause = true;
+  env.store.entered = () => {
+    env.state.ms = at;
+    env.store.release();
+  };
+}
+
 describe('current session lifecycle', () => {
   it('issues one digest after admission, or rolls the insert back', async () => {
     const denied = await open();
@@ -596,7 +606,7 @@ describe('current session lifecycle', () => {
     }
     env.store.drift = null;
     const expiry = row(env, kept.token).expiresAt.getTime();
-    env.state.ms = expiry;
+    expireAtTurn(env, expiry);
     await holds(env, () => env.life.closeOthers(actor(kept.token), 'secret'), {
       kind: 'rejected',
     });
@@ -717,7 +727,7 @@ describe('current session lifecycle', () => {
     expect(env.drawn).toHaveLength(draws);
   });
 
-  it('commits credential changes and deactivation once, or rolls them back', async () => {
+  it('commits credential changes once or rolls them back', async () => {
     const changed = await open();
     const current = await issued(changed);
     const bea = await issued(changed, 'bea@example.com');
@@ -729,16 +739,11 @@ describe('current session lifecycle', () => {
         changed.life.changeOwnPassword(actor(current.token), 'wrong', 'fresh'),
       { kind: 'invalid_credentials' },
     );
-    await holds(
-      changed,
-      () =>
-        changed.life.changeOwnPassword(
-          actor(current.token),
-          'secret',
-          'x'.repeat(73),
-        ),
-      { kind: 'validation' },
-    );
+    const compares = changed.hasher.compares.length;
+    const invalid = () =>
+      changed.life.changeOwnPassword(actor(current.token), 'wrong', '');
+    await holds(changed, invalid, { kind: 'validation' });
+    expect(changed.hasher.compares).toHaveLength(compares);
     expect(changed.hasher.hashed).toHaveLength(hashes);
     expect(named(changed, 'changePassword')).toEqual([]);
     for (const drift of [
@@ -759,7 +764,7 @@ describe('current session lifecycle', () => {
     }
     changed.store.drift = null;
     const expiry = row(changed, current.token).expiresAt.getTime();
-    changed.state.ms = expiry;
+    expireAtTurn(changed, expiry);
     await holds(
       changed,
       () =>

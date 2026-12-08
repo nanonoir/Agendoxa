@@ -95,6 +95,12 @@ Carry forward PR #143 and configure the limiter test seam. Test expiry while res
 
 **Checkpoint outcome:** Closed for delivery 2C.1 only. #143 commit `197a4bd` was integrated via `54320e2`. On Node 24, six focused lifecycle/admission tests passed; API lint, typecheck and build passed (rebuilding the database prerequisite first), as did the root format check and `git diff --check`. Independent review passed. The delivery is 600 authored code/test lines. This checkpoint adds no persistence adapter or live API and does not advance or authorize later IAM-03 stages.
 
+### PR #145 review checkpoint (delivery 2C.2 only)
+
+Carry forward PR #144. Revalidate the initiating session with the current clock under the user lock for both self-service mutations. Reject an invalid replacement password before reauthentication. Exercise both lock-time expiries and validation precedence without HTTP or persistence changes.
+
+**Checkpoint outcome:** Closed for delivery 2C.2 only. #144 commit `aa7b3d1` was integrated via `14e81bf`; conflicts were resolved while preserving the base. On Node 24, nine focused session lifecycle/admission tests passed. API lint, typecheck and build, root format check, and `git diff --check` passed. Independent review passed. The isolated change is 600 authored code/test lines against the actual #144 base. No HTTP or persistence changes were included. This closes only this checkpoint; later IAM-03 stages remain active and unauthorized.
+
 ## Progress
 
 - [x] Reconnaissance of IAM-03, IAM-02, consumers and `develop`.
@@ -109,6 +115,7 @@ Carry forward PR #143 and configure the limiter test seam. Test expiry while res
 - [x] PR #142 delivery 2B.1 review checkpoint closed; admission policy evidence and independent review recorded below. No later delivery is advanced.
 - [x] PR #143 delivery 2B.2 review checkpoint closed; focused ordering/incident evidence and independent review recorded below. No later delivery is advanced.
 - [x] PR #144 delivery 2C.1 review checkpoint closed; expiry lifecycle evidence and independent review recorded below. No later delivery is advanced.
+- [x] PR #145 delivery 2C.2 review checkpoint closed; lock-time expiry and validation-precedence evidence and independent review recorded below. No later delivery is advanced.
 - [ ] 2B and 2C independently accepted within the per-PR budget.
 - [ ] Deliveries 1 and 2 independently reviewed and checkpoint reported.
 - [ ] INF-01 resolved and continuation authorized.
@@ -141,6 +148,8 @@ Carry forward PR #143 and configure the limiter test seam. Test expiry while res
 **Delivery 2C.1 evidence:** 592 lines against `18a3a63`. Atomic issuance, lookup without renewal and current-session revocation with doubles. Node 24.23.0: two focused tests, formatting, API lint/typecheck/build passed. Independent review passed without material findings.
 
 **PR #144 checkpoint evidence:** #143 commit `197a4bd` integrated via `54320e2`. Node 24: six focused lifecycle/admission tests; API lint/typecheck/build (database prerequisite rebuilt first), root format check and `git diff --check` passed. Independent review passed. The delivery contains 600 authored code/test lines. This closes only delivery 2C.1's review checkpoint; this ExecPlan remains active and later stages remain pending.
+
+**PR #145 checkpoint evidence:** #144 commit `aa7b3d1` integrated via `14e81bf`, resolving conflicts while preserving the base. On Node 24, nine focused session lifecycle/admission tests, API lint/typecheck/build, root format check, and `git diff --check` passed. Independent review passed. The isolated delivery is 600 authored code/test lines against the actual #144 base. No HTTP or persistence changes were made. This closes only delivery 2C.2's review checkpoint; the ExecPlan remains active and later stages remain pending.
 
 **Delivery 2C.2 evidence:** 592 lines against `dfe744d` after Fix mapped a rejected password hash to `unavailable` before drawing token material or writing. The new regression failed before the fix; after it, 18 focused Identity tests, API lint/typecheck/build and root format check passed in Node 24.23.0. Independent re-review passed. Operator reset and global disable remain together in 2C.3 to retain rollback and race coverage under the ceiling.
 

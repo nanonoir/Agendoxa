@@ -74,19 +74,20 @@ export interface SessionLifecycleStore {
     verifiedSnapshot: string;
     session: SessionInsert;
   }): Promise<CommitResult>;
+  /** Both self-service writes recheck the initiator after acquiring the user lock. */
   changePassword(input: {
     userId: string;
     verifiedSnapshot: string;
     initiatingDigest: string;
     replacementCredential: string;
     replacement: SessionInsert;
-    at: Date;
+    clock: Clock;
   }): Promise<CommitResult>;
   closeOthers(input: {
     userId: string;
     verifiedSnapshot: string;
     initiatingDigest: string;
-    at: Date;
+    clock: Clock;
   }): Promise<CommitResult>;
   findByDigest(tokenDigest: string): Promise<StoredSession | null>;
   /** Check presence, revocation and expiry using the clock under the user lock. */
