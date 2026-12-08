@@ -4,7 +4,7 @@ AGT-01 does not enable durable execution for WhatsApp or any real consumer. A ch
 
 ## Provision before constructing the durable module
 
-1. Use PostgreSQL 18. Have the database operator create a dedicated runtime login with no role memberships or elevated privileges and no access to business tables. Keep its credentials separate from the provisioner. Do not copy either connection URL into command lines, shell history, committed files or logs.
+1. Use PostgreSQL 18. Have the database operator create a dedicated runtime login with no role memberships, no members able to inherit or assume it, no elevated privileges, and no access to business tables. Keep its credentials separate from the provisioner. Do not copy either connection URL into command lines, shell history, committed files or logs.
 2. Build the API. Supply `AGENT_CHECKPOINT_PROVISION_URL` and `AGENT_CHECKPOINT_RUNTIME_ROLE` through the operator's environment, then run `pnpm --filter @agendoxa/api agent:provision-checkpoints`. The provision identity owns `agent_checkpoints`; the runtime role gets schema `USAGE` and `SELECT`, `INSERT`, `UPDATE`, `DELETE` only on the three saver data tables. It cannot read `checkpoint_migrations` and does not run `setup()`.
 3. Check effective permissions, including grants to `PUBLIC`, before using a non-disposable database. Confirm the runtime role can read and write checkpoints but cannot create objects, alter the journal, or read or write business data. Provisioning does not change permissions outside its dedicated schema.
 

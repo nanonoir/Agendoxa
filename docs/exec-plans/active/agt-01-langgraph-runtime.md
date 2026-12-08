@@ -89,6 +89,8 @@ Aplicar las correcciones en ese orden, heredando los cambios de cada rama base s
 
 ## Progreso
 
+- [x] Seguimiento de #152: portar de #156 el rechazo de membresías entrantes con `INHERIT` o `SET` antes de conceder permisos; PostgreSQL 18.7 reprodujo la regresión antes del fix y pasó después, con ambos casos rechazados sin acceso y reprovisión exitosa tras revocar la membresía. Runbook actualizado; Node 24, typecheck, lint, formato focalizado y `git diff --check` pasaron. Mantener la sustitución manual y publicar solo en #152.
+
 - [x] Explorar el carril, verificar la base y acordar grafo acotado y recuperación durable.
 - [x] Redactar propuesta de implementación y verificación local.
 - [x] Obtener aprobación local de ejecución y registrar TD-06 y TD-07.

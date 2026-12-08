@@ -38,6 +38,10 @@ export async function provisionAgentCheckpoints(
         AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
         AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = pg_roles.oid)
         AND NOT EXISTS (
+          SELECT 1 FROM pg_auth_members WHERE roleid = pg_roles.oid
+            AND (inherit_option OR set_option)
+        )
+        AND NOT EXISTS (
           SELECT 1 FROM pg_namespace WHERE nspname = $2 AND nspowner = pg_roles.oid
         ) AS allowed
       FROM pg_roles WHERE rolname = $1`,
