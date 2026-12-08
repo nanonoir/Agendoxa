@@ -1,3 +1,4 @@
+import { signInPasswordSchema } from '@agendoxa/shared';
 import type { AdmissionLimiter } from './admission-limiter.js';
 import {
   usableBcryptVerifier,
@@ -32,7 +33,7 @@ export interface AuthenticationDeps {
   incidents: LoginIncidentSink;
   log: TechnicalLog;
   canonicalEmail: EmailCanonicalizer;
-  /** A stuck write keeps its slot. Further signals are dropped. */
+  /** Limits queued and running writes. A stuck write keeps its slot. */
   maxIncidents: number;
 }
 
@@ -88,6 +89,8 @@ export class AuthenticationCore {
     accept: (account: Account & { credentialRef: string }) => T,
     countDecoy: boolean,
   ): Promise<T | Denied> {
+    if (!signInPasswordSchema.safeParse(password).success)
+      return { kind: 'validation' };
     const admitted = await this.deps.admission.run(policy, key, () =>
       this.decide(read, password, accept, countDecoy),
     );
@@ -164,8 +167,9 @@ export class AuthenticationCore {
       episodeId: incident.episodeId,
       canonicalEmail: incident.key,
     };
-    const pending = Promise.resolve().then(() =>
-      this.deps.incidents.record(signal),
+    // Let the caller receive the login result before invoking the sink.
+    const pending = new Promise<void>((resolve) => setImmediate(resolve)).then(
+      () => this.deps.incidents.record(signal),
     );
     void pending.then(
       () => {

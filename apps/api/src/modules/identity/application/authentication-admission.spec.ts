@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AdmissionLimiter } from './admission-limiter.js';
 import { AuthenticationCore, type LoginResult } from './authentication-core.js';
 import { createPasswordVerifier } from './password-verifier.js';
@@ -102,13 +102,19 @@ async function open(options?: {
       return sink.hang;
     },
   };
+  const admission = new AdmissionLimiter(
+    { now: () => new Date(state.ms) },
+    8,
+    8,
+    1_000,
+  );
   const core = new AuthenticationCore({
     users,
     passwords: await createPasswordVerifier(
       hasher,
       options?.limits ?? { concurrency: 4, queueSize: 4, waitMs: 50 },
     ),
-    admission: new AdmissionLimiter({ now: () => new Date(state.ms) }, 8, 8),
+    admission,
     incidents: sink,
     log: {
       securityIncidentFailed: (...args: unknown[]) => {
@@ -122,7 +128,17 @@ async function open(options?: {
     core.signIn(email, password);
   const reauth = (id: string, password = 'wrong') =>
     core.reauthenticate(id, password);
-  return { users, hasher, state, signals, sink, logs, login, reauth };
+  return {
+    users,
+    hasher,
+    state,
+    signals,
+    sink,
+    logs,
+    login,
+    reauth,
+    admission,
+  };
 }
 
 type Env = Awaited<ReturnType<typeof open>>;
@@ -139,12 +155,24 @@ async function reach29(env: Env, email: string) {
   await wrongs(env, email, 9);
 }
 
-const drain = async () => {
-  await Promise.resolve();
-  await Promise.resolve();
-};
+const drain = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe('credential admission', () => {
+  it('validates before admission or directory access, even during an outage', async () => {
+    const env = await open();
+    env.users.fail = true;
+    const admission = vi.spyOn(env.admission, 'run');
+    const byId = vi.spyOn(env.users, 'findById');
+    for (const invalid of ['', 'é'.repeat(37)]) {
+      expect(await env.login('ada@example.com', invalid)).toEqual(FORM);
+      expect(await env.reauth('user-1', invalid)).toEqual(FORM);
+    }
+    expect(admission).not.toHaveBeenCalled();
+    expect(byId).not.toHaveBeenCalled();
+    expect(env.users.emails).toEqual([]);
+    expect(env.hasher.compares).toEqual([]);
+  });
+
   it('matches known, unknown and unusable logins without counting other failures', async () => {
     const emails = [
       'missing@example.com',
@@ -276,32 +304,37 @@ describe('credential admission', () => {
     });
     await reach29(hung, 'ada@example.com');
     expect(hung.signals).toEqual([]);
-    let mark: ReturnType<typeof setTimeout> | undefined;
-    const kind = await Promise.race([
-      hung.login(' Ada@Example.com ').then((result) => result.kind),
-      new Promise((resolve) => {
-        mark = setTimeout(resolve, 80, 'waited');
-      }),
-    ]);
-    clearTimeout(mark);
-    expect(kind).toBe('invalid_credentials');
+    expect(await hung.login(' Ada@Example.com ')).toEqual(BAD);
+    expect(hung.signals).toEqual([]);
+    expect((await hung.login('ada@example.com')).kind).toBe('throttled');
+    hung.state.ms += DAY;
+    await reach29(hung, 'ada@example.com');
+    expect(await hung.login('ada@example.com')).toEqual(BAD);
+    expect(hung.signals).toEqual([]);
+    expect(hung.logs).toEqual(['[]']);
+    await drain();
     expect(hung.signals.map((signal) => signal.canonicalEmail)).toEqual([
       'ada@example.com',
     ]);
     expect(hung.signals[0]?.episodeId).toMatch(/^[0-9a-f]{32}$/);
-    expect(hung.logs).toEqual([]);
+    expect(hung.logs).toEqual(['[]']);
     expect((await hung.login('ada@example.com')).kind).toBe('throttled');
     expect(hung.signals).toHaveLength(1);
     hung.state.ms += DAY;
     await reach29(hung, 'ada@example.com');
     expect(await hung.login('ada@example.com')).toEqual(BAD);
     expect(hung.signals).toHaveLength(1);
-    expect(hung.logs).toEqual(['[]']);
+    expect(hung.logs).toEqual(['[]', '[]']);
     expect(JSON.stringify(hung.logs)).not.toContain('ada');
     release();
     await drain();
+    hung.state.ms += DAY;
+    await reach29(hung, 'ada@example.com');
+    expect(await hung.login('ada@example.com')).toEqual(BAD);
+    await drain();
+    expect(hung.signals).toHaveLength(2);
 
-    const broken = await open();
+    const broken = await open({ maxIncidents: 1 });
     broken.sink.fail = true;
     await reach29(broken, 'missing@example.com');
     expect(broken.signals).toEqual([]);
