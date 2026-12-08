@@ -144,12 +144,13 @@ export class DrizzleSessionWriter implements Omit<
         return 'rejected';
       }
       // `FOR UPDATE` also stops new memberships, through their foreign key.
-      if (!(await lockUser(transaction, userId, 'update'))) return 'rejected';
-      const affected = await businessesOf(transaction, userId);
+      const user = await lockUser(transaction, userId, 'update');
+      if (!user) return 'rejected';
+      const affected = await businessesOf(transaction, user.userId);
       if (affected.some((tenantId) => !guarded.includes(tenantId))) {
         return 'rejected';
       }
-      if (await takesLastAdmin(transaction, userId, affected)) {
+      if (await takesLastAdmin(transaction, user.userId, affected)) {
         return 'rejected';
       }
       await transaction
@@ -215,6 +216,7 @@ async function lockUser(
 ): Promise<Account | null> {
   const [row] = await transaction
     .select({
+      userId: users.id,
       email: users.email,
       status: users.status,
       credentialRef: users.credentialRef,
@@ -224,7 +226,7 @@ async function lockUser(
     .for(strength);
   if (!row) return null;
   return {
-    userId,
+    userId: row.userId,
     canonicalEmail: row.email,
     active: row.status === 'ACTIVE',
     credentialRef: row.credentialRef,
