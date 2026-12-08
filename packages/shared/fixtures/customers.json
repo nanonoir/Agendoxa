@@ -228,6 +228,19 @@
       "status": 400,
       "code": "validation",
       "requestId": "cli-01-mock-invalid-input"
+    },
+    "invalidIdempotencyKey": {
+      "type": "urn:agendoxa:problem:validation",
+      "title": "The request does not match the contract",
+      "status": 400,
+      "code": "validation",
+      "requestId": "cli-01-mock-invalid-idempotency-key",
+      "errors": [
+        {
+          "path": "/Idempotency-Key",
+          "message": "Use 16 to 128 characters from A–Z, a–z, 0–9, underscore or hyphen."
+        }
+      ]
     }
   }
 }

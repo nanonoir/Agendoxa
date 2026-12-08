@@ -6,6 +6,7 @@ import {
   customerDetailSchema,
   customerListQuerySchema,
   customerPageSchema,
+  idempotencyKeySchema,
   problemSchema,
   removeRestrictionRequestSchema,
   restrictionListSchema,
@@ -206,15 +207,23 @@ export async function handleMockCustomers(request, response) {
   const entries = tenants.get(tenantId);
   if (!entries) return sendProblem(response, "notFound");
 
-  if (!customerId) {
-    if (request.method === "GET") return listCustomers(response, url, entries);
-    if (request.method === "POST")
-      return createCustomer(request, response, entries);
-    return sendProblem(response, "notFound");
+  const entry = customerId ? entries.get(customerId) : undefined;
+  if (customerId && !entry) return sendProblem(response, "notFound");
+
+  const isPost = request.method === "POST";
+  if (
+    isPost &&
+    (!entry || restrictionPath) &&
+    !idempotencyKeySchema.safeParse(request.headers["idempotency-key"]).success
+  ) {
+    return sendProblem(response, "invalidIdempotencyKey");
   }
 
-  const entry = entries.get(customerId);
-  if (!entry) return sendProblem(response, "notFound");
+  if (!entry) {
+    if (request.method === "GET") return listCustomers(response, url, entries);
+    if (isPost) return createCustomer(request, response, entries);
+    return sendProblem(response, "notFound");
+  }
   if (restrictionPath === "/restrictions" && request.method === "GET") {
     return send(
       response,
@@ -222,7 +231,7 @@ export async function handleMockCustomers(request, response) {
       restrictionListSchema.parse({ items: entry.history }),
     );
   }
-  if (restrictionPath && request.method === "POST") {
+  if (restrictionPath && isPost) {
     return changeRestriction(
       request,
       response,

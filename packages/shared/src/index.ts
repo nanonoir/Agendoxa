@@ -9,6 +9,8 @@ export type HealthResponse = z.infer<typeof healthResponseSchema>;
 
 // Contratos HTTP de CON-02 (API-DM-14), creados con el primer endpoint que los usa.
 export {
+  idempotencyKeySchema,
+  instantSchema,
   moneySchema,
   slugSchema,
   uuidSchema,

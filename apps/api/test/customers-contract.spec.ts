@@ -120,3 +120,31 @@ describe('CLI-01 customer contracts', () => {
     ).toBe(false);
   });
 });
+
+describe('the shared Instant contract', () => {
+  it.each([
+    '2026-02-30T15:00:00Z',
+    '2026-13-01T00:00:00Z',
+    '2026-01-01T24:00:00Z',
+    '2026-01-01T00:00:00.123456Z',
+    '2026-01-01T00:00:00+00:00',
+    '2026-01-01T00:00:00',
+  ])('rejects %s in CustomerDetail', (createdAt) => {
+    const data = JSON.parse(readFileSync(fixture, 'utf8'));
+    expect(
+      customerDetailSchema.safeParse({ ...data.customer, createdAt }).success,
+    ).toBe(false);
+  });
+
+  it.each([
+    '2028-02-29T00:00:00Z',
+    '2028-02-29T00:00:00.1Z',
+    '2028-02-29T00:00:00.12Z',
+    '2028-02-29T00:00:00.123Z',
+  ])('preserves %s in CustomerDetail', (createdAt) => {
+    const data = JSON.parse(readFileSync(fixture, 'utf8'));
+    expect(
+      customerDetailSchema.parse({ ...data.customer, createdAt }).createdAt,
+    ).toBe(createdAt);
+  });
+});

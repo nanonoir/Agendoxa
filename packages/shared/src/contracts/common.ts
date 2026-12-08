@@ -5,12 +5,16 @@ import { z } from "zod";
 
 export const uuidSchema = z.uuid();
 
-// Instante UTC RFC 3339 con sufijo `Z` (schema `Instant`).
-export const instantSchema = z
+// Instante UTC RFC 3339 con precisión de hasta milisegundos (schema `Instant`).
+export const instantSchema = z.iso
+  .datetime()
+  .regex(/:[0-9]{2}(?:\.[0-9]{1,3})?Z$/);
+
+export const idempotencyKeySchema = z
   .string()
-  .regex(
-    /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$/,
-  );
+  .min(16)
+  .max(128)
+  .regex(/^[A-Za-z0-9_-]+$/);
 
 export const phoneE164Schema = z.string().regex(/^\+[1-9][0-9]{1,14}$/);
 
