@@ -1,0 +1,295 @@
+// Real PostgreSQL 18 integration tests for Iteration 2:
+// - Standalone pg-boss schema bootstrap + `migrate: false` runtime (D4)
+// - Atomic business write + `enqueue` commit/rollback with Drizzle (ADR-0005)
+// - Native `exclusive` queue deduplication vs newer generations (D2)
+// - Transactional `boss.cancel(..., { db })` commit/rollback (D3)
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import {
+  createDatabase,
+  tenants,
+  type DatabaseConnection,
+} from '@agendoxa/database';
+import { eq } from 'drizzle-orm';
+import type { PgBoss } from 'pg-boss';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
+import {
+  createScheduledAction,
+  type JobKind,
+} from '../src/platform/jobs/index.js';
+import { migrateJobsSchema } from '../src/platform/jobs/pg-boss-bootstrap.js';
+import {
+  buildExclusiveQueueOptions,
+  createRuntimePgBoss,
+  readPgBossRuntimeConfig,
+} from '../src/platform/jobs/pg-boss-config.js';
+import { PgBossSchedulerAdapter } from '../src/platform/jobs/pg-boss-scheduler.adapter.js';
+import {
+  DrizzleTransactionRunner,
+  transactionOf,
+} from '../src/platform/transactions/drizzle-transaction-runner.js';
+
+const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
+if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
+
+const testUrl = process.env.DATABASE_URL_TEST;
+if (!testUrl || !new URL(testUrl).pathname.endsWith('_test')) {
+  throw new Error(
+    'DATABASE_URL_TEST must point to a dedicated database ending in _test.',
+  );
+}
+
+const databaseName = `agendoxa_api_it_${randomUUID().replaceAll('-', '')}`;
+const isolatedUrl = new URL(testUrl);
+isolatedUrl.pathname = `/${databaseName}`;
+const databasePackage = fileURLToPath(
+  new URL('../../../packages/database', import.meta.url),
+);
+
+const tenantId = randomUUID();
+const HOLD_QUEUE: JobKind = 'booking.hold-expiry.v1';
+
+describe('PgBossSchedulerAdapter on PostgreSQL 18', () => {
+  const admin = createDatabase(testUrl);
+  let created = false;
+  let connection: DatabaseConnection;
+  let runner: DrizzleTransactionRunner;
+  let boss: PgBoss;
+  let adapter: PgBossSchedulerAdapter;
+
+  const readBranding = async () => {
+    const [row] = await connection.db
+      .select({ branding: tenants.branding })
+      .from(tenants)
+      .where(eq(tenants.id, tenantId));
+    return row?.branding;
+  };
+
+  beforeAll(async () => {
+    await admin.pool.query(`CREATE DATABASE "${databaseName}"`);
+    created = true;
+
+    const migrate = spawnSync('pnpm', ['db:migrate'], {
+      cwd: databasePackage,
+      env: { ...process.env, DATABASE_URL: isolatedUrl.toString() },
+      encoding: 'utf8',
+      shell: process.platform === 'win32',
+    });
+    if (migrate.status !== 0) {
+      throw new Error(
+        `Migration failed (${migrate.status}): ${migrate.stderr || migrate.stdout}`,
+      );
+    }
+
+    // D4: Standalone schema bootstrap runs separately from runtime `migrate: false`.
+    const migrated = await migrateJobsSchema(isolatedUrl.toString(), 'pgboss');
+    expect(migrated.schema).toBe('pgboss');
+    expect(migrated.schemaVersion).toBeTypeOf('number');
+
+    connection = createDatabase(isolatedUrl.toString());
+    await connection.db.insert(tenants).values({
+      id: tenantId,
+      name: 'Jobs Adapter Test Tenant',
+      slug: `jobs-adapter-${tenantId.slice(0, 8)}`,
+      timezone: 'America/Argentina/Buenos_Aires',
+      currency: 'ARS',
+      branding: 'initial',
+    });
+
+    runner = new DrizzleTransactionRunner(
+      connection.pool,
+      new DrizzleTenantGuard(),
+    );
+
+    const config = readPgBossRuntimeConfig({
+      NODE_ENV: 'production',
+      PGBOSS_SCHEMA: 'pgboss',
+      PGBOSS_POLLING_INTERVAL_SECONDS: '0.5',
+    });
+    boss = createRuntimePgBoss(isolatedUrl.toString(), config);
+    await boss.start();
+    // Create and pre-warm `exclusive` queue cache.
+    await boss.createQueue(
+      HOLD_QUEUE,
+      buildExclusiveQueueOptions(HOLD_QUEUE, config),
+    );
+    await boss.getQueue(HOLD_QUEUE);
+
+    adapter = new PgBossSchedulerAdapter(boss);
+  });
+
+  afterAll(async () => {
+    await boss?.stop({ graceful: true, timeout: 5_000 });
+    await connection?.close();
+    if (created) {
+      await admin.pool.query(
+        'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1',
+        [databaseName],
+      );
+      await admin.pool.query(`DROP DATABASE IF EXISTS "${databaseName}"`);
+    }
+    await admin.close();
+  });
+
+  it('commits business writes and enqueue atomically and rolls back both on failure', async () => {
+    const rolledBackAction = createScheduledAction({
+      tenantId,
+      kind: HOLD_QUEUE,
+      targetId: randomUUID(),
+      generation: 'rollback-gen-1',
+      dueAt: '2099-01-01T00:00:00.000Z',
+    });
+
+    await expect(
+      runner.runInTenant(tenantId, async (scope) => {
+        await transactionOf(scope)
+          .update(tenants)
+          .set({ branding: 'should-rollback' })
+          .where(eq(tenants.id, tenantId));
+        const res = await adapter.enqueue(scope, rolledBackAction);
+        expect(res.kind).toBe('scheduled');
+        throw new Error('simulated business failure');
+      }),
+    ).rejects.toThrow('simulated business failure');
+
+    expect(await readBranding()).toBe('initial');
+    expect(
+      await boss.findJobs(HOLD_QUEUE, { key: rolledBackAction.dedupeKey }),
+    ).toEqual([]);
+
+    // Enqueue error rolls back the preceding business write too.
+    await expect(
+      runner.runInTenant(tenantId, async (scope) => {
+        await transactionOf(scope)
+          .update(tenants)
+          .set({ branding: 'should-rollback-on-enqueue-error' })
+          .where(eq(tenants.id, tenantId));
+        await adapter.enqueue(
+          scope,
+          createScheduledAction({
+            tenantId,
+            kind: 'waitlist.progress.v1', // queue intentionally not created
+            targetId: randomUUID(),
+            generation: 'missing-queue-gen',
+            dueAt: '2099-01-01T00:00:00.000Z',
+          }),
+        );
+      }),
+    ).rejects.toThrow();
+
+    expect(await readBranding()).toBe('initial');
+
+    // Happy commit persists both business update and job row.
+    const committedAction = createScheduledAction({
+      tenantId,
+      kind: HOLD_QUEUE,
+      targetId: randomUUID(),
+      generation: 'commit-gen-1',
+      dueAt: '2099-01-01T00:00:00.000Z',
+    });
+    const scheduled = await runner.runInTenant(tenantId, async (scope) => {
+      await transactionOf(scope)
+        .update(tenants)
+        .set({ branding: 'committed' })
+        .where(eq(tenants.id, tenantId));
+      return adapter.enqueue(scope, committedAction);
+    });
+
+    expect(scheduled.kind).toBe('scheduled');
+    expect(await readBranding()).toBe('committed');
+    const found = await boss.findJobs(HOLD_QUEUE, {
+      key: committedAction.dedupeKey,
+    });
+    expect(found).toHaveLength(1);
+    expect(found[0]?.state).toBe('created');
+  });
+
+  it('rejects duplicate live enqueues natively via exclusive policy without suppressing newer generations (D2)', async () => {
+    const targetId = randomUUID();
+    const gen1 = createScheduledAction({
+      tenantId,
+      kind: HOLD_QUEUE,
+      targetId,
+      generation: 'gen-1',
+      dueAt: '2099-01-01T00:00:00.000Z',
+    });
+    const gen2 = createScheduledAction({
+      tenantId,
+      kind: HOLD_QUEUE,
+      targetId,
+      generation: 'gen-2',
+      dueAt: '2099-01-01T00:05:00.000Z',
+    });
+
+    const first = await runner.runInTenant(tenantId, (scope) =>
+      adapter.enqueue(scope, gen1),
+    );
+    const duplicate = await runner.runInTenant(tenantId, (scope) =>
+      adapter.enqueue(scope, gen1),
+    );
+    const newer = await runner.runInTenant(tenantId, (scope) =>
+      adapter.enqueue(scope, gen2),
+    );
+
+    expect(first.kind).toBe('scheduled');
+    expect(duplicate).toEqual({ kind: 'already_scheduled' });
+    expect(newer.kind).toBe('scheduled');
+
+    expect(
+      await boss.findJobs(HOLD_QUEUE, { key: gen1.dedupeKey }),
+    ).toHaveLength(1);
+    expect(
+      await boss.findJobs(HOLD_QUEUE, { key: gen2.dedupeKey }),
+    ).toHaveLength(1);
+  });
+
+  it('executes boss.cancel transactionally inside TransactionScope with rollback support (D3)', async () => {
+    const action = createScheduledAction({
+      tenantId,
+      kind: HOLD_QUEUE,
+      targetId: randomUUID(),
+      generation: 'cancel-gen-1',
+      dueAt: '2099-01-01T00:00:00.000Z',
+    });
+
+    const scheduled = await runner.runInTenant(tenantId, (scope) =>
+      adapter.enqueue(scope, action),
+    );
+    expect(scheduled.kind).toBe('scheduled');
+    if (scheduled.kind !== 'scheduled') return;
+
+    // Aborting the transaction must roll back the cancellation (job stays created).
+    await expect(
+      runner.runInTenant(tenantId, async (scope) => {
+        await adapter.cancel(scope, {
+          tenantId,
+          kind: HOLD_QUEUE,
+          jobId: scheduled.jobId,
+        });
+        throw new Error('abort cancel');
+      }),
+    ).rejects.toThrow('abort cancel');
+
+    const afterRollback = await boss.findJobs(HOLD_QUEUE, {
+      id: scheduled.jobId,
+    });
+    expect(afterRollback[0]?.state).toBe('created');
+
+    // Committing the transaction cancels the job atomically.
+    await runner.runInTenant(tenantId, (scope) =>
+      adapter.cancel(scope, {
+        tenantId,
+        kind: HOLD_QUEUE,
+        jobId: scheduled.jobId,
+      }),
+    );
+
+    const afterCommit = await boss.findJobs(HOLD_QUEUE, {
+      id: scheduled.jobId,
+    });
+    expect(afterCommit[0]?.state).toBe('cancelled');
+  });
+});
