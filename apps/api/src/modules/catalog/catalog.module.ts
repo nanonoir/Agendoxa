@@ -1,17 +1,38 @@
-import { Module } from '@nestjs/common';
+import { Module, type FactoryProvider } from '@nestjs/common';
 import type { DatabaseConnection } from '@agendoxa/database';
 import {
   DATABASE_CONNECTION,
   DatabaseModule,
 } from '../../database/database.module.js';
+import {
+  PERMISSION_CHECKER,
+  type PermissionChecker,
+} from '../../platform/context/tenant-context.js';
 import { TenantsModule } from '../tenants/index.js';
 import { PublicServicesController } from './adapters/in/http/public-services.controller.js';
+import { DrizzleCatalogAdminRepository } from './adapters/out/persistence/drizzle-catalog-admin-repository.js';
 import { DrizzleServiceCatalogRepository } from './adapters/out/persistence/drizzle-service-catalog-repository.js';
 import {
   SERVICE_CATALOG_REPOSITORY,
   type ServiceCatalogRepository,
 } from './application/ports/service-catalog-repository.js';
+import { CatalogAdminService } from './application/use-cases/catalog-admin.service.js';
 import { ListActiveServices } from './application/use-cases/list-active-services.js';
+
+// Integration tests supply permissions until IAM-02 provides the production implementation.
+export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
+  {
+    provide: CatalogAdminService,
+    useFactory: (
+      connection: DatabaseConnection,
+      permissions: PermissionChecker,
+    ) =>
+      new CatalogAdminService(
+        new DrizzleCatalogAdminRepository(connection),
+        permissions,
+      ),
+    inject: [DATABASE_CONNECTION, PERMISSION_CHECKER],
+  };
 
 // Composition root of `catalog`: the only place that knows which adapter
 // implements each port. Use cases stay free of Nest decorators.
