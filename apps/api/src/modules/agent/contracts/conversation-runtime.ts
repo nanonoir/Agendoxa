@@ -48,7 +48,21 @@ export interface ConversationRuntimePort {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INSTANT =
-  /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z$/;
+  /^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,6}))?Z$/;
+
+/** Parse the contract's UTC timestamp without normalizing invalid dates. */
+export function instantMicros(value: Instant): bigint | undefined {
+  const match = INSTANT.exec(value);
+  const seconds = match?.[1];
+  if (!seconds || match[0] !== value) return undefined;
+  const milliseconds = Date.parse(`${seconds}Z`);
+  if (
+    !Number.isFinite(milliseconds) ||
+    new Date(milliseconds).toISOString() !== `${seconds}.000Z`
+  )
+    return undefined;
+  return BigInt(milliseconds) * 1000n + BigInt((match[2] ?? '').padEnd(6, '0'));
+}
 
 const BATCH_KEYS = [
   'version',
@@ -96,11 +110,7 @@ function isUuid(value: unknown): value is Uuid {
 }
 
 function isInstant(value: unknown): value is Instant {
-  return (
-    typeof value === 'string' &&
-    INSTANT.test(value) &&
-    Number.isFinite(Date.parse(value))
-  );
+  return typeof value === 'string' && instantMicros(value) !== undefined;
 }
 
 function isUuidList(value: unknown): value is Uuid[] {

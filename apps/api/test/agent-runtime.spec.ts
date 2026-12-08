@@ -1,7 +1,11 @@
 import { MemorySaver } from '@langchain/langgraph';
 import { Test } from '@nestjs/testing';
-import { ConversationRuntimeFacade } from '../src/modules/agent/index.js';
-import { AgentModule } from '../src/modules/agent/agent.module.js';
+import { AppModule } from '../src/app.module.js';
+import { DATABASE_CONNECTION } from '../src/database/database.module.js';
+import {
+  AgentModule,
+  ConversationRuntimeFacade,
+} from '../src/modules/agent/index.js';
 import {
   compileConversationGraph,
   GraphConversationRuntime,
@@ -279,6 +283,20 @@ it('rejects unknown profile inputs before any model or provider call', () => {
     expect(fetch).not.toHaveBeenCalled();
   } finally {
     fetch.mockRestore();
+  }
+});
+
+it('resolves ConversationRuntimeFacade through AppModule without a database connection', async () => {
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(DATABASE_CONNECTION)
+    .useValue({})
+    .compile();
+  try {
+    expect(moduleRef.get(ConversationRuntimeFacade)).toBeInstanceOf(
+      ConversationRuntimeFacade,
+    );
+  } finally {
+    await moduleRef.close();
   }
 });
 

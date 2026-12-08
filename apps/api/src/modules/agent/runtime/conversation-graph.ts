@@ -4,9 +4,10 @@ import {
   StateGraph,
   type BaseCheckpointSaver,
 } from '@langchain/langgraph';
-import type {
-  ConversationBatch,
-  RuntimeOutcome,
+import {
+  instantMicros,
+  type ConversationBatch,
+  type RuntimeOutcome,
 } from '../contracts/conversation-runtime.js';
 import type { ConversationBatchExecutor } from '../conversation-runtime.facade.js';
 import { acceptDemoProposal, demoSum } from './demo-tool.js';
@@ -41,6 +42,13 @@ export interface GraphRuntimeOptions {
 
 const timeout = { route: 'failed', failureCode: 'timeout' } as const;
 const fallback = { route: 'handoff', failureCode: 'invalid_response' } as const;
+
+/** First millisecond clock tick at or after the exact contractual deadline. */
+export function deadlineClockTick(deadlineAt: string): number | undefined {
+  const micros = instantMicros(deadlineAt);
+  if (micros === undefined) return undefined;
+  return Number(micros / 1000n) + (micros % 1000n > 0n ? 1 : 0);
+}
 
 export function compileConversationGraph(
   checkpointer: BaseCheckpointSaver,
@@ -182,6 +190,13 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
     mode: 'new' | 'resume',
     signal?: AbortSignal,
   ): Promise<RuntimeOutcome> {
+    const startedAt = this.now();
+    const deadline = deadlineClockTick(batch.deadlineAt);
+    if (deadline === undefined) return failed('invalid_response');
+    let deadlineMs = Math.min(
+      deadline,
+      startedAt + (this.options.budgetMs ?? 30_000),
+    );
     const { tenantId, conversationId, controlRevision } = batch.context;
     const threadId = conversationThreadKey(tenantId, conversationId);
     if (this.active.has(threadId)) return failed('unavailable');
@@ -189,10 +204,7 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const snapshot = await this.readThread(tenantId, conversationId);
-      let deadlineMs = Math.min(
-        Date.parse(batch.deadlineAt),
-        this.now() + (this.options.budgetMs ?? 30_000),
-      );
+      if (this.now() >= deadlineMs) return failed('timeout');
       if (mode === 'resume') {
         const persisted = snapshot.values as Partial<
           typeof ConversationState.State
@@ -205,7 +217,7 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
           !Number.isFinite(persisted.deadlineMs)
         )
           return failed('unavailable');
-        deadlineMs = persisted.deadlineMs;
+        deadlineMs = Math.min(deadlineMs, persisted.deadlineMs);
         if (persisted.failureCode === 'timeout') return failed('timeout');
         if (!this.control(controlRevision)) return { kind: 'superseded' };
         if (this.now() >= deadlineMs) return failed('timeout');
@@ -217,10 +229,8 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
         ? AbortSignal.any([signal, controller.signal])
         : controller.signal;
       const remaining = deadlineMs - this.now();
-      if (remaining <= 0) {
-        if (mode === 'resume') return failed('timeout');
-        controller.abort();
-      } else timer = setTimeout(() => controller.abort(), remaining);
+      if (remaining <= 0) return failed('timeout');
+      timer = setTimeout(() => controller.abort(), Math.ceil(remaining));
       const state = await this.graph.invoke(
         mode === 'new' ? initialConversationState(batch, deadlineMs) : null,
         threadRunConfig(threadId, cancel),
