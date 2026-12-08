@@ -216,6 +216,15 @@ describe('composed identity module on PostgreSQL', () => {
     expect(() => register({}, { maxWaitMs: 2 ** 31 })).toThrow('maxWaitMs');
   });
 
+  it('checks the PostgreSQL lock timeout range at registration', () => {
+    const register = (lockTimeoutMs: number) =>
+      IdentityModule.register({ ...config, lockTimeoutMs });
+
+    expect(() => register(2_147_483_647)).not.toThrow();
+    expect(() => register(2_147_483_648)).toThrow('lockTimeoutMs');
+    expect(() => register(0)).toThrow('lockTimeoutMs');
+  });
+
   it('keeps login and reauthentication apart and records no incident', async () => {
     const session = await signIn();
     const actor = { userId, sessionToken: session.token };
