@@ -1,13 +1,11 @@
 import { z } from "zod";
-import { moneySchema, uuidSchema } from "./common.js";
+import {
+  instantSchema,
+  moneySchema,
+  phoneE164Schema,
+  uuidSchema,
+} from "./common.js";
 
-const instantSchema = z.iso
-  .datetime()
-  .refine(
-    (value) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(value),
-    "Must be a UTC instant with seconds and up to three fractional digits",
-  );
-const phoneSchema = z.string().regex(/^\+[1-9][0-9]{1,14}$/);
 const nameSchema = z.string().min(1).max(120);
 const namedRefSchema = z.strictObject({ id: uuidSchema, name: z.string() });
 
@@ -18,12 +16,12 @@ export const createCrmBookingWithoutDepositRequestSchema = z.strictObject({
     z.strictObject({
       newCustomer: z.strictObject({
         fullName: nameSchema,
-        phone: phoneSchema.nullable().optional(),
+        phone: phoneE164Schema.nullable().optional(),
       }),
     }),
   ]),
   attendeeName: nameSchema.nullable().optional(),
-  attendeePhone: phoneSchema.nullable().optional(),
+  attendeePhone: phoneE164Schema.nullable().optional(),
   serviceId: uuidSchema,
   resourceId: uuidSchema.nullable(),
   startAt: instantSchema,
@@ -51,7 +49,7 @@ export const confirmedCrmBookingWithoutDepositSchema = z.strictObject({
     pendingOperationalClose: z.literal(false),
     holdExpiresAt: z.null(),
   }),
-  attendeePhone: phoneSchema.nullable(),
+  attendeePhone: phoneE164Schema.nullable(),
   noticeMinutes: z.int().nonnegative(),
   depositRefundPolicy: z.enum(["NO_MONEY_BACK", "REFUND_POSSIBLE"]).nullable(),
   blockedException: z.boolean(),

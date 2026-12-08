@@ -50,6 +50,7 @@ describe('CRM booking without a deposit (RES-01 / CON-02)', () => {
 
   it.each([
     { startAt: '2026-11-10T18:00:00.000001Z' },
+    { startAt: '2026-02-30T15:00:00Z' },
     { endAt: '2026-11-10T13:30:00Z' },
     { price: '1.00' },
     { startAt: '2026-11-10T10:00:00-03:00' },
