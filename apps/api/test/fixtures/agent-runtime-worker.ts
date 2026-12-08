@@ -14,8 +14,10 @@ const batch = JSON.parse(
 ) as ConversationBatch;
 const pause = process.env.AGENT_TEST_MODE === 'pause';
 const crash = process.env.AGENT_TEST_MODE === 'crash';
+const crashOnInput = process.env.AGENT_TEST_MODE === 'crash-input';
 const connectionString = process.env.AGENT_TEST_DATABASE ?? '';
-const pool = crash ? new pg.Pool({ connectionString, max: 1 }) : undefined;
+const pool =
+  crash || crashOnInput ? new pg.Pool({ connectionString, max: 1 }) : undefined;
 class CrashBeforeCheckpoint extends PostgresSaver {
   override put(...args: Parameters<PostgresSaver['put']>) {
     // Prevent the next full checkpoint from winning the race against writes.
@@ -35,16 +37,31 @@ class CrashBeforeCheckpoint extends PostgresSaver {
     }
   }
 }
+class CrashAfterInputCheckpoint extends PostgresSaver {
+  override async put(...args: Parameters<PostgresSaver['put']>) {
+    const saved = await super.put(...args);
+    // LangGraph chains puts, so no later checkpoint starts before this returns.
+    if (args[2].source === 'input') process.exit(72);
+    return saved;
+  }
+
+  // Writes of the __start__ task race the input put: never persist them.
+  override putWrites() {
+    return new Promise<never>(() => {});
+  }
+}
+const Saver = crashOnInput ? CrashAfterInputCheckpoint : CrashBeforeCheckpoint;
 const model = new ScriptedModel();
 const draftId = '469eaa3d-da57-4552-87b1-26683ba83b24';
 let sum: number | undefined;
+let drafts = 0;
 const moduleRef = await Test.createTestingModule({
   imports: [
     DurableAgentModule.register({
       connectionString,
       resources: pool
         ? {
-            saver: new CrashBeforeCheckpoint(pool, undefined, {
+            saver: new Saver(pool, undefined, {
               schema: 'agent_checkpoints',
             }),
             close: () => pool.end(),
@@ -60,6 +77,7 @@ const moduleRef = await Test.createTestingModule({
       interruptBeforeTool: pause,
       artifacts: {
         prepareDraft: (_batch, calculation) => {
+          drafts += 1;
           sum = calculation?.sum;
           return draftId;
         },
@@ -73,7 +91,13 @@ try {
     .get(ConversationRuntimeFacade)
     .runBatch(batch);
   console.log(
-    JSON.stringify({ pid: process.pid, outcome, modelCalls: model.calls, sum }),
+    JSON.stringify({
+      pid: process.pid,
+      outcome,
+      modelCalls: model.calls,
+      sum,
+      drafts,
+    }),
   );
 } finally {
   await moduleRef.close();

@@ -108,7 +108,7 @@ async function reach(barrier: Promise<unknown>) {
 
 async function invokeWorker(
   batch: ConversationBatch,
-  mode: 'pause' | 'recover' | 'crash',
+  mode: 'pause' | 'recover' | 'crash' | 'crash-input',
 ) {
   const worker = fileURLToPath(
     new URL('./fixtures/agent-runtime-worker.ts', import.meta.url),
@@ -189,6 +189,60 @@ it('recovers pending writes after process death before the next checkpoint', asy
     sum: 5,
   });
 }, 25_000);
+
+it('recovers when the input checkpoint is the last one a dead process saved', async () => {
+  const batch = freshBatch();
+  await expect(invokeWorker(batch, 'crash-input')).rejects.toMatchObject({
+    code: 72,
+  });
+  const saver = PostgresSaver.fromConnString(fixture.runtime, {
+    schema: 'agent_checkpoints',
+  });
+  try {
+    const { tenantId, conversationId } = batch.context;
+    const tuple = await saver.getTuple({
+      configurable: {
+        thread_id: conversationThreadKey(tenantId, conversationId),
+      },
+    });
+    expect(tuple?.parentConfig).toBeUndefined();
+    expect(tuple?.metadata).toMatchObject({
+      source: 'input',
+      agentBatchId: batch.batchId,
+    });
+    expect(tuple?.checkpoint.channel_values['__start__']).toMatchObject({
+      batchId: batch.batchId,
+      route: 'run',
+    });
+    expect(tuple?.checkpoint.channel_values).not.toHaveProperty('batchId');
+    expect(tuple?.pendingWrites).toEqual([]);
+  } finally {
+    await saver.end();
+  }
+  const foreign = await openRuntime();
+  try {
+    await expect(
+      foreign.durable.resume({
+        ...batch,
+        context: { ...batch.context, tenantId: randomUUID() },
+      }),
+    ).resolves.toEqual(unavailable);
+    expect(foreign.prepareDraft).not.toHaveBeenCalled();
+  } finally {
+    await foreign.close();
+  }
+  await expect(invokeWorker(batch, 'recover')).resolves.toMatchObject({
+    outcome: { kind: 'reply_prepared', sourceMessageIds: batch.messageIds },
+    modelCalls: 1,
+    sum: 5,
+    drafts: 1,
+  });
+  await expect(invokeWorker(batch, 'recover')).resolves.toMatchObject({
+    outcome: unavailable,
+    modelCalls: 0,
+    drafts: 0,
+  });
+}, 35_000);
 
 it('replaces a pending batch whose control revision has been retired', async () => {
   const old = freshBatch();
