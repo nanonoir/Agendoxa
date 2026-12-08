@@ -1,6 +1,6 @@
 # AGT-01 — Runtime conversacional LangGraph
 
-**Estado:** implementación local autorizada por el responsable; no ratifica cambios compartidos ni autoriza integración real o publicación.
+**Estado:** implementación y aceptación técnica completadas; correcciones de revisión en #148–#156. Publicación de la corrección #156 pendiente. No habilita integración de consumidores ni activación real.
 
 ## Objetivo
 
@@ -8,7 +8,7 @@ Entregar [AGT-01 (#118)](https://github.com/nanonoir/Agendoxa/issues/118), de [E
 
 ## Contexto
 
-- Base original: `875e516`. La cadena de publicación local se reconcilió por rebase sobre `origin/develop` (`6d377cd`), sin modificar las ramas originales y con `backup/118-agent-before-develop-rebase` apuntando a `5db7e52`. Los cambios de upstream no modifican la forma de `ConversationBatch`/`RuntimeOutcome`, el manifiesto de API, el lockfile ni el tracker. El nuevo chequeo Nest exige listar explícitamente `AgentModule` y `DurableAgentModule`; se agregaron sin dependencias de negocio en las unidades que los introducen.
+- Base original: `875e516`. La reconciliación inicial se hizo sobre `6d377cd`. La ronda de correcciones usa `develop` en `b0eff08` (#139–#146), sin reescribir la cadena publicada. Los manifiestos y el lockfile conservan LangGraph, bcrypt y el catálogo compartido de Drizzle. El chequeo de composición Nest incluye `AgentModule` y `DurableAgentModule` sin dependencias de negocio.
 - Fuentes: [roadmap, §§4–8](../../references/roadmap.md), [CON-03, §§2, 5, 6 y 11](../../design-docs/integration-contracts.md), [CON-01](../../design-docs/modules.md), [CON-02](../../design-docs/api-contracts.md) y [UC-03 BR-AGT/BR-HND](../../product-specs/uc-03/business-rules.md#13-ai-agent-agt-and-human-handoff-hnd). Un diseño en revisión no queda ratificado por este plan.
 - La [persistencia actual](../../design-docs/rep-02-core-persistence.md) usa PostgreSQL 18. Las conexiones de checkpointers no se acoplan al pool de negocio. Si se agrega esquema, se sigue la [cadena única de migraciones](../../../packages/database/README.md#cambios-de-esquema-en-paralelo).
 
@@ -72,6 +72,21 @@ packages/database/                    # solo si se acordara cambiar su flujo exi
 
 **Entrega local:** preservar `nanonoir/agent` y la cadena original. Las copias de publicación, en orden, son `docs/118-agent-plan-reconciled`, `feat/118-agent-runtime-contract-reconciled`, `feat/118-agent-runtime-graph-reconciled`, `feat/118-agent-runtime-wiring-reconciled`, `feat/118-agent-checkpoint-provision-reconciled`, `feat/118-agent-runtime-checkpoints-reconciled`, `feat/118-agent-runtime-acceptance-reconciled`, `feat/118-agent-runtime-recovery-hardening-reconciled` y `feat/118-agent-recovery-input-verification`. Comparar cada rama con su predecesora para revisión y el acumulado con `develop`. Al autorizarse publicación, integrar solo en orden con revisión de equipo y verificar que tras retargetear cada siguiente rama a `develop` el diff no arrastra la unidad anterior (en particular si hubo squash). Objetivo 400 y tope 600 líneas manuales, incluidas pruebas; revisar aparte documentación y lockfile. Nada de esto autoriza publicación, merge, cierre remoto o archivo local del plan.
 
+### Cadena de revisión
+
+| PR | Incremento y alcance |
+|---|---|
+| [#149](https://github.com/nanonoir/Agendoxa/pull/149) | I1: contrato interno, doble y validación temporal con precisión de microsegundos. |
+| [#150](https://github.com/nanonoir/Agendoxa/pull/150) | I2: grafo en memoria, modelo ficticio y presupuesto desde la lectura inicial. |
+| [#151](https://github.com/nanonoir/Agendoxa/pull/151) | I2: composición de `AppModule` y fachada; contrato y doble independientes. |
+| [#152](https://github.com/nanonoir/Agendoxa/pull/152) | I3: provisión privada y sustitución manual del rol sin solapar permisos. |
+| [#153](https://github.com/nanonoir/Agendoxa/pull/153) | I3: ejecutor durable, control por conversación, exclusión y presupuesto. |
+| [#154](https://github.com/nanonoir/Agendoxa/pull/154) | I3: aceptación en PostgreSQL 18, purga y drenaje ante pérdida de conexión. |
+| [#155](https://github.com/nanonoir/Agendoxa/pull/155) | I3: recuperación de escrituras y rechazo de checkpoints inconsistentes. |
+| [#156](https://github.com/nanonoir/Agendoxa/pull/156) | I3: recuperación desde `source: 'input'`, evidencia acumulada y reconciliación del plan. |
+
+Aplicar las correcciones en ese orden, heredando los cambios de cada rama base sin reescribir el historial. La reconciliación parte de `develop` en `b0eff08` (#139–#146 incluidos); [#138](https://github.com/nanonoir/Agendoxa/pull/138) ya está integrado. Validar cada unidad y, al final, repetir las comprobaciones del carril con PostgreSQL 18 descartable. La coordinación de plataforma para activación real y TD-06/TD-07 siguen pendientes.
+
 ## Progreso
 
 - [x] Explorar el carril, verificar la base y acordar grafo acotado y recuperación durable.
@@ -88,8 +103,9 @@ packages/database/                    # solo si se acordara cambiar su flujo exi
 - [x] Rebase de las unidades sobre `6d377cd`; preservación del respaldo original y validación de grafo Nest, mapeo HTTP y runner PG de INF-01. TD-06 y TD-07 siguen abiertos y no colisionan con `develop`.
 - [x] Validar en PostgreSQL el corte con solo el checkpoint `source: 'input'`: A termina tras confirmar la entrada, B recupera el mismo lote con una sola llamada ficticia y un artefacto; un tenant distinto no puede reanudarlo y la redelivery terminal no repite el efecto.
 - [x] Revisión independiente de la reconciliación: sin bloqueantes de código; observación documental corregida en este plan.
+- [x] Resolver hallazgos de revisión #148–#156 y validar la cadena de correcciones sobre la rama de trabajo de #156. Aceptación final: PASS tras añadir marcador terminal explícito para retirar un lote cuyo único checkpoint es input (incluidas variantes con y sin batch anterior) y cubrir permisos heredados/asumibles por miembros entrantes del rol PostgreSQL.
+- [x] Ejecutar validación focalizada final y reconciliar/cerrar este ExecPlan. #156 queda pendiente de publicación en su commit único de corrección.
 - [ ] Resolver coordinaciones de mensajería y plataforma, incluido INF-01, antes de activar consumidores reales.
-- [ ] Obtener revisión y evidencia de aceptación; reconciliar documentación y cerrar el ExecPlan.
 
 ## Decisiones
 
@@ -115,7 +131,7 @@ Se aplica después de validar el control y el plazo del lote recibido.
 
 - **Pendiente:** `next` o `tasks` no vacíos. `next: []` no prueba que el hilo haya terminado. El mismo lote reanuda con `invoke(null)`; solo se conserva el cómputo cuyas escrituras quedaron guardadas, el resto se recalcula.
 - **Terminado, mismo último lote:** `failed/unavailable` (`timeout` o `superseded` si así quedó registrado). El checkpoint no prueba que exista el artefacto y no se vuelve a crear. Un lote histórico, ya reemplazado por otro, sigue devolviendo `superseded`.
-- **Pendiente abandonado:** plazo persistido vencido, control revocado o timeout registrado. Solo un `execute` de un lote nuevo lo cierra, bajo el mismo claim y marcado con el lote viejo, mediante `updateState(…, null, END)`: confirma las escrituras guardadas y descarta lo programado sin ejecutar nodos. No hay purga. Un pendiente vigente o de forma desconocida sigue bloqueando.
+- **Pendiente abandonado:** plazo persistido vencido, control revocado o timeout registrado. Solo se retira si los IDs de lote de metadatos y estado coinciden y el dueño aporta el lote confiable original con el mismo fingerprint. El control recibe tenant, conexión, conversación y revisión. Bajo el mismo claim y marcado con el lote viejo, `updateState(…, null, END)` confirma las escrituras guardadas y descarta lo programado sin ejecutar nodos; no hay purga. Ante un pendiente vigente, sin contexto confiable o inconsistente, se conserva el checkpoint y no se ejecuta el lote nuevo.
 
 ### Conciliación de `failed/unavailable` — propuesta para mensajería
 
@@ -128,7 +144,7 @@ Un checkpoint terminal no prueba que se materializó, conservó o entregó un ar
 
 ### INF-01 sobre la base reconciliada
 
-[PR #136](https://github.com/nanonoir/Agendoxa/pull/136) está mergeado en `bdddd7f` y aporta el mapeo HTTP 404/403/409 (incluido `resource_busy`); [PR #137](https://github.com/nanonoir/Agendoxa/pull/137) está mergeado en `6d377cd` y aporta el chequeo de ciclos y la composición en `TenantsModule`. [El issue #74](https://github.com/nanonoir/Agendoxa/issues/74) sigue abierto: [PR #138](https://github.com/nanonoir/Agendoxa/pull/138), que declara `Closes #74` y resuelve el criterio de operadores con ADR-0004, figura abierto y sin merge. Su propuesta cambia `apps/api/package.json` y `pnpm-lock.yaml`; reconciliar esos archivos si entra antes de publicar. Los PRs integrados no equivalen al cierre del issue.
+[PR #136](https://github.com/nanonoir/Agendoxa/pull/136) está integrado en `bdddd7f` y aporta el mapeo HTTP 404/403/409 (incluido `resource_busy`); [PR #137](https://github.com/nanonoir/Agendoxa/pull/137) está integrado en `6d377cd` y aporta el chequeo de ciclos y la composición en `TenantsModule`. [PR #138](https://github.com/nanonoir/Agendoxa/pull/138) ya está integrado en `d359f91`: resuelve el criterio de operadores de Drizzle con ADR-0004. [El issue #74](https://github.com/nanonoir/Agendoxa/issues/74) sigue abierto.
 
 El saver no ejecuta transacciones de negocio ni usa el runner de `TenantsModule`, Drizzle o el filtro HTTP; su rol, pool y esquema separados son compatibles con [REP-02](../../design-docs/rep-02-core-persistence.md). No se comprobó un acuerdo de plataforma que habilite escrituras durables en una instalación real con el gate general de #74. No bloquea este ensayo ni su publicación técnica; mantiene la activación real pendiente de coordinación de provisión, roles/permisos efectivos y conexiones, y de resolver cómo aplica el gate a esas escrituras.
 
@@ -147,8 +163,30 @@ El saver no ejecuta transacciones de negocio ni usa el runner de `TenantsModule`
 | PostgreSQL 18 descartable | Proceso A guarda un checkpoint verificable en un paso intermedio, se detiene antes de finalizar y termina. Proceso B, con pool y grafo nuevos, recibe contexto validado para el mismo lote y reanuda los pasos pendientes sin reiniciar el lote ni usar memoria del proceso A. Probar aislamiento con dos conversaciones del mismo tenant y la misma identidad de conversación de prueba en tenants distintos. Rechazar contexto o revisión incompatible; no reanudar un checkpoint de otro hilo ni sobrescribirlo. |
 | Concurrencia y eliminación | Con la propuesta de un ejecutor, barrera reproducible en una instancia: duplicado y lote distinto del mismo hilo no ejecutan en paralelo, hilos distintos progresan; timeout/cancelación y pérdida de DB no liberan el hilo mientras pueda escribir un paso anterior. Detener el proceso anterior antes de reanudar desde el siguiente. Comprobar que purga y ejecución no se pisan, ningún checkpoint histórico del hilo eliminado se recupera y otros hilos se conservan. Si se aprueba operación multirréplica, agregar prueba con dos procesos simultáneos y caída/pérdida del claim mientras el anterior aún intenta escribir. No acreditar esa garantía con el ensayo de un ejecutor. |
 
-Evidencia local sobre `6d377cd`, Node 24.23.0 y pnpm 12.16.1: 56 unitarias/contractuales de AGT-01, 35 unitarias de grafo Nest y errores de plataforma, 9 E2E (arranque, errores y servicios públicos), lint, typecheck, build de API y dependencias, formato, `git diff --check`, instalación con lockfile congelado y `db:check`. PostgreSQL 18 en Compose: 8/8 de provisión y runtime y 10/10 del runner de plataforma. Bases hijas descartables, sin base de desarrollo, cambios de migración Drizzle ni procesos/pools pendientes. B conserva el cómputo si las escrituras se guardaron y solo ejecuta pasos no confirmados (una llamada al modelo cuando solo existe la entrada). AGT-04 separará calidad y costos del comportamiento determinista.
+Evidencia anterior sobre `6d377cd`: 56 unitarias/contractuales de AGT-01, 35 unitarias de grafo Nest y errores de plataforma, 9 E2E (arranque, errores y servicios públicos), lint, typecheck, build de API y dependencias, formato, `git diff --check`, instalación con lockfile congelado y `db:check`. PostgreSQL 18 en Compose: 8/8 de provisión y runtime y 10/10 del runner de plataforma. Bases hijas descartables, sin base de desarrollo, cambios de migración Drizzle ni procesos/pools pendientes.
+
+Validación final de la rama de corrección #156, Node 24.23.0, pnpm 12.16.1 y PostgreSQL 18.7 descartable: 77 pruebas unitarias/contractuales/de módulo focalizadas; 19 pruebas PostgreSQL (9 AGT-01, incluidas provisión y recuperación desde input; 10 runner transaccional); typecheck, lint, build, instalación con lockfile congelado, formato de archivos cambiados, `db:check` y `git diff --check`. Una E2E de health se ejecutó antes en la misma rama, antes de los últimos cambios limitados al camino durable. Revisión aceptada tras corregir el retiro input-only con marcador terminal explícito (con y sin batch anterior) y probar miembros entrantes del rol PostgreSQL que heredan o pueden asumir permisos del checkpoint. B conserva cómputo de escrituras confirmadas y solo reejecuta pasos no confirmados; cuando solo existe la entrada, realiza una sola llamada ficticia al modelo. No se probó activación real, integración de consumidores ni despliegue multirréplica.
 
 ## Resultado final de implementación
 
-Implementación y aceptación técnica locales, reconciliadas sobre `6d377cd`; no publicadas ni integradas. `AgentModule` usa memoria por defecto y `DurableAgentModule` solo se compone explícitamente en ensayos. Se verificó la recuperación desde una pausa limpia, desde escrituras de tarea sin checkpoint siguiente y desde un checkpoint que solo contiene la entrada. No quedan bloqueantes técnicos locales. La activación real sigue pendiente de coordinación con consumidores, aplicación de INF-01 y DoD del equipo. No archivar el plan ni cerrar el issue en la entrega local.
+Implementación técnica aceptada en la cadena de correcciones de #148–#156 sobre la base de trabajo declarada en Contexto. #138 está integrado en `d359f91`; #74 continúa abierto. `AgentModule` usa memoria por defecto y `DurableAgentModule` se compone explícitamente para ensayos. Se validó recuperación tras reinicio desde pausas limpias, escrituras de tarea sin checkpoint siguiente y checkpoint que solo contiene input; también retiro terminal explícito del caso input-only y límites de permisos del rol PostgreSQL.
+
+La evidencia final y el alcance no incluyen integración de consumidores, habilitación durable real, activación con conversaciones reales ni coordinación resuelta con mensajería/plataforma. #156 se publicará en un único commit de corrección. TD-06 y TD-07 permanecen abiertos; no se modificó el tracker. La coordinación de plataforma e INF-01/#74 siguen siendo gates de activación, no bloqueantes del cierre técnico. PRs #148–#155 están publicados; #156 no se considera integrado.
+
+## Implementación final
+
+### Implementado
+
+Contrato interno y doble de runtime, grafo LangGraph determinista con modelo y herramienta ficticios, composición Nest, saver durable PostgreSQL aislado con provisión explícita, control por hilo, recuperación, purga y barreras ante cancelación/pérdida de conexión. Las correcciones finales endurecen el retiro de un lote interrumpido cuyo único estado confirmado es input y el análisis de permisos efectivos de miembros del rol PostgreSQL.
+
+### Desviaciones del diseño
+
+Ninguna desviación funcional del diseño aprobado. La entrega se distribuyó en incrementos de revisión y correcciones #148–#156; no se habilitó runtime durable en consumidores reales, tal como estaba excluido.
+
+### Validación
+
+Node 24.23.0, pnpm 12.16.1 y PostgreSQL 18.7 descartable: 77 pruebas focalizadas de unidad/contrato/módulo; 19 pruebas PostgreSQL (9 AGT, 10 runner transaccional); typecheck, lint, build, lockfile congelado, formato de archivos cambiados, `db:check` y `git diff --check`. Una E2E de health se ejecutó antes de los últimos cambios durable-only en la misma rama. Revisión independiente aceptada después de las dos correcciones de seguridad indicadas arriba.
+
+### Seguimiento
+
+Mensajería y plataforma deben acordar contrato/materialización, provisión y aplicación de INF-01/#74 antes de activar consumidores reales. TD-06 (aislamiento DB) y TD-07 (coordinación horizontal/disponibilidad) siguen abiertos; resolver antes de clientes reales y de múltiples ejecutores activos, respectivamente. La publicación de #156 queda fuera de este cierre local.

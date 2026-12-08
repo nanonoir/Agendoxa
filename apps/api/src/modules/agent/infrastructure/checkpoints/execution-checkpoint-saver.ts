@@ -19,12 +19,17 @@ class WriteScope {
     private readonly storage: BaseCheckpointSaver,
     private readonly threadId: string,
     private readonly batchId: string,
+    private readonly retiring: boolean,
   ) {}
 
   put(...args: Parameters<BaseCheckpointSaver['put']>) {
     const [config, checkpoint, metadata, versions] = args;
     this.assertThread(config.configurable?.thread_id);
-    const indexed = { ...metadata, agentBatchId: this.batchId };
+    const indexed = {
+      ...metadata,
+      agentBatchId: this.batchId,
+      agentRetiredBatchId: this.retiring ? this.batchId : null,
+    };
     return this.track(() =>
       this.storage.put(config, checkpoint, indexed, versions),
     );
@@ -78,8 +83,9 @@ export class ExecutionCheckpointSaver extends BaseCheckpointSaver {
     threadId: string,
     batchId: string,
     body: () => Promise<T>,
+    retiring = false,
   ): Promise<T> {
-    const scope = new WriteScope(this.storage, threadId, batchId);
+    const scope = new WriteScope(this.storage, threadId, batchId, retiring);
     return this.scopes.run(scope, async () => {
       try {
         return await body();

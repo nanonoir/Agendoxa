@@ -38,6 +38,10 @@ export async function provisionAgentCheckpoints(
         AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
         AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = pg_roles.oid)
         AND NOT EXISTS (
+          SELECT 1 FROM pg_auth_members WHERE roleid = pg_roles.oid
+            AND (inherit_option OR set_option)
+        )
+        AND NOT EXISTS (
           SELECT 1 FROM pg_namespace WHERE nspname = $2 AND nspowner = pg_roles.oid
         ) AS allowed
       FROM pg_roles WHERE rolname = $1`,
@@ -47,6 +51,30 @@ export async function provisionAgentCheckpoints(
     await new PostgresSaver(pool, undefined, {
       schema: CHECKPOINT_SCHEMA,
     }).setup();
+    // Do not replace another grantee implicitly. Check effective permissions,
+    // including inherited and column-level grants, before changing any ACL.
+    const { rows: existing } = await pool.query(
+      `SELECT 1
+       FROM pg_namespace AS ns CROSS JOIN pg_roles AS r
+       WHERE ns.nspname = $2 AND r.rolname NOT IN ($1, current_user)
+         AND r.oid <> ns.nspowner AND NOT r.rolsuper AND left(r.rolname, 3) <> 'pg_'
+         AND (
+           has_schema_privilege(r.oid, ns.oid, 'USAGE, CREATE')
+           OR EXISTS (
+             SELECT 1 FROM pg_class AS c
+             WHERE c.relnamespace = ns.oid AND c.relkind IN ('r', 'p')
+               AND (
+                 has_table_privilege(r.oid, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
+                 OR has_any_column_privilege(r.oid, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+               )
+           )
+         )
+       LIMIT 1`,
+      [runtimeRole, CHECKPOINT_SCHEMA],
+    );
+    if (existing.length) {
+      throw new Error('Another role still has checkpoint permissions');
+    }
     await pool.query(`
       REVOKE ALL ON SCHEMA ${CHECKPOINT_SCHEMA} FROM PUBLIC, ${role};
       GRANT USAGE ON SCHEMA ${CHECKPOINT_SCHEMA} TO ${role};
