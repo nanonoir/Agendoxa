@@ -7,7 +7,7 @@ import type {
   OnApplicationBootstrap,
   OnApplicationShutdown,
 } from '@nestjs/common';
-import type { Job, JobResult, PgBoss } from 'pg-boss';
+import type { JobResult, JobWithMetadata, PgBoss } from 'pg-boss';
 import {
   JOB_KINDS,
   UnsupportedJobVersionError,
@@ -207,21 +207,38 @@ export class PgBossWorkerService
       );
       await boss.createQueue(kind, options);
       const queue = await boss.getQueue(kind);
-      if (queue?.policy !== 'exclusive') {
+      const { policy, retryDelayMax, ...settings } = options;
+      if (!queue || queue.policy !== policy) {
         throw new Error(`Durable queue "${kind}" is missing or not exclusive`);
+      }
+      // createQueue is a no-op for existing queues; reconcile the platform's
+      // mutable defaults before accepting new work. Explicit null removes an
+      // obsolete backoff cap when switching to a non-backoff policy.
+      if (
+        Object.entries(settings).some(
+          ([key, value]) => queue[key as keyof typeof settings] !== value,
+        ) ||
+        (queue.retryDelayMax ?? null) !== (retryDelayMax ?? null)
+      ) {
+        await boss.updateQueue(kind, {
+          ...settings,
+          retryDelayMax: retryDelayMax ?? null,
+        });
       }
     }
 
     for (const registered of this.handlers.values()) {
-      await boss.work<unknown>(
+      await boss.work(
         registered.kind,
         {
           batchSize: 1,
+          includeMetadata: true,
           perJobResults: true,
           pollingIntervalSeconds: this.config.pollingIntervalSeconds,
           localConcurrency: this.config.localConcurrency,
         },
-        (jobs) => this.handleBatch(registered, jobs),
+        (jobs: JobWithMetadata<unknown>[]) =>
+          this.handleBatch(registered, jobs),
       );
     }
   }
@@ -244,7 +261,7 @@ export class PgBossWorkerService
 
   private async handleBatch(
     registered: RegisteredHandler,
-    jobs: Job<unknown>[],
+    jobs: JobWithMetadata<unknown>[],
   ): Promise<JobResult[]> {
     const results: JobResult[] = [];
     for (const job of jobs) {
@@ -255,9 +272,12 @@ export class PgBossWorkerService
 
   private async handleSingleJob(
     registered: RegisteredHandler,
-    job: Job<unknown>,
+    job: JobWithMetadata<unknown>,
   ): Promise<JobResult> {
-    const retryLimit = registered.retryPolicy.retryLimit;
+    const retryLimit = Math.min(
+      registered.retryPolicy.retryLimit,
+      job.retryLimit,
+    );
     let action: ScheduledAction;
     try {
       action = validateScheduledAction(job.data);
@@ -299,6 +319,10 @@ export class PgBossWorkerService
       };
     }
 
+    if (job.retryCount > retryLimit) {
+      return this.failTerminally(job, action, 'retry_policy_exhausted');
+    }
+
     const context: JobExecutionContext = {
       jobId: job.id,
       attempt: job.retryCount + 1,
@@ -313,19 +337,30 @@ export class PgBossWorkerService
     } catch (error) {
       const reason = error instanceof Error ? error.name : 'handler_error';
       if (job.retryCount >= retryLimit) {
-        this.logger.onTerminalFailure({
-          jobId: job.id,
-          kind: action.kind,
-          tenantId: action.tenantId,
-          targetId: action.targetId,
-          generation: action.generation,
-          attempts: job.retryCount + 1,
-          reason,
-          failedAt: new Date().toISOString(),
-        });
+        return this.failTerminally(job, action, reason);
       }
       return { id: job.id, status: 'failed', output: { reason } };
     }
+  }
+
+  private failTerminally(
+    job: JobWithMetadata<unknown>,
+    action: ScheduledAction,
+    reason: string,
+  ): JobResult {
+    this.logger.onTerminalFailure({
+      jobId: job.id,
+      kind: action.kind,
+      tenantId: action.tenantId,
+      targetId: action.targetId,
+      generation: action.generation,
+      attempts: job.retryCount + 1,
+      reason,
+      failedAt: new Date().toISOString(),
+    });
+    // A queued job can carry the old, wider policy. Deadletter bypasses its
+    // stored retry budget so a tightened policy never blindly repeats it.
+    return { id: job.id, status: 'deadletter', output: { reason } };
   }
 
   private runReconcilers(): Promise<void> {
