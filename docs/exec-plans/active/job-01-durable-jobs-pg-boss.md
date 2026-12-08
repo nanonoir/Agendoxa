@@ -29,7 +29,8 @@ This is the active execution plan for the second review pass. The implementation
 - [x] Merged each corrected predecessor into its successor without rewriting published history. Verified that each diff contains only its own scope and that the last head includes `develop` at `b230997`.
 - [x] Validated the reconciled chain: frozen install, matching Drizzle instances, builds, lint, typecheck, format and diff checks, API unit/E2E/module checks, migration metadata, links and three consecutive final PG18 integration runs.
 - [x] Completed independent architecture and acceptance review and revalidated the fixes (including the final focused check on the double).
-- [ ] Obtain final team re-review. No merge, issue closure, Projects updates, CI edits or OPS-01 work is authorized in this correction pass.
+- [x] PRs #157–#162 were merged into `develop` on 2026-12-08. PR #163 now targets `develop` and contains only the documentation handoff.
+- [ ] Obtain final team review of [#163](https://github.com/nanonoir/Agendoxa/pull/163). No merge, issue closure, Projects updates, CI edits or OPS-01 work is authorized in this correction pass.
 
 ## Context
 
@@ -40,7 +41,7 @@ This is the active execution plan for the second review pass. The implementation
   - I2 (`feat/86-pg-boss-adapter-delivery` → `test/86-scheduler-double`, `Refs #86`): `pg-boss@12.38.2` transactional adapter, `@opentelemetry/api` workspace peer alignment, standalone `jobs:migrate` bootstrap, and PG18 adapter tests.
   - I3 (`feat/86-nestjs-jobs-worker-delivery` → `feat/86-pg-boss-adapter-delivery`, `Refs #86`): `PgBossWorkerService`, lazy `JobsModule`, `AppModule` wiring, `.env.example`.
   - I4 (`test/86-pg-boss-postgres-integration-delivery` → `feat/86-nestjs-jobs-worker-delivery`, `Refs #86`): full PG18 reliability, non-DDL runtime role, and cross-lane integration suite.
-  - I5 (`docs/86-job-01-observability-closure` → `test/86-pg-boss-postgres-integration-delivery`, `Closes #86` upon final integration): `ARCHITECTURE.md`, `AGENTS.md`, and active ExecPlan validation record (plan archival to `completed/` deferred until final integration).
+  - I5 ([#163](https://github.com/nanonoir/Agendoxa/pull/163), `docs/86-job-01-observability-closure` → `develop` after #162 merged, `Refs #86`): `ARCHITECTURE.md`, `AGENTS.md`, and the active ExecPlan validation record.
 - **Current state:** `apps/api` runs NestJS 12 with a lazy PostgreSQL 18 pool (`apps/api/src/database/database.module.ts`), `TenantsModule` composing `DrizzleTransactionRunner` (`apps/api/src/platform/transactions/drizzle-transaction-runner.ts`), `apps/api/src/module-graph.spec.ts` enforcing an acyclic NestJS module graph (`forwardRef` forbidden; platform modules like `DatabaseModule` checked for cycles without entering business `allowedImports`), and platform test doubles in `apps/api/test/doubles/`. No queue package, job port, or background worker exists yet.
 - **Authoritative references:**
   - [ADR-0005](../../design-docs/decisions/ADR-0005-adopt-pg-boss-for-durable-jobs.md) (`Accepted`, Level 3).
@@ -252,8 +253,8 @@ The milestones below record the first delivery pass. The correction table and re
 - [x] Iteration 2 (`feat/86-pg-boss-adapter-delivery`, `Refs #86`) — Pinned `pg-boss@12.38.2`, aligned `@opentelemetry/api` (`^1.10.0`) at workspace root preserving single `drizzle-orm@0.45.4` (`ADR-0004`), implemented `PgBossSchedulerAdapter` (`fromDrizzle(transactionOf(scope), sql)`), standalone `jobs:migrate`, zero-DDL runtime config, and PG18 adapter integration tests (`3/3` PASS).
 - [x] Iteration 3 (`feat/86-nestjs-jobs-worker-delivery`, `Refs #86`) — Implemented `PgBossWorkerService` (`exclusive` pre-warmed queues, `perJobResults: true` + `deadletter` for unknown versions/kind mismatch, guarded `ReconciliationRunner`, graceful shutdown) and lazy `JobsModule` in `AppModule` + `.env.example`.
 - [x] Iteration 4 (`test/86-pg-boss-postgres-integration-delivery`, `Refs #86`) — Implemented `apps/api/test/jobs-pg-boss.integration-spec.ts` proving all 7 mandatory reliability, non-DDL runtime role (`supervise` + `getQueueStats`), and cross-lane criteria on PostgreSQL 18 (`4/4` PASS; full API integration `21/21` PASS).
-- [x] Iteration 5 (`docs/86-job-01-observability-closure`, `Closes #86` upon integration) — Updated `ARCHITECTURE.md` (preserving PR `#139`), `AGENTS.md`, and this active ExecPlan; independent review (`reviewer-i2-i5`) findings resolved and revalidated.
-- [ ] Final integration & archival — Integrate PRs 1–7 in order, confirm explicit team vote record on PR `#157`, move this ExecPlan to `docs/exec-plans/completed/job-01-durable-jobs-pg-boss.md`, and verify `#86` closes only when all acceptance criteria are integrated on `develop`.
+- [x] Iteration 5 (`docs/86-job-01-observability-closure`, `Refs #86`) — Updated `ARCHITECTURE.md` (preserving PR `#139`), `AGENTS.md`, and this active ExecPlan; independent review (`reviewer-i2-i5`) findings resolved and revalidated.
+- [ ] Final integration & archival — Obtain approval for #163, integrate it in a separately authorized step, and verify the full chain and acceptance criteria on `develop`. Only then archive this ExecPlan and close #86. The PR itself does not close the issue.
 
 ## Decisions
 
@@ -322,4 +323,4 @@ The milestones below record the first delivery pass. The correction table and re
 
 ## Final implementation outcome
 
-The reviewed chain is not integrated into `develop`. Keep this plan in `active/` and JOB-01 #86 open. Follow the order #157 → #158 → #159 → #160 → #161 → #162 → #163 after final team approval. The platform does not deliver OPS-01 deployment/credentials provisioning, OPS-03 monitoring/restore, or RES-05 and MSG-05 business handlers. See [operating instructions](../../../ARCHITECTURE.md#durable-jobs-contracts-and-operation).
+PRs #157–#162 are on `develop`; the documentation handoff (#163) still awaits approval and integration. Keep this plan in `active/` and JOB-01 #86 open until the full chain is verified on `develop`. The platform does not deliver OPS-01 deployment/credentials provisioning, OPS-03 monitoring/restore, or RES-05 and MSG-05 business handlers. See [operating instructions](../../../ARCHITECTURE.md#durable-jobs-contracts-and-operation).
