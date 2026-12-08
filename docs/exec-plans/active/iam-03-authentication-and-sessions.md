@@ -60,6 +60,12 @@ Report the individual diff and size for each PR against its actual base and the 
 - Verify the G-6 transport references and the #87 handoff; update only stale language. Do not change the mock gate, declare wider CON-02 ratification, or add real transport, alerts or credential writes in the contract delivery.
 - Apply team-review feedback to the existing HTTP contract and fixtures: two explicit cookie profiles selected consistently by Nest and Next, exact Origin plus CSRF for cookie-authenticated mutations, public cache independence and secret redaction. Record the close-other-sessions behavior without publishing a route or changing API-DM-10. Coordinate UX and the later wire/retry contract with ACC-01.
 
+### PR #139 review checkpoint (delivery 1 only)
+
+1. Reconcile the existing `/me` operation, CON-02 and fixtures: `200`, `401`, `404` and `503` all use `no-store`; temporary unavailability blocks access without revoking the session or signing the user out.
+2. Verify the exact response matrix and resolved OpenAPI headers/references, run focused shared/API checks, and review the isolated diff against `develop`. No live endpoints, migrations or further IAM-03 deliveries.
+3. Publish the validated correction and the cookie scope agreement in the existing PR. Link the ADR to the verified record without treating it as formal ratification if voting evidence is incomplete.
+
 ## Progress
 
 - [x] Reconnaissance of IAM-03, IAM-02, consumers and `develop`.
