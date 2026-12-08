@@ -66,7 +66,7 @@ Report the individual diff and size for each PR against its actual base and the 
 2. Verify the exact response matrix and resolved OpenAPI headers/references, run focused shared/API checks, and review the isolated diff against `develop`. No live endpoints, migrations or further IAM-03 deliveries.
 3. Publish the validated correction and the cookie scope agreement in the existing PR. Link the ADR to the verified record without treating it as formal ratification if voting evidence is incomplete.
 
-**Checkpoint outcome:** Closed for delivery 1 only. PR #139's delivery 1 review passed with no material issues. The owner-reported cookie-scope agreement was verified in the PR discussion: https://github.com/nanonoir/Agendoxa/pull/139#issuecomment-7501696047. The ADR link is being added separately; formal voting evidence/date remain pending, so ADR-0001 remains Proposed. This does not advance or authorize any later delivery.
+**Checkpoint outcome:** Closed for delivery 1 only. PR #139's delivery 1 review passed with no material issues. [ADR-0001](../../design-docs/decisions/ADR-0001-crm-session-security.md) links to the verified PR record of the owner-reported cookie-scope agreement. Formal voting evidence and the vote date remain pending, so the ADR remains `Proposed`. This does not advance or authorize any later delivery.
 
 ## Progress
 
