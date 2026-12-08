@@ -3,6 +3,7 @@ import type {
   AcquiredHold,
   BookingTerms,
   BusinessInformationOutput,
+  CancelOwnBookingOutput,
   ConfirmHoldWithoutDepositOutput,
   CustomerBooking,
   CustomerBookingStatus,
@@ -16,6 +17,7 @@ import type {
   PublicServiceItem,
   Refusal,
   RefusalCode,
+  RescheduleOwnBookingOutput,
   ResourceSelection,
   SlotSelection,
   ToolOutputs,
@@ -362,6 +364,36 @@ export function projectConfirmHold(
   return { bookingId: raw.bookingId, status: 'CONFIRMED' };
 }
 
+export function projectCancelOwnBooking(
+  raw: unknown,
+): CancelOwnBookingOutput | null {
+  if (
+    !isRecord(raw) ||
+    typeof raw.bookingId !== 'string' ||
+    !UUID_PATTERN.test(raw.bookingId) ||
+    raw.status !== 'CANCELLED' ||
+    (raw.financialHandling !== 'NONE' &&
+      raw.financialHandling !== 'PERSONNEL_REQUIRED')
+  ) {
+    return null;
+  }
+  return {
+    bookingId: raw.bookingId,
+    status: 'CANCELLED',
+    financialHandling: raw.financialHandling,
+  };
+}
+
+export function projectRescheduleOwnBooking(
+  raw: unknown,
+): RescheduleOwnBookingOutput | null {
+  if (!isRecord(raw) || raw.supplementalDeposit !== null) return null;
+  const booking = projectCustomerBooking(raw.booking);
+  const terms = projectBookingTerms(raw.terms);
+  if (!booking || !terms) return null;
+  return { booking, terms, supplementalDeposit: null };
+}
+
 export function projectToolOutput<K extends EnabledToolName>(
   tool: K,
   raw: unknown,
@@ -381,5 +413,9 @@ export function projectToolOutput<K extends EnabledToolName>(
       return projectAcquiredHold(raw) as ToolOutputs[K] | null;
     case 'confirmHoldWithoutDeposit':
       return projectConfirmHold(raw) as ToolOutputs[K] | null;
+    case 'cancelOwnBooking':
+      return projectCancelOwnBooking(raw) as ToolOutputs[K] | null;
+    case 'rescheduleOwnBooking':
+      return projectRescheduleOwnBooking(raw) as ToolOutputs[K] | null;
   }
 }

@@ -5,6 +5,8 @@ import {
   type AuthorizedToolContext,
   type BookingMutationsPort,
   type BookingTerms,
+  type CancelOwnBookingInput,
+  type CancelOwnBookingOutput,
   type ConfirmHoldWithoutDepositInput,
   type ConfirmHoldWithoutDepositOutput,
   type CreateHoldInput,
@@ -22,6 +24,8 @@ import {
   type PrepareCustomerActionInput,
   type PrepareCustomerActionOutput,
   type RefusalCode,
+  type RescheduleOwnBookingInput,
+  type RescheduleOwnBookingOutput,
   type ToolResult,
   type Uuid,
 } from '../../src/modules/agent/tools/index.js';
@@ -106,6 +110,8 @@ export class FakeBookingMutationEnvironment {
   effectCounts: Record<MutatingToolName, number> = {
     createHold: 0,
     confirmHoldWithoutDeposit: 0,
+    cancelOwnBooking: 0,
+    rescheduleOwnBooking: 0,
   };
   prepareCalls = 0;
   reconcileCalls = 0;
@@ -484,6 +490,148 @@ export class FakeBookingMutationEnvironment {
     );
   }
 
+  private runCancel(
+    ctx: AuthorizedToolContext,
+    input: CancelOwnBookingInput,
+    identity: OperationAdmissionIdentity,
+  ): ToolResult<CancelOwnBookingOutput> {
+    const booking = this.findOwnedBooking(ctx, input.bookingId);
+    if (!booking) return refuse(ctx.requestId, 'not_found');
+    if (booking.status === 'CANCELLED')
+      return refuse(ctx.requestId, 'conflict', 'state_changed');
+    const conf = this.verifyConfirmation(
+      ctx,
+      input.confirmationId,
+      'CANCEL',
+      booking,
+    );
+    if (!conf.ok) return conf.res;
+    if (
+      this.isLate(booking) &&
+      (!conf.record.lateAcceptanceId ||
+        input.lateAcceptanceId?.toLowerCase() !==
+          conf.record.lateAcceptanceId.toLowerCase())
+    ) {
+      return refuse(
+        ctx.requestId,
+        'rule_violation',
+        'late_change_requires_acceptance',
+      );
+    }
+
+    this.effectCounts.cancelOwnBooking += 1;
+    conf.record.used = true;
+    this.occupiedSlots.delete(
+      this.slotKey(booking.tenantId, booking.resourceId, booking.startAt),
+    );
+    booking.status = 'CANCELLED';
+    return this.record(
+      ctx,
+      'cancelOwnBooking',
+      identity,
+      ok({
+        bookingId: booking.id,
+        status: 'CANCELLED',
+        financialHandling: 'NONE',
+      }),
+    );
+  }
+
+  private runReschedule(
+    ctx: AuthorizedToolContext,
+    input: RescheduleOwnBookingInput,
+    identity: OperationAdmissionIdentity,
+  ): ToolResult<RescheduleOwnBookingOutput> {
+    const booking = this.findOwnedBooking(ctx, input.bookingId);
+    if (!booking) return refuse(ctx.requestId, 'not_found');
+    if (booking.status !== 'CONFIRMED')
+      return refuse(ctx.requestId, 'conflict', 'state_changed');
+    if (booking.rescheduleCount >= booking.maxReschedules)
+      return refuse(
+        ctx.requestId,
+        'rule_violation',
+        'reschedule_limit_reached',
+      );
+
+    const svc = this.services.get(
+      `${ctx.customer.tenantId.toLowerCase()}:${input.slot.serviceId.toLowerCase()}`,
+    );
+    if (!svc || svc.active === false)
+      return refuse(ctx.requestId, 'rule_violation', 'inactive_service');
+    const target = this.resolveTarget(ctx, svc, input.slot.resource);
+    if (!target.ok) return target.res;
+
+    const targetDigest = `${svc.id.toLowerCase()}:${target.resourceId.toLowerCase()}:${input.slot.startAt}:${svc.price}`;
+    const conf = this.verifyConfirmation(
+      ctx,
+      input.confirmationId,
+      'RESCHEDULE',
+      booking,
+      targetDigest,
+    );
+    if (!conf.ok) return conf.res;
+    if (
+      this.isLate(booking) &&
+      (!conf.record.lateAcceptanceId ||
+        input.lateAcceptanceId?.toLowerCase() !==
+          conf.record.lateAcceptanceId.toLowerCase())
+    ) {
+      return refuse(
+        ctx.requestId,
+        'rule_violation',
+        'late_change_requires_acceptance',
+      );
+    }
+    const newSlotKey = this.slotKey(
+      booking.tenantId,
+      target.resourceId,
+      input.slot.startAt,
+    );
+    if (this.occupiedSlots.has(newSlotKey))
+      return refuse(ctx.requestId, 'conflict', 'slot_unavailable');
+
+    this.effectCounts.rescheduleOwnBooking += 1;
+    conf.record.used = true;
+    this.occupiedSlots.delete(
+      this.slotKey(booking.tenantId, booking.resourceId, booking.startAt),
+    );
+    this.occupiedSlots.add(newSlotKey);
+    booking.serviceId = svc.id;
+    booking.serviceName = svc.name;
+    booking.resourceId = target.resourceId;
+    booking.resourceName =
+      this.resourceNames.get(target.resourceId.toLowerCase()) ?? 'Recurso';
+    booking.startAt = input.slot.startAt;
+    booking.endAt = new Date(
+      Date.parse(input.slot.startAt) + svc.durationMinutes * 60_000,
+    ).toISOString();
+    booking.price = svc.price;
+    booking.requiredDeposit = svc.requiredDeposit;
+    booking.rescheduleCount += 1;
+
+    return this.record(
+      ctx,
+      'rescheduleOwnBooking',
+      identity,
+      ok({
+        booking: {
+          id: booking.id,
+          serviceName: booking.serviceName,
+          resourceName: booking.resourceName,
+          startAt: booking.startAt,
+          endAt: booking.endAt,
+          ...(booking.attendeeName
+            ? { attendeeName: booking.attendeeName }
+            : {}),
+          status: 'CONFIRMED',
+          staffInternalReason: 'RESCHEDULE-INTERNAL-SENTINEL',
+        },
+        terms: this.termsOf(svc.price, svc.requiredDeposit),
+        supplementalDeposit: null,
+      } as unknown as RescheduleOwnBookingOutput),
+    );
+  }
+
   readonly actionPreparation: CustomerActionPreparationPort = {
     prepareCustomerAction: (ctx, input) =>
       Promise.resolve(this.runPrepare(ctx, input)),
@@ -494,6 +642,10 @@ export class FakeBookingMutationEnvironment {
       Promise.resolve(this.runCreateHold(ctx, input, id)),
     confirmHoldWithoutDeposit: (ctx, input, id) =>
       Promise.resolve(this.runConfirmHold(ctx, input, id)),
+    cancelOwnBooking: (ctx, input, id) =>
+      Promise.resolve(this.runCancel(ctx, input, id)),
+    rescheduleOwnBooking: (ctx, input, id) =>
+      Promise.resolve(this.runReschedule(ctx, input, id)),
   };
 
   readonly operationRecovery: OperationRecoveryPort = {

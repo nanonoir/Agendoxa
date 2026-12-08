@@ -88,6 +88,19 @@ const confirmHoldWithoutDepositArgsSchema = z.strictObject({
   confirmationId: uuidSchema,
 });
 
+const cancelOwnBookingArgsSchema = z.strictObject({
+  bookingId: uuidSchema,
+  confirmationId: uuidSchema,
+  lateAcceptanceId: uuidSchema.optional(),
+});
+
+const rescheduleOwnBookingArgsSchema = z.strictObject({
+  bookingId: uuidSchema,
+  slot: slotSelectionSchema,
+  confirmationId: uuidSchema,
+  lateAcceptanceId: uuidSchema.optional(),
+});
+
 export const ENABLED_TOOL_NAMES = [
   'getBusinessInformation',
   'listServices',
@@ -96,6 +109,8 @@ export const ENABLED_TOOL_NAMES = [
   'prepareCustomerAction',
   'createHold',
   'confirmHoldWithoutDeposit',
+  'cancelOwnBooking',
+  'rescheduleOwnBooking',
 ] as const satisfies readonly EnabledToolName[];
 
 const ENABLED_TOOL_SET = new Set<string>(ENABLED_TOOL_NAMES);
@@ -110,6 +125,8 @@ export const TOOL_INPUT_SCHEMAS: {
   prepareCustomerAction: prepareCustomerActionArgsSchema,
   createHold: createHoldArgsSchema,
   confirmHoldWithoutDeposit: confirmHoldWithoutDepositArgsSchema,
+  cancelOwnBooking: cancelOwnBookingArgsSchema,
+  rescheduleOwnBooking: rescheduleOwnBookingArgsSchema,
 };
 
 const rawProposalSchema = z.strictObject({
