@@ -33,6 +33,15 @@
     "reason": "csrf_token_invalid",
     "requestId": "req_session_csrf"
   },
+  "reauthenticationFailed": {
+    "type": "urn:agendoxa:problem:forbidden",
+    "title": "The current password was refused",
+    "status": 403,
+    "code": "forbidden",
+    "reason": "reauthentication_failed",
+    "detail": "The current session stays.",
+    "requestId": "req_revoke_others_reauthentication"
+  },
   "passwordTooLong": {
     "type": "urn:agendoxa:problem:validation",
     "title": "The request is invalid",
