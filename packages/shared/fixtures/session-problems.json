@@ -55,6 +55,13 @@
       }
     ]
   },
+  "tenantNotFound": {
+    "type": "urn:agendoxa:problem:not-found",
+    "title": "Not found",
+    "status": 404,
+    "code": "not_found",
+    "requestId": "req_session_tenant_not_found"
+  },
   "unavailable": {
     "type": "urn:agendoxa:problem:external-dependency",
     "title": "The service is temporarily unavailable",

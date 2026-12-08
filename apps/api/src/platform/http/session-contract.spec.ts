@@ -175,6 +175,7 @@ describe('CRM session contracts (IAM-03 / CON-02)', () => {
         SESSION_FORBIDDEN_REASONS.reauthenticationFailed,
       ],
       passwordTooLong: [400, 'validation', undefined],
+      tenantNotFound: [404, 'not_found', undefined],
       unavailable: [503, 'external_dependency', undefined],
     };
     expect(Object.keys(problems).sort()).toEqual(
@@ -291,18 +292,10 @@ describe('CRM session contracts (IAM-03 / CON-02)', () => {
   });
 
   it('accepts a tenant context view without treating it as the session', () => {
-    const context = {
-      tenantId: '2d4c6e8a-1b3d-4f5a-9c7e-0a2b4c6d8e01',
-      membershipId: '0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f',
-      role: {
-        id: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f',
-        name: 'Admin',
-        systemKey: 'ADMIN',
-      },
-      permissions: ['schedule.view'],
-    };
+    const fixture = readFixture('tenant-context.success.json');
+    const context = tenantContextViewSchema.parse(fixture);
 
-    expect(tenantContextViewSchema.parse(context)).toEqual(context);
+    expect(context).toEqual(fixture);
     expect(
       tenantContextViewSchema.safeParse({ ...context, csrfToken: 'token' })
         .success,

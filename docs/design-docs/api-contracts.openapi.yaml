@@ -362,20 +362,38 @@ paths:
       tags: [identity]
       operationId: getTenantContext
       summary: Membership, role and effective permissions in one business
-      description: For the UI to show allowed actions; the backend still checks every request.
+      description: |
+        For the UI to show allowed actions; the backend still checks every request.
+        If the session store is temporarily unavailable, deny access until the
+        session can be confirmed. The CRM must not treat this as logout.
       parameters:
         - $ref: '#/components/parameters/TenantId'
       responses:
         '200':
           description: Validated tenant context.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/TenantContextView'
         '401':
-          $ref: '#/components/responses/Unauthorized'
+          $ref: '#/components/responses/SessionRequired'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: The tenant does not exist or the authenticated user has no active membership in it.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                otherTenant:
+                  $ref: '#/components/examples/ProblemNotFound'
+        '503':
+          $ref: '#/components/responses/SessionUnavailable'
   /tenants/{tenantId}:
     get:
       tags: [tenants]
