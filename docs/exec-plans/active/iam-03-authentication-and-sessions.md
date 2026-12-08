@@ -79,7 +79,7 @@ Budgets are estimates, not measured implementation diffs. Branch each unit from 
 | **3F.1 — Session problems** | Add the typed/redacted problem path, preserve tenant status mapping, and clarify D1/D2 in canonical references. This split avoids exceeding 600 lines. | 186 accepted |
 | **3F.2 — Composition** | Compose private dependencies, storage diagnostics and D2 regression without registering routes. Verify the module graph and bounded composition. Depends on 3F.1. | 597 accepted |
 | **3G.1 — Current session HTTP rules** | Add strict configuration, cookie, Origin, CSRF and validation rules with unit tests, without registering routes. Split from 3G.2 to keep the complete HTTP evidence under the per-PR ceiling. | 267 accepted |
-| **3G.2 — HTTP current session routes** | Implement `POST/GET/DELETE /session` using 3G.1. Register only in an explicitly configured test app with real PostgreSQL. Exercise HTTP-to-DB, outage recovery and public reads with a cookie. | 563 before review |
+| **3G.2 — HTTP current session routes** | Implement `POST/GET/DELETE /session` using 3G.1. Register only in an explicitly configured test app with real PostgreSQL. Exercise HTTP-to-DB, outage recovery and public reads with a cookie. | 595 accepted |
 | **3H — HTTP close-others** | Implement `POST /session/revoke-others` in the same configurable module; preserve the initiator, verify separate reauthentication, ensure no cookie/idempotency, test uncertain failure and match ACC-01 fixtures. Runtime activation remains gated. | 280–420 |
 
 Before requesting review, use `git diff --numstat <actual-PR-base>...<head>` and record both SHAs, authored additions/deletions, generated metadata, docs and lockfiles separately; also report the cumulative diff against refreshed `origin/develop`. Retarget and recheck isolated diffs after predecessor integration. Confirm migration order against other changes to `packages/database/drizzle` before review; never rewrite a migration already published or applied outside disposable local databases.
@@ -179,6 +179,7 @@ Carry forward PR #145. Require coordination across all affected businesses in th
 - [x] 3F.1 typed session problems and canonical D1/D2 clarification independently accepted.
 - [x] 3F.2 module composition, D1 and D2 accepted after independent revalidation.
 - [x] 3G.1 session HTTP rules accepted after independent revalidation.
+- [x] 3G.2 login, current session and logout accepted after independent HTTP-to-PostgreSQL revalidation; no default activation.
 - [ ] Deliveries 3 and 4 independently reviewed and accepted with real integration.
 
 **Delivery 1 evidence:** independent initial review found four contract gaps. Fix preserved `session_required` for absent, expired or revoked sessions, declared `no-store` across all 13 session responses, aligned schema metadata, and removed non-wire public exports. Re-review passed with no blockers. Shared build, shared/API lint and typecheck, and 15 focused session/catalog tests passed. Functional scope: 435 lines including fixtures and tests; no runtime or real writes. ACC-01 confirmation of `origin_not_allowed` remains a coordination item, not a new authentication decision.
@@ -281,7 +282,9 @@ Run focused checks and independent acceptance review per unit, locally (no CI on
 
 **3F.2 acceptance:** independent review passed 41 API PostgreSQL cases, 120 focused unit cases, 12 HTTP cases and API lint/typecheck/build, formatting and diff checks. The correction rejects invalid capacity values, distinguishes PostgreSQL SQLSTATE from Node errors, and exercises an actual PostgreSQL store failure through the `503` renderer. Revalidation passed 28 focused PostgreSQL cases and 120 unit cases. Explicit test composition proved D1 against a real global user lock and D2 on verified credentials followed by failed issuance. Implementation `1a5c125` on `feat/82-session-module`, against `8a87f84`: functional `+568/-29` (597); no metadata or lockfile changes. Nothing is registered in `AppModule`.
 
-**3G.1 acceptance:** independent revalidation passed 125 relevant unit cases, API lint/typecheck/build, formatting and diff checks under Node 24.23.0. Review strengthened rejection of foreign, deceptive-prefix and different-scheme origins, missing CSRF and expired cookie lifetimes. No routes or database code changed.
+**3G.1 acceptance:** independent revalidation passed 125 relevant unit cases, API lint/typecheck/build, formatting and diff checks under Node 24.23.0. Review strengthened rejection of foreign, deceptive-prefix and different-scheme origins, missing CSRF and expired cookie lifetimes. Implementation `f9c2e82` on `feat/82-current-session-http`, against `2210e21`: functional `+267/-0`; no metadata or lockfile changes. No routes or database code changed.
+
+**3G.2 acceptance:** independent review passed 50 API PostgreSQL integration cases, 125 unit cases, 12 E2E cases and API lint/typecheck/build, formatting and diff checks. The fix proves missing views and elapsed `Max-Age` can produce no cookie even after a committed issuance; revalidation passed 13 focused PostgreSQL HTTP/composition cases. Explicit test composition verifies contract states, headers, both cookie profiles, real lock timeout without cookie clearing, recovery, public-cache independence and secret redaction. Framework-wide 413/415 are not part of the endpoint-specific matrix. The default `AppModule` remains unchanged.
 
 ## Final implementation outcome
 
