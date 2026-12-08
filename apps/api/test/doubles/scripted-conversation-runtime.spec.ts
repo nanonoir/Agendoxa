@@ -14,6 +14,7 @@ import {
   STALE_DRAFT_ID,
   SUMMARY_ID,
   expiredBatch,
+  assignedRuns,
   failedBatch,
   handoffBatch,
   replyBatch,
@@ -86,6 +87,42 @@ describe('scripted conversation runtime', () => {
       failedBatch.batchId,
       unassignedBatch.batchId,
     ]);
+  });
+
+  it.each([
+    '2026-02-30T12:00:00Z',
+    '2026-12-08T24:00:00Z',
+    '2026-12-08T12:60:00Z',
+    '2026-12-08T12:00:60Z',
+  ])('rejects deadline %s before execution', async (deadlineAt) => {
+    const { runtime, executor } = simulatedRuntime();
+    await expect(
+      runtime.runBatch({ ...replyBatch, deadlineAt }),
+    ).resolves.toEqual({
+      kind: 'failed',
+      failure: { code: 'invalid_response' },
+    });
+    expect(executor.batchIds).toEqual([]);
+  });
+
+  it('only expires a deadline at or before the clock to the microsecond', async () => {
+    const executor = new ScriptedConversationRuntime(
+      assignedRuns,
+      '2028-02-29T12:00:00.123450Z',
+    );
+    const runtime = new ConversationRuntimeFacade(executor);
+    await expect(
+      runtime.runBatch({
+        ...replyBatch,
+        deadlineAt: '2028-02-29T12:00:00.123451Z',
+      }),
+    ).resolves.toMatchObject({ kind: 'reply_prepared' });
+    await expect(
+      runtime.runBatch({
+        ...replyBatch,
+        deadlineAt: '2028-02-29T12:00:00.12345Z',
+      }),
+    ).resolves.toEqual({ kind: 'failed', failure: { code: 'timeout' } });
   });
 
   it('rejects an invalid batch before execution', async () => {
@@ -172,7 +209,7 @@ describe('conversation runtime imports', () => {
     expect(source).not.toMatch(/randomUUID|Math\.random/);
     for (const specifier of specifiers) {
       expect(specifier).toMatch(
-        /^(\.{1,2}\/)+(src\/modules\/agent\/index\.js|scripted-conversation-runtime(?:\.fixtures)?\.js|conversation-runtime(?:\.facade)?\.js|contracts\/conversation-runtime\.js)$/,
+        /^(\.{1,2}\/)+(src\/modules\/agent\/(?:index|contracts\/conversation-runtime)\.js|scripted-conversation-runtime(?:\.fixtures)?\.js|conversation-runtime(?:\.facade)?\.js|contracts\/conversation-runtime\.js)$/,
       );
       expect(specifier).not.toMatch(
         /langgraph|langchain|waha|evolution|openai|drizzle|database|nestjs|\bpg\b/,
