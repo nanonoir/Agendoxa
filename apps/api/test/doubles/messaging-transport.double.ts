@@ -646,8 +646,13 @@ export class FakeMessagingTransportDouble implements MessagingTransportPort {
           ? rawVerifiedPhone
           : undefined;
       const candidate = validUtcInstant(payload.providerSentAt);
+      // Date.parse accepts 24:00:00, but RFC 3339 hours end at 23.
       const providerSentAt =
-        candidate && isRealCalendarDate(candidate) ? candidate : undefined;
+        candidate &&
+        Number(candidate.slice(11, 13)) <= 23 &&
+        isRealCalendarDate(candidate)
+          ? candidate
+          : undefined;
       const quotedProviderMessageId = nonEmptyString(
         payload.quotedProviderMessageId,
       );

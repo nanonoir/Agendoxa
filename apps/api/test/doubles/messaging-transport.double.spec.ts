@@ -281,7 +281,8 @@ describe('FakeMessagingTransportDouble', () => {
     ['2026-02-30T10:00:00Z', undefined],
     ['2026-04-31T10:00:00-03:00', undefined],
     ['2026-13-01T10:00:00Z', undefined],
-  ])('validates the calendar date of providerSentAt %s', (sentAt, expected) => {
+    ['2026-12-07T24:00:00Z', undefined],
+  ])('validates providerSentAt %s', (sentAt, expected) => {
     const double = new FakeMessagingTransportDouble();
     const result = double.normalizeEvent(
       createAuthenticatedWebhookIngress({
@@ -303,7 +304,11 @@ describe('FakeMessagingTransportDouble', () => {
       throw new Error('Expected a normalized message');
     }
 
-    expect(result.event.message.providerSentAt).toBe(expected);
+    if (expected === undefined) {
+      expect(result.event.message).not.toHaveProperty('providerSentAt');
+    } else {
+      expect(result.event.message.providerSentAt).toBe(expected);
+    }
     expect(result.event.message.receivedAt).toBe('2026-12-07T15:02:50.000Z');
   });
 
