@@ -12,7 +12,6 @@ import type {
   ServiceResourceSelectionReader,
 } from '../../../modules/catalog/application/ports/service-resource-selection-reader.js';
 import { CheckServiceResourceCompatibility } from '../../../modules/catalog/application/use-cases/check-service-resource-compatibility.js';
-import { UnlinkServiceResource } from '../../../modules/catalog/application/use-cases/unlink-service-resource.js';
 import { PermissionDeniedError } from '../../../platform/context/tenant-context.js';
 import type { TransactionScope } from '../../../platform/transactions/transaction-runner.js';
 import { CreatePreparedCrmBooking } from './create-prepared-crm-booking.js';
@@ -51,29 +50,16 @@ const compatible: ServiceResourceSelectionFacts = {
   linked: true,
 };
 
-function setup(
-  facts = compatible,
-  granted = ['bookings.create', 'catalog.manage'],
-) {
+function setup(facts = compatible, granted = ['bookings.create']) {
   const runner = new RecordingTransactionRunner();
   const permissions = new FakePermissionChecker(granted);
-  const selection = { ...facts };
   const prepare = vi.fn((scope: TransactionScope) => {
     runner.use(scope, 'prepare');
     return Promise.resolve(preparation);
   });
   const read = vi.fn<ServiceResourceSelectionReader['read']>((scope) => {
     runner.use(scope, 'catalog');
-    return Promise.resolve(selection);
-  });
-  const unlink = vi.fn((scope: TransactionScope) => {
-    runner.use(scope, 'unlink');
-    selection.linked = false;
-    return Promise.resolve();
-  });
-  const unlinkServiceResource = new UnlinkServiceResource(permissions, runner, {
-    read,
-    unlink,
+    return Promise.resolve(facts);
   });
   const insertConfirmedCrmBooking = vi.fn<
     BookingCreationRepository['insertConfirmedCrmBooking']
@@ -119,12 +105,6 @@ function setup(
     prepare,
     countFutureBookings,
     read,
-    unlink,
-    unlinkSelection: () =>
-      unlinkServiceResource.execute(context, {
-        serviceId: input.serviceId,
-        resourceId: input.resourceId,
-      }),
     insertConfirmedCrmBooking,
     insertBookingClaim,
     appendBookingCreated,
@@ -396,82 +376,5 @@ describe('CreatePreparedCrmBooking', () => {
     await expect(execute()).rejects.toBe(conflict);
     expect(appendBookingCreated).not.toHaveBeenCalled();
     expect(runner.events.at(-1)?.type).toBe('rollback');
-  });
-
-  it('rejects creation when a catalog unlink runs first under the same tenant guard', async () => {
-    const { runner, unlinkSelection, insertConfirmedCrmBooking, execute } =
-      setup();
-
-    await unlinkSelection();
-    await expect(execute()).rejects.toMatchObject({
-      reason: 'incompatible_resource',
-    });
-    expect(insertConfirmedCrmBooking).not.toHaveBeenCalled();
-    expect(runner.events.filter(({ type }) => type === 'lockTenant')).toEqual([
-      expect.objectContaining({ tenantId: context.tenantId }),
-      expect.objectContaining({ tenantId: context.tenantId }),
-    ]);
-  });
-
-  it('keeps a booking created before catalog unlinking', async () => {
-    const {
-      runner,
-      unlinkSelection,
-      execute,
-      insertConfirmedCrmBooking,
-      insertBookingClaim,
-      appendBookingCreated,
-    } = setup();
-
-    await expect(execute()).resolves.toBe('booking-a');
-    await unlinkSelection();
-    expect(insertConfirmedCrmBooking).toHaveBeenCalledTimes(1);
-    expect(insertBookingClaim).toHaveBeenCalledTimes(1);
-    expect(appendBookingCreated).toHaveBeenCalledTimes(1);
-    expect(
-      runner.events.map((event) =>
-        event.type === 'use' ? event.label : event.type,
-      ),
-    ).toEqual([
-      'lockTenant',
-      'prepare',
-      'catalog',
-      'booking',
-      'claim',
-      'event',
-      'commit',
-      'lockTenant',
-      'catalog',
-      'unlink',
-      'commit',
-    ]);
-  });
-
-  it('requires catalog.manage to unlink and opens no transaction on denial', async () => {
-    const { runner, read, unlink, unlinkSelection } = setup(compatible, [
-      'bookings.create',
-    ]);
-    await expect(unlinkSelection()).rejects.toMatchObject({
-      permission: 'catalog.manage',
-    });
-    expect(runner.events).toEqual([]);
-    expect(read).not.toHaveBeenCalled();
-    expect(unlink).not.toHaveBeenCalled();
-  });
-
-  it('does not rewrite an absent link and returns not_found if a record is outside the tenant', async () => {
-    const absentLink = setup({ ...compatible, linked: false });
-    await expect(absentLink.unlinkSelection()).resolves.toBeUndefined();
-    expect(absentLink.unlink).not.toHaveBeenCalled();
-
-    const foreignResource = setup({
-      ...compatible,
-      resourceActive: null,
-      linked: false,
-    });
-    await expect(foreignResource.unlinkSelection()).rejects.toMatchObject({
-      reason: 'not_found',
-    });
-    expect(foreignResource.unlink).not.toHaveBeenCalled();
   });
 });

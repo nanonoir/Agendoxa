@@ -57,16 +57,19 @@ export class DrizzleBookingCreationRepository implements BookingCreationReposito
         .insert(slotClaims)
         .values({ ...input, kind: 'BOOKING', status: 'ACTIVE' });
     } catch (error) {
-      const cause: unknown = error instanceof Error ? error.cause : undefined;
-      if (
-        typeof cause === 'object' &&
-        cause !== null &&
-        'code' in cause &&
-        cause.code === '23P01' &&
-        'constraint' in cause &&
-        cause.constraint === 'slot_claims_no_active_overlap'
-      ) {
-        throw new BookingChangeError('slot_unavailable', { cause: error });
+      const seen = new Set<unknown>();
+      let cause: unknown = error;
+      while (typeof cause === 'object' && cause !== null && !seen.has(cause)) {
+        if (
+          'code' in cause &&
+          cause.code === '23P01' &&
+          'constraint' in cause &&
+          cause.constraint === 'slot_claims_no_active_overlap'
+        ) {
+          throw new BookingChangeError('slot_unavailable', { cause: error });
+        }
+        seen.add(cause);
+        cause = 'cause' in cause ? cause.cause : undefined;
       }
       throw error;
     }

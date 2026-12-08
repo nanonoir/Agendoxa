@@ -4,11 +4,11 @@ import { transactionOf } from '../../../../../platform/transactions/drizzle-tran
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import type {
   ServiceResourceSelectionFacts,
-  ServiceResourceUnlinkRepository,
+  ServiceResourceSelectionReader,
 } from '../../../application/ports/service-resource-selection-reader.js';
 import type { ServiceResourceSelection } from '../../../contracts/service-resource-compatibility.js';
 
-export class DrizzleServiceResourceRepository implements ServiceResourceUnlinkRepository {
+export class DrizzleServiceResourceRepository implements ServiceResourceSelectionReader {
   async read(
     scope: TransactionScope,
     { tenantId, serviceId, resourceId }: ServiceResourceSelection,
@@ -39,20 +39,5 @@ export class DrizzleServiceResourceRepository implements ServiceResourceUnlinkRe
       resourceActive: resource?.active ?? null,
       linked: Boolean(service?.linkedResource),
     };
-  }
-
-  async unlink(
-    scope: TransactionScope,
-    { tenantId, serviceId, resourceId }: ServiceResourceSelection,
-  ): Promise<void> {
-    await transactionOf(scope)
-      .delete(serviceResources)
-      .where(
-        and(
-          eq(serviceResources.tenantId, tenantId),
-          eq(serviceResources.serviceId, serviceId),
-          eq(serviceResources.resourceId, resourceId),
-        ),
-      );
   }
 }

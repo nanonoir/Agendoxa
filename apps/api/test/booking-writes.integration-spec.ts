@@ -16,19 +16,24 @@ import {
   tenantMemberships,
   tenants,
   users,
+  type DatabaseConnection,
 } from '@agendoxa/database';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
+import { DATABASE_CONNECTION } from '../src/database/database.module.js';
 import { DrizzleBookingCreationRepository } from '../src/modules/bookings/adapters/out/persistence/drizzle-booking-creation-repository.js';
 import {
   CRM_BOOKING_OCCUPANCY,
   type CrmBookingOccupancy,
   type PreparedNoDepositCrmBooking,
 } from '../src/modules/bookings/contracts/crm-booking-occupancy.js';
-import { DrizzleServiceResourceRepository } from '../src/modules/catalog/adapters/out/persistence/drizzle-service-resource-repository.js';
-import { UnlinkServiceResource } from '../src/modules/catalog/application/use-cases/unlink-service-resource.js';
+import { DrizzleCatalogAdminRepository } from '../src/modules/catalog/adapters/out/persistence/drizzle-catalog-admin-repository.js';
+import {
+  CatalogAdminService,
+  CatalogItemNotFoundError,
+} from '../src/modules/catalog/application/use-cases/catalog-admin.service.js';
 import {
   TRANSACTION_RUNNER,
   type TransactionRunner,
@@ -63,11 +68,12 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
   let moduleRef: TestingModule | undefined;
   let runner: TransactionRunner;
   let occupancy: CrmBookingOccupancy;
-  let catalog: DrizzleServiceResourceRepository;
+  let catalogRepository: DrizzleCatalogAdminRepository;
   let bookingRepository: DrizzleBookingCreationRepository;
   const permissions = new FakePermissionChecker([
     'bookings.create',
     'catalog.manage',
+    'schedule.view',
   ]);
 
   beforeAll(async () => {
@@ -91,7 +97,9 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     }).compile();
     runner = moduleRef.get<TransactionRunner>(TRANSACTION_RUNNER);
     occupancy = moduleRef.get<CrmBookingOccupancy>(CRM_BOOKING_OCCUPANCY);
-    catalog = moduleRef.get(DrizzleServiceResourceRepository);
+    catalogRepository = new DrizzleCatalogAdminRepository(
+      moduleRef.get<DatabaseConnection>(DATABASE_CONNECTION),
+    );
     bookingRepository = moduleRef.get(DrizzleBookingCreationRepository);
   }, 60_000);
 
@@ -187,6 +195,7 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     transactions = runner,
     depositRequired = false,
     futureBookingLimit: number | null = null,
+    openWindows = [{ startAt: booking.startAt, endAt: booking.endAt }],
   ) =>
     new CreatePreparedCrmBooking(permissions, transactions, occupancy).execute(
       context,
@@ -197,15 +206,12 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
         bookingLeadMinutes: 0,
         futureBookingLimit,
         customerRestriction: 'NONE',
-        openWindows: [{ startAt: booking.startAt, endAt: booking.endAt }],
+        openWindows,
       }),
     );
 
-  const unlink = ({ context, link }: Fixture, transactions = runner) =>
-    new UnlinkServiceResource(permissions, transactions, catalog).execute(
-      context,
-      link,
-    );
+  const catalogAdmin = (transactions = runner) =>
+    new CatalogAdminService(catalogRepository, permissions, transactions);
 
   async function bookingState({ context: { tenantId } }: Fixture) {
     const [records, claims, events] = await Promise.all([
@@ -335,14 +341,17 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
         serviceId: foreign.booking.serviceId,
         resourceId: foreign.booking.resourceId,
       },
-      link: foreign.link,
     };
     await expect(create(foreignSelection)).rejects.toMatchObject({
       reason: 'not_found',
     });
-    await expect(unlink(foreignSelection)).rejects.toMatchObject({
-      reason: 'not_found',
-    });
+    await expect(
+      catalogAdmin().unlinkServiceResource(
+        data.context,
+        foreign.link.serviceId,
+        foreign.link.resourceId,
+      ),
+    ).rejects.toBeInstanceOf(CatalogItemNotFoundError);
     expect(await bookingState(data)).toEqual({
       records: [],
       claims: [],
@@ -391,57 +400,137 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     await expect(create(data)).resolves.toEqual(expect.any(String));
   });
 
-  it('keeps the persisted booking when creation wins the race with unlinking', async () => {
-    const data = await fixture();
-    const [reserved, unlinked] = await compete(
-      (tx) => create(data, tx),
-      () => unlink(data),
-    );
-    expect(reserved).toEqual({
-      status: 'fulfilled',
-      value: expect.any(String),
-    });
-    expect(unlinked).toEqual({ status: 'fulfilled', value: undefined });
-    expect(await links(data)).toEqual([]);
-    const bookingId = reserved.status === 'fulfilled' ? reserved.value : null;
-    expect(await bookingState(data)).toEqual({
-      records: [
-        expect.objectContaining({
-          id: bookingId,
-          status: 'CONFIRMED',
-          serviceId: data.booking.serviceId,
-        }),
-      ],
-      claims: [
-        expect.objectContaining({
-          bookingId,
-          status: 'ACTIVE',
-          resourceId: data.booking.resourceId,
-          startAt: data.booking.startAt,
-          endAt: data.booking.endAt,
-        }),
-      ],
-      events: [expect.objectContaining({ bookingId, eventType: 'CREATED' })],
-    });
-  });
+  describe.each([
+    {
+      operation: 'unlink',
+      refusal: 'incompatible_resource',
+      mutate: (admin: CatalogAdminService, { context, link }: Fixture) =>
+        admin.unlinkServiceResource(context, link.serviceId, link.resourceId),
+      linked: false,
+      serviceActive: true,
+      resourceActive: true,
+    },
+    {
+      operation: 'service deactivation',
+      refusal: 'inactive_service',
+      mutate: (admin: CatalogAdminService, { context, link }: Fixture) =>
+        admin.updateService(context, link.serviceId, { isActive: false }),
+      linked: true,
+      serviceActive: false,
+      resourceActive: true,
+    },
+    {
+      operation: 'resource deactivation',
+      refusal: 'inactive_resource',
+      mutate: (admin: CatalogAdminService, { context, link }: Fixture) =>
+        admin.updateResource(context, link.resourceId, { isActive: false }),
+      linked: true,
+      serviceActive: true,
+      resourceActive: false,
+    },
+  ])(
+    'booking creation vs $operation',
+    ({ refusal, mutate, linked, serviceActive, resourceActive }) => {
+      async function expectCatalogState(data: Fixture) {
+        const { context, link } = data;
+        const admin = catalogAdmin();
+        const [service, resource, storedLinks] = await Promise.all([
+          admin.getService(context, link.serviceId),
+          admin.getResource(context, link.resourceId),
+          links(data),
+        ]);
+        expect(service.isActive).toBe(serviceActive);
+        expect(resource.isActive).toBe(resourceActive);
+        expect(storedLinks).toEqual(
+          linked ? [expect.objectContaining(link)] : [],
+        );
+      }
 
-  it('rejects the new booking when unlinking wins the race', async () => {
+      const mutateCatalog = async (data: Fixture, transactions = runner) =>
+        mutate(catalogAdmin(transactions), data);
+
+      it('keeps the confirmed booking when creation holds the guard first', async () => {
+        const data = await fixture();
+        const [reserved, updated] = await compete(
+          (tx) => create(data, tx),
+          () => mutateCatalog(data),
+        );
+        expect(updated).toMatchObject({ status: 'fulfilled' });
+        if (reserved.status === 'rejected') throw reserved.reason;
+        const bookingId = reserved.value;
+        expect(await bookingState(data)).toEqual({
+          records: [
+            expect.objectContaining({
+              id: bookingId,
+              status: 'CONFIRMED',
+              serviceId: data.booking.serviceId,
+            }),
+          ],
+          claims: [
+            expect.objectContaining({
+              bookingId,
+              status: 'ACTIVE',
+              resourceId: data.booking.resourceId,
+              startAt: data.booking.startAt,
+              endAt: data.booking.endAt,
+            }),
+          ],
+          events: [
+            expect.objectContaining({ bookingId, eventType: 'CREATED' }),
+          ],
+        });
+        await expectCatalogState(data);
+      });
+
+      it('rejects creation when the catalog write holds the guard first', async () => {
+        const data = await fixture();
+        const [updated, reserved] = await compete(
+          (tx) => mutateCatalog(data, tx),
+          () => create(data),
+        );
+        expect(updated).toMatchObject({ status: 'fulfilled' });
+        expect(reserved).toMatchObject({
+          status: 'rejected',
+          reason: { reason: refusal },
+        });
+        expect(await bookingState(data)).toEqual({
+          records: [],
+          claims: [],
+          events: [],
+        });
+        await expectCatalogState(data);
+      });
+    },
+  );
+
+  it('accepts a booking ending at closing time and rejects an end one millisecond later', async () => {
     const data = await fixture();
-    const [unlinked, reserved] = await compete(
-      (tx) => unlink(data, tx),
-      () => create(data),
-    );
-    expect(unlinked).toEqual({ status: 'fulfilled', value: undefined });
-    expect(reserved).toMatchObject({
-      status: 'rejected',
-      reason: { reason: 'incompatible_resource' },
+    const openWindows = [
+      { startAt: data.booking.startAt, endAt: data.booking.endAt },
+    ];
+    const late = {
+      ...data,
+      booking: {
+        ...data.booking,
+        startAt: new Date(data.booking.startAt.getTime() + 1),
+      },
+    };
+
+    await expect(
+      create(late, runner, false, null, openWindows),
+    ).rejects.toMatchObject({
+      reason: 'outside_open_hours',
     });
-    expect(await links(data)).toEqual([]);
     expect(await bookingState(data)).toEqual({
       records: [],
       claims: [],
       events: [],
     });
+
+    const id = await create(data, runner, false, null, openWindows);
+    expect((await bookingState(data)).claims).toEqual([
+      expect.objectContaining({ bookingId: id, endAt: openWindows[0].endAt }),
+    ]);
   });
 
   it('persists only the winning booking during a race for the same slot', async () => {

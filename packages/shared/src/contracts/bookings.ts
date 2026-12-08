@@ -4,8 +4,8 @@ import { moneySchema, uuidSchema } from "./common.js";
 const instantSchema = z.iso
   .datetime()
   .refine(
-    (value) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(value),
-    "Must be a UTC instant with seconds and up to six fractional digits",
+    (value) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(value),
+    "Must be a UTC instant with seconds and up to three fractional digits",
   );
 const phoneSchema = z.string().regex(/^\+[1-9][0-9]{1,14}$/);
 const nameSchema = z.string().min(1).max(120);

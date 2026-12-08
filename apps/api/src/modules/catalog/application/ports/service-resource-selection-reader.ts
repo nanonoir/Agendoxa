@@ -15,10 +15,3 @@ export interface ServiceResourceSelectionReader {
     selection: ServiceResourceSelection,
   ): Promise<ServiceResourceSelectionFacts>;
 }
-
-export interface ServiceResourceUnlinkRepository extends ServiceResourceSelectionReader {
-  unlink(
-    scope: TransactionScope,
-    selection: ServiceResourceSelection,
-  ): Promise<void>;
-}

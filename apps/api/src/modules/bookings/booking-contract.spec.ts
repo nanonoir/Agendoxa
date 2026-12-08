@@ -36,7 +36,20 @@ describe('CRM booking without a deposit (RES-01 / CON-02)', () => {
     ).toBe(true);
   });
 
+  it('accepts millisecond precision at the start of a booking', () => {
+    const request = createCrmBookingWithoutDepositRequestSchema.parse(
+      readFixture('create-crm-booking.request.json'),
+    );
+    expect(
+      createCrmBookingWithoutDepositRequestSchema.parse({
+        ...request,
+        startAt: '2026-11-10T18:00:00.001Z',
+      }).startAt,
+    ).toBe('2026-11-10T18:00:00.001Z');
+  });
+
   it.each([
+    { startAt: '2026-11-10T18:00:00.000001Z' },
     { endAt: '2026-11-10T13:30:00Z' },
     { price: '1.00' },
     { startAt: '2026-11-10T10:00:00-03:00' },
