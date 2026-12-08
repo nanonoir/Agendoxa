@@ -17,10 +17,28 @@ export {
   type Uuid,
 } from "./contracts/common.js";
 export {
+  createResourceRequestSchema,
+  createServiceRequestSchema,
   publicServiceListSchema,
   publicServiceSchema,
+  catalogIdempotencyKeySchema,
+  catalogIncludeInactiveSchema,
+  resourceListSchema,
+  resourceSchema,
+  serviceListSchema,
+  serviceSchema,
+  updateResourceRequestSchema,
+  updateServiceRequestSchema,
+  type CreateResourceRequest,
+  type CreateServiceRequest,
   type PublicService,
   type PublicServiceList,
+  type Resource,
+  type ResourceList,
+  type Service,
+  type ServiceList,
+  type UpdateResourceRequest,
+  type UpdateServiceRequest,
 } from "./contracts/catalog.js";
 export {
   allocationLimitSchema,
