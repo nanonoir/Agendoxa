@@ -1,6 +1,6 @@
 # ExecPlan — IAM-03 authentication and sessions
 
-**State:** Owner accepted all eight local deliveries and authorized reconciliation, push and PR creation only. No merge or delivery 3 is authorized.
+**State:** Deliveries 1, 1B and 2 are complete locally, and the owner authorized reconciliation, push and PR creation. No merge or delivery 3 is authorized.
 
 ## Objective
 
@@ -102,6 +102,12 @@ Carry forward PR #144. Revalidate the initiating session with the current clock 
 
 **Checkpoint outcome:** Closed for delivery 2C.2 only. #144 commit `aa7b3d1` was integrated via `14e81bf`; conflicts were resolved while preserving the base. On Node 24, nine focused session lifecycle/admission tests passed. API lint, typecheck and build, root format check, and `git diff --check` passed. Independent review passed. The isolated change is 600 authored code/test lines against the actual #144 base. No HTTP or persistence changes were included. This closes only this checkpoint; later IAM-03 stages remain active and unauthorized.
 
+### PR #146 review checkpoint (delivery 2C.3 only)
+
+Carry forward PR #145. Require coordination across all affected businesses in the deactivation transaction and model concurrent attempts in the double. Inject a failure after changing the user and during session revocation for both operator actions, then check full rollback. No production adapter or migration.
+
+**Checkpoint outcome:** Closed for delivery 2C.3 only. #145 (`fa511ed`) was integrated via `64337dd`, with the plan conflict resolved. Contract/double coverage coordinates all membership tenants in stable order before locking the user, re-reads the membership set and aborts if it grows, and preserves the active-Admin invariant. Both operator actions verify rollback after the user change and after the first revocation, with state restored. Independent review passed after the membership-set safeguard. On Node 24, 38 focused tests, API lint/typecheck/build, root format check, and `git diff --check` passed. No production adapter, migration, or PostgreSQL atomicity claim; no transient publication status is recorded. This closes only checkpoint 2C.3; the ExecPlan remains active and later stages remain pending.
+
 ## Progress
 
 - [x] Reconnaissance of IAM-03, IAM-02, consumers and `develop`.
@@ -120,8 +126,8 @@ Carry forward PR #144. Revalidate the initiating session with the current clock 
 - [x] PR #143 delivery 2B.2 review checkpoint closed; focused ordering/incident evidence and independent review recorded below. No later delivery is advanced.
 - [x] PR #144 delivery 2C.1 review checkpoint closed; expiry lifecycle evidence and independent review recorded below. No later delivery is advanced.
 - [x] PR #145 delivery 2C.2 review checkpoint closed; lock-time expiry and validation-precedence evidence and independent review recorded below. No later delivery is advanced.
-- [ ] 2B and 2C independently accepted within the per-PR budget.
-- [ ] Deliveries 1 and 2 independently reviewed and checkpoint reported.
+- [x] PR #146 delivery 2C.3 review checkpoint closed; membership coordination, invariant, rollback and focused validation evidence recorded above. No later delivery is advanced.
+- [x] Original 2B and 2C local increments independently reviewed within the per-PR budget; PR review checkpoints tracked separately.
 - [ ] INF-01 resolved and continuation authorized.
 - [ ] Deliveries 3 and 4 independently reviewed and accepted with real integration.
 
@@ -158,6 +164,10 @@ Carry forward PR #144. Revalidate the initiating session with the current clock 
 **PR #145 checkpoint evidence:** #144 commit `aa7b3d1` integrated via `14e81bf`, resolving conflicts while preserving the base. On Node 24, nine focused session lifecycle/admission tests, API lint/typecheck/build, root format check, and `git diff --check` passed. Independent review passed. The isolated delivery is 600 authored code/test lines against the actual #144 base. No HTTP or persistence changes were made. This closes only delivery 2C.2's review checkpoint; the ExecPlan remains active and later stages remain pending.
 
 **Delivery 2C.2 evidence:** 592 lines against `dfe744d` after Fix mapped a rejected password hash to `unavailable` before drawing token material or writing. The new regression failed before the fix; after it, 18 focused Identity tests, API lint/typecheck/build and root format check passed in Node 24.23.0. Independent re-review passed. Operator reset and global disable remain together in 2C.3 to retain rollback and race coverage under the ceiling.
+
+**Delivery 2C.3 evidence:** 186 lines against `f25159d`. The orchestrator resumed the slice after two delegated provider capacity failures. On Node 24.23.0, 31 focused Identity and session-contract tests, API lint/typecheck/build, and root formatting passed. Independent review passed without material findings. Doubles cover both commit orders against login, rollback, rejecting invalid/saturated/reset hashing before a write, and preserving a different user's session. IAM-01 operator authorization and last-Admin protection are not implemented by these ports.
+
+**Checkpoint:** no route handler, Nest wiring, PostgreSQL adapter, migration or real write has been introduced. The owner authorized only publication of these increments. The INF-01 compatibility evidence above applies; the transaction entry point for a global user, migration sequencing and production transport must still be confirmed for delivery 3. Separate PostgreSQL connections must verify rollback and lock ordering before claiming PostgreSQL atomicity. Resume only with separate lane-owner authorization.
 
 ## Decisions
 

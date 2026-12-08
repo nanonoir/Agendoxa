@@ -103,6 +103,11 @@ class MemorySessions implements SessionLifecycleStore {
   readonly attempts: string[] = [];
   readonly snapshots: string[] = [];
   fault = false;
+  failDuringOperatorRevoke = false;
+  readonly memberships = new Map<
+    string,
+    Readonly<Record<string, 'admin' | 'member'>>
+  >();
   pause = false;
   drift: (Partial<Account> & { userId: string }) | null = null;
   failRead = false;
@@ -182,6 +187,81 @@ class MemorySessions implements SessionLifecycleStore {
     });
   }
 
+  resetCredential(input: In<'resetCredential'>) {
+    return this.run(input.userId, 'resetCredential', () => {
+      const user = this.accept(input.userId, null);
+      if (!user) return 'rejected';
+      return this.operatorWrite(user, input.at, () => {
+        user.credentialRef = input.credentialRef;
+      });
+    });
+  }
+
+  deactivate(input: In<'deactivate'>) {
+    const guarded = this.businessesFor(input.userId);
+    return this.withBusinessLocks(guarded, () =>
+      this.run(input.userId, 'deactivate', async () => {
+        const user = this.accept(input.userId, null);
+        const affected = this.businessesFor(input.userId);
+        if (affected.some((id) => !guarded.includes(id))) return 'rejected';
+        const protectsAdmins = affected.every((id) => {
+          const members = this.memberships.get(id);
+          return (
+            members?.[input.userId] !== 'admin' ||
+            this.accounts.some(
+              (other) =>
+                other.userId !== input.userId &&
+                other.active &&
+                members[other.userId] === 'admin',
+            )
+          );
+        });
+        if (!user || !protectsAdmins) return 'rejected';
+        // Model the gap between reading eligibility and writing in a store.
+        await Promise.resolve();
+        return this.operatorWrite(user, input.at, () => {
+          user.active = false;
+        });
+      }),
+    );
+  }
+
+  private businessesFor(userId: string) {
+    return [...this.memberships]
+      .filter(([, members]) => Object.hasOwn(members, userId))
+      .map(([id]) => id)
+      .sort();
+  }
+
+  private withBusinessLocks<T>(
+    ids: readonly string[],
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const [next, ...rest] = ids;
+    return next === undefined
+      ? work()
+      : this.lock(`tenant\0${next}`, () => this.withBusinessLocks(rest, work));
+  }
+
+  private operatorWrite(user: Account, at: Date, mutate: () => void) {
+    const previous = { ...user };
+    const sessions = this.sessions
+      .filter((row) => row.userId === user.userId)
+      .map((row) => ({ row, revokedAt: row.revokedAt }));
+    return this.commit(() => {
+      try {
+        mutate();
+        const fail = this.failDuringOperatorRevoke;
+        this.failDuringOperatorRevoke = false;
+        this.revoke(user.userId, at, undefined, fail);
+      } catch (error) {
+        Object.assign(user, previous);
+        for (const { row, revokedAt } of sessions) row.revokedAt = revokedAt;
+        throw error;
+      }
+    });
+  }
+
   findByDigest(tokenDigest: string) {
     if (this.failRead) return Promise.reject(new Error('read'));
     return Promise.resolve(this.byDigest(tokenDigest));
@@ -208,7 +288,11 @@ class MemorySessions implements SessionLifecycleStore {
     this.resume?.();
   }
 
-  private run(userId: string, kind: string, apply: () => CommitResult) {
+  private run(
+    userId: string,
+    kind: string,
+    apply: () => CommitResult | Promise<CommitResult>,
+  ) {
     return this.lock(userId, async () => {
       this.attempts.push(kind);
       await this.barrier();
@@ -254,7 +338,7 @@ class MemorySessions implements SessionLifecycleStore {
     return stored;
   }
 
-  private revoke(userId: string, at: Date, except?: string) {
+  private revoke(userId: string, at: Date, except?: string, fail = false) {
     for (const row of this.sessions) {
       if (
         row.userId === userId &&
@@ -262,6 +346,7 @@ class MemorySessions implements SessionLifecycleStore {
         row.tokenDigest !== except
       ) {
         row.revokedAt = at;
+        if (fail) throw new Error('rollback after partial revocation');
       }
     }
   }
@@ -852,5 +937,167 @@ describe('current session lifecycle', () => {
     expect(await view(changeFirst, changedFirst.leader.token)).toBe('active');
     expect(await view(changeFirst, anchor.token)).toBe('invalid');
     expect(live(changeFirst, 'user-1')).toHaveLength(1);
+  });
+});
+
+describe('operator session revocation boundary', () => {
+  const actions: ReadonlyArray<{
+    name: 'resetCredential' | 'deactivate';
+    success: { kind: string };
+    run: (env: Env, userId: string) => Promise<{ kind: string }>;
+  }> = [
+    {
+      name: 'resetCredential',
+      success: { kind: 'reset' },
+      run: (env: Env, userId: string) =>
+        env.life.resetCredential(userId, 'fresh'),
+    },
+    {
+      name: 'deactivate',
+      success: { kind: 'deactivated' },
+      run: (env: Env, userId: string) => env.life.deactivate(userId),
+    },
+  ];
+
+  it.each(actions)(
+    '$name commits under the issuance lock or changes nothing',
+    async ({ name, success, run }) => {
+      const first = await open();
+      const old = await issued(first);
+      const foreign = await issued(first, 'bea@example.com');
+      await holds(first, () => run(first, 'missing'), { kind: 'rejected' });
+      first.store.fault = true;
+      await holds(first, () => run(first, 'user-1'), { kind: 'unavailable' });
+      expect(await view(first, old.token)).toBe('active');
+      expect(await view(first, foreign.token)).toBe('active');
+
+      const partial = await open();
+      await issued(partial);
+      await issued(partial);
+      await issued(partial, 'bea@example.com');
+      partial.store.failDuringOperatorRevoke = true;
+      await holds(partial, () => run(partial, 'user-1'), DOWN);
+      expect(partial.store.failDuringOperatorRevoke).toBe(false);
+
+      const issueFirst = await raced(
+        first,
+        () => first.life.signIn('ada@example.com', 'secret'),
+        () => run(first, 'user-1'),
+      );
+      expect(issueFirst.follower).toEqual(success);
+      expect(issueFirst.outside.kind).toBe('authenticated');
+      if (issueFirst.leader.kind !== 'authenticated') throw new Error('issue');
+      expect(await view(first, issueFirst.leader.token)).toBe('invalid');
+      expect(await view(first, old.token)).toBe('invalid');
+      expect(await view(first, foreign.token)).toBe('active');
+      expect(live(first, 'user-1')).toHaveLength(0);
+      expect(
+        first.store.sessions.filter(({ userId }) => userId === 'user-1'),
+      ).toHaveLength(2);
+
+      const mutationFirst = await open();
+      const earlier = await issued(mutationFirst);
+      const reverse = await raced(
+        mutationFirst,
+        () => run(mutationFirst, 'user-1'),
+        () => mutationFirst.life.signIn('ada@example.com', 'secret'),
+      );
+      expect(reverse.leader).toEqual(success);
+      expect(reverse.follower).toEqual({ kind: 'rejected' });
+      expect(reverse.outside.kind).toBe('authenticated');
+      expect(await view(mutationFirst, earlier.token)).toBe('invalid');
+      expect(live(mutationFirst, 'user-1')).toHaveLength(0);
+      expect(
+        mutationFirst.store.sessions.filter(
+          ({ userId }) => userId === 'user-1',
+        ),
+      ).toHaveLength(1);
+      expect(named(mutationFirst, name)).toHaveLength(1);
+      const user = mutationFirst.accounts[0];
+      if (name === 'resetCredential') {
+        expect(user?.active).toBe(true);
+        expect(
+          mutationFirst.hasher.matches.get(user?.credentialRef ?? ''),
+        ).toBe('fresh');
+        expect(
+          await mutationFirst.life.signIn('ada@example.com', 'secret'),
+        ).toEqual(BAD);
+        expect(
+          (await mutationFirst.life.signIn('ada@example.com', 'fresh')).kind,
+        ).toBe('authenticated');
+      } else {
+        expect(user).toMatchObject({ active: false, credentialRef: REAL });
+        expect(
+          await mutationFirst.life.signIn('ada@example.com', 'secret'),
+        ).toEqual(BAD);
+      }
+    },
+  );
+
+  it('keeps an active Admin in every affected business under concurrent deactivation', async () => {
+    const env = await open();
+    const ada = await issued(env);
+    const bea = await issued(env, 'bea@example.com');
+    const both = { 'user-1': 'admin', 'user-2': 'admin' } as const;
+    env.store.memberships.set('tenant-b', both);
+    env.store.memberships.set('tenant-a', { 'user-1': 'admin', off: 'admin' });
+    await holds(env, () => env.life.deactivate('user-1'), { kind: 'rejected' });
+    env.store.memberships.set('tenant-a', both);
+    expect(
+      await Promise.all([
+        env.life.deactivate('user-1'),
+        env.life.deactivate('user-2'),
+      ]),
+    ).toEqual([{ kind: 'deactivated' }, { kind: 'rejected' }]);
+    expect(env.accounts[1]).toMatchObject({
+      active: true,
+      credentialRef: OTHER,
+    });
+    expect(row(env, ada.token).revokedAt).not.toBeNull();
+    expect(row(env, bea.token).revokedAt).toBeNull();
+  });
+
+  it('rejects if a new business appears outside the acquired guards', async () => {
+    const env = await open();
+    await issued(env);
+    env.store.pause = true;
+    env.store.entered = () => {
+      env.store.memberships.set('new-business', { 'user-1': 'member' });
+      env.store.release();
+    };
+    await holds(env, () => env.life.deactivate('user-1'), { kind: 'rejected' });
+  });
+
+  it('never writes a reset when the new password is invalid or bcrypt is unavailable', async () => {
+    const env = await open(undefined, {
+      concurrency: 1,
+      queueSize: 0,
+      waitMs: 50,
+    });
+    await issued(env);
+    await holds(env, () => env.life.resetCredential('user-1', 'é'.repeat(37)), {
+      kind: 'validation',
+    });
+    env.hasher.failHash = true;
+    await holds(env, () => env.life.resetCredential('user-1', 'fresh'), {
+      kind: 'unavailable',
+    });
+    env.hasher.failHash = false;
+    env.hasher.hold = true;
+    const ready = new Promise<void>((resolve) => {
+      env.hasher.entered = resolve;
+    });
+    const login = env.life.signIn('bea@example.com', 'secret');
+    await ready;
+    try {
+      await holds(env, () => env.life.resetCredential('user-1', 'fresh'), {
+        kind: 'unavailable',
+      });
+      expect(named(env, 'resetCredential')).toEqual([]);
+      expect(env.drawn).toHaveLength(2);
+    } finally {
+      env.hasher.release();
+      await login;
+    }
   });
 });
