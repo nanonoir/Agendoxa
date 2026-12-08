@@ -85,9 +85,21 @@ Después de `pnpm install --frozen-lockfile`, ejecutá estos comandos desde la r
 
 Para volver a la API real, quitá el valor de `API_BASE_URL` o apuntalo a la API y reiniciá la web. La web usa el mismo cliente en ambos casos.
 
-Para sumar un endpoint cuando tenga un esquema en `@agendoxa/shared`, agregá un adaptador en [`apps/web/src/lib/api`](apps/web/src/lib/api) que llame a `requestJson`, valide la respuesta y decida qué hacer con los status del endpoint. En [`mock-api.mjs`](apps/web/scripts/mock-api.mjs), agregá el mismo método y ruta que en la API real y validá el ejemplo con ese mismo esquema. El mock actual solo simula el catálogo público; no incluye `/me` ni sesión.
+Para sumar un endpoint cuando tenga un esquema en `@agendoxa/shared`, agregá un adaptador en [`apps/web/src/lib/api`](apps/web/src/lib/api) que llame a `requestJson`, valide la respuesta y decida qué hacer con los status del endpoint. En [`mock-api.mjs`](apps/web/scripts/mock-api.mjs), agregá el mismo método y ruta que en la API real y validá el ejemplo con ese mismo esquema.
 
 El ejemplo exitoso del catálogo vive en [`packages/shared/fixtures/public-service-list.success.json`](packages/shared/fixtures/public-service-list.success.json), fuera de `src` y de los exports del paquete. Lo consumen el mock, que lo valida con `publicServiceListSchema` al arrancar, y la prueba de contrato [`catalog-contract.spec.ts`](apps/api/src/modules/catalog/catalog-contract.spec.ts) de `pnpm test`, que falla si deja de cumplir el esquema. Ambos lo leen con una ruta relativa a su propio archivo. Las pruebas de negocio conservan sus datos y no comparan la API con este ejemplo. Compartí otro ejemplo solo cuando la web y el backend necesiten la misma respuesta válida de un contrato de `@agendoxa/shared`; los casos de error del mock, como su 404, y los datos del seed o de cada test siguen siendo locales.
+
+#### Políticas de reserva y asignación con datos de prueba (CFG-04)
+
+Con el mock levantado, agregá `CFG_04_MOCK_POLICIES=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
+
+- En el [escenario editable](http://localhost:3000/crm/00000000-0000-4000-8000-000000001060/settings/policies), elegí Negocio, Servicio o Recurso y seleccioná **Ver políticas**. El resultado efectivo muestra el origen de cada campo.
+- Para probar la herencia con **Corte clásico** y **Sillón Norte**, vaciá el aviso previo del recurso. El valor efectivo pasa al servicio. Si también vaciás el aviso del servicio, se toma el valor del negocio o el predeterminado.
+- En **Negocio** podés editar la anticipación mínima, el tope futuro y cambiar entre orden de preferencia y rotación.
+- La seña de Corte clásico se conserva al guardar cambios. La pantalla la muestra en solo lectura e indica que una reserva sin seña queda bloqueada.
+- En el [escenario de solo lectura](http://localhost:3000/crm/00000000-0000-4000-8000-000000001061/settings/policies) podés consultar la política y su origen.
+
+Los cambios se guardan en memoria hasta reiniciar el mock. Los permisos de los dos escenarios vienen de un `/me` sintético. La conexión con la API real y la confirmación del contrato de asignación dependen de [CAT-03 #90](https://github.com/nanonoir/Agendoxa/issues/90).
 
 ### Comandos
 
