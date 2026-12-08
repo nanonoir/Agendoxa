@@ -95,8 +95,12 @@ export function compileConversationGraph(
         )
     )
       return timeout;
-    if (typeof checkControl === 'function' && checkControl() !== true)
-      return { route: 'superseded' };
+    try {
+      if (typeof checkControl === 'function' && checkControl() !== true)
+        return { route: 'superseded' };
+    } catch {
+      return { route: 'failed', failureCode: 'unavailable' };
+    }
   };
 
   return new StateGraph(ConversationState)

@@ -165,3 +165,35 @@ it('validates the batch fingerprint and does not materialize duplicate artifacts
   expect(close).toHaveBeenCalledOnce();
   await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
 });
+
+it('does not persist private details when the control check fails inside the graph', async () => {
+  const model = new ScriptedModel();
+  const control = vi
+    .fn(() => true)
+    .mockReturnValueOnce(true)
+    .mockImplementationOnce(() => {
+      throw new Error('private-control-error-sentinel');
+    });
+  const runtime = new DurableConversationRuntime({
+    resources: { saver: new MemorySaver(), close: () => Promise.resolve() },
+    profile: { provider: 'fake', model: 'scripted-v1', profile: 'direct' },
+    model,
+    control,
+    now: () => Date.parse(CLOCK),
+  });
+  try {
+    await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
+    const { tenantId, conversationId } = replyBatch.context;
+    const snapshot = await runtime.readThread(tenantId, conversationId);
+    expect(snapshot.values).toMatchObject({
+      route: 'failed',
+      failureCode: 'unavailable',
+    });
+    expect(JSON.stringify(snapshot)).not.toContain(
+      'private-control-error-sentinel',
+    );
+    expect(model.calls).toBe(0);
+  } finally {
+    await runtime.shutdown();
+  }
+});
