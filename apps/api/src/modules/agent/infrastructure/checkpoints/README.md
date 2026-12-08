@@ -10,6 +10,19 @@ AGT-01 does not enable durable execution for WhatsApp or any real consumer. A ch
 
 The pinned saver owns its migration journal inside `agent_checkpoints`. A nonblocking advisory lock on the provisioning session prevents two operators from running its DDL simultaneously; this is not a lock for runtime executions. Keep the durable executor stopped during provisioning. After a partial failure, keep it stopped, back up non-disposable data, and inspect the journal and schema against the exact pinned saver before retrying. Never edit the journal or drop a non-disposable schema as automatic recovery. Coordinate ordering and permissions with platform before real integration.
 
+## Replace the runtime role manually
+
+1. Stop admitting work, drain the active executor and stop it. Close any remaining sessions of the old runtime role.
+2. As the schema owner, remove the old role's grants **only in `agent_checkpoints`**:
+
+   ```sql
+   REVOKE ALL ON ALL TABLES IN SCHEMA agent_checkpoints FROM old_runtime_role;
+   REVOKE ALL ON SCHEMA agent_checkpoints FROM old_runtime_role;
+   ```
+
+   Check for column grants and effective access through memberships or `PUBLIC`; remove the offending grants on the checkpoint objects before continuing. Do not change privileges on business objects.
+3. Provision with `AGENT_CHECKPOINT_RUNTIME_ROLE` set to the new dedicated role. Provisioning rejects overlapping access and does not grant the new role anything on rejection. Verify the old role has no checkpoint permissions and the new role has only the permissions listed above before starting the executor.
+
 ## One active executor
 
 The local rehearsal registers `DurableAgentModule` explicitly with the runtime connection URL, the validated fake model profile and a trusted control check. `AppModule` still uses `MemorySaver`. The durable pool defaults to two connections and accepts a limit between one and four. Purge is denied unless a trusted owner supplies an authorization check.

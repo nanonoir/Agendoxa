@@ -196,7 +196,7 @@ flowchart TD
 
 | Prerequisite | Why |
 |---|---|
-| CU-20 → CU-17 → every CRM case | No tenant context or role exists without an onboarded business and an active membership. |
+| CU-20 → CU-17 → every CRM case | Signing in does not require a membership. No tenant context or role exists without an onboarded business and an active membership. |
 | CU-15 → CU-01, CU-21 | Availability, prices, deposit rules and aliases come from configuration; the AI must not invent them. |
 | CU-18 → every WhatsApp case | The tenant of an incoming message comes from the validated channel connection. |
 | CU-11 → CU-03, CU-09 | Verification records actual credit; an eligible reschedule of a confirmed booking whose credited deposit does not cover the destination moves before supplemental verification. |
@@ -859,27 +859,30 @@ Configuration includes preference-order/resource rotation, booking lead time (de
 - **Primary actor:** Staff/Admin.
 - **Channel:** CRM.
 - **Trigger:** An employee opens the CRM.
-- **Preconditions:** A user account with at least one active membership ([CU-15](#cu-15) or [CU-20](#cu-20)).
+- **Preconditions:** A personnel account. An active membership is not required to sign in.
 
 #### Main Flow
-1. The employee authenticates.
-2. The system resolves the user's active memberships; with several, the employee selects the business.
-3. The system establishes a validated tenant context with that membership's role and privileges.
+1. The employee authenticates. The system establishes a session for that global user.
+2. The system lists the user's active memberships. There may be several, one, or none. With several, the employee selects the business. With one, the CRM opens that business. With none, the CRM says the account is not linked to any business and shows no tenant data.
+3. Entering a business requires an active membership. The system then establishes a validated tenant context with that membership's role and privileges. The session itself is not scoped to the tenant or the role.
 4. The CRM offers only the actions the role allows.
 
 #### Alternatives and Exceptions
-- **A1 — Invalid credentials:** Access is denied without revealing whether the account exists *(proposal)*.
-- **A2 — Disabled or missing membership:** Access to that business is denied.
+- **A1 — Invalid credentials:** Access is denied without revealing whether the account exists *(proposal, adopted by the session contract)*.
+- **A2 — Disabled or missing membership:** Access to that business is denied. The session remains.
 - **A3 — Business selected by URL or subdomain without a membership:** Denied; selecting a business is not authorization ([target architecture §8.2](../../design-docs/target-architecture.md#82-tenant-boundary-and-authentication)).
 - **A4 — Switching business:** A new tenant context; nothing from the previous one remains visible.
-- **A5 — Session expired:** The employee authenticates again.
+- **A5 — Session expired or revoked:** The employee authenticates again. This is distinct from a temporary failure.
+- **A6 — Uncertain sign-in:** If the client cannot tell whether sign-in finished, it reads the current session before sending the password again. A valid session shows who is signed in. It does not prove that the attempt which failed to return had succeeded. With no usable session, the employee may sign in again explicitly.
+- **A7 — Temporary failure:** The service is temporarily unavailable. That is not invalid credentials and not a revoked session. The client does not sign the employee out because of it.
+- **A8 — Other sessions:** From the signed-in account, with zero, one or many memberships, the employee can end every other session with `POST /api/v1/session/revoke-others`. The current session stays. There is no list, no way to choose one session and no business selector. The action requires the current password again, the installation's exact origin and the session CSRF check, and it shares the reauthentication limit. A wrong password refuses that action and leaves the current session in place. Under that user lock, a login confirmed before the closure is revoked; a login confirmed after it may remain. If the response is lost, the result is uncertain: reading the current session does not prove that other sessions ended. The employee does not retry automatically. A later explicit action can end sessions opened after the earlier attempt.
 
 #### Outcome / Postconditions
-- **Success:** A session scoped to one tenant and one role.
-- **Failure:** No tenant data is shown.
+- **Success:** A session for the global user, listing zero, one or several active memberships. Tenant context exists only after an active membership is used to enter a business.
+- **Failure:** That attempt does not establish a session, and no tenant data is shown.
 
 #### Open Questions
-- Authentication method and account recovery — CON-XX, not this document.
+- How a person first sets or recovers a password remains outside this case. The session method is the contract in [API-DM-06](../../design-docs/api-contracts.md#api-dm-06-the-crm-uses-an-opaque-server-side-session-cookie).
 
 ---
 

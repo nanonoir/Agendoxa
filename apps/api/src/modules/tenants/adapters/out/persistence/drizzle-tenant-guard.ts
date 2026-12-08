@@ -1,4 +1,5 @@
-import { eq, tenants } from '@agendoxa/database';
+import { tenants } from '@agendoxa/database';
+import { eq } from 'drizzle-orm';
 import { transactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type { TenantGuard } from '../../../../../platform/transactions/tenant-guard.js';
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
