@@ -1,6 +1,6 @@
 # ExecPlan — IAM-03 authentication and sessions
 
-**State:** Deliveries 1, 1B and 2 are integrated into `develop`. The lane owner approved delivery 3 and decisions D1/D2 for local implementation only. Delivery 4 and remote writes remain unauthorized.
+**State:** Deliveries 1, 1B and 2 are integrated into `develop`. Delivery 3 is implemented and independently accepted locally; publication and default runtime activation remain gated. Delivery 4 and remote writes are not authorized.
 
 ## Objective
 
@@ -80,9 +80,9 @@ Budgets are estimates, not measured implementation diffs. Branch each unit from 
 | **3F.2 — Composition** | Compose private dependencies, storage diagnostics and D2 regression without registering routes. Verify the module graph and bounded composition. Depends on 3F.1. | 597 accepted |
 | **3G.1 — Current session HTTP rules** | Add strict configuration, cookie, Origin, CSRF and validation rules with unit tests, without registering routes. Split from 3G.2 to keep the complete HTTP evidence under the per-PR ceiling. | 267 accepted |
 | **3G.2 — HTTP current session routes** | Implement `POST/GET/DELETE /session` using 3G.1. Register only in an explicitly configured test app with real PostgreSQL. Exercise HTTP-to-DB, outage recovery and public reads with a cookie. | 595 accepted |
-| **3H — HTTP close-others** | Implement `POST /session/revoke-others` in the same configurable module; preserve the initiator, verify separate reauthentication, ensure no cookie/idempotency, test uncertain failure and match ACC-01 fixtures. Runtime activation remains gated. | 280–420 |
+| **3H — HTTP close-others** | Implement `POST /session/revoke-others` in the same configurable module; preserve the initiator, verify separate reauthentication, ensure no cookie/idempotency, test uncertain failure and match ACC-01 fixtures. Runtime activation remains gated. | 399 accepted |
 
-Before requesting review, use `git diff --numstat <actual-PR-base>...<head>` and record both SHAs, authored additions/deletions, generated metadata, docs and lockfiles separately; also report the cumulative diff against refreshed `origin/develop`. Retarget and recheck isolated diffs after predecessor integration. Confirm migration order against other changes to `packages/database/drizzle` before review; never rewrite a migration already published or applied outside disposable local databases.
+Before requesting review, use `git diff --numstat <actual-PR-base>...<head>` and record both SHAs, authored additions/deletions, generated metadata, docs and lockfiles separately; also report the cumulative diff against refreshed `origin/develop`. Retarget and recheck isolated diffs after predecessor integration. Confirm migration order against other changes to `packages/database/drizzle` before review; never rewrite a migration already published or applied outside disposable local databases. **Publication/integration gate:** recheck the migration chain immediately beforehand. If a competing migration is published first, wait for it to reach `develop`, then update this branch and regenerate only IAM-03's still-local session migration/snapshot/journal entry on the new base; do not renumber locally or assume an order before coordination. Rerun fresh-database and upgrade migration validation and remeasure the isolated and cumulative diffs.
 
 ### Historical checkpoint after deliveries 1 and 2
 
@@ -167,10 +167,11 @@ Carry forward PR #145. Require coordination across all affected businesses in th
 - [x] INF-01 implementation commits #136–#138 verified on the refreshed `origin/develop`; #74 remains open.
 - [x] Explorer audited the integrated Identity code, contracts and outstanding dependencies.
 - [x] Design resolved the implementation boundaries and identified a wire-contract decision before HTTP activation.
-- [x] Specs reconciled the contract ambiguity and identified the login counter timing choice; canonical texts remain unchanged pending owner confirmation.
+- [x] Specs reconciled the contract ambiguity and identified the login counter timing choice; D1/D2 were documented after owner confirmation.
 - [x] Lane owner approved delivery 3 (3A–3H) and D1/D2 for local implementation.
 - [x] Refetched `origin/develop` (`b230997` unchanged); checked open `develop` PRs and known lane branch tips for competing database migrations. No competing migration found at inspection; repeat before publication.
-- [ ] Implement and independently validate 3A–3H in order, subject to the coordination gates.
+- [ ] Before publication/integration, resolve the newly identified migration collision with CAT-01 #165 (head `870f4fe`), open toward `develop`: it adds `packages/database/drizzle/0005_catalog-query-indexes.sql`, `meta/0005_snapshot.json` and a journal entry, colliding with IAM-03's local `0005`. #166/#164/#157/#148 do not change the chain. This does not alter IAM-03's local evidence against `b230997`. Do not renumber locally or assume an ordering; if #165 is published first, let it land, then bring in the updated `develop` and regenerate only the still-local IAM-03 migration artifacts, with fresh empty/upgrade migration validation and isolated/cumulative diff review.
+- [x] Implement and independently validate 3A–3H in order, subject to the coordination gates.
 - [x] 3A schema and reads accepted after independent revalidation; migration `0005` remains local.
 - [x] 3B issue and presented-session revocation accepted after independent revalidation; no HTTP wiring.
 - [x] 3C password change and close-others persistence accepted independently; no HTTP wiring.
@@ -181,7 +182,8 @@ Carry forward PR #145. Require coordination across all affected businesses in th
 - [x] 3G.1 session HTTP rules accepted after independent revalidation.
 - [x] 3G.2 login, current session and logout accepted after independent HTTP-to-PostgreSQL revalidation; no default activation.
 - [x] 3H revoke-others accepted after independent HTTP-to-PostgreSQL revalidation; no default activation.
-- [ ] Deliveries 3 and 4 independently reviewed and accepted with real integration.
+- [x] Delivery 3 (3A–3H) independently reviewed and accepted locally with real PostgreSQL/HTTP integration.
+- [ ] Delivery 4 remains pending: ACC-01/browser integration and the outstanding IAM-01, OPS-01, shared-contract and consumer coordination gates are not cleared. Do not register Identity in the default `AppModule` or begin delivery 4.
 
 **Delivery 1 evidence:** independent initial review found four contract gaps. Fix preserved `session_required` for absent, expired or revoked sessions, declared `no-store` across all 13 session responses, aligned schema metadata, and removed non-wire public exports. Re-review passed with no blockers. Shared build, shared/API lint and typecheck, and 15 focused session/catalog tests passed. Functional scope: 435 lines including fixtures and tests; no runtime or real writes. ACC-01 confirmation of `origin_not_allowed` remains a coordination item, not a new authentication decision.
 
@@ -291,4 +293,22 @@ Run focused checks and independent acceptance review per unit, locally (no CI on
 
 ## Final implementation outcome
 
-Pending. Prior checkpoints are integrated; delivery 3 is authorized locally and IAM-03 is not complete. Before archival, record actual shipped behavior, remaining separately owned commands/alert integrations, verified status of issue acceptance, deviations and real test evidence. Do not close #82 or the alert work based on mock-only results. Archive in the delivery that completes this plan, per [ExecPlan conventions](../../PLANS.md).
+Delivery 3 is closed as a local checkpoint only. This ExecPlan remains active for IAM-03 delivery 4 and overall completion; it is not archived here.
+
+### Delivery 3 checkpoint outcome
+
+#### Implemented
+
+All 3A–3H increments (including the 3F and 3G splits) were implemented and independently accepted on the local chain through `c793472` (`feat/82-revoke-other-sessions-http`), based on `origin/develop` `b230997`. Delivery 3 includes the session schema and PostgreSQL persistence, lifecycle operations, Identity composition, session HTTP rules and routes, and revoke-others. The 3H functional diff against `a2a7127` is `+356/-43` (399 lines); no metadata or lockfile changes. Runtime activation remains deliberately gated: `IdentityModule` is not registered in the default `AppModule`.
+
+#### Deviations from Design
+
+The session HTTP module was validated with explicit configuration in a real PostgreSQL test application instead of default `AppModule` activation, because the real-data and deployment decisions are not confirmed. 3F and 3G were split by the agreed size cap. The four wire contracts and persistence guarantees are unchanged; the explicit non-goals and activation gates remain in force.
+
+#### Validation
+
+Independent review on PostgreSQL 18.7 passed 56 API integration tests, 125 unit tests, 12 E2E tests, and API lint, typecheck, build, formatting and diff checks. Post-fix independent revalidation passed 14 focused HTTP/PostgreSQL cases. No material review findings remain. Evidence for prior units is recorded above.
+
+#### Follow-up
+
+Do not start delivery 4. Default `AppModule` registration and consumer/browser integration remain blocked pending IAM-01 credential/email decisions, OPS-01 Origin/proxy/IP configuration, Agus's shared-boundary coordination, and Nuria's contract confirmation. Delivery 4 is not authorized or started; IAM-03 and Issue #82 are not complete, and no issue closure or publication is implied. The newly found CAT-01 #165 migration collision is an additional publication/integration gate; it does not invalidate local evidence against `b230997`. The operator timestamp-before-lock behavior and external last-Admin writer protocol are already documented above; no new technical debt is recorded by this checkpoint.
