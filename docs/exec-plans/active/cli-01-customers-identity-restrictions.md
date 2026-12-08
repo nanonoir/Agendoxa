@@ -79,7 +79,8 @@ Use `Refs #96` for partial deliveries. Collect evidence for all acceptance crite
 
 - [x] Review the upstream sources and branch from updated `origin/develop`.
 - [x] Incorporate the owner's decisions and translate this plan to English.
-- [ ] Publish and validate PR 1 contracts and doubles.
+- [x] Prepare and validate PR 1 contracts and doubles (`e6ba5f1`, `920688a`).
+- [ ] Review and integrate the contract handoff with OPE-04 and AGT-02.
 - [ ] Deliver customer operations, restrictions, and the integrations with IAM, Messaging and Reservations.
 
 ## Decisions
@@ -94,7 +95,9 @@ Use `Refs #96` for partial deliveries. Collect evidence for all acceptance crite
 
 ## Validation
 
-- Plan revision checks cover local links, UTF-8 and `git diff --cached --check`. PR 1 adds focused shared/API/web lint, typecheck, build and contract tests as applicable. Validate CRM fixtures against both Zod and OpenAPI, exercise the mock HTTP paths, and verify the identity scenarios through the in-process double.
+- Plan revision checks passed for local links, UTF-8 and `git diff --cached --check`.
+- PR 1 verification passed for shared/API/web lint, typecheck and build, database build as an API dependency, and formatting on touched files. API suites passed with 209 unit tests and 12 E2E tests. The mock passed 21 HTTP checks covering listing, search, pagination, editing, restrictions and tenant isolation.
+- Redocly 2.78.0 reported zero errors and the existing `info-license` warning. Ajv validated 24 fixtures, 15 matching OpenAPI examples and 9 Zod/OpenAPI boundary cases. PostgreSQL runtime checks and real Messaging and IAM verification belong to the implementation cuts.
 - For implementation cuts, use the focused commands in [AGENTS.md](../../../AGENTS.md#focused-validation). Reuse database `db:check` and integration tests against PostgreSQL 18, customer contract E2E and the module graph check. Exercise retries, rollback, competing writes, A/B/A isolation and requester attribution.
 - Close only after verifying all acceptance criteria with the real dependencies and the [Definition of Done](../../../CONTRIBUTING.md#definition-of-done). Record actual validation and the implementation outcome in this file.
 
