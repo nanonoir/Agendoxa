@@ -26,6 +26,8 @@ export const JOB_KINDS = [
 export type JobKind = (typeof JOB_KINDS)[number];
 
 const JOB_KIND_SET: ReadonlySet<string> = new Set(JOB_KINDS);
+const UUID_PATTERN =
+  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i;
 
 const ALLOWED_ACTION_KEYS: ReadonlySet<string> = new Set([
   'version',
@@ -105,28 +107,40 @@ export function isJobKind(value: unknown): value is JobKind {
   return typeof value === 'string' && JOB_KIND_SET.has(value);
 }
 
+/** Canonical CON-02/03 UUID wire representation, without coercion. */
+export function normalizeJobUuid(value: unknown, field: string): string {
+  if (
+    typeof value !== 'string' ||
+    value.length !== 36 ||
+    !UUID_PATTERN.test(value)
+  ) {
+    throw new InvalidScheduledActionError(`${field} must be a UUID`);
+  }
+  return value.toLowerCase();
+}
+
 /**
  * Builds the canonical, collision-free deduplication key from the complete
  * logical identity `(tenantId, kind, targetId, generation)` (ADR-0005,
- * CON-03 INT-DM-03/04). Encoding each segment guarantees distinct generations
- * or targets never collide even if a segment contains `:`.
+ * CON-03 INT-DM-03/04). UUIDs are canonicalized and generation is encoded
+ * without changing its value, even if it contains `:`.
  */
 export function buildScheduledActionDedupeKey(
   identity: ScheduledActionIdentity,
 ): string {
-  const tenantId = assertNonEmptySegment(identity.tenantId, 'tenantId');
+  const tenantId = normalizeJobUuid(identity.tenantId, 'tenantId');
   if (!isJobKind(identity.kind)) {
     throw new InvalidScheduledActionError(
       `unknown kind: ${String(identity.kind)}`,
     );
   }
-  const targetId = assertNonEmptySegment(identity.targetId, 'targetId');
+  const targetId = normalizeJobUuid(identity.targetId, 'targetId');
   const generation = assertNonEmptySegment(identity.generation, 'generation');
 
   return [
-    encodeURIComponent(tenantId),
+    tenantId,
     identity.kind,
-    encodeURIComponent(targetId),
+    targetId,
     encodeURIComponent(generation),
   ].join(':');
 }
@@ -175,13 +189,13 @@ export function validateScheduledAction(input: unknown): ScheduledAction {
     }
   }
 
-  const tenantId = assertNonEmptySegment(record.tenantId, 'tenantId');
+  const tenantId = normalizeJobUuid(record.tenantId, 'tenantId');
   if (!isJobKind(record.kind)) {
     throw new InvalidScheduledActionError(
       `unknown kind: ${String(record.kind)}`,
     );
   }
-  const targetId = assertNonEmptySegment(record.targetId, 'targetId');
+  const targetId = normalizeJobUuid(record.targetId, 'targetId');
   const generation = assertNonEmptySegment(record.generation, 'generation');
   const dueAt = assertUtcInstant(record.dueAt);
   const dedupeKey = assertNonEmptySegment(record.dedupeKey, 'dedupeKey');

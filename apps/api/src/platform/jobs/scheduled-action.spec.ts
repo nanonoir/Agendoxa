@@ -7,12 +7,13 @@ import {
   UnsupportedJobVersionError,
   validateScheduledAction,
 } from './scheduled-action.js';
+import { validateCancelActionRef } from './scheduler-port.js';
 
 describe('ScheduledAction contract', () => {
   const baseInput = {
-    tenantId: 'tenant-1',
+    tenantId: 'a0000000-0000-4000-8000-000000000001',
     kind: 'booking.hold-expiry.v1' as const,
-    targetId: 'booking-42',
+    targetId: 'b0000000-0000-4000-8000-000000000042',
     generation: 'gen-1',
     dueAt: '2026-12-07T20:10:15.000Z',
   };
@@ -23,26 +24,85 @@ describe('ScheduledAction contract', () => {
     expect(action).toEqual({
       version: SCHEDULED_ACTION_VERSION,
       ...baseInput,
-      dedupeKey: 'tenant-1:booking.hold-expiry.v1:booking-42:gen-1',
+      dedupeKey: `${baseInput.tenantId}:${baseInput.kind}:${baseInput.targetId}:gen-1`,
     });
     expect(Object.isFrozen(action)).toBe(true);
   });
 
-  it('produces collision-free dedupe keys when segments contain colons', () => {
-    const first = buildScheduledActionDedupeKey({
-      tenantId: 't:1',
-      kind: 'conversation.group.v1',
-      targetId: 'conv-1',
-      generation: 'g:2',
-    });
-    const second = buildScheduledActionDedupeKey({
-      tenantId: 't',
-      kind: 'conversation.group.v1',
-      targetId: '1:conv-1:g',
-      generation: '2',
-    });
+  it('canonicalizes both UUIDs consistently in all entry points', () => {
+    const canonical = createScheduledAction(baseInput);
+    const upper = {
+      ...baseInput,
+      tenantId: baseInput.tenantId.toUpperCase(),
+      targetId: baseInput.targetId.toUpperCase(),
+    };
+    expect(buildScheduledActionDedupeKey(upper)).toBe(canonical.dedupeKey);
+    expect(createScheduledAction(upper)).toEqual(canonical);
+    expect(validateScheduledAction({ ...canonical, ...upper })).toEqual(
+      canonical,
+    );
+  });
 
-    expect(first).not.toBe(second);
+  it('keeps tenant, kind, target and generation independent', () => {
+    const identities = [
+      baseInput,
+      { ...baseInput, tenantId: baseInput.targetId },
+      { ...baseInput, targetId: baseInput.tenantId },
+      { ...baseInput, kind: 'conversation.group.v1' as const },
+      { ...baseInput, generation: 'g:2' },
+      { ...baseInput, generation: 'g%3A2' },
+      { ...baseInput, generation: ' g:2 ' },
+    ];
+    expect(new Set(identities.map(buildScheduledActionDedupeKey)).size).toBe(
+      identities.length,
+    );
+    expect(
+      createScheduledAction({ ...baseInput, generation: 'g:2' }).generation,
+    ).toBe('g:2');
+  });
+
+  it.each(['tenantId', 'targetId'] as const)('rejects invalid %s', (field) => {
+    const canonical = createScheduledAction(baseInput);
+    for (const value of [
+      'tenant-1',
+      `${baseInput[field]}\n`,
+      'a0000000-0000-4000-7000-000000000001',
+    ]) {
+      const invalid = { ...baseInput, [field]: value };
+      expect(() => buildScheduledActionDedupeKey(invalid)).toThrow(
+        InvalidScheduledActionError,
+      );
+      expect(() => createScheduledAction(invalid)).toThrow(
+        InvalidScheduledActionError,
+      );
+      expect(() =>
+        validateScheduledAction({ ...canonical, ...invalid }),
+      ).toThrow(InvalidScheduledActionError);
+    }
+  });
+
+  it('validates cancellation references and canonicalizes tenant and job IDs', () => {
+    const ref = {
+      tenantId: baseInput.tenantId,
+      kind: baseInput.kind,
+      jobId: baseInput.targetId,
+    };
+    expect(
+      validateCancelActionRef({
+        ...ref,
+        tenantId: ref.tenantId.toUpperCase(),
+        jobId: ref.jobId.toUpperCase(),
+      }),
+    ).toEqual(ref);
+    for (const invalid of [
+      { tenantId: 'tenant-a' },
+      { jobId: 'job-a' },
+      { kind: 'invalid' },
+    ]) {
+      expect(() => validateCancelActionRef({ ...ref, ...invalid })).toThrow(
+        InvalidScheduledActionError,
+      );
+    }
   });
 
   it('rejects unknown payload versions with UnsupportedJobVersionError', () => {
@@ -65,7 +125,7 @@ describe('ScheduledAction contract', () => {
     expect(() =>
       createScheduledAction({
         ...baseInput,
-        dedupeKey: 'tenant-1:booking.hold-expiry.v1:booking-42',
+        dedupeKey: `${baseInput.tenantId}:${baseInput.kind}:${baseInput.targetId}`,
       }),
     ).toThrow(InvalidScheduledActionError);
   });
