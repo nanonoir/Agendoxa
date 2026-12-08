@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BcryptPasswordHasher } from '../adapters/out/bcrypt-password-hasher.js';
 import {
   createPasswordVerifier,
@@ -98,6 +98,14 @@ async function verifier(
 }
 
 describe('PasswordVerifier', () => {
+  it('rejects invalid costs before hashing the decoy', async () => {
+    const hasher = new ScriptedHasher();
+    for (const cost of [3, 32, 12.5, NaN, Infinity]) {
+      await expect(verifier(hasher, open, cost)).rejects.toThrow(RangeError);
+    }
+    expect(hasher.hashes).toHaveLength(0);
+  });
+
   it('rejects passwords outside 1..72 UTF-8 bytes without changing them', async () => {
     const hasher = new ScriptedHasher();
     const passwords = await verifier(hasher);
@@ -272,6 +280,39 @@ describe('PasswordVerifier', () => {
     expect(await held).toBe('match');
     const created = await passwords.hash('another-secret');
     expect(created.ok).toBe(true);
+  });
+
+  it('skips an expired waiter before its timer fires and admits a live one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      const hasher = new ScriptedHasher();
+      const passwords = await verifier(hasher, {
+        concurrency: 1,
+        queueSize: 2,
+        waitMs: 20,
+      });
+      hasher.block(1);
+      const entered = hasher.nextEntry();
+      const held = passwords.verify('held', REAL, true);
+      await entered;
+
+      const expired = passwords.verify('expired', REAL, true);
+      clock.mockReturnValue(10);
+      const live = passwords.hash('live');
+      // Reach the deadline without running the queued timeout callbacks.
+      clock.mockReturnValue(20);
+      hasher.release();
+
+      await expect(expired).resolves.toBe('saturated');
+      await expect(live).resolves.toMatchObject({ ok: true });
+      await expect(held).resolves.toBe('mismatch');
+      expect(hasher.compares.map(({ password }) => password)).toEqual(['held']);
+      await expect(passwords.hash('next')).resolves.toMatchObject({ ok: true });
+    } finally {
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it('returns the shared slot when hash or compare fails', async () => {

@@ -74,19 +74,20 @@ export interface SessionLifecycleStore {
     verifiedSnapshot: string;
     session: SessionInsert;
   }): Promise<CommitResult>;
+  /** Both self-service writes recheck the initiator after acquiring the user lock. */
   changePassword(input: {
     userId: string;
     verifiedSnapshot: string;
     initiatingDigest: string;
     replacementCredential: string;
     replacement: SessionInsert;
-    at: Date;
+    clock: Clock;
   }): Promise<CommitResult>;
   closeOthers(input: {
     userId: string;
     verifiedSnapshot: string;
     initiatingDigest: string;
-    at: Date;
+    clock: Clock;
   }): Promise<CommitResult>;
   /** Change the credential and revoke every session without issuing one. */
   resetCredential(input: {
@@ -97,5 +98,6 @@ export interface SessionLifecycleStore {
   /** Enforce IAM-01's last-Admin invariant in the same write boundary. */
   deactivate(input: { userId: string; at: Date }): Promise<CommitResult>;
   findByDigest(tokenDigest: string): Promise<StoredSession | null>;
-  revokePresented(tokenDigest: string, at: Date): Promise<boolean>;
+  /** Check presence, revocation and expiry using the clock under the user lock. */
+  revokePresented(tokenDigest: string, clock: Clock): Promise<boolean>;
 }

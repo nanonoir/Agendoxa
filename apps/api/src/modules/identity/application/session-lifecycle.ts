@@ -1,5 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { SESSION_ABSOLUTE_LIFETIME_SECONDS } from '@agendoxa/shared';
+import {
+  SESSION_ABSOLUTE_LIFETIME_SECONDS,
+  signInPasswordSchema,
+} from '@agendoxa/shared';
 import {
   AuthenticationCore,
   type LoginResult,
@@ -48,8 +51,7 @@ export type IssuedSession = {
 export type SignInSessionResult =
   | ({ kind: 'authenticated'; userId: string } & IssuedSession)
   | Denied
-  | { kind: 'rejected' }
-  | { kind: 'unavailable' };
+  | { kind: 'rejected' };
 
 export type CloseOthersResult =
   | { kind: 'closed' }
@@ -143,7 +145,8 @@ export class SessionLifecycle {
         return { kind: 'invalid' };
       }
       const user = await this.deps.users.findById(session.userId);
-      if (!user?.active) return { kind: 'invalid' };
+      if (!user?.active || session.expiresAt <= this.deps.clock.now())
+        return { kind: 'invalid' };
       return {
         kind: 'active',
         userId: session.userId,
@@ -161,7 +164,7 @@ export class SessionLifecycle {
     try {
       const revoked = await this.deps.sessions.revokePresented(
         digest,
-        this.deps.clock.now(),
+        this.deps.clock,
       );
       return { kind: revoked ? 'revoked' : 'invalid' };
     } catch {
@@ -180,7 +183,7 @@ export class SessionLifecycle {
         userId: actor.userId,
         verifiedSnapshot: ready.snapshot,
         initiatingDigest: ready.digest,
-        at: this.deps.clock.now(),
+        clock: this.deps.clock,
       }),
     );
     return { kind: decision === 'committed' ? 'closed' : decision };
@@ -191,6 +194,8 @@ export class SessionLifecycle {
     currentPassword: string,
     nextPassword: string,
   ): Promise<PasswordChangeResult> {
+    if (!signInPasswordSchema.safeParse(nextPassword).success)
+      return { kind: 'validation' };
     const ready = await this.proof(actor, currentPassword);
     if (ready.kind !== 'ready') return ready;
     let hashed: PasswordHashResult;
@@ -213,7 +218,7 @@ export class SessionLifecycle {
         initiatingDigest: ready.digest,
         replacementCredential: hashed.verifier,
         replacement: minted.session,
-        at: minted.issuedAt,
+        clock: this.deps.clock,
       }),
     );
     if (decision !== 'committed') return { kind: decision };
