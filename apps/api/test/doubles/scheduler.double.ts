@@ -3,14 +3,13 @@
 // excluded from the API build.
 //
 // Mirrors `pg-boss@12.38.2` `exclusive` live-state deduplication and
-// transactional staging via `RecordingTransactionRunner.events` without
-// modifying `transaction-runner.double.ts`. It simulates NO real PostgreSQL
+// transactional staging via `RecordingTransactionRunner`. It simulates no real PostgreSQL
 // atomicity, durability, locking or crash recovery.
 import {
   EXTERNAL_SEND_NO_BLIND_RETRY_POLICY,
-  InvalidScheduledActionError,
   SAFE_DB_RETRY_POLICY,
   UnsupportedJobVersionError,
+  validateCancelActionRef,
   validateScheduledAction,
   type CancelActionRef,
   type JobExecutionContext,
@@ -64,7 +63,7 @@ type StagedOp =
 
 export interface DeterministicSchedulerOptions {
   readonly initialNow?: string | Date;
-  readonly runner?: RecordingTransactionRunner;
+  readonly runner: RecordingTransactionRunner;
   readonly policies?: Readonly<Partial<Record<JobKind, JobRetryPolicy>>>;
 }
 
@@ -105,17 +104,21 @@ export class DeterministicSchedulerDouble
   implements SchedulerPort, JobObservabilityPort
 {
   private nowMs: number;
-  private readonly runner?: RecordingTransactionRunner;
+  private readonly runner: RecordingTransactionRunner;
   private readonly policies: Readonly<Partial<Record<JobKind, JobRetryPolicy>>>;
   private readonly jobs = new Map<string, MutableJobRecord>();
   private readonly staged = new Map<TransactionScope, StagedOp[]>();
+  private readonly admission = new Map<
+    string,
+    { scope: TransactionScope; settled: Promise<void> }
+  >();
   private readonly failedDeltaByKind = new Map<JobKind, number>();
   private reconciledEventIndex = 0;
   private nextJobCounter = 1;
   private nextSequence = 1;
   readonly terminalFailures: JobTerminalFailureEvent[] = [];
 
-  constructor(options: DeterministicSchedulerOptions = {}) {
+  constructor(options: DeterministicSchedulerOptions) {
     this.nowMs = toEpochMs(options.initialNow ?? '2026-12-07T18:00:00.000Z');
     this.runner = options.runner;
     this.policies = { ...DEFAULT_POLICIES, ...options.policies };
@@ -140,68 +143,62 @@ export class DeterministicSchedulerDouble
     this.nowMs += ms;
   }
 
-  enqueue(
+  async enqueue(
     scope: TransactionScope,
     action: ScheduledAction,
   ): Promise<ScheduleResult> {
-    try {
-      this.reconcileRunnerEvents();
-      const validated = validateScheduledAction(action);
-      if (this.runner) {
-        this.runner.use(scope, 'scheduler.enqueue');
-      }
+    const validated = validateScheduledAction(action);
+    this.runner.use(scope, 'scheduler.enqueue', validated.tenantId);
+    await this.admit(scope, validated.tenantId);
+    this.runner.settlementOf(scope);
 
-      if (this.hasLiveDedupeKey(validated.kind, validated.dedupeKey, scope)) {
-        return Promise.resolve({ kind: 'already_scheduled' });
-      }
-
-      const job: MutableJobRecord = {
-        jobId: formatDeterministicJobId(this.nextJobCounter++),
-        kind: validated.kind,
-        rawPayload: validated,
-        dedupeKey: validated.dedupeKey,
-        tenantId: validated.tenantId,
-        targetId: validated.targetId,
-        generation: validated.generation,
-        state: 'created',
-        dueAtMs: Date.parse(validated.dueAt),
-        attempts: 0,
-        sequence: this.nextSequence++,
-      };
-
-      if (this.runner) {
-        this.stageOp(scope, { type: 'enqueue', job });
-      } else {
-        this.jobs.set(job.jobId, job);
-      }
-
-      return Promise.resolve({ kind: 'scheduled', jobId: job.jobId });
-    } catch (error) {
-      return Promise.reject(
-        error instanceof Error ? error : new Error(String(error)),
-      );
+    if (this.hasLiveDedupeKey(validated.kind, validated.dedupeKey, scope)) {
+      return { kind: 'already_scheduled' };
     }
+
+    const job: MutableJobRecord = {
+      jobId: formatDeterministicJobId(this.nextJobCounter++),
+      kind: validated.kind,
+      rawPayload: validated,
+      dedupeKey: validated.dedupeKey,
+      tenantId: validated.tenantId,
+      targetId: validated.targetId,
+      generation: validated.generation,
+      state: 'created',
+      dueAtMs: Date.parse(validated.dueAt),
+      attempts: 0,
+      sequence: this.nextSequence++,
+    };
+
+    this.stageOp(scope, { type: 'enqueue', job });
+    return { kind: 'scheduled', jobId: job.jobId };
   }
 
-  cancel(scope: TransactionScope, ref: CancelActionRef): Promise<void> {
-    try {
+  async cancel(scope: TransactionScope, ref: CancelActionRef): Promise<void> {
+    const validated = validateCancelActionRef(ref);
+    this.runner.use(scope, 'scheduler.cancel', validated.tenantId);
+    await this.admit(scope, validated.tenantId);
+    this.runner.settlementOf(scope);
+    this.stageOp(scope, { type: 'cancel', ref: validated });
+  }
+
+  // A production tenant lock serializes scheduler mutations. Wait for the
+  // current owner to settle, then apply its committed work before admitting
+  // the next scope; never return an ID that would lose a commit-time race.
+  private async admit(
+    scope: TransactionScope,
+    tenantId: string,
+  ): Promise<void> {
+    for (;;) {
+      const settled = this.runner.settlementOf(scope);
       this.reconcileRunnerEvents();
-      if (!ref.tenantId.trim() || !ref.jobId.trim()) {
-        throw new InvalidScheduledActionError(
-          'cancel ref requires non-empty tenantId and jobId',
-        );
+      const owner = this.admission.get(tenantId);
+      if (!owner) {
+        this.admission.set(tenantId, { scope, settled });
+        return;
       }
-      if (this.runner) {
-        this.runner.use(scope, 'scheduler.cancel');
-        this.stageOp(scope, { type: 'cancel', ref });
-      } else {
-        this.applyCancel(ref);
-      }
-      return Promise.resolve();
-    } catch (error) {
-      return Promise.reject(
-        error instanceof Error ? error : new Error(String(error)),
-      );
+      if (owner.scope === scope) return;
+      await owner.settled;
     }
   }
 
@@ -359,47 +356,26 @@ export class DeterministicSchedulerDouble
   }
 
   private reconcileRunnerEvents(): void {
-    if (!this.runner) return;
     while (this.reconciledEventIndex < this.runner.events.length) {
       const event = this.runner.events[this.reconciledEventIndex++];
       if (!event) continue;
-      if (event.type === 'commit') {
+      if (event.type === 'commit' || event.type === 'rollback') {
         const ops = this.staged.get(event.scope);
-        if (ops) {
+        if (event.type === 'commit' && ops) {
           for (const op of ops) {
             if (op.type === 'enqueue') {
-              if (
-                !this.hasCommittedLiveDedupeKey(op.job.kind, op.job.dedupeKey)
-              ) {
-                this.jobs.set(op.job.jobId, op.job);
-              }
+              this.jobs.set(op.job.jobId, op.job);
             } else {
               this.applyCancel(op.ref);
             }
           }
-          this.staged.delete(event.scope);
         }
-      } else if (event.type === 'rollback') {
         this.staged.delete(event.scope);
+        for (const [tenantId, owner] of this.admission) {
+          if (owner.scope === event.scope) this.admission.delete(tenantId);
+        }
       }
     }
-  }
-
-  private hasCommittedLiveDedupeKey(
-    kind: JobKind,
-    dedupeKey: string | null,
-  ): boolean {
-    if (!dedupeKey) return false;
-    for (const existing of this.jobs.values()) {
-      if (
-        existing.kind === kind &&
-        existing.dedupeKey === dedupeKey &&
-        isLiveState(existing.state)
-      ) {
-        return true;
-      }
-    }
-    return false;
   }
 
   private isCancelledByRef(
@@ -409,7 +385,7 @@ export class DeterministicSchedulerDouble
     return (
       job.jobId === ref.jobId &&
       job.kind === ref.kind &&
-      (job.tenantId === null || job.tenantId === ref.tenantId)
+      job.tenantId === ref.tenantId
     );
   }
 

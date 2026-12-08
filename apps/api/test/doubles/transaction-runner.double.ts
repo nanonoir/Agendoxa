@@ -16,7 +16,10 @@ export type RunnerEvent =
 export class RecordingTransactionRunner implements TransactionRunner {
   readonly events: RunnerEvent[] = [];
   private readonly current = new AsyncLocalStorage<TransactionScope>();
-  private readonly open = new Set<TransactionScope>();
+  private readonly open = new Map<
+    TransactionScope,
+    { tenantId: string; settled: Promise<void> }
+  >();
   private nextId = 1;
 
   async runInTenant<T>(
@@ -31,7 +34,8 @@ export class RecordingTransactionRunner implements TransactionRunner {
     const scope = Object.freeze({
       id: this.nextId++,
     }) as unknown as TransactionScope;
-    this.open.add(scope);
+    const { promise: settled, resolve } = Promise.withResolvers<void>();
+    this.open.set(scope, { tenantId, settled });
     this.events.push({ type: 'lockTenant', tenantId, scope });
     try {
       const result = await this.current.run(scope, () => work(scope));
@@ -42,6 +46,7 @@ export class RecordingTransactionRunner implements TransactionRunner {
       throw error;
     } finally {
       this.open.delete(scope);
+      resolve();
     }
   }
 
@@ -49,10 +54,24 @@ export class RecordingTransactionRunner implements TransactionRunner {
    * Lets a fake participant record that it used `scope` for `label`. Fails if
    * the scope does not belong to an open transaction of this runner.
    */
-  use(scope: TransactionScope, label: string): void {
-    if (!this.open.has(scope)) {
+  use(scope: TransactionScope, label: string, expectedTenantId?: string): void {
+    const transaction = this.open.get(scope);
+    if (!transaction) {
       throw new Error(`${label} used a scope outside an open transaction`);
     }
+    if (
+      expectedTenantId !== undefined &&
+      transaction.tenantId.toLowerCase() !== expectedTenantId
+    ) {
+      throw new Error(`${label} used a scope for another tenant`);
+    }
     this.events.push({ type: 'use', label, scope });
+  }
+
+  /** Settles after the commit/rollback event is recorded and the scope closes. */
+  settlementOf(scope: TransactionScope): Promise<void> {
+    const transaction = this.open.get(scope);
+    if (!transaction) throw new Error('Scope is outside an open transaction');
+    return transaction.settled;
   }
 }

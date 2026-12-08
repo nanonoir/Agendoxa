@@ -18,6 +18,7 @@ export {
   JOB_OBSERVABILITY_PORT,
   SAFE_DB_RETRY_POLICY,
   SCHEDULER_PORT,
+  validateCancelActionRef,
   type CancelActionRef,
   type JobExecutionContext,
   type JobHandler,
