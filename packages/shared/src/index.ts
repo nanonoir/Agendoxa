@@ -36,6 +36,9 @@ export {
   confirmedCrmBookingWithoutDepositSchema,
   createCrmBookingWithoutDepositRequestSchema,
   depositStateSchema,
+  freeSlotListSchema,
+  freeSlotSchema,
+  freeSlotsQuerySchema,
   supplementalDepositStateSchema,
   type AgendaException,
   type AgendaQuery,
@@ -51,6 +54,9 @@ export {
   type ConfirmedCrmBookingWithoutDeposit,
   type CreateCrmBookingWithoutDepositRequest,
   type DepositState,
+  type FreeSlot,
+  type FreeSlotList,
+  type FreeSlotsQuery,
   type SupplementalDepositState,
 } from "./contracts/bookings.js";
 export {

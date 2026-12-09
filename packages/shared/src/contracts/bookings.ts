@@ -223,19 +223,8 @@ function localDayCount(from: string, to: string) {
   return (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1;
 }
 
-// Query of GET /agenda. `resourceId` may repeat (up to 50); omitted, the
-// agenda covers every active resource.
-export const agendaQuerySchema = z
-  .strictObject({
-    from: localDateSchema,
-    to: localDateSchema,
-    resourceId: z
-      .union([uuidSchema, z.array(uuidSchema).max(50)])
-      .optional()
-      .transform((value) =>
-        value === undefined ? [] : Array.isArray(value) ? value : [value],
-      ),
-  })
+const localDayRangeSchema = z
+  .strictObject({ from: localDateSchema, to: localDateSchema })
   .refine(({ from, to }) => from <= to, {
     error: "Must not be earlier than from",
     path: ["to"],
@@ -245,6 +234,32 @@ export const agendaQuerySchema = z
     path: ["to"],
     params: { reason: "range_too_large" },
   });
+
+// Agenda accepts repeated resource IDs. Free-slots takes one optional ID.
+export const agendaQuerySchema = localDayRangeSchema.safeExtend({
+  resourceId: z
+    .union([uuidSchema, z.array(uuidSchema).max(50)])
+    .optional()
+    .transform((value) =>
+      value === undefined ? [] : Array.isArray(value) ? value : [value],
+    ),
+});
+
+export const freeSlotsQuerySchema = localDayRangeSchema.safeExtend({
+  serviceId: uuidSchema,
+  resourceId: uuidSchema.optional(),
+});
+
+export const freeSlotSchema = z.strictObject({
+  resourceId: uuidSchema,
+  startAt: instantSchema,
+  endAt: instantSchema,
+});
+
+export const freeSlotListSchema = z.strictObject({
+  serviceId: uuidSchema,
+  items: z.array(freeSlotSchema),
+});
 
 // Proposal of OPE-01, to confirm with Gonza and Nahuel: an agenda exception
 // also names the resource whose calendar it changes, or null for the tenant
@@ -279,3 +294,6 @@ export type BookingEventList = z.infer<typeof bookingEventListSchema>;
 export type AgendaQuery = z.infer<typeof agendaQuerySchema>;
 export type AgendaException = z.infer<typeof agendaExceptionSchema>;
 export type AgendaView = z.infer<typeof agendaViewSchema>;
+export type FreeSlotsQuery = z.infer<typeof freeSlotsQuerySchema>;
+export type FreeSlot = z.infer<typeof freeSlotSchema>;
+export type FreeSlotList = z.infer<typeof freeSlotListSchema>;

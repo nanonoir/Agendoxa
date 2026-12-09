@@ -2,7 +2,7 @@ import type { BookingSummary } from "@agendoxa/shared";
 import { StatusChip } from "@/components/status-chip";
 import { clock } from "./agenda-time";
 
-// One booking in a professional's list. The status is always the chip's
+// One booking on a professional's timeline. The status is always the chip's
 // text; HOLD gets a dashed edge (provisional) and terminal bookings recede to
 // the surface, so the state never depends on color alone.
 export function BookingBlock({
@@ -14,15 +14,37 @@ export function BookingBlock({
   timeZone: string;
   now: number;
 }) {
+  const minutes =
+    (Date.parse(booking.endAt) - Date.parse(booking.startAt)) / 60_000;
   const name =
     booking.attendeeName ?? booking.customer.fullName ?? "Cliente sin nombre";
   const note = bookingNote(booking, timeZone, now);
   const terminal =
     booking.status === "COMPLETED" || booking.status === "NO_SHOW";
+  const short = minutes < 30;
+  const start = clock(booking.startAt, timeZone);
+  const end = clock(booking.endAt, timeZone);
+  const endTime = (
+    <>
+      –<time dateTime={booking.endAt}>{end}</time>
+    </>
+  );
+  const time = (
+    <p className="shrink-0 font-mono whitespace-nowrap">
+      <time dateTime={booking.startAt}>{start}</time>
+      {short ? <span className="sr-only">{endTime}</span> : endTime}
+    </p>
+  );
 
+  // Its height is its duration. A short booking shows one row (start, name
+  // and status); its end time, service and note stay in the DOM as sr-only
+  // text and in the title. A long booking clips whatever does not fit.
   return (
     <article
-      className={`space-y-0.5 rounded-md border px-3 py-2 text-sm ${
+      title={`${name}, ${booking.service.name}, ${start}–${end}${
+        note ? `. ${note}` : ""
+      }`}
+      className={`h-full overflow-hidden rounded-md border px-2 py-1 text-xs leading-4 ${
         booking.status === "HOLD"
           ? "border-dashed border-accent bg-background"
           : terminal
@@ -30,19 +52,31 @@ export function BookingBlock({
             : "border-border bg-background"
       }`}
     >
-      <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
-        <p className="font-mono text-xs leading-5 whitespace-nowrap">
-          <time dateTime={booking.startAt}>
-            {clock(booking.startAt, timeZone)}
-          </time>
-          –
-          <time dateTime={booking.endAt}>{clock(booking.endAt, timeZone)}</time>
-        </p>
-        <StatusChip status={booking.status} />
-      </div>
-      <h3 className="wrap-anywhere font-semibold">{name}</h3>
-      <p className="text-muted">{booking.service.name}</p>
-      {note ? <p className="text-xs font-medium">{note}</p> : null}
+      {short ? (
+        <div className="flex items-center gap-1.5">
+          {time}
+          <h3 className="min-w-0 flex-1 truncate font-semibold">{name}</h3>
+          <p className="sr-only">
+            {booking.service.name}
+            {note ? `. ${note}` : null}
+          </p>
+          <StatusChip status={booking.status} compact />
+        </div>
+      ) : (
+        <>
+          <div className="flex items-start justify-between gap-2">
+            {time}
+            <StatusChip status={booking.status} />
+          </div>
+          <h3 className="truncate text-sm leading-4 font-semibold">
+            {name}{" "}
+            <span className="text-xs font-normal text-muted">
+              {booking.service.name}
+            </span>
+          </h3>
+          {note ? <p className="truncate font-medium">{note}</p> : null}
+        </>
+      )}
     </article>
   );
 }
