@@ -1687,7 +1687,7 @@ paths:
         - $ref: '#/components/parameters/BookingId'
       responses:
         '200':
-          description: Events ordered by occurrence, not paginated. The first is CREATED.
+          description: Events ordered by occurrence, not paginated. Never empty; the first is CREATED with a null `fromStatus`.
           content:
             application/json:
               schema:
@@ -1697,8 +1697,6 @@ paths:
                   $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/events'
                 whatsappEvents:
                   $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/whatsappEvents'
-                emptyEvents:
-                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/emptyEvents'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4543,11 +4541,13 @@ components:
           $ref: '#/components/schemas/Instant'
       additionalProperties: false
     BookingEventList:
+      description: The history of one booking. Creating a booking always writes its CREATED event, so it is never empty.
       type: object
       required: [items]
       properties:
         items:
           type: array
+          minItems: 1
           items:
             $ref: '#/components/schemas/BookingEvent'
       additionalProperties: false

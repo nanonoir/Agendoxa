@@ -54,7 +54,7 @@ describe('OPE-02 booking contracts', () => {
       const detail = responses[key]?.value;
       expect(bookingDetailSchema.parse(detail), key).toEqual(detail);
     }
-    for (const key of ['events', 'whatsappEvents', 'emptyEvents']) {
+    for (const key of ['events', 'whatsappEvents']) {
       const events = responses[key]?.value;
       expect(bookingEventListSchema.parse(events), key).toEqual(events);
     }
@@ -135,10 +135,6 @@ describe('OPE-02 booking contracts', () => {
     ] as const) {
       const times = events.items.map(({ occurredAt }) => occurredAt);
       expect(times).toEqual([...times].sort());
-      expect(events.items[0]).toMatchObject({
-        eventType: 'CREATED',
-        fromStatus: null,
-      });
       expect(events.items.at(-1)?.toStatus).toBe(detail.booking.status);
     }
     expect(
@@ -146,6 +142,35 @@ describe('OPE-02 booking contracts', () => {
         ({ lateChangeKind }) => lateChangeKind,
       ),
     ).toContain('LATE_RESCHEDULE');
+  });
+
+  it('rejects an empty history: creating a booking always writes CREATED', () => {
+    expect(
+      bookingEventListSchema.safeParse({ items: [] }).error?.issues,
+    ).toMatchObject([{ code: 'too_small', path: ['items'] }]);
+  });
+
+  it('starts every fixture history with CREATED and a null fromStatus', () => {
+    // A history is any list response without a cursor; pages carry one.
+    const histories = Object.entries(responses).filter(
+      ([, { value }]) =>
+        typeof value === 'object' &&
+        value !== null &&
+        'items' in value &&
+        !('nextCursor' in value),
+    );
+
+    expect(histories.map(([key]) => key).sort()).toEqual([
+      'events',
+      'whatsappEvents',
+    ]);
+    for (const [key, { value }] of histories) {
+      const { items } = bookingEventListSchema.parse(value);
+      expect(items[0], key).toMatchObject({
+        eventType: 'CREATED',
+        fromStatus: null,
+      });
+    }
   });
 
   it('names a membership only for a MEMBER actor', () => {

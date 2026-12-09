@@ -472,11 +472,6 @@
           }
         ]
       }
-    },
-    "emptyEvents": {
-      "value": {
-        "items": []
-      }
     }
   },
   "createRequests": {

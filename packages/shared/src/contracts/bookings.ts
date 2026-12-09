@@ -210,9 +210,10 @@ export const bookingEventSchema = z
   );
 
 // Response of GET /bookings/{id}/events, ordered by occurrence. CON-02 does
-// not paginate the history.
+// not paginate the history, and it is never empty: creating a booking always
+// writes its CREATED event, the first one, with a null fromStatus.
 export const bookingEventListSchema = z.strictObject({
-  items: z.array(bookingEventSchema),
+  items: z.array(bookingEventSchema).min(1),
 });
 
 // Agenda and free slots accept at most 14 local days, both ends inclusive
