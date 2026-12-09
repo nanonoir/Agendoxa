@@ -48,10 +48,21 @@ if (-not $WahaApiKey) {
   $WahaApiKey = ([System.BitConverter]::ToString($bytes)).Replace('-', '').ToLowerInvariant()
   Write-Host '[1/7] Generada WAHA_QUAL_API_KEY efímera local (solo en memoria de esta sesión).'
 }
+$runtimeDir = Join-Path $PSScriptRoot '.runtime'
+New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
+
 if (-not $env:MESSAGING_CREDENTIALS_KEY) {
-  $kbytes = New-Object byte[] 32
-  [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($kbytes)
-  $env:MESSAGING_CREDENTIALS_KEY = ([System.BitConverter]::ToString($kbytes)).Replace('-', '').ToLowerInvariant()
+  $credKeyFile = Join-Path $runtimeDir 'credentials.key'
+  if (Test-Path $credKeyFile) {
+    $env:MESSAGING_CREDENTIALS_KEY = (Get-Content $credKeyFile -Raw).Trim()
+    Write-Host '[1/7] Reutilizada MESSAGING_CREDENTIALS_KEY local desde .runtime/credentials.key.'
+  } else {
+    $kbytes = New-Object byte[] 32
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($kbytes)
+    $env:MESSAGING_CREDENTIALS_KEY = ([System.BitConverter]::ToString($kbytes)).Replace('-', '').ToLowerInvariant()
+    Set-Content -Path $credKeyFile -Value $env:MESSAGING_CREDENTIALS_KEY -NoNewline
+    Write-Host '[1/7] Generada MESSAGING_CREDENTIALS_KEY local en .runtime/credentials.key (ignorado por Git).'
+  }
 }
 
 $env:NODE_ENV = 'development'

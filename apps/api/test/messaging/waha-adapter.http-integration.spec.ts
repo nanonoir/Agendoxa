@@ -689,4 +689,153 @@ describe('WAHA/GOWS adapters · simulated HTTP integration (MSG-03 I4)', () => {
       }
     }
   });
+
+  it('skips PUT restart when existing SCAN_QR_CODE webhook config already matches, starts STOPPED sessions, and PUTs only on drift/rotation', async () => {
+    const primary = identityAndAttributionFixtures.activePrimary;
+    let currentSecret = 'initial-hmac-secret-for-qr-regression-test';
+    let sessionStatus = 'SCAN_QR_CODE';
+    let storedWebhookKey = currentSecret;
+    let putCount = 0;
+    let startCount = 0;
+
+    const mock = await startMockWahaServer((req, res, bodyText) => {
+      if (
+        req.method === 'GET' &&
+        req.url === `/api/sessions/${primary.providerInstanceKey}`
+      ) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            name: primary.providerInstanceKey,
+            status: sessionStatus,
+            config: {
+              webhooks: [
+                {
+                  url: `http://127.0.0.1:3001/api/v1/webhooks/waha/${encodeURIComponent(primary.connectionId)}`,
+                  events: ['message.any', 'message.ack', 'session.status'],
+                  hmac: { key: storedWebhookKey },
+                },
+              ],
+            },
+          }),
+        );
+        return;
+      }
+
+      if (
+        req.method === 'PUT' &&
+        req.url === `/api/sessions/${primary.providerInstanceKey}`
+      ) {
+        putCount += 1;
+        const parsed = JSON.parse(bodyText) as {
+          config?: { webhooks?: Array<{ hmac?: { key?: string } }> };
+        };
+        storedWebhookKey = parsed.config?.webhooks?.[0]?.hmac?.key ?? '';
+        // Simulate real WAHA/GOWS behavior: PUT restarts the session into STARTING.
+        sessionStatus = 'STARTING';
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            name: primary.providerInstanceKey,
+            status: sessionStatus,
+          }),
+        );
+        return;
+      }
+
+      if (
+        req.method === 'POST' &&
+        req.url === `/api/sessions/${primary.providerInstanceKey}/start`
+      ) {
+        startCount += 1;
+        sessionStatus = 'SCAN_QR_CODE';
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            name: primary.providerInstanceKey,
+            status: sessionStatus,
+          }),
+        );
+        return;
+      }
+
+      if (
+        req.method === 'GET' &&
+        req.url === `/api/${primary.providerInstanceKey}/auth/qr?format=raw`
+      ) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ value: '2@live-qr-without-restart-loop' }));
+        return;
+      }
+
+      res.writeHead(404).end();
+    });
+    openServers.push(mock.server);
+
+    const config = validateWahaAdapterConfig({
+      baseUrl: mock.baseUrl,
+      apiKey: 'waha-test-api-key-1234567890',
+      webhookCallbackUrl: 'http://127.0.0.1:3001/api/v1/webhooks/waha',
+    });
+    const httpClient = new WahaHttpClient({ config });
+    const lifecycle = new WahaSessionLifecycleAdapter({
+      config,
+      httpClient,
+      secretResolver: {
+        resolveVerificationKeys: () => Promise.resolve([currentSecret]),
+        resolveActiveKey: () => Promise.resolve(currentSecret),
+      },
+      now: () => FIXTURE_TIMESTAMPS.receivedAt,
+    });
+
+    // 1. Existing SCAN_QR_CODE session with matching webhook config MUST NOT call PUT.
+    const ensuredQr = await lifecycle.ensureInstance({
+      tenantId: primary.tenantId,
+      connectionId: primary.connectionId,
+      providerInstanceKey: primary.providerInstanceKey,
+      webhookCredentialRef: webhookAuthenticationFixtures.primaryCredential,
+    });
+    expect(ensuredQr).toEqual({
+      kind: 'ready',
+      providerInstanceKey: primary.providerInstanceKey,
+      alreadyExisted: true,
+    });
+    expect(putCount).toBe(0);
+    expect(startCount).toBe(0);
+
+    // readQr immediately succeeds because session was NOT restarted into STARTING.
+    const qr = await lifecycle.readQr({
+      tenantId: primary.tenantId,
+      connectionId: primary.connectionId,
+      providerInstanceKey: primary.providerInstanceKey,
+    });
+    expect(qr.kind).toBe('challenge');
+    if (qr.kind === 'challenge') {
+      expect(qr.challenge.qrData).toBe('2@live-qr-without-restart-loop');
+    }
+
+    // 2. STOPPED session with matching config starts cleanly via POST /start without PUT.
+    sessionStatus = 'STOPPED';
+    const ensuredStopped = await lifecycle.ensureInstance({
+      tenantId: primary.tenantId,
+      connectionId: primary.connectionId,
+      providerInstanceKey: primary.providerInstanceKey,
+      webhookCredentialRef: webhookAuthenticationFixtures.primaryCredential,
+    });
+    expect(ensuredStopped.kind).toBe('ready');
+    expect(startCount).toBe(1);
+    expect(putCount).toBe(0);
+
+    // 3. After HMAC secret rotation, ensureInstance MUST call PUT to sync the new active key.
+    currentSecret = 'rotated-hmac-secret-for-qr-regression-test';
+    const ensuredRotated = await lifecycle.ensureInstance({
+      tenantId: primary.tenantId,
+      connectionId: primary.connectionId,
+      providerInstanceKey: primary.providerInstanceKey,
+      webhookCredentialRef: webhookAuthenticationFixtures.primaryCredential,
+    });
+    expect(ensuredRotated.kind).toBe('ready');
+    expect(putCount).toBe(1);
+    expect(storedWebhookKey).toBe(currentSecret);
+  });
 });
