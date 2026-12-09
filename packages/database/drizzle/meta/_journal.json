@@ -43,6 +43,13 @@
       "when": 1796725239196,
       "tag": "0005_catalog-query-indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796761291577,
+      "tag": "0006_user-sessions",
+      "breakpoints": true
     }
   ]
 }
