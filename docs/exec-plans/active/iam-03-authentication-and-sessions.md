@@ -172,6 +172,7 @@ Carry forward PR #145. Require coordination across all affected businesses in th
 - [x] 3A schema and reads accepted after independent revalidation. `0005` was
   the local cut's numbering; PR #171 adds `0006_user-sessions` on top of
   `0005_catalog-query-indexes`, already integrated into `develop`.
+- [x] 3B issue and presented-session revocation accepted after independent revalidation; no HTTP wiring.
 - [ ] Deliveries 3 and 4 independently reviewed and accepted with real integration.
 
 **Delivery 1 evidence:** independent initial review found four contract gaps. Fix preserved `session_required` for absent, expired or revoked sessions, declared `no-store` across all 13 session responses, aligned schema metadata, and removed non-wire public exports. Re-review passed with no blockers. Shared build, shared/API lint and typecheck, and 15 focused session/catalog tests passed. Functional scope: 435 lines including fixtures and tests; no runtime or real writes. ACC-01 confirmation of `origin_not_allowed` remains a coordination item, not a new authentication decision.
@@ -231,6 +232,8 @@ The self-service password-change contract must handle a lost replacement cookie 
 
 **Coordination check:** `develop` presently has case-sensitive `users.email` uniqueness, nullable `credential_ref`, and no production membership/user writers for these commands. No written confirmation of the cross-lane protocol, stored credential policy, ACC-01 parity or the OPS-01 proxy/IP configuration was found. Synthetic PG adapter work can proceed without deciding the real-data policy or assuming that external writers honor the locks. Do not enable dependent runtime paths or claim consumer integration without those confirmations.
 
+**Follow-through from 3A/3B:** a `FOR NO KEY UPDATE` lock serializes session writers but does not prevent an insert from taking the user FK's `KEY SHARE`. For 3E verify the stronger user lock or equivalent predicate protection, keep the membership re-read, and coordinate the writer protocol before any operator exposure. For 3F, collect D1 diagnostics before the lifecycle converts storage errors into `unavailable`, and sanitize read errors as well as write errors; Drizzle read errors can carry an email or digest as a parameter. Do not classify arbitrary five-character platform error codes as PostgreSQL SQLSTATE in diagnostic data.
+
 ## Validation
 
 | Stage | Focused verification |
@@ -253,6 +256,10 @@ Run focused checks and independent acceptance review per unit, locally (no CI on
 **Delivery 3 baseline:** selected Node 24.23.0 / pnpm 12.16.1 and confirmed PostgreSQL 18.7 in a dedicated loopback-only test Compose project. A stale `shared/dist` initially caused two focused contract failures; after rebuilding `@agendoxa/shared`, all 28 focused admission, lifecycle and contract tests passed. The three platform HTTP error tests and ten real transaction-runner integration tests also passed; they are baseline evidence for preserving INF-01, not validation of the new session adapter. No product data was used.
 
 **3A review evidence:** on Node 24.23.0 and PostgreSQL 18.7, independent review passed 92 database integration tests (fresh and upgraded database), 18 API integration tests, 28 focused Identity unit tests, workspace builds, lint, typecheck, format, `db:check`, and a no-op schema generation check. The reviewer requested direct coverage of business-metadata failure and current architecture documentation. The fix checks both error and missing-metadata paths with a healthy database; independent revalidation passed all four focused read tests plus lint/typecheck, formatting, and `git diff --check`, with no findings left. Implementation `f1536ad` on `feat/82-session-schema`, against `b230997`: functional `+596/-3` (599 including SQL/tests), generated metadata `+2541/-0`; documentation measured separately; no lockfile changes. No runtime module/routes or production writes are part of 3A.
+
+**3B review evidence:** Node 24.23.0 / PostgreSQL 18.7; independent review passed 11 focused read/write integration cases, 10 lifecycle unit cases and API lint, typecheck, build and format. Separate connections observed the user lock, expiry while waiting, isolation and persistence after reopening a pool. Timeout and failed-commit scenarios preserved persisted state and returned/discarded the connection as applicable. The reviewer requested a redaction regression where the underlying error actually contains secrets. Fix added a duplicate-digest INSERT control and asserted that the writer strips SQL, digest, CSRF and cause, while preserving prior rollback coverage. Fix passed all eight write cases; no production code changed during this correction.
+
+**3B acceptance:** independent revalidation passed the eight write cases and 26 API integration cases, plus lint/typecheck, formatting and diff checks. One idle-connection warning in Fix validation did not recur during independent checks; its cause was not established. Implementation `7b2342a` on `feat/82-session-writes`, against `2c95d22`: functional `+498/-0`, no generated metadata or lockfile changes.
 
 ## Final implementation outcome
 
