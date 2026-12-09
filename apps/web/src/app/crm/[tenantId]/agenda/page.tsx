@@ -1,4 +1,9 @@
-import { localDateSchema, uuidSchema, type AgendaView } from "@agendoxa/shared";
+import {
+  localDateSchema,
+  uuidSchema,
+  type AgendaException,
+  type AgendaView,
+} from "@agendoxa/shared";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
@@ -10,6 +15,7 @@ import {
 } from "@/lib/api/agenda";
 import { ApiHttpError } from "@/lib/api/http-client";
 import {
+  clock,
   localDate,
   longDate,
   minuteOfDay,
@@ -113,7 +119,15 @@ async function AgendaContent({ params, searchParams }: Props) {
   const shown = new Set(resources.map(({ id }) => id));
   const minute = (instant: string | number) =>
     minuteOfDay(instant, date, timezone);
-  const spans = bookings.filter(({ resource }) => shown.has(resource.id));
+  // Bands of the tenant calendar (resourceId null) cross every column.
+  const exceptions = agenda.exceptions.filter(
+    (exception) =>
+      exception.resourceId === null || shown.has(exception.resourceId),
+  );
+  const spans = [
+    ...bookings.filter(({ resource }) => shown.has(resource.id)),
+    ...exceptions,
+  ];
   const startHour = Math.min(
     9,
     ...spans.map((span) => Math.floor(minute(span.startAt) / 60)),
@@ -252,19 +266,35 @@ async function AgendaContent({ params, searchParams }: Props) {
                     className="relative"
                     style={body}
                   >
-                    {bookings
-                      .filter((booking) => booking.resource.id === resource.id)
-                      .map((booking) => (
+                    {[
+                      ...exceptions.filter(
+                        (item) =>
+                          item.resourceId === null ||
+                          item.resourceId === resource.id,
+                      ),
+                      ...bookings.filter(
+                        (item) => item.resource.id === resource.id,
+                      ),
+                    ]
+                      .sort((a, b) => a.startAt.localeCompare(b.startAt))
+                      .map((item) => (
                         <li
-                          key={booking.id}
-                          className="absolute inset-x-1"
-                          style={place(booking)}
+                          key={item.id}
+                          className={`absolute ${"kind" in item ? "inset-x-0" : "inset-x-1 z-10"}`}
+                          style={place(item)}
                         >
-                          <BookingBlock
-                            booking={booking}
-                            timeZone={timezone}
-                            now={now}
-                          />
+                          {"kind" in item ? (
+                            <ExceptionBand
+                              exception={item}
+                              timeZone={timezone}
+                            />
+                          ) : (
+                            <BookingBlock
+                              booking={item}
+                              timeZone={timezone}
+                              now={now}
+                            />
+                          )}
                         </li>
                       ))}
                   </ol>
@@ -275,5 +305,51 @@ async function AgendaContent({ params, searchParams }: Props) {
         )}
       </div>
     </>
+  );
+}
+
+// A block (closed time, hatched) or an extra opening (dotted edge). The kind
+// is written, so neither depends on color; tenant-wide ones say so.
+function ExceptionBand({
+  exception,
+  timeZone,
+}: {
+  exception: AgendaException;
+  timeZone: string;
+}) {
+  const block = exception.kind === "BLOCK";
+  return (
+    <div
+      data-band
+      className={`h-full overflow-hidden px-2 py-1 text-xs leading-4 text-muted ${
+        block ? "" : "border-y border-dotted border-muted"
+      }`}
+      style={
+        block
+          ? {
+              backgroundImage:
+                "repeating-linear-gradient(135deg, var(--color-border) 0 2px, transparent 2px 8px)",
+            }
+          : undefined
+      }
+    >
+      <p className="truncate">
+        <span className="font-semibold text-foreground">
+          {block ? "Bloqueo" : "Apertura extra"}
+        </span>{" "}
+        <span className="font-mono">
+          {clock(exception.startAt, timeZone)}–
+          {clock(exception.endAt, timeZone)}
+        </span>
+      </p>
+      <p className="truncate">
+        {[
+          exception.resourceId === null ? "Todo el negocio" : null,
+          exception.reason,
+        ]
+          .filter(Boolean)
+          .join(": ")}
+      </p>
+    </div>
   );
 }
