@@ -1,6 +1,6 @@
 # AGT-02 — Herramientas y contexto autorizado
 
-**Estado:** ExecPlan aprobado sobre `origin/develop` (`e83b248`). Este corte (#183) entrega hasta I3 con dobles y runtime v2. I4–I7 corresponden a los cortes siguientes; I8–I11 siguen bloqueados y `#119` permanece abierto. Sin operaciones comerciales reales habilitadas.
+**Estado:** ExecPlan aprobado sobre `origin/develop` (`e83b248`). Este corte (#184) entrega hasta I5 con dobles y runtime v2. I6–I7 corresponden al siguiente corte; I8–I11 siguen bloqueados y `#119` permanece abierto. Sin operaciones comerciales reales habilitadas.
 
 ## Objetivo
 
@@ -79,8 +79,8 @@ Concentrar contratos locales, puerto de autoridad y ejecutor en un subdirectorio
 | **I1 — Ejecutor, puerto de autoridad y lecturas de perfil/catálogo** | PR 1 | **Implementado (dobles)** | Contratos locales sobre `CustomerContext` existente (C4A), puerto de autoridad por invocación sin caché (C2A/C3A), allowlist y despacho; `getBusinessInformation`, `listServices` y dobles. Probar contexto ausente/inválido, autoridad rechazada o fallo técnico cerrado, nombre desconocido, operaciones de personal y diferidas, argumentos extra (tenant, requester, roles, precio), cero llamadas a fachadas ante rechazo de entrada y proyección sin campos internos. | D5A aprobada. |
 | **I2 — Disponibilidad y reservas propias** | PR 2 | **Implementado (dobles)** | `findFreeSlots` y `listOwnBookings` con dobles; validar tenant, solicitante, alcance y revisión vigente. | I1. |
 | **I3 — Conexión acotada con AGT-01** | PR 2 | **Implementado** | Runtime v2 cerrado por defecto; validar proyección, rechazo de v1 en memoria y PG18, recuperación v2 y grafo de módulos. | I2 y D4A. |
-| **I4 — Preparación y HOLD simulados** | PR 3 | Planificado | Preparación sin ocupación y HOLD sin confirmación; validar alcance, restricciones y admisión con takeover o ambigüedad. | PR 2. Sin persistencia en `agent`. |
-| **I5 — Confirmación y replay simulados** | PR 3 | Planificado | Validar vigencia, condiciones y seña; probar replay, conflicto de huella, conciliación y recuperación durante takeover (D3A). | I4. |
+| **I4 — Preparación y HOLD simulados** | PR 3 | **Implementado (dobles)** | Preparación sin ocupación y HOLD sin confirmación; validar alcance, restricciones y admisión con takeover o ambigüedad. | PR 2. Sin persistencia en `agent`. |
+| **I5 — Confirmación y replay simulados** | PR 3 | **Implementado (dobles)** | Validar vigencia, condiciones y seña; probar replay, conflicto de huella, conciliación y recuperación durante takeover (D3A). | I4. |
 | **I6 — Cancelación simulada** | PR 4 | Planificado | Confirmación fresca, alcance, aceptación tardía y proyección financiera conservadora. | PR 3. |
 | **I7 — Reprogramación simulada** | PR 4 | Planificado | Alcance de ambos extremos, condiciones vigentes, aceptación tardía y preservación de la reserva ante rechazo. | I6. |
 | **I8 — Lecturas reales por fachada** | Post-deps | **Bloqueado** | Reemplazar dobles de lectura y autoridad de lectura en composición de integración sin habilitar tráfico productivo. Demostrar con PostgreSQL perfiles/servicios autorizados, disponibilidad acotada y reservas propias sin filtrar datos ajenos ni etiquetas internas. Divisible por grupos (I8a perfil/catálogo; I8b disponibilidad/reservas). | PR 1–PR 2 + `MSG-04` real + `IAM-05` + `CAT-01..03` contratos internos + `RES-02/03` + `CLI-01` real. Puede avanzar sin esperar PR 3–PR 4. |
@@ -116,7 +116,7 @@ Corregir primero I1 (lecturas durante takeover); propagar por merge al corte I2�
 - [x] Aprobación final del ExecPlan reconciliado, decisiones D4A/D5A/D6A y política de entregas (≤2.000 líneas manuales por PR).
 - [x] #182 (I1): corregir y validar lecturas autorizadas durante takeover.
 - [x] #183 (I2–I3): lecturas restantes y runtime v2; compuertas de versión independientes del retiro.
-- [ ] #184 (I4–I5): preparación, HOLD y confirmación.
+- [x] #184 (I4–I5): recuperación obligatoria para mutar, condiciones de HOLD y huella completa al preparar el destino.
 - [ ] #185 (I6–I7): cancelación, reprogramación y validación acumulada.
 - [ ] I8–I11: resolver gates/coordinaciones pendientes, integrar y validar con dependencias reales.
 - [ ] Reconciliar documentación y registrar resultado antes de archivar el plan en `completed/`.
@@ -124,6 +124,8 @@ Corregir primero I1 (lecturas durante takeover); propagar por merge al corte I2�
 **#182 — evidencia:** `test/agent-tools-reads.spec.ts`, RED por denegación de lectura durante takeover y GREEN 40/40; typecheck y lint del API en verde. PostgreSQL y runtime v2 corresponden a cortes posteriores.
 
 **#183 — evidencia:** RED en grafo directo en memoria (admitía un lote nuevo) y durable PG18 (trataba v1 retirado como superseded). GREEN: 103 pruebas focalizadas, incluido el grafo de módulos; 11 de integración PG18.7, incluido provisionamiento; typecheck, lint, Prettier de archivos tocados y `git diff --check` en verde.
+
+**#184 — evidencia:** RED: sin recuperación `createHold` escribió. Los cuatro casos materiales del HOLD pasaban sin cambios productivos y detectaron alteraciones temporales de la comparación y la compuerta de seña. GREEN: 114 pruebas focalizadas, typecheck, lint, formato focalizado y `git diff --check`.
 
 ## Resultado final de implementación
 

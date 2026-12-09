@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   normalizeResourceScope,
   type AuthorityDenialReason,
@@ -6,8 +7,11 @@ import {
 } from './authority.port.js';
 import type {
   AuthorizedToolContext,
+  CustomerContext,
   CustomerToolExecutor,
   EnabledToolName,
+  MutatingToolName,
+  OperationAdmissionIdentity,
   OperationContext,
   Refusal,
   RefusalCode,
@@ -28,6 +32,18 @@ import {
 
 const FALLBACK_REQUEST_ID = '00000000-0000-4000-8000-000000000000';
 
+const MUTATING_TOOLS = new Set<MutatingToolName>([
+  'createHold',
+  'confirmHoldWithoutDeposit',
+]);
+
+const RECOVERY_ELIGIBLE_DENIALS = new Set<AuthorityDenialReason>([
+  'takeover_active',
+  'control_superseded',
+  'connection_paused',
+  'ai_disabled',
+]);
+
 export interface CentralizedToolExecutorOptions {
   readonly authority: CustomerAuthorityResolver;
   readonly ports: CustomerToolPorts;
@@ -38,10 +54,7 @@ function refused<T>(
   reason: string,
   requestId: Uuid,
 ): ToolResult<T> {
-  return {
-    kind: 'refused',
-    error: { code, reason, requestId },
-  };
+  return { kind: 'refused', error: { code, reason, requestId } };
 }
 
 function mapAuthorityDenial(
@@ -62,16 +75,55 @@ function mapAuthorityDenial(
   }
 }
 
-function operationKindOf(_tool: EnabledToolName): AuthorityOperationKind {
-  return 'read';
+function isMutatingTool(tool: EnabledToolName): tool is MutatingToolName {
+  return MUTATING_TOOLS.has(tool as MutatingToolName);
+}
+
+function operationKindOf(tool: EnabledToolName): AuthorityOperationKind {
+  if (tool === 'prepareCustomerAction') return 'prepare';
+  return isMutatingTool(tool) ? 'mutation' : 'read';
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (typeof value === 'object' && value !== null) {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) {
+        sorted[key] = canonicalize(entry);
+      }
+    }
+    return sorted;
+  }
+  return value;
+}
+
+/** Stable SHA-256 fingerprint for D3A operation identity conflict checks. */
+export function computeOperationFingerprint(
+  customer: CustomerContext,
+  tool: MutatingToolName,
+  input: unknown,
+): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        customer.tenantId.toLowerCase(),
+        customer.connectionId.toLowerCase(),
+        customer.requesterId.toLowerCase(),
+        tool,
+        canonicalize(input),
+      ]),
+    )
+    .digest('hex');
 }
 
 /**
- * Centralized tool executor (D2A, C2A–C4A):
+ * Centralized tool executor (D2A, D3A, C2A–C4A):
  * validates trusted context and strict allowlist arguments, resolves current
- * authority/scope on every call with no cache, dispatches to narrow outbound
- * ports, separates technical failures from business refusals, and projects
- * customer-safe outputs by allowlist.
+ * authority/scope on every call with no cache, recovers previously admitted
+ * operations by stable operationId before blocking on takeover, dispatches to
+ * narrow outbound ports, and projects customer-safe outputs by allowlist.
  */
 export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
   private readonly authority: CustomerAuthorityResolver;
@@ -92,7 +144,8 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
     if (!validatedContext.ok) {
       return refused('unauthorized', 'invalid_context', FALLBACK_REQUEST_ID);
     }
-    const { requestId } = validatedContext.context;
+    const opContext = validatedContext.context;
+    const { requestId } = opContext;
 
     if (!isEnabledToolName(name)) {
       return refused('validation', 'unknown_tool', requestId);
@@ -101,20 +154,112 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
     if (!parsedInput.ok) {
       return refused('validation', 'invalid_arguments', requestId);
     }
+    if (isMutatingTool(name) && !opContext.operationId) {
+      return refused('unauthorized', 'invalid_context', requestId);
+    }
     if (signal?.aborted) {
       return refused('external_dependency', 'tool_execution_failed', requestId);
     }
 
-    const authorityCheck = await this.resolveAuthority(
-      validatedContext.context,
-      name,
-      signal,
-    );
-    if (authorityCheck.kind === 'refused') {
-      return authorityCheck;
+    const kind = operationKindOf(name);
+    let resolution;
+    try {
+      resolution = await this.authority.resolve(
+        opContext.customer,
+        { tool: name, kind },
+        signal,
+      );
+    } catch {
+      return refused('external_dependency', 'authority_unavailable', requestId);
     }
 
-    return this.dispatch(name, parsedInput.value, authorityCheck.value, signal);
+    if (resolution.kind === 'unavailable') {
+      return refused('external_dependency', 'authority_unavailable', requestId);
+    }
+
+    if (isMutatingTool(name)) {
+      const operationId = opContext.operationId as Uuid;
+      const inputFingerprint = computeOperationFingerprint(
+        opContext.customer,
+        name,
+        parsedInput.value,
+      );
+
+      if (
+        resolution.kind === 'denied' &&
+        !RECOVERY_ELIGIBLE_DENIALS.has(resolution.reason)
+      ) {
+        return {
+          kind: 'refused',
+          error: mapAuthorityDenial(resolution.reason, requestId),
+        };
+      }
+
+      const recovered = await this.tryRecoverOperation(
+        opContext,
+        name,
+        { operationId, inputFingerprint },
+        signal,
+      );
+      if (recovered !== null) {
+        return recovered as ToolResult<ToolOutputs[K]>;
+      }
+
+      if (resolution.kind === 'denied') {
+        return {
+          kind: 'refused',
+          error: mapAuthorityDenial(resolution.reason, requestId),
+        };
+      }
+      if (!resolution.canAdmitNewMutations) {
+        return refused('conflict', 'takeover_active', requestId);
+      }
+      const scope = normalizeResourceScope(resolution.scope);
+      if (!scope) {
+        return refused('internal', 'invalid_tool_output', requestId);
+      }
+      const authorized: AuthorizedToolContext = Object.freeze({
+        customer: opContext.customer,
+        scope,
+        requestId,
+        operationId,
+      });
+      return this.dispatchMutation(
+        name,
+        parsedInput.value,
+        authorized,
+        { operationId, inputFingerprint },
+        signal,
+      ) as Promise<ToolResult<ToolOutputs[K]>>;
+    }
+
+    if (resolution.kind === 'denied') {
+      return {
+        kind: 'refused',
+        error: mapAuthorityDenial(resolution.reason, requestId),
+      };
+    }
+    if (kind === 'prepare' && !resolution.canAdmitNewMutations) {
+      return refused('conflict', 'takeover_active', requestId);
+    }
+    const scope = normalizeResourceScope(resolution.scope);
+    if (!scope) {
+      return refused('internal', 'invalid_tool_output', requestId);
+    }
+    const authorized: AuthorizedToolContext = Object.freeze({
+      customer: opContext.customer,
+      scope,
+      requestId,
+      ...(opContext.operationId !== undefined
+        ? { operationId: opContext.operationId }
+        : {}),
+    });
+    return this.dispatchReadOrPrepare(
+      name,
+      parsedInput.value,
+      authorized,
+      signal,
+    );
   }
 
   async executeProposal(
@@ -139,11 +284,7 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
       return {
         kind: 'refused',
         ...(parsed.tool !== undefined ? { tool: parsed.tool } : {}),
-        error: {
-          code: 'validation',
-          reason: parsed.reason,
-          requestId,
-        },
+        error: { code: 'validation', reason: parsed.reason, requestId },
       };
     }
 
@@ -155,11 +296,7 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
       signal,
     );
     if (result.kind === 'refused') {
-      return {
-        kind: 'refused',
-        tool: name,
-        error: result.error,
-      };
+      return { kind: 'refused', tool: name, error: result.error };
     }
     return {
       kind: 'ok',
@@ -168,52 +305,51 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
     } as ToolExecutionOutcome;
   }
 
-  private async resolveAuthority(
+  private async tryRecoverOperation<K extends MutatingToolName>(
     context: OperationContext,
-    tool: EnabledToolName,
+    tool: K,
+    identity: OperationAdmissionIdentity,
     signal?: AbortSignal,
-  ): Promise<ToolResult<AuthorizedToolContext>> {
+  ): Promise<ToolResult<ToolOutputs[K]> | null> {
+    const recovery = this.ports.operationRecovery;
     const { requestId } = context;
+    if (!recovery)
+      return refused('external_dependency', 'tool_unavailable', requestId);
+
     try {
-      const resolution = await this.authority.resolve(
-        context.customer,
-        { tool, kind: operationKindOf(tool) },
+      const lookup = await recovery.lookup(
+        context,
+        tool,
+        identity.operationId,
         signal,
       );
-      if (resolution.kind === 'unavailable') {
-        return refused(
-          'external_dependency',
-          'authority_unavailable',
-          requestId,
-        );
+      if (lookup.kind === 'none') return null;
+      if (lookup.kind === 'retention_expired') {
+        return refused('conflict', 'reconciliation_required', requestId);
       }
-      if (resolution.kind === 'denied') {
-        return {
-          kind: 'refused',
-          error: mapAuthorityDenial(resolution.reason, requestId),
-        };
+      if (lookup.inputFingerprint !== identity.inputFingerprint) {
+        return refused('conflict', 'operation_id_conflict', requestId);
       }
-      const normalizedScope = normalizeResourceScope(resolution.scope);
-      if (!normalizedScope) {
-        return refused('internal', 'invalid_tool_output', requestId);
+      if (lookup.kind === 'recorded') {
+        return this.finalizeResult(tool, lookup.result, requestId);
       }
-      return {
-        kind: 'ok',
-        value: Object.freeze({
-          customer: context.customer,
-          scope: normalizedScope,
-          requestId,
-          ...(context.operationId !== undefined
-            ? { operationId: context.operationId }
-            : {}),
-        }),
-      };
+      const reconciled = await recovery.reconcile(
+        context,
+        tool,
+        identity.operationId,
+        identity.inputFingerprint,
+        signal,
+      );
+      if (reconciled.kind === 'resolved') {
+        return this.finalizeResult(tool, reconciled.result, requestId);
+      }
+      return refused('conflict', 'reconciliation_required', requestId);
     } catch {
-      return refused('external_dependency', 'authority_unavailable', requestId);
+      return refused('external_dependency', 'tool_execution_failed', requestId);
     }
   }
 
-  private async dispatch<K extends EnabledToolName>(
+  private async dispatchReadOrPrepare<K extends EnabledToolName>(
     tool: K,
     input: ToolInputs[K],
     authorized: AuthorizedToolContext,
@@ -275,18 +411,93 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
           rawResult = await port.listOwnBookings(authorized, signal);
           break;
         }
+        case 'prepareCustomerAction': {
+          const port = this.ports.actionPreparation;
+          if (!port) {
+            return refused(
+              'external_dependency',
+              'tool_unavailable',
+              requestId,
+            );
+          }
+          rawResult = await port.prepareCustomerAction(
+            authorized,
+            input as ToolInputs['prepareCustomerAction'],
+            signal,
+          );
+          break;
+        }
+        default:
+          return refused('internal', 'invalid_tool_output', requestId);
       }
     } catch {
       return refused('external_dependency', 'tool_execution_failed', requestId);
     }
+    return this.finalizeResult(tool, rawResult, requestId);
+  }
 
+  private async dispatchMutation(
+    tool: MutatingToolName,
+    input: unknown,
+    authorized: AuthorizedToolContext,
+    identity: OperationAdmissionIdentity,
+    signal?: AbortSignal,
+  ): Promise<ToolResult<ToolOutputs[MutatingToolName]>> {
+    const { requestId } = authorized;
+    const mutations = this.ports.bookingMutations;
+    let rawResult: ToolResult<unknown>;
+    try {
+      switch (tool) {
+        case 'createHold': {
+          if (!mutations?.createHold) {
+            return refused(
+              'external_dependency',
+              'tool_unavailable',
+              requestId,
+            );
+          }
+          rawResult = await mutations.createHold(
+            authorized,
+            input as ToolInputs['createHold'],
+            identity,
+            signal,
+          );
+          break;
+        }
+        case 'confirmHoldWithoutDeposit': {
+          if (!mutations?.confirmHoldWithoutDeposit) {
+            return refused(
+              'external_dependency',
+              'tool_unavailable',
+              requestId,
+            );
+          }
+          rawResult = await mutations.confirmHoldWithoutDeposit(
+            authorized,
+            input as ToolInputs['confirmHoldWithoutDeposit'],
+            identity,
+            signal,
+          );
+          break;
+        }
+      }
+    } catch {
+      return refused('external_dependency', 'tool_execution_failed', requestId);
+    }
+    return this.finalizeResult(tool, rawResult, requestId);
+  }
+
+  private finalizeResult<K extends EnabledToolName>(
+    tool: K,
+    rawResult: ToolResult<unknown>,
+    requestId: Uuid,
+  ): ToolResult<ToolOutputs[K]> {
     if (rawResult.kind === 'refused') {
       return {
         kind: 'refused',
         error: sanitizeRefusal(rawResult.error, requestId),
       };
     }
-
     const projected = projectToolOutput(tool, rawResult.value);
     if (!projected) {
       return refused('internal', 'invalid_tool_output', requestId);

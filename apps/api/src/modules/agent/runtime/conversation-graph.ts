@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   END,
   START,
@@ -72,6 +72,22 @@ export interface GraphRuntimeOptions {
 
 const timeout = { route: 'failed', failureCode: 'timeout' } as const;
 const fallback = { route: 'handoff', failureCode: 'invalid_response' } as const;
+
+/** Deterministic backend operationId across replays of the same batch/step (D3A). */
+export function deriveBatchOperationId(
+  batch: ConversationBatch,
+  step: number,
+): string {
+  const bytes = createHash('sha256')
+    .update(
+      `${batch.context.tenantId.toLowerCase()}:${batch.context.conversationId.toLowerCase()}:${batch.batchId.toLowerCase()}:${step}`,
+    )
+    .digest();
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = bytes.subarray(0, 16).toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
 
 /** First millisecond clock tick at or after the exact contractual deadline. */
 export function deadlineClockTick(deadlineAt: string): number | undefined {
@@ -163,11 +179,12 @@ export function compileConversationGraph(
       }
 
       const toolCalls = state.toolCalls + 1;
+      const operationId = deriveBatchOperationId(batch, state.toolCalls);
       try {
         const result = await tools.execute(
           proposal.name,
           proposal.arguments,
-          { customer: batch.context, requestId },
+          { customer: batch.context, requestId, operationId },
           signal,
         );
         const late = stop(state, runtime.context);
