@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { problemSchema, publicServiceListSchema } from "@agendoxa/shared";
 import { handleMockAgenda } from "./mock-agenda.mjs";
+import { bookingsTenantId, handleMockBookings } from "./mock-bookings.mjs";
 import { handleMockBookingPolicies } from "./mock-booking-policies.mjs";
 import { handleMockBookingsList } from "./mock-bookings-list.mjs";
 import { handleMockCalendars } from "./mock-calendars.mjs";
@@ -45,6 +46,14 @@ const notFound = problemSchema.parse({
 
 createServer(async (request, response) => {
   if (await handleMockAgenda(request, response)) return;
+  // OPE-02 answers 404 to every tenant but its own, so OPE-04 history for the
+  // empty, Club Norte and no-permission tenants must be served before it.
+  if (
+    !request.url?.startsWith(`/api/v1/tenants/${bookingsTenantId}/`) &&
+    handleMockBookingsList(request, response)
+  )
+    return;
+  if (await handleMockBookings(request, response)) return;
   if (await handleMockSession(request, response)) return;
   if (await handleMockWhatsAppSettings(request, response)) return;
   if (await handleMockStaffAccess(request, response)) return;
@@ -53,7 +62,6 @@ createServer(async (request, response) => {
   if (await handleMockCatalog(request, response)) return;
   if (await handleMockBusinessProfile(request, response)) return;
   if (await handleMockCustomers(request, response)) return;
-  if (handleMockBookingsList(request, response)) return;
   if (handleMockPublicBusiness(request, response)) return;
   if (await handleMockSessionMeFallback(request, response)) return;
 
