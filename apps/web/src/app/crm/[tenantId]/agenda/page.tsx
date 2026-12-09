@@ -1,4 +1,4 @@
-import { localDateSchema, type AgendaView } from "@agendoxa/shared";
+import { localDateSchema, uuidSchema, type AgendaView } from "@agendoxa/shared";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
@@ -24,9 +24,12 @@ const first = (value: string | string[] | undefined) =>
 export default async function AgendaPage({ params, searchParams }: Props) {
   if (!agendaMockEnabled()) notFound();
   const query = await searchParams;
-  // A new day shows the skeleton again instead of the old day.
+  // A new day or filter shows the skeleton again instead of the old view.
   return (
-    <Suspense key={first(query.date)} fallback={<AgendaLoading />}>
+    <Suspense
+      key={`${first(query.date)}:${first(query.resourceId)}`}
+      fallback={<AgendaLoading />}
+    >
       <AgendaContent params={params} searchParams={searchParams} />
     </Suspense>
   );
@@ -36,6 +39,7 @@ async function AgendaContent({ params, searchParams }: Props) {
   const { tenantId } = await params;
   const query = await searchParams;
   const requested = localDateSchema.safeParse(first(query.date)).data;
+  const resourceId = uuidSchema.safeParse(first(query.resourceId)).data;
   const now = readNow();
 
   let date: string, agenda: AgendaView, canCreate: boolean;
@@ -69,6 +73,9 @@ async function AgendaContent({ params, searchParams }: Props) {
               {requested ? (
                 <input type="hidden" name="date" value={requested} />
               ) : null}
+              {resourceId ? (
+                <input type="hidden" name="resourceId" value={resourceId} />
+              ) : null}
               <button
                 type="submit"
                 className={`${linkClass} border-border font-medium`}
@@ -82,10 +89,21 @@ async function AgendaContent({ params, searchParams }: Props) {
     );
   }
 
-  const { timezone, resources, bookings } = agenda;
+  const { timezone, bookings } = agenda;
   const today = localDate(now, timezone);
   const base = `/crm/${tenantId}/agenda`;
-  const href = (day: string | null) => (day ? `${base}?date=${day}` : base);
+  const href = (day: string | null, resource: string | undefined) => {
+    const search = new URLSearchParams();
+    if (day) search.set("date", day);
+    if (resource) search.set("resourceId", resource);
+    return search.size > 0 ? `${base}?${search}` : base;
+  };
+  // The filter links need every active professional, so the page reads the
+  // whole day and narrows it here instead of with the API's resourceId.
+  const resources = agenda.resources.filter(
+    ({ id }) => !resourceId || id === resourceId,
+  );
+  const shown = new Set(resources.map(({ id }) => id));
 
   return (
     <>
@@ -97,20 +115,20 @@ async function AgendaContent({ params, searchParams }: Props) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <nav aria-label="Día" className="flex flex-wrap gap-2">
             <Link
-              href={href(shiftDate(date, -1))}
+              href={href(shiftDate(date, -1), resourceId)}
               className={`${linkClass} border-border`}
             >
               Día anterior
             </Link>
             <Link
-              href={href(null)}
+              href={href(null, resourceId)}
               aria-current={date === today ? "date" : undefined}
               className={`${linkClass} ${date === today ? "border-accent font-semibold" : "border-border"}`}
             >
               Hoy
             </Link>
             <Link
-              href={href(shiftDate(date, 1))}
+              href={href(shiftDate(date, 1), resourceId)}
               className={`${linkClass} border-border`}
             >
               Día siguiente
@@ -133,15 +151,35 @@ async function AgendaContent({ params, searchParams }: Props) {
           ) : null}
         </div>
 
+        {agenda.resources.length > 1 ? (
+          <nav aria-label="Profesionales" className="flex flex-wrap gap-2">
+            {[{ id: undefined, name: "Todos" }, ...agenda.resources].map(
+              (resource) => {
+                const active = resource.id === resourceId;
+                return (
+                  <Link
+                    key={resource.id ?? "all"}
+                    href={href(requested ?? null, resource.id)}
+                    aria-current={active ? "page" : undefined}
+                    className={`${linkClass} ${active ? "border-accent font-semibold" : "border-border text-muted"}`}
+                  >
+                    {resource.name}
+                  </Link>
+                );
+              },
+            )}
+          </nav>
+        ) : null}
+
         {resources.length === 0 ? (
           <p className={`${panelClass} text-muted`}>
             No hay profesionales activos para mostrar.
           </p>
         ) : (
           <>
-            {bookings.length === 0 ? (
+            {bookings.some(({ resource }) => shown.has(resource.id)) ? null : (
               <p className="text-sm text-muted">No hay turnos para este día.</p>
-            ) : null}
+            )}
             <div
               role="region"
               aria-label="Turnos por profesional"
