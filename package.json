@@ -25,5 +25,8 @@
   "devDependencies": {
     "prettier": "^3.4.2",
     "turbo": "^2.11.10"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "^1.10.0"
   }
 }

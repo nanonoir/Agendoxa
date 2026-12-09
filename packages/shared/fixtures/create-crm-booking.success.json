@@ -1,0 +1,37 @@
+{
+  "booking": {
+    "id": "c4e6a8b0-2d4f-4a6c-8e0b-2d4f6a8c0e2a",
+    "status": "CONFIRMED",
+    "origin": "CRM",
+    "customer": {
+      "id": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d",
+      "fullName": "Juan Pérez"
+    },
+    "attendeeName": null,
+    "service": {
+      "id": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+      "name": "Corte"
+    },
+    "resource": {
+      "id": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+      "name": "Martín"
+    },
+    "startAt": "2026-11-10T13:00:00Z",
+    "endAt": "2026-11-10T13:30:00Z",
+    "agreedPrice": "8000.00",
+    "requiredDeposit": null,
+    "depositState": "NOT_REQUIRED",
+    "supplementalDepositState": null,
+    "pendingOperationalClose": false,
+    "holdExpiresAt": null
+  },
+  "attendeePhone": null,
+  "noticeMinutes": 600,
+  "depositRefundPolicy": null,
+  "blockedException": false,
+  "depositException": false,
+  "createdByMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+  "cancelReason": null,
+  "createdAt": "2026-11-10T12:58:41Z",
+  "updatedAt": "2026-11-10T12:58:41Z"
+}

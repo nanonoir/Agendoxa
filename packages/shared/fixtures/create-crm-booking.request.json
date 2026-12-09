@@ -1,0 +1,11 @@
+{
+  "customer": {
+    "newCustomer": {
+      "fullName": "Juan Pérez",
+      "phone": null
+    }
+  },
+  "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+  "resourceId": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+  "startAt": "2026-11-10T13:00:00Z"
+}
