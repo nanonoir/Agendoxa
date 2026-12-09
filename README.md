@@ -89,6 +89,17 @@ Para sumar un endpoint cuando tenga un esquema en `@agendoxa/shared`, agregá un
 
 El ejemplo exitoso del catálogo vive en [`packages/shared/fixtures/public-service-list.success.json`](packages/shared/fixtures/public-service-list.success.json), fuera de `src` y de los exports del paquete. Lo consumen el mock, que lo valida con `publicServiceListSchema` al arrancar, y la prueba de contrato [`catalog-contract.spec.ts`](apps/api/src/modules/catalog/catalog-contract.spec.ts) de `pnpm test`, que falla si deja de cumplir el esquema. Ambos lo leen con una ruta relativa a su propio archivo. Las pruebas de negocio conservan sus datos y no comparan la API con este ejemplo. Compartí otro ejemplo solo cuando la web y el backend necesiten la misma respuesta válida de un contrato de `@agendoxa/shared`; los casos de error del mock, como su 404, y los datos del seed o de cada test siguen siendo locales.
 
+#### Landing pública con datos de prueba (WEB-01)
+
+Con el mock levantado como arriba, agregá `WEB_01_MOCK_LANDING=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
+
+- [demo-barber](http://localhost:3000/businesses/demo-barber): un WhatsApp general y otro restringido a dos profesionales, ubicación con mapa, servicios y horarios cortados.
+- [demo-club](http://localhost:3000/businesses/demo-club): solo WhatsApp restringidos a canchas, sin número general ni ubicación, y sin servicios publicados.
+- [demo-studio](http://localhost:3000/businesses/demo-studio): sin WhatsApp disponible, sin horarios y con ubicación sin mapa.
+- [unknown-business](http://localhost:3000/businesses/unknown-business): negocio inexistente, responde 404.
+
+Ningún enlace de WhatsApp se elige como predeterminado: la página muestra cada uno con su alcance, en el orden de la API. La landing no tiene disponibilidad, formulario ni reserva. Sin la variable, la página muestra solo los servicios del catálogo, porque la API real todavía no sirve `GET /api/v1/public/businesses/{slug}`; los datos reales dependen de [IAM-05 #84](https://github.com/nanonoir/Agendoxa/issues/84), [CAT-01 #88](https://github.com/nanonoir/Agendoxa/issues/88) y las conexiones de MSG-01 ([#110](https://github.com/nanonoir/Agendoxa/issues/110)).
+
 #### Perfil del negocio con datos de prueba (CFG-01)
 
 Con el mock levantado como arriba, agregá `CFG_01_MOCK_PROFILE=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
