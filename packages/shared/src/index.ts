@@ -153,6 +153,17 @@ export {
   type UpdateCustomerRequest,
 } from "./contracts/customers.js";
 export {
+  localTimeSchema,
+  publicBusinessProfileSchema,
+  publicLocationSchema,
+  weekdaySchema,
+  weeklyHoursSchema,
+  type PublicBusinessProfile,
+  type PublicLocation,
+  type Weekday,
+  type WeeklyHours,
+} from "./contracts/public-business.js";
+export {
   allocationLimitSchema,
   lateChangeNoticeSchema,
   problemCodeSchema,
@@ -258,6 +269,7 @@ export {
   type OutboundDispatchStatus,
   type PublicWhatsappLink,
   type PublicWhatsappLinkList,
+  type PublicWhatsappResource,
   type RotateWebhookSecretRequest,
   type RotateWebhookSecretResponse,
   type SendManualMessageRequest,

@@ -1,0 +1,99 @@
+{
+  "full": {
+    "name": "Negocio de prueba",
+    "slug": "negocio-de-prueba",
+    "timezone": "America/Argentina/Buenos_Aires",
+    "branding": null,
+    "location": {
+      "address": "Calle de prueba 123, Ciudad",
+      "mapsUrl": "https://maps.example.test/?q=negocio-de-prueba"
+    },
+    "whatsappLinks": [
+      {
+        "url": "https://wa.me/5490000000001",
+        "scope": "GENERAL",
+        "resources": []
+      },
+      {
+        "url": "https://wa.me/5490000000002",
+        "scope": "RESOURCE",
+        "resources": [
+          {
+            "id": "00000000-0000-4000-8000-000000000201",
+            "name": "Recurso uno"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000202",
+            "name": "Recurso dos"
+          }
+        ]
+      }
+    ],
+    "regularHours": [
+      { "weekday": "TUESDAY", "startTime": "09:00", "endTime": "13:00" },
+      { "weekday": "TUESDAY", "startTime": "16:00", "endTime": "20:00" }
+    ]
+  },
+  "minimal": {
+    "name": "Negocio sin datos",
+    "slug": "negocio-sin-datos",
+    "timezone": "America/Argentina/Buenos_Aires",
+    "branding": "Marca de prueba",
+    "location": null,
+    "whatsappLinks": [],
+    "regularHours": []
+  },
+  "invalid": {
+    "extraField": {
+      "name": "x",
+      "slug": "x",
+      "timezone": "UTC",
+      "branding": null,
+      "location": null,
+      "whatsappLinks": [],
+      "regularHours": [],
+      "id": "00000000-0000-4000-8000-000000000001"
+    },
+    "missingLocation": {
+      "name": "x",
+      "slug": "x",
+      "timezone": "UTC",
+      "branding": null,
+      "whatsappLinks": [],
+      "regularHours": []
+    },
+    "plusInWhatsappUrl": {
+      "url": "https://wa.me/+5490000000001",
+      "scope": "GENERAL",
+      "resources": []
+    },
+    "httpWhatsappUrl": {
+      "url": "http://wa.me/5490000000001",
+      "scope": "GENERAL",
+      "resources": []
+    },
+    "generalWithResources": {
+      "url": "https://wa.me/5490000000001",
+      "scope": "GENERAL",
+      "resources": [
+        { "id": "00000000-0000-4000-8000-000000000201", "name": "Recurso" }
+      ]
+    },
+    "resourceWithoutResources": {
+      "url": "https://wa.me/5490000000001",
+      "scope": "RESOURCE",
+      "resources": []
+    },
+    "linkWithConnectionId": {
+      "url": "https://wa.me/5490000000001",
+      "scope": "GENERAL",
+      "resources": [],
+      "connectionId": "00000000-0000-4000-8000-000000000301"
+    },
+    "httpMapsUrl": {
+      "address": "Calle 1",
+      "mapsUrl": "http://maps.example.test/"
+    },
+    "badHours": { "weekday": "MONDAY", "startTime": "9:00", "endTime": "24:00" }
+  }
+}
