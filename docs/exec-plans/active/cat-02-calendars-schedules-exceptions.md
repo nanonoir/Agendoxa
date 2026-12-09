@@ -25,7 +25,7 @@ Implement catalog configuration, preview and the reservation read contract. Sche
 | CAT-01 #88 / INF-01 #74 | CAT-01's tenant-guard pattern and INF-01's runner composition and problem mappings are in the base. Reuse them for real writes and verify the INF-01 gate with the owner before enabling writes. #74 is still open even though PRs #136–138 are in develop. |
 | IAM-02 #81 | Build and test against the BEF-04 context and permission ports now. Register live tenant routes once the real session and active-membership resolution and per-operation permission checks are available. Re-run two-tenant HTTP tests with real identities, including revoked membership and permission on the next request. |
 | PLT-01 #85 | Publish and validate the POST header and replay contract now. Enable the exception POST only with the platform replay implementation and real actor scope. Verify concurrent same-key replay, changed-body conflict, missing key, cross-actor/tenant isolation and retry of a transient `resource_busy`. PUT and DELETE are idempotent by effect and take no key. |
-| RES-01 #31 | The write core is in develop. Publish the reader contract and double in PR 1. PR 4 depends on the real reader from PR 2. Recheck windows in the booking transaction and active occupancy in the opening deletion transaction. |
+| RES-01 #31 | The write core and the real reader from [PR #199](https://github.com/nanonoir/Agendoxa/pull/199) are in develop. PR 4 rechecks windows in the booking transaction. Opening deletion checks active occupancy in a separate cut. |
 
 Mocks live in tests or the web mock server. A review can happen with doubles. Closing #89 requires the integrated behavior and evidence under the [roadmap DoD](../../references/roadmap.md#8-definición-de-terminado-del-incremento) and [CONTRIBUTING](../../../CONTRIBUTING.md#definition-of-done). [INF-01 #74](https://github.com/nanonoir/Agendoxa/issues/74) · [IAM-02 #81](https://github.com/nanonoir/Agendoxa/issues/81) · [PLT-01 #85](https://github.com/nanonoir/Agendoxa/issues/85)
 
@@ -50,7 +50,7 @@ Use the earlier candidate when it round-trips to the requested wall time. For a 
 Publish a plain `EffectiveResourceWindowsReader` interface and injection token in `apps/api/src/modules/catalog/contracts/`. Its scoped operation is `read(scope: TransactionScope, input)`. Input has the validated `tenantId`, a concrete `resourceId` and finite millisecond-precision `Date` bounds `from < to`. Return a typed missing-resource outcome for a missing or foreign ID, or readonly `windows` of `{ startAt: Date, endAt: Date }`. A known closed resource returns an empty list. Compatibility and active-resource eligibility remain separate catalog checks. The caller supplies the same verified tenant to the runner and reader.
 
 - The catalog adapter and the tenants timezone adapter use `tenantTransactionOf(scope, tenantId)` for all scoped reads. The reader uses the caller's transaction and guard. Its contract exposes neither Drizzle nor the CRM permission model. The test-only HTTP preview checks `schedule.view` before opening the tenant scope, then uses a local-date entry point on the same reader. Advisory RES-02 searches can reuse the domain calculation through a tenant-scoped read path. Booking commands re-read the schedule under the guard before any claim is written. [MOD-DM-08](../../design-docs/modules.md#mod-dm-08-the-initiating-use-case-owns-the-transaction) · [Runner contract](../../../apps/api/src/platform/transactions/transaction-runner.ts)
-- In RES-01, remove the caller-supplied windows from `CrmBookingPreparation` and `CrmOccupancyChecks`. The coordinator derives the end from the prepared duration. `CreateCrmBookingOccupancy` checks compatibility first and invokes the reader for the actual `[startAt, endAt)` on the existing scope. Preserve `outside_open_hours` for failed coverage and `23P01` → `409 slot_unavailable` for the exclusion. Persist booking, claim and event together. Test that the reader sees writes before commit on the same scope and that rollback hides them from other connections.
+- In RES-01, the coordinator derives the end from the prepared duration. `CreateCrmBookingOccupancy` checks compatibility first and reads the actual `[startAt, endAt)` on the existing scope. A missing resource still gives the `not_found` selection error, and failed continuous coverage gives `outside_open_hours`. The active-claim exclusion still maps `23P01` to `409 slot_unavailable`. Booking, claim and event commit together. [RES-01 ExecPlan](res-31-atomic-booking-writes.md)
 - RES-02 owns subtracting active claims, checking policies and service duration, filtering compatible resources and choosing a resource. Advisory searches create no claims and do not advance rotation. Availability checks in an actual assignment or booking use the scoped reader for the candidate resource inside the caller's transaction. Both channels use the same window contract. [RES-02 #91](https://github.com/nanonoir/Agendoxa/issues/91)
 - RES-02 can adapt AGT-02's `AvailabilityReadPort` by resolving `FindFreeSlotsInput` local dates in the tenant timezone and expanding the requested resource selection to eligible concrete IDs. It combines effective UTC windows with service duration, policy and occupancy, then projects slots back to the agent's instant-string output. PR 1 publishes a scoped catalog double before the real reader. [AGT-02 ExecPlan](agt-02-authorized-agent-tools.md)
 
@@ -103,9 +103,13 @@ Add removal and archival fields, the scoped catalog adapter and the tenants-owne
 
 Add catalog use cases and adapters for ensure/archive calendar, full-rule replacement and exception list/create. Reuse `findOverlappingWeeklyRuleIndexes` from `@agendoxa/shared` for overlap validation in the replacement use case under the tenant guard. The HTTP schema calls the same function. Exercise real persistence and the existing runner with permission and context doubles. Run HTTP contract tests with test-only registration until IAM-02 and PLT-01 are available for the respective routes.
 
-### PR 4 — Booking integration and safe exception deletion
+### PR 4 — CRM booking windows wiring
 
-PR 4 depends only on PR 2. Wire the RES-01 core already in develop to the real catalog reader. Add attributed logical removal and the cross-owner active-occupancy check for opening deletion. Update CON-02 §7.4 and API-DM-24 with the approved waitlist deferral for the block-removal intent. Run both lock orders for schedule edits and booking writes, plus rollback cases. Share the reader and fixtures with RES-02/03.
+Wire the RES-01 core to the catalog reader from PR 2. Remove `openWindows` from `CrmBookingPreparation` and `CrmOccupancyChecks`. Verify inheritance, openings, blocks, an empty custom calendar, millisecond closing boundaries and both lock orders for schedule changes and booking writes. CAT-03's second cut builds on this wiring and replaces the prepared policy fields.
+
+### Follow-up — Attributed exception deletion
+
+Add attributed logical removal and the cross-owner active-occupancy check for opening deletion. Update CON-02 §7.4 and API-DM-24 with the approved waitlist deferral for the block-removal intent.
 
 ### PR 5 — Live HTTP integration
 
@@ -133,6 +137,8 @@ The #191 review follow-up reproduced the missed second overlap in nested ranges.
 
 PR 2 passed shared, database and API lint, typecheck and build. All 538 API unit tests, 16 HTTP E2E tests, 111 API PostgreSQL integration tests and 97 database integration tests passed on PostgreSQL 18.6 where applicable. The same-scope test changes the tenant timezone and a weekly rule before reading, then rolls back and verifies the original windows in a new scope. The database suite covers a fresh migration and a fixture populated on the develop migration chain through `0006`. Applying `db:migrate` and `db:seed` to a separate populated upgrade database preserved existing calendar IDs and repeating the backfill inserted zero rows. `db:check` passed and `db:generate` found no schema drift. Redocly reported only the existing `info-license` warning.
 
+PR 4 passed shared, database and API lint, typecheck and build, plus Prettier for the changed TypeScript files. All 538 API unit tests, 16 HTTP E2E tests, 97 database integration tests and 117 API integration tests passed. The PostgreSQL suites used an isolated PostgreSQL 18.6 Compose project. A Vitest worker exited unexpectedly during the first API integration run. The full error was saved and the full suite passed on a verbose rerun.
+
 ## Progress
 
 - [x] Read #89 and its owning sources. Merge current develop and check the RES-01 integration seam, the agenda contract and the migration tip.
@@ -141,9 +147,10 @@ PR 2 passed shared, database and API lint, typecheck and build. All 538 API unit
 - [x] Prepare shared schemas, OpenAPI, fixtures and the scoped reader double for review in PR 1.
 - [x] Confirm server-side Temporal and the G-4 intent deferral with Nahuel.
 - [x] Prepare migration `0007`, the scoped windows reader and the test-only HTTP preview in PR 2.
-- [ ] Deliver calendar commands, booking integration and guarded exception deletion.
+- [x] Connect the real scoped windows reader to CRM booking creation and cover the schedule and booking race.
+- [ ] Deliver calendar commands and guarded exception deletion.
 - [ ] Integrate IAM-02 and PLT-01, run acceptance validation and record the outcome.
 
 ## Final implementation outcome
 
-Pending implementation and review of the open decisions.
+The CRM booking path now reads effective windows inside the existing booking scope. Calendar commands, attributed exception deletion and live HTTP integration are pending.
