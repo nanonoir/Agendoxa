@@ -752,11 +752,15 @@ paths:
         - $ref: '#/components/parameters/TenantId'
       responses:
         '200':
-          description: Stored policies; empty fields inherit.
+          description: Stored policies in scope and target order. A tenant with no stored policies has empty items.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/BookingPolicyList'
+              examples:
+                noStoredPolicies:
+                  value:
+                    items: []
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -768,6 +772,7 @@ paths:
       tags: [catalog]
       operationId: putTenantBookingPolicy
       summary: Replace the tenant base policy
+      description: Last-write-wins replacement of all fields.
       security:
         - sessionCookie: []
           csrfToken: []
@@ -794,11 +799,14 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantId}/booking-policies/services/{serviceId}:
     put:
       tags: [catalog]
       operationId: putServiceBookingPolicy
       summary: Replace a service override
+      description: Last-write-wins replacement of all fields. Null restores inheritance for that field.
       security:
         - sessionCookie: []
           csrfToken: []
@@ -826,6 +834,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
     delete:
       tags: [catalog]
       operationId: deleteServiceBookingPolicy
@@ -838,18 +848,21 @@ paths:
         - $ref: '#/components/parameters/ServiceId'
       responses:
         '204':
-          description: Removed; bookings keep their snapshots.
+          description: Removed, or already absent on an existing target. Bookings keep their snapshots.
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantId}/booking-policies/resources/{resourceId}:
     put:
       tags: [catalog]
       operationId: putResourceBookingPolicy
       summary: Replace a resource override
+      description: Last-write-wins replacement of all fields. Null restores inheritance for that field.
       security:
         - sessionCookie: []
           csrfToken: []
@@ -877,6 +890,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
     delete:
       tags: [catalog]
       operationId: deleteResourceBookingPolicy
@@ -889,19 +904,24 @@ paths:
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '204':
-          description: Removed; bookings keep their snapshots.
+          description: Removed, or already absent on an existing target. Bookings keep their snapshots.
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantId}/booking-policies/effective:
     get:
       tags: [catalog]
       operationId: getEffectiveBookingPolicy
       summary: Resolved policy for a service and resource
-      description: Resolves each field by resource > service > tenant, with the source of every value (DM-06).
+      description: |
+        Resolves each field by resource > service > tenant, with the source of every value (DM-06).
+        The selection must be active and compatible. Unknown, foreign, inactive or incompatible
+        selections return the same not_found problem.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - name: serviceId
@@ -932,6 +952,64 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /tenants/{tenantId}/settings/resource-assignment:
+    get:
+      tags: [bookings]
+      operationId: getResourceAssignment
+      summary: Read the resource assignment mode
+      description: Requires schedule.view. The rotation cursor is internal.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+      responses:
+        '200':
+          description: Current tenant assignment setting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceAssignment'
+              example:
+                mode: PREFERENCE_ORDER
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [bookings]
+      operationId: putResourceAssignment
+      summary: Replace the resource assignment mode
+      description: Requires policies.manage. Replaces the mode with last-write-wins semantics.
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResourceAssignment'
+            example:
+              mode: ROTATION
+      responses:
+        '200':
+          description: Stored tenant assignment setting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceAssignment'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantId}/calendars:
     get:
       tags: [catalog]
@@ -3777,9 +3855,11 @@ components:
         noticeMinutes:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         reminderLeadMinutes:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         deposit:
           oneOf:
             - $ref: '#/components/schemas/DepositRule'
@@ -3790,6 +3870,7 @@ components:
         rescheduleLimit:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
       additionalProperties: false
     TenantPolicyFields:
       description: Tenant base policy. Null keeps the product default stated in the document (§7.3).
@@ -3799,12 +3880,15 @@ components:
         noticeMinutes:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         bookingLeadMinutes:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         reminderLeadMinutes:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         deposit:
           oneOf:
             - $ref: '#/components/schemas/DepositRule'
@@ -3816,33 +3900,57 @@ components:
           description: Null means unlimited.
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         futureBookingLimit:
           description: Null means disabled.
           type: [integer, 'null']
           minimum: 1
+          maximum: 2147483647
       additionalProperties: false
     BookingPolicy:
-      type: object
-      required: [id, scope, serviceId, resourceId, fields]
-      properties:
-        id:
-          $ref: '#/components/schemas/Uuid'
-        scope:
-          type: string
-          enum: [TENANT, SERVICE, RESOURCE]
-        serviceId:
-          oneOf:
-            - $ref: '#/components/schemas/Uuid'
-            - type: 'null'
-        resourceId:
-          oneOf:
-            - $ref: '#/components/schemas/Uuid'
-            - type: 'null'
-        fields:
-          oneOf:
-            - $ref: '#/components/schemas/TenantPolicyFields'
-            - $ref: '#/components/schemas/OverridePolicyFields'
-      additionalProperties: false
+      oneOf:
+        - type: object
+          required: [id, scope, serviceId, resourceId, fields]
+          properties:
+            id:
+              $ref: '#/components/schemas/Uuid'
+            scope:
+              const: TENANT
+            serviceId:
+              type: 'null'
+            resourceId:
+              type: 'null'
+            fields:
+              $ref: '#/components/schemas/TenantPolicyFields'
+          additionalProperties: false
+        - type: object
+          required: [id, scope, serviceId, resourceId, fields]
+          properties:
+            id:
+              $ref: '#/components/schemas/Uuid'
+            scope:
+              const: SERVICE
+            serviceId:
+              $ref: '#/components/schemas/Uuid'
+            resourceId:
+              type: 'null'
+            fields:
+              $ref: '#/components/schemas/OverridePolicyFields'
+          additionalProperties: false
+        - type: object
+          required: [id, scope, serviceId, resourceId, fields]
+          properties:
+            id:
+              $ref: '#/components/schemas/Uuid'
+            scope:
+              const: RESOURCE
+            serviceId:
+              type: 'null'
+            resourceId:
+              $ref: '#/components/schemas/Uuid'
+            fields:
+              $ref: '#/components/schemas/OverridePolicyFields'
+          additionalProperties: false
     BookingPolicyList:
       type: object
       required: [items]
@@ -3864,12 +3972,17 @@ components:
         resourceId:
           $ref: '#/components/schemas/Uuid'
         noticeMinutes:
-          $ref: '#/components/schemas/Minutes'
+          type: integer
+          minimum: 0
+          maximum: 2147483647
         bookingLeadMinutes:
-          $ref: '#/components/schemas/Minutes'
+          type: integer
+          minimum: 0
+          maximum: 2147483647
         reminderLeadMinutes:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         deposit:
           $ref: '#/components/schemas/DepositRule'
         depositRefundPolicy:
@@ -3878,9 +3991,11 @@ components:
         rescheduleLimit:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         futureBookingLimit:
           type: [integer, 'null']
           minimum: 1
+          maximum: 2147483647
         sources:
           type: object
           required: [noticeMinutes, bookingLeadMinutes, reminderLeadMinutes, deposit, depositRefundPolicy, rescheduleLimit, futureBookingLimit]
@@ -3888,7 +4003,8 @@ components:
             noticeMinutes:
               $ref: '#/components/schemas/PolicySource'
             bookingLeadMinutes:
-              $ref: '#/components/schemas/PolicySource'
+              type: string
+              enum: [TENANT, DEFAULT]
             reminderLeadMinutes:
               $ref: '#/components/schemas/PolicySource'
             deposit:
@@ -3898,8 +4014,17 @@ components:
             rescheduleLimit:
               $ref: '#/components/schemas/PolicySource'
             futureBookingLimit:
-              $ref: '#/components/schemas/PolicySource'
+              type: string
+              enum: [TENANT, DEFAULT]
           additionalProperties: false
+      additionalProperties: false
+    ResourceAssignment:
+      type: object
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          enum: [PREFERENCE_ORDER, ROTATION]
       additionalProperties: false
     Calendar:
       type: object

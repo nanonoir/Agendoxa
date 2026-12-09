@@ -70,6 +70,26 @@ export {
   type UpdateServiceRequest,
 } from "./contracts/catalog.js";
 export {
+  bookingPolicyListSchema,
+  bookingPolicySchema,
+  depositRuleSchema,
+  effectiveBookingPolicyQuerySchema,
+  effectiveBookingPolicySchema,
+  overridePolicyFieldsSchema,
+  policySourceSchema,
+  resourceAssignmentSchema,
+  tenantPolicyFieldsSchema,
+  type BookingPolicy,
+  type BookingPolicyList,
+  type DepositRule,
+  type EffectiveBookingPolicy,
+  type EffectiveBookingPolicyQuery,
+  type OverridePolicyFields,
+  type PolicySource,
+  type ResourceAssignment,
+  type TenantPolicyFields,
+} from "./contracts/catalog.js";
+export {
   applyRestrictionRequestSchema,
   createCustomerRequestSchema,
   customerDetailSchema,

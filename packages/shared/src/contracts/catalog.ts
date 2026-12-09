@@ -120,3 +120,112 @@ export type AvailabilityExceptionKind = z.infer<
   typeof availabilityExceptionKindSchema
 >;
 export type AvailabilityException = z.infer<typeof availabilityExceptionSchema>;
+
+// Políticas de reserva de CON-02 §7.3 y asignación de recursos de §11.2.
+const policyNumberSchema = z.int32().nonnegative();
+const futureBookingLimitSchema = z.int32().positive().nullable();
+const depositRefundPolicySchema = z
+  .enum(["NO_MONEY_BACK", "REFUND_POSSIBLE"])
+  .nullable();
+
+export const depositRuleSchema = z.discriminatedUnion("mode", [
+  z.strictObject({ mode: z.literal("DISABLED"), value: z.null() }),
+  z.strictObject({
+    mode: z.literal("FIXED"),
+    value: moneySchema.refine((value) => value !== "0.00", "Must be positive"),
+  }),
+  z.strictObject({
+    mode: z.literal("PERCENTAGE"),
+    value: z
+      .string()
+      .regex(/^(100\.00|0\.(0[1-9]|[1-9][0-9])|[1-9][0-9]?\.[0-9]{2})$/),
+  }),
+]);
+
+export const overridePolicyFieldsSchema = z.strictObject({
+  noticeMinutes: policyNumberSchema.nullable(),
+  reminderLeadMinutes: policyNumberSchema.nullable(),
+  deposit: depositRuleSchema.nullable(),
+  depositRefundPolicy: depositRefundPolicySchema,
+  rescheduleLimit: policyNumberSchema.nullable(),
+});
+
+export const tenantPolicyFieldsSchema = overridePolicyFieldsSchema.extend({
+  bookingLeadMinutes: policyNumberSchema.nullable(),
+  futureBookingLimit: futureBookingLimitSchema,
+});
+
+export const bookingPolicySchema = z.discriminatedUnion("scope", [
+  z.strictObject({
+    id: uuidSchema,
+    scope: z.literal("TENANT"),
+    serviceId: z.null(),
+    resourceId: z.null(),
+    fields: tenantPolicyFieldsSchema,
+  }),
+  z.strictObject({
+    id: uuidSchema,
+    scope: z.literal("SERVICE"),
+    serviceId: uuidSchema,
+    resourceId: z.null(),
+    fields: overridePolicyFieldsSchema,
+  }),
+  z.strictObject({
+    id: uuidSchema,
+    scope: z.literal("RESOURCE"),
+    serviceId: z.null(),
+    resourceId: uuidSchema,
+    fields: overridePolicyFieldsSchema,
+  }),
+]);
+
+export const bookingPolicyListSchema = z.strictObject({
+  items: z.array(bookingPolicySchema),
+});
+
+export const effectiveBookingPolicyQuerySchema = z.strictObject({
+  serviceId: uuidSchema,
+  resourceId: uuidSchema,
+});
+
+export const policySourceSchema = z.enum([
+  "RESOURCE",
+  "SERVICE",
+  "TENANT",
+  "DEFAULT",
+]);
+const tenantPolicySourceSchema = z.enum(["TENANT", "DEFAULT"]);
+
+export const effectiveBookingPolicySchema = tenantPolicyFieldsSchema.extend({
+  ...effectiveBookingPolicyQuerySchema.shape,
+  noticeMinutes: policyNumberSchema,
+  bookingLeadMinutes: policyNumberSchema,
+  deposit: depositRuleSchema,
+  sources: z.strictObject({
+    noticeMinutes: policySourceSchema,
+    bookingLeadMinutes: tenantPolicySourceSchema,
+    reminderLeadMinutes: policySourceSchema,
+    deposit: policySourceSchema,
+    depositRefundPolicy: policySourceSchema,
+    rescheduleLimit: policySourceSchema,
+    futureBookingLimit: tenantPolicySourceSchema,
+  }),
+});
+
+export const resourceAssignmentSchema = z.strictObject({
+  mode: z.enum(["PREFERENCE_ORDER", "ROTATION"]),
+});
+
+export type DepositRule = z.infer<typeof depositRuleSchema>;
+export type OverridePolicyFields = z.infer<typeof overridePolicyFieldsSchema>;
+export type TenantPolicyFields = z.infer<typeof tenantPolicyFieldsSchema>;
+export type BookingPolicy = z.infer<typeof bookingPolicySchema>;
+export type BookingPolicyList = z.infer<typeof bookingPolicyListSchema>;
+export type EffectiveBookingPolicyQuery = z.infer<
+  typeof effectiveBookingPolicyQuerySchema
+>;
+export type PolicySource = z.infer<typeof policySourceSchema>;
+export type EffectiveBookingPolicy = z.infer<
+  typeof effectiveBookingPolicySchema
+>;
+export type ResourceAssignment = z.infer<typeof resourceAssignmentSchema>;
