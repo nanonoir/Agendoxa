@@ -145,6 +145,16 @@ Con el mock levantado, agregá `OPE_01_MOCK_AGENDA=1` a `apps/web/.env.local` ju
 
 La pantalla llega en un PR posterior de OPE-01. El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92), y la integración con el backend depende de ese issue.
 
+#### Reservas con datos de prueba (OPE-02)
+
+Con el mock levantado, agregá `OPE_02_MOCK_BOOKINGS=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`. Sin el flag, el adaptador de reservas responde `not_found` sin llamar a la API.
+
+- El mock sirve `GET /bookings`, `GET /bookings/{bookingId}` y `GET /bookings/{bookingId}/events` para `2d4c6e8a-1b3d-4f5a-9c7e-0a2b4c6d8e01` con el fixture compartido [`bookings.examples.json`](packages/shared/fixtures/bookings.examples.json), en su día fijo (14/12/2026): las consultas del fixture devuelven sus páginas tal cual. Las reservas que el fixture lista sin detalle reciben uno derivado, con un historial que empieza en `CREATED`.
+- El listado filtra por `customerId`, `status` (repetible), `from` (inclusivo) y `to` (exclusivo), ordena por `startAt` o `-startAt` y pagina con `cursor` y `limit`. Una consulta inválida responde `400 validation`, y el tenant `00000000-0000-4000-8000-000000000098` o una reserva desconocida, `404`.
+- Sin sesión, `/me` es el de la agenda (solo `schedule.view`). Con `ACC_01_MOCK_SESSION=1` y una sesión iniciada, los permisos vienen del rol en mock-session, como en la agenda.
+
+Las pantallas llegan en PR posteriores de OPE-02. El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92).
+
 #### Servicios y recursos con datos de prueba (CFG-02)
 
 Con el mock levantado, agregá `CFG_02_MOCK_CATALOG=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
