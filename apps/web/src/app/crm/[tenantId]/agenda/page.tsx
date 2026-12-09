@@ -146,6 +146,9 @@ async function AgendaContent({ params, searchParams }: Props) {
     height: (endHour - startHour) * 60 * PX_PER_MINUTE,
     backgroundImage: `repeating-linear-gradient(to bottom, var(--color-border) 0 1px, transparent 1px ${60 * PX_PER_MINUTE}px)`,
   };
+  // "Now" only on today's agenda and inside the drawn hours.
+  const nowY = date === today ? y(now) : -1;
+  const showNow = nowY > 0 && nowY < body.height;
 
   return (
     <>
@@ -248,12 +251,20 @@ async function AgendaContent({ params, searchParams }: Props) {
                       {String(hour).padStart(2, "0")}:00
                     </span>
                   ))}
+                  {showNow ? (
+                    <span
+                      className="absolute z-10 -translate-y-1/2 rounded-sm bg-accent px-1 font-mono text-xs font-medium text-background"
+                      style={{ top: nowY }}
+                    >
+                      {clock(now, timezone)}
+                    </span>
+                  ) : null}
                 </div>
               </div>
               {resources.map((resource) => (
                 <div
                   key={resource.id}
-                  className="w-[calc((100%-3.75rem)*0.8)] shrink-0 snap-start overflow-hidden rounded-xl border border-border bg-surface sm:w-54"
+                  className="w-[calc((100%-3.75rem)*0.8)] relative shrink-0 snap-start overflow-hidden rounded-xl border border-border bg-surface sm:w-54"
                 >
                   <h2
                     id={`agenda-col-${resource.id}`}
@@ -298,6 +309,13 @@ async function AgendaContent({ params, searchParams }: Props) {
                         </li>
                       ))}
                   </ol>
+                  {showNow ? (
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-x-0 z-20 h-0.5 -translate-y-1/2 bg-accent"
+                      style={{ top: 48 + nowY }}
+                    />
+                  ) : null}
                 </div>
               ))}
             </div>
