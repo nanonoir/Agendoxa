@@ -60,18 +60,24 @@ Designed once from MSG-04 to serve MSG-04, MSG-05, MSG-06, and MSG-07 without sc
 - Ambiguity suspension blocks automatic WhatsApp communication only, never starts/extends human timer, never blocks already-admitted mutations or CRM manual sends, and releases only by authorized review/handback.
 - `capabilities.nativeHumanDetection` remains `'unqualified'` until live Q4 evidence is approved by the user.
 
-## 3. Stacked Branch Delivery Plan
+## 3. Stacked Branch Delivery Inventory
 
-| Step | Local Branch | Ticket | Scope | Target Size |
-|---|---|---|---|---|
-| 1 | `feat/112-waha-gows-adapter` | MSG-02/03 | Unified ExecPlan, normalizer fixes #1 & #2 + sanitized live-evidence regression tests, MSG-03 checkpoint doc update | <= 400 lines delta |
-| 2 | `feat/113-messaging-connections` | MSG-04 | `packages/database` messaging schema + migration `0007`, `@agendoxa/shared` messaging contracts + fixtures, OpenAPI, connection/identity/credential persistence + service + HTTP + WEB-01 reader + PostgreSQL integration & E2E tests | <= 1,800 manual lines |
-| 3 | `feat/114-messaging-durable-intake` | MSG-05 | Raw-body webhook ingress, durable intake/dedupe/5s grouping/batching, outbound dispatch two-phase + echo correlation + monotonic delivery + uncertain recovery, real `pg-boss` worker handlers & reconciler, PostgreSQL/pg-boss integration & crash/concurrency tests | <= 1,800 manual lines |
-| 4 | `feat/115-messaging-conversations-api` | MSG-06 | Conversations inbox & message history cursor pagination, CRM manual send with `Idempotency-Key` & originating-connection enforcement, tenant/RBAC isolation tests, OPE-05 contracts & fixtures | <= 1,200 manual lines |
-| 5 | `feat/116-messaging-handoff-ai-controls` | MSG-07 | Global/connection/conversation AI controls, timed (15/30/60) & indefinite takeover, handback, ambiguity suspension, LangGraph `MessagingAgentWorkflowModule`, `MessagingAuthorityAdapter`, `escalateToHuman` facade, transactional audit port, concurrency/race/recovery tests | <= 1,800 manual lines |
-| 6 | `feat/116-messaging-handoff-ai-controls` (final commit) | Validation Kit | Reproducible local validation bootstrap script, local test harness UI/CLI, sanitized evidence capture, unified manual validation checklist (grouping Q4, Q9, Q11 + remaining Q7/Q8/Q10 + E2E CRM/handoff checks) & safe teardown instructions | <= 600 manual lines |
+| Step | Local Branch | Ticket | Scope |
+|---|---|---|---|
+| 1 | `feat/112-waha-gows-adapter` | MSG-02/03 | Unified ExecPlan, normalizer fixes #1 & #2 + sanitized live-evidence regression tests, MSG-03 checkpoint doc update |
+| 2 | `feat/113a-messaging-schema-contracts` | MSG-04 | `packages/database` 8-table messaging schema + migration `0007`, PostgreSQL integration tests, `@agendoxa/shared` messaging contracts + fixtures |
+| 3 | `feat/113b-messaging-connections-core` | MSG-04 | Domain errors, AES-256-GCM credential cipher, Drizzle connection/identity/webhook-secret repositories |
+| 4 | `feat/113c-messaging-connections-api` | MSG-04 | `ChannelConnectionsService`, HTTP controllers (`CFG-06`, `WEB-01`), `MessagingModule`, `AppModule` & module-graph wiring, PostgreSQL integration suite |
+| 5 | `feat/114a-messaging-intake-persistence` | MSG-05 | `JOB-01` external-send job kinds, raw-body capture, monotonic delivery-state engine, Drizzle intake/dispatch repository |
+| 6 | `feat/114b-messaging-intake-dispatch` | MSG-05 | `WebhookIntakeService`, `OutboundDispatchService` (two-phase non-transactional send, echo correlation, uncertain recovery), `WahaWebhookController` |
+| 7 | `feat/114c-messaging-durable-worker` | MSG-05 | `MessagingWorkerService` (`pg-boss` handlers + restart reconciler) and real PostgreSQL 18 + `pg-boss` durable intake integration suite |
+| 8 | `feat/115-messaging-conversations-api` | MSG-06 | Keyset cursor conversations inbox & message history, manual CRM send with `Idempotency-Key` & originating-connection enforcement, PostgreSQL integration suite |
+| 9 | `feat/116a-messaging-handoff-controls` | MSG-07 | `HandoffControlsService` & `HandoffControlsController` (global AI, per-connection controls, timed/indefinite takeover, handback, ambiguity clearance, `escalateToHuman`) |
+| 10 | `feat/116b-messaging-agent-orchestration` | MSG-07 | `MessagingAgentWorkflowModule`, `MessagingAuthorityAdapter` (`AGT-02`), `ConversationOrchestrationService`, real PostgreSQL + `pg-boss` + `CentralizedCustomerToolExecutor` integration suite, OpenAPI (`messaging-api.openapi.yaml`) |
+| 11 | `chore/116-messaging-validation-kit` | Validation Kit | Reproducible local validation bootstrap script, local test harness UI/CLI, sanitized evidence capture, unified manual validation checklist (grouping Q4, Q9, Q11 + remaining Q7/Q8/Q10 + E2E CRM/handoff checks) & safe teardown instructions |
 
 ## 4. Verification & Independent Review Plan
 
 - After each branch: focused lint, typecheck, build, unit tests, PostgreSQL 18 + `pg-boss` integration tests, module-graph check, `pnpm db:check`, and `pnpm format:check`.
 - After MSG-07: full automated verification across all workspaces + independent `reviewer` subagent pass over all changes; fix all valid findings and re-verify before generating the final report and manual validation kit.
+- OpenAPI contract for `CFG-06`, `WEB-01`, and `OPE-05`: [messaging-api.openapi.yaml](../../design-docs/messaging-api.openapi.yaml).
