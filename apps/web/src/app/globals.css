@@ -1,19 +1,30 @@
 @import "tailwindcss";
 
 /*
- * Semantic color tokens (FEF-03). Neutral base: there is no approved brand
- * palette yet. Use the Tailwind classes they generate (bg-surface,
+ * Semantic color tokens (FEF-03) with the "Midnight" palette: dark, with a
+ * gold accent. Use the Tailwind classes they generate (bg-surface,
  * text-muted, border-border, text-accent, outline-focus...) instead of raw
  * palette colors, so both lanes share one source and dark mode follows.
+ * Every text pair (foreground, muted, accent and each status over background
+ * or surface, background over accent) reaches 4.5:1 in both modes.
+ *
+ * --status-* colors a booking by state. CANCELLED and EXPIRED have no color
+ * of their own: they use --status-completed. --status-hold equals --accent,
+ * so a status must not be shown by color alone (add its label or a shape).
  */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-  --surface: #fafafa;
-  --muted: #52525b;
-  --border: #e4e4e7;
-  --accent: #18181b;
-  --focus: #2563eb;
+  --background: #f6f3ec;
+  --foreground: #15171a;
+  --surface: #ffffff;
+  --muted: #5a5f69;
+  --border: #e2ddd0;
+  --accent: #8a5a00;
+  --focus: #1f4a87;
+  --status-confirmed: #1f7a47;
+  --status-hold: #8a5a00;
+  --status-review: #1f4a87;
+  --status-completed: #5a5f69;
+  --status-no-show: #b3402a;
 }
 
 @theme inline {
@@ -24,19 +35,29 @@
   --color-border: var(--border);
   --color-accent: var(--accent);
   --color-focus: var(--focus);
+  --color-status-confirmed: var(--status-confirmed);
+  --color-status-hold: var(--status-hold);
+  --color-status-review: var(--status-review);
+  --color-status-completed: var(--status-completed);
+  --color-status-no-show: var(--status-no-show);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-    --surface: #18181b;
-    --muted: #a1a1aa;
-    --border: #27272a;
-    --accent: #fafafa;
-    --focus: #60a5fa;
+    --background: #0e1013;
+    --foreground: #ece8df;
+    --surface: #181b21;
+    --muted: #9aa0ab;
+    --border: #262b34;
+    --accent: #e9b44c;
+    --focus: #7fb2ff;
+    --status-confirmed: #5bd08a;
+    --status-hold: #e9b44c;
+    --status-review: #7fb2ff;
+    --status-completed: #9aa0ab;
+    --status-no-show: #f07167;
   }
 }
 
