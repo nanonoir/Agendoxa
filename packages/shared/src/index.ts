@@ -51,6 +51,7 @@ export {
   createAvailabilityExceptionRequestSchema,
   createResourceRequestSchema,
   createServiceRequestSchema,
+  findOverlappingWeeklyRuleIndexes,
   publicServiceListSchema,
   publicServiceSchema,
   catalogIdempotencyKeySchema,
@@ -83,6 +84,7 @@ export {
   type ServiceList,
   type UpdateResourceRequest,
   type UpdateServiceRequest,
+  type WeeklyRule,
   type WeeklyRules,
 } from "./contracts/catalog.js";
 export {

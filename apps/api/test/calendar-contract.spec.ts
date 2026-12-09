@@ -23,16 +23,21 @@ describe('CAT-02 HTTP contracts', () => {
     startTime: '00:00',
     endTime: '02:00',
   };
+  const monday = (startTime: string, endTime: string) => ({
+    weekday: 'MONDAY' as const,
+    startTime,
+    endTime,
+  });
   const calendarId = 'c5e8a2d4-9f1b-4c7e-a3d6-2b8f5e1a9c4d';
   const from = '2026-12-14T23:00:00Z';
   const to = '2026-12-15T00:00:00.001Z';
 
-  it('accepts an overnight split and adjacent same-day ranges', () => {
+  it('accepts an overnight split and adjacent same-day ranges in any input order', () => {
     const rules = {
       rules: [
+        { ...saturday, startTime: '02:00', endTime: '03:00' },
         friday,
         saturday,
-        { ...saturday, startTime: '02:00', endTime: '03:00' },
       ],
     };
     expect(shared.weeklyRulesSchema.parse(rules)).toEqual(rules);
@@ -41,10 +46,72 @@ describe('CAT-02 HTTP contracts', () => {
     });
   });
 
+  it('reports both weekly rules nested inside a longer one', () => {
+    const rules = [
+      monday('09:00', '18:00'),
+      monday('10:00', '11:00'),
+      monday('12:00', '13:00'),
+    ];
+    const result = shared.weeklyRulesSchema.safeParse({ rules });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map(({ path }) => path)).toEqual([
+      ['rules', 1, 'startTime'],
+      ['rules', 2, 'startTime'],
+    ]);
+  });
+
+  it('uses original indices for unsorted overlaps and compares rules on the same weekday', () => {
+    const rules = Object.freeze([
+      monday('12:00', '13:00'),
+      monday('09:00', '18:00'),
+      { ...monday('10:00', '11:00'), weekday: 'TUESDAY' as const },
+      monday('10:00', '11:00'),
+    ]);
+    expect(shared.findOverlappingWeeklyRuleIndexes(rules)).toEqual([3, 0]);
+    const result = shared.weeklyRulesSchema.safeParse({ rules });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map(({ path }) => path)).toEqual([
+      ['rules', 3, 'startTime'],
+      ['rules', 0, 'startTime'],
+    ]);
+  });
+
+  it('rejects 24:00 as a start after a rule that ends at midnight', () => {
+    const result = shared.weeklyRulesSchema.safeParse({
+      rules: [friday, { ...saturday, startTime: '24:00' }],
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map(({ path }) => path)).toContainEqual([
+      'rules',
+      1,
+      'startTime',
+    ]);
+  });
+
+  it('rejects overlapping rules that both end at 24:00', () => {
+    const result = shared.weeklyRulesSchema.safeParse({
+      rules: [monday('23:00', '24:00'), monday('23:30', '24:00')],
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map(({ path }) => path)).toEqual([
+      ['rules', 1, 'startTime'],
+    ]);
+  });
+
+  it('rejects every repetition of the same weekly rule', () => {
+    const rule = monday('09:00', '12:00');
+    const result = shared.weeklyRulesSchema.safeParse({
+      rules: [rule, rule, rule],
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map(({ path }) => path)).toEqual([
+      ['rules', 1, 'startTime'],
+      ['rules', 2, 'startTime'],
+    ]);
+  });
+
   it.each(
     [
-      [friday, { ...friday, startTime: '23:00' }],
-      [{ ...friday, startTime: '24:00' }],
       [{ ...friday, endTime: '02:00' }],
       [{ ...friday, endTime: '24:01' }],
       [{ ...friday, hidden: true }],

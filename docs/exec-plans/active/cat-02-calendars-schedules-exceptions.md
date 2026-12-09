@@ -104,7 +104,7 @@ Add removal and archival fields, the scoped catalog adapter and the tenants-owne
 
 ### PR 3 — Calendar and exception commands
 
-Add catalog use cases and adapters for ensure/archive calendar, full-rule replacement and exception list/create. Exercise real persistence and the existing runner with permission and context doubles. Run HTTP contract tests with test-only registration until IAM-02 and PLT-01 are available for the respective routes.
+Add catalog use cases and adapters for ensure/archive calendar, full-rule replacement and exception list/create. Reuse `findOverlappingWeeklyRuleIndexes` from `@agendoxa/shared` for overlap validation in the replacement use case under the tenant guard. The HTTP schema calls the same function. Exercise real persistence and the existing runner with permission and context doubles. Run HTTP contract tests with test-only registration until IAM-02 and PLT-01 are available for the respective routes.
 
 ### PR 4 — Booking integration and safe exception deletion
 
@@ -138,6 +138,8 @@ Run focused checks from the repository root. Build shared and database before fi
 Plan review verified the required sections, local paths and heading links, command names against package scripts, valid UTF-8 and `git diff --cached --check`. Implementation typecheck, lint, build and tests await the corresponding code.
 
 PR 1 passed shared lint, typecheck and build, plus API lint, typecheck and all 506 unit tests with two workers. Zod and the dereferenced OpenAPI contract validated all 18 payload fixtures. Ajv checked 21 operation examples and five additional schema boundaries. Redocly reported zero errors and the existing `info-license` warning. CFG-03's existing mock test passed. The payload comparison confirmed that the mock accepts standard weekly times and rejects the newly supported `24:00` end. The real controller, database behavior and booking integration are covered by the later cuts.
+
+The #191 review follow-up reproduced the missed second overlap in nested ranges. The shared validator now keeps the greatest end time per weekday and reports original input indices. Regression cases cover unsorted, nested, duplicate and midnight ranges. Shared lint, typecheck and build, all 509 API unit tests, the 18 fixtures against Zod and OpenAPI, and the CFG-03 mock test passed again.
 
 ## Progress
 

@@ -152,31 +152,45 @@ const weeklyRuleSchema = z
     path: ["endTime"],
   });
 
+export type WeeklyRule = z.infer<typeof weeklyRuleSchema>;
+
+/** Returns original indices of validated rules that overlap a preceding rule in start-time order. */
+export function findOverlappingWeeklyRuleIndexes(
+  rules: readonly WeeklyRule[],
+): number[] {
+  const ordered = rules
+    .map((rule, index) => ({ ...rule, index }))
+    .sort(
+      (a, b) =>
+        a.weekday.localeCompare(b.weekday) ||
+        a.startTime.localeCompare(b.startTime),
+    );
+  const maxEndByWeekday = new Map<WeeklyRule["weekday"], string>();
+  const overlaps: number[] = [];
+
+  for (const { weekday, startTime, endTime, index } of ordered) {
+    const maxEnd = maxEndByWeekday.get(weekday);
+    if (maxEnd !== undefined && startTime < maxEnd) {
+      overlaps.push(index);
+    }
+    if (maxEnd === undefined || endTime > maxEnd) {
+      maxEndByWeekday.set(weekday, endTime);
+    }
+  }
+  return overlaps;
+}
+
 export const weeklyRulesSchema = z
   .strictObject({
     rules: z.array(weeklyRuleSchema).max(70),
   })
   .superRefine(({ rules }, context) => {
-    const ordered = rules
-      .map((rule, index) => ({ ...rule, index }))
-      .sort(
-        (a, b) =>
-          a.weekday.localeCompare(b.weekday) ||
-          a.startTime.localeCompare(b.startTime),
-      );
-
-    for (const [index, rule] of ordered.entries()) {
-      const previous = ordered[index - 1];
-      if (
-        previous?.weekday === rule.weekday &&
-        previous.endTime > rule.startTime
-      ) {
-        context.addIssue({
-          code: "custom",
-          path: ["rules", rule.index, "startTime"],
-          message: "Must not overlap another rule on this weekday",
-        });
-      }
+    for (const index of findOverlappingWeeklyRuleIndexes(rules)) {
+      context.addIssue({
+        code: "custom",
+        path: ["rules", index, "startTime"],
+        message: "Must not overlap another rule on this weekday",
+      });
     }
   });
 
