@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { problemSchema, publicServiceListSchema } from "@agendoxa/shared";
 import { handleMockAgenda } from "./mock-agenda.mjs";
 import { handleMockBookingPolicies } from "./mock-booking-policies.mjs";
+import { handleMockBookingsList } from "./mock-bookings-list.mjs";
 import { handleMockCalendars } from "./mock-calendars.mjs";
 import { handleMockCatalog } from "./mock-catalog.mjs";
 import { handleMockBusinessProfile } from "./mock-business-profile.mjs";
@@ -52,6 +53,7 @@ createServer(async (request, response) => {
   if (await handleMockCatalog(request, response)) return;
   if (await handleMockBusinessProfile(request, response)) return;
   if (await handleMockCustomers(request, response)) return;
+  if (handleMockBookingsList(request, response)) return;
   if (handleMockPublicBusiness(request, response)) return;
   if (await handleMockSessionMeFallback(request, response)) return;
 
