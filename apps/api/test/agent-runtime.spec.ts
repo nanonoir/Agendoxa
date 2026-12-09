@@ -280,10 +280,10 @@ it('handles authority revocation, technical failure, business refusal, and v1 ch
     code: 'not_found',
   });
 
-  // Authority takeover, pause, retirement, and AI disablement return superseded with no draft
+  // Connection pause, retirement, and AI disablement return superseded with no draft.
+  // Takeover alone no longer denies reads; dispatch is controlled separately.
   for (const patch of [
-    { takeoverActive: true },
-    { takeoverActive: false, paused: true },
+    { paused: true },
     { paused: false, retired: true },
     { retired: false, globalAiEnabled: false },
   ]) {
@@ -338,6 +338,13 @@ it('handles authority revocation, technical failure, business refusal, and v1 ch
   // Legacy AGT-01 v1 checkpoint fails safely on resume without invoking model or tools
   const legacySaver = new MemorySaver();
   const threadId = conversationThreadKey(tenantId, conversationId);
+  const retiredMetadata = {
+    source: 'update' as const,
+    step: 1,
+    parents: {},
+    agentBatchId: replyBatch.batchId,
+    agentRetiredBatchId: replyBatch.batchId,
+  };
   await legacySaver.put(
     { configurable: { thread_id: threadId, checkpoint_ns: '' } },
     {
@@ -355,7 +362,7 @@ it('handles authority revocation, technical failure, business refusal, and v1 ch
       channel_versions: {},
       versions_seen: {},
     },
-    { source: 'loop', step: 1, parents: {} },
+    retiredMetadata,
   );
   const legacyModel = new ScriptedModel();
   const legacyRuntime = runtime({
@@ -365,6 +372,9 @@ it('handles authority revocation, technical failure, business refusal, and v1 ch
     profile: profile('tools'),
     artifacts: { prepareDraft, prepareSummary: () => SUMMARY_ID },
   });
+  const before = await legacyRuntime.inspectThread(tenantId, conversationId);
+  expect(before).toMatchObject({ retired: true, values: { version: 1 } });
+  const executeTool = vi.spyOn(tools, 'execute');
   await expect(legacyRuntime.resume(replyBatch)).resolves.toEqual(unavailable);
   await expect(
     legacyRuntime.execute({
@@ -373,7 +383,11 @@ it('handles authority revocation, technical failure, business refusal, and v1 ch
     }),
   ).resolves.toEqual(unavailable);
   expect(legacyModel.calls).toBe(0);
+  expect(executeTool).not.toHaveBeenCalled();
   expect(prepareDraft).not.toHaveBeenCalled();
+  await expect(
+    legacyRuntime.inspectThread(tenantId, conversationId),
+  ).resolves.toEqual(before);
 });
 
 it('hands off a model failure without storing the error', async () => {

@@ -184,6 +184,21 @@ export class FakeBookingMutationEnvironment {
     ]);
   }
 
+  private targetDigest(
+    service: SimService,
+    resourceId: Uuid,
+    startAt: Instant,
+  ): string {
+    return JSON.stringify([
+      service.id.toLowerCase(),
+      resourceId.toLowerCase(),
+      startAt,
+      service.durationMinutes,
+      service.price,
+      service.requiredDeposit,
+    ]);
+  }
+
   private termsOf(price: Money, requiredDeposit: Money): BookingTerms {
     return {
       totalPrice: price,
@@ -326,7 +341,11 @@ export class FakeBookingMutationEnvironment {
         return refuse(ctx.requestId, 'rule_violation', 'inactive_service');
       const target = this.resolveTarget(ctx, svc, input.action.slot.resource);
       if (!target.ok) return target.res;
-      targetDigest = `${svc.id.toLowerCase()}:${target.resourceId.toLowerCase()}:${input.action.slot.startAt}:${svc.price}`;
+      targetDigest = this.targetDigest(
+        svc,
+        target.resourceId,
+        input.action.slot.startAt,
+      );
     }
 
     const late =

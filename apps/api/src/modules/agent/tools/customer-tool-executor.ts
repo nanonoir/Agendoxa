@@ -314,8 +314,9 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
     signal?: AbortSignal,
   ): Promise<ToolResult<ToolOutputs[K]> | null> {
     const recovery = this.ports.operationRecovery;
-    if (!recovery) return null;
     const { requestId } = context;
+    if (!recovery)
+      return refused('external_dependency', 'tool_unavailable', requestId);
 
     try {
       const lookup = await recovery.lookup(

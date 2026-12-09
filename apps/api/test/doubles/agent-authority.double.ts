@@ -127,9 +127,6 @@ export class FakeCustomerAuthorityResolver implements CustomerAuthorityResolver 
     }
 
     const takeoverActive = record.takeoverActive === true;
-    if (takeoverActive && operation.kind === 'read') {
-      return Promise.resolve(deny('takeover_active'));
-    }
 
     // Ambiguity-only suspension governs automatic reply dispatch, not mutation
     // admission (CON-03 INT-Q-03 / ADR-0003).
