@@ -22,6 +22,21 @@ export function clock(instant: string | number, timeZone: string): string {
   }).format(typeof instant === "number" ? instant : Date.parse(instant));
 }
 
+// Minutes since local midnight of `date`, clamped to that day: an instant on
+// an earlier day is 0 and one on a later day is 1440.
+export function minuteOfDay(
+  instant: string | number,
+  date: string,
+  timeZone: string,
+): number {
+  const ms = typeof instant === "number" ? instant : Date.parse(instant);
+  const day = localDate(ms, timeZone);
+  if (day < date) return 0;
+  if (day > date) return 1440;
+  const [hours, minutes] = clock(ms, timeZone).split(":").map(Number);
+  return hours * 60 + minutes;
+}
+
 export function longDate(date: string): string {
   const text = new Intl.DateTimeFormat("es-AR", {
     timeZone: "UTC",
