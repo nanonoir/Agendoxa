@@ -1,0 +1,30 @@
+# Carril A — Publicación e integración restante
+
+## Objetivo
+
+Agotar el trabajo local verificable de IAM-01/02/03/04/05, PLT-01 y AUD-01, sin duplicar escritores de otros carriles. El [plan de los seis incrementos](../completed/identity-lane-coordination.md) conserva la evidencia de base; este plan no repite esos cambios.
+
+## Publicación y restricciones
+
+- Publicados y encadenados, sin merge: [#193](https://github.com/nanonoir/Agendoxa/pull/193) → [#194](https://github.com/nanonoir/Agendoxa/pull/194) → [#195](https://github.com/nanonoir/Agendoxa/pull/195) → [#196](https://github.com/nanonoir/Agendoxa/pull/196) → [#197](https://github.com/nanonoir/Agendoxa/pull/197) → [#198](https://github.com/nanonoir/Agendoxa/pull/198). El primero parte de `1a738e0`; el último apunta a `3a31bfe`. Ramas originales intactas. Los PRs usan `Refs`.
+- `develop` incorporó #188–#189 (diseño web y contrato/fixtures de agenda); no tocó la cadena Drizzle. `0007`–`0010` se publicaron byte por byte; no regenerar ni alterar archivos publicados. Controlar antes de cada nueva migración, con un solo dueño del journal. Si otro carril aún no integrado disputa un índice, coordinar secuencia, no reescribir retrospectivamente.
+- Revalidación antes de publicar: Node `24.23.0`, PostgreSQL `18.7`, instalación frozen, builds de shared/database/API, tipos web, 19 pruebas de contrato, 65 integraciones, `db:check`, `git diff --check`. Una advertencia de conexión ociosa en la suite PG no dejó pruebas fallidas. Validaciones previas de cada corte siguen referenciadas en sus PRs.
+- Todo cambio posterior es local y parte de la cadena publicada; no esperar aprobación para avanzar localmente. No modificar issues, Project, otros worktrees, CI o despliegues. Mantener objetivo 1.500, máximo 2.000 líneas por PR; docs, metadata y lockfiles por separado.
+
+## Trabajo restante, criterios y orden
+
+| Orden | Entrega local y aceptación | Límite o dependencia real |
+|---|---|---|
+| 1 · IAM-02 #81 | Extraer la composición privada real de Catalog del arnés de pruebas a una frontera explícita reutilizable. Usar sesión, contexto, checker, guard, idempotencia y auditoría definitivos; probar HTTP cruzado, revalidación y rollback. Preparar esa composición para el runtime de entrega 4. | La frontera HTTP de Reservas #31 y Clientes #96 pertenece a Gonza. No crear rutas paralelas. `/me` pertenece a IAM-04. |
+| 2 · PLT-01 #85 | Verificar inventario de POST materializados. Conservar exclusiones de sesión. Cerrar TD-08 con purga acotada de plataforma, reutilizando el índice; evidencia de borrado, límite, carreras y no afectar replay activo. | Clientes #96 especifica composición poscommit, sin escritor HTTP desplegable en la base. Antes de ampliar el protocolo sobre un consumidor real, presentar Multiple Choice. No reintentar efectos ya confirmados. |
+| 3 · AUD-01 #87 | Conservar los eventos reales de Catalog e IAM-01; auditar mutaciones reales adicionales en sus transacciones. Los escritores de roles de este carril se entregan con IAM-04, no como implementación paralela. | Restricciones #96 (Gonza), takeover/handback e IA global #113–#115 (Mensajería, Nahuel), precio acordado (Reservas/pagos, Gonza) y DAT-01 #131 (Nahuel) requieren escritores o procedimiento de sus dueños. Informar estado real y no usar dobles como aceptación. |
+| 4 · IAM-01 #30 | Completar runbook local: aprovisionar cuentas POSIX nominadas/SSH, mapa protegido, privilegios mínimos y conexión de base, verificaciones sin secretos y chequeo de colisiones. Repetir smoke POSIX solo si cambia el comportamiento. | Validación del host, base y cuentas reales del piloto requiere acceso separado. No acceder a producción. |
+| 5 · IAM-03 #82 entrega 4 | Reutilizar `IdentityModule`, `SessionHttp` y los cuatro contratos de sesión. Configuración validada de runtime y composición por defecto cuando está configurada; transporte único mediante rewrite `/api` y cookie SSR allowlisted. Probar navegador con PG18: login 0/1/N, logout, expiración, revocación en pestañas, `503` distinguible de `401`, Origin/CSRF. | Coordinar con ACC-01 #102 (Nuria), layout compartido con Agus y configuración de proxy/Origin con OPS-01. No duplicar #102 ni decidir ingress productivo. La autorización local de entrega 4 está otorgada; no presume acuerdo de integración externa. |
+| 6 · IAM-04 #83 | Contratos primero: `TenantContextView`, permisos, roles y membresías con CFG-05 #107 y ACC-01. Implementar `/me`, lectura de permisos/roles/membresías y comandos de roles y membresías; mutaciones non-delegable, permisos efectivos, ADMIN inmutable, último Admin, auditoría y aislamiento. Usar Idempotency-Key en POST de roles y `MembershipCommands` para reasignar/desactivar. | G-5 deja alta al operador; invitaciones siguen diferidas en #133. No publicar contratos provisionales como definitivos sin verificar sus consumidores. |
+| 7 · IAM-05 #84 | Contrato compartido y fixtures; `GET/PATCH` privado con autoridad de tenant, proyección pública allowlisted por slug, caché contractual y catálogo real. Incorporar horarios y conexiones reales únicamente cuando sus lectores puedan componerse. Probar 404, aislamiento y no filtrar datos privados. | CAT-02 #89 (Gonza, [#191](https://github.com/nanonoir/Agendoxa/pull/191)) para horario; MSG-04 #113 (Nahuel/Mensajería) para CTA operativo multinúmero según MSG-01. No convertir ausencia de integración en lista vacía que simule éxito. |
+
+## Validación y progreso
+
+Por corte: Implementer, Reviewer independiente, corrección y revalidación cuando corresponda; Node 24, PG18 aislado, builds y checks afectados, HTTP y casos de autorización, rollback, concurrencia, redacción y contrato. Por cambio de esquema: `db:check`, desde vacío y upgrade poblado. Registrar evidencia y SHA exactos; los bloqueos de dueños no frenan los cortes independientes.
+
+Primer corte local: `feat/81-catalog-authority-adoption`, parte de `3a31bfe`. Ningún cambio posterior a #198 está autorizado para publicación. D1A–D4A se preservan; no hay una nueva elección que bloquee este corte.
