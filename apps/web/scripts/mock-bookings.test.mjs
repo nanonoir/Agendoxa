@@ -23,9 +23,12 @@ const fixture = JSON.parse(
     "utf8",
   ),
 );
-const { queries, responses, problems } = fixture;
+const { queries, responses, createRequests, createResponses, problems } =
+  fixture;
+let keys = 0;
+const newKey = () => `ope-02-test-key-${String(++keys).padStart(4, "0")}`;
 
-// Each test gets its own mock instance.
+// Each test gets its own mock: created bookings and keys do not leak.
 async function serve(t) {
   const handle = createMockBookings();
   const server = createServer(async (request, response) => {
@@ -37,10 +40,14 @@ async function serve(t) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}/api/v1/tenants/`;
-  return async (path) => {
-    const response = await fetch(base + path);
+  return async (path, init) => {
+    const response = await fetch(base + path, init);
     const text = await response.text();
-    return { status: response.status, body: text ? JSON.parse(text) : null };
+    return {
+      status: response.status,
+      headers: response.headers,
+      body: text ? JSON.parse(text) : null,
+    };
   };
 }
 
@@ -50,6 +57,23 @@ const list = (query) => {
     for (const item of [value].flat()) search.append(name, item);
   return `${bookingsTenantId}/bookings?${search}`;
 };
+
+const post = (body, key = newKey(), tenantId = bookingsTenantId) => [
+  `${tenantId}/bookings`,
+  {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+    body: JSON.stringify(body),
+  },
+];
+
+// Fields the mock generates on every creation.
+const withoutGenerated = (detail) => ({
+  ...detail,
+  booking: { ...detail.booking, id: null },
+  createdAt: null,
+  updatedAt: null,
+});
 
 test("the fixture queries return the fixture pages", async (t) => {
   const get = await serve(t);
@@ -148,4 +172,128 @@ test("other tenants and unknown bookings answer 404 without a reason", async (t)
     assert.equal(status, 404, path);
     assert.deepEqual(body, problems.notFound.value);
   }
+  const create = await get(
+    ...post(createRequests.anyResource.value, newKey(), foreignTenantId),
+  );
+  assert.equal(create.status, 404);
+});
+
+test("a creation answers 201 with the fixture detail and is listed", async (t) => {
+  const get = await serve(t);
+  const created = await get(...post(createRequests.anyResource.value));
+  assert.equal(created.status, 201);
+  assert.deepEqual(
+    withoutGenerated(created.body),
+    withoutGenerated(createResponses.anyResource.value),
+  );
+  const { id } = created.body.booking;
+  assert.equal(
+    created.headers.get("location"),
+    `/api/v1/tenants/${bookingsTenantId}/bookings/${id}`,
+  );
+  assert.deepEqual(
+    (await get(`${bookingsTenantId}/bookings/${id}`)).body,
+    created.body,
+  );
+  const events = await get(`${bookingsTenantId}/bookings/${id}/events`);
+  assert.deepEqual(
+    events.body.items.map(({ eventType, fromStatus }) => [
+      eventType,
+      fromStatus,
+    ]),
+    [["CREATED", null]],
+  );
+  const page = await get(list({ ...queries.firstPage, limit: "100" }));
+  assert.ok(page.body.items.some((item) => item.id === id));
+
+  const specific = await get(...post(createRequests.specificResource.value));
+  assert.equal(specific.status, 201);
+  assert.equal(specific.body.booking.resource.name, "Martín");
+  assert.equal(specific.body.booking.customer.fullName, "Juan Pérez");
+});
+
+test("a blocked customer needs the acknowledgement and a new key", async (t) => {
+  const get = await serve(t);
+  const key = newKey();
+  const refused = await get(...post(createRequests.blockedCustomer.value, key));
+  assert.equal(refused.status, 422);
+  assert.deepEqual(refused.body, problems.customerBlocked.value);
+
+  const sameKey = await get(
+    ...post(createRequests.blockedAcknowledged.value, key),
+  );
+  assert.equal(sameKey.status, 409);
+  assert.deepEqual(sameKey.body, problems.idempotencyKeyReused.value);
+
+  const accepted = await get(...post(createRequests.blockedAcknowledged.value));
+  assert.equal(accepted.status, 201);
+  assert.deepEqual(
+    withoutGenerated(accepted.body),
+    withoutGenerated(createResponses.blockedAcknowledged.value),
+  );
+});
+
+test("the same key and body replay the stored answer", async (t) => {
+  const get = await serve(t);
+  const key = newKey();
+  const first = await get(...post(createRequests.anyResource.value, key));
+  const again = await get(...post(createRequests.anyResource.value, key));
+  assert.equal(again.status, 201);
+  assert.deepEqual(again.body, first.body);
+  const { body } = await get(list({ limit: "100" }));
+  assert.equal(
+    body.items.filter((item) => item.id === first.body.booking.id).length,
+    1,
+  );
+});
+
+test("attendee names reach each refusal of the fixture", async (t) => {
+  const get = await serve(t);
+  for (const [reason, name] of [
+    ["deposit_required", "depositRequired"],
+    ["booking_lead_not_met", "bookingLeadNotMet"],
+    ["outside_open_hours", "outsideOpenHours"],
+    ["slot_unavailable", "slotUnavailable"],
+  ]) {
+    const body = { ...createRequests.anyResource.value, attendeeName: reason };
+    const { status, body: problem } = await get(...post(body));
+    assert.equal(status, problems[name].value.status, reason);
+    assert.deepEqual(problem, problems[name].value);
+  }
+});
+
+test("resource_busy is not stored, so the same key retries", async (t) => {
+  const get = await serve(t);
+  const key = newKey();
+  const body = {
+    ...createRequests.anyResource.value,
+    attendeeName: "resource_busy",
+  };
+  const busy = await get(...post(body, key));
+  assert.equal(busy.status, 409);
+  assert.deepEqual(busy.body, problems.resourceBusy.value);
+  const retried = await get(...post(body, key));
+  assert.equal(retried.status, 201);
+});
+
+test("creation validates the key and the body", async (t) => {
+  const get = await serve(t);
+  const [path, init] = post(createRequests.anyResource.value);
+  const noKey = await get(path, { ...init, headers: {} });
+  assert.equal(noKey.status, 400);
+  assert.deepEqual(
+    problemSchema.parse(noKey.body).errors.map(({ path }) => path),
+    ["/Idempotency-Key"],
+  );
+  const extra = await get(
+    ...post({ ...createRequests.anyResource.value, deposit: {} }),
+  );
+  assert.equal(extra.status, 400);
+  const unknown = await get(
+    ...post({
+      ...createRequests.anyResource.value,
+      serviceId: "00000000-0000-4000-8000-000000000999",
+    }),
+  );
+  assert.equal(unknown.status, 404);
 });
