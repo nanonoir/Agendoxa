@@ -12,6 +12,7 @@ import type {
   ServiceResourceSelectionReader,
 } from '../../../modules/catalog/application/ports/service-resource-selection-reader.js';
 import { CheckServiceResourceCompatibility } from '../../../modules/catalog/application/use-cases/check-service-resource-compatibility.js';
+import type { EffectiveResourceWindowsReader } from '../../../modules/catalog/contracts/effective-resource-windows-reader.js';
 import { PermissionDeniedError } from '../../../platform/context/tenant-context.js';
 import type { TransactionScope } from '../../../platform/transactions/transaction-runner.js';
 import { CreatePreparedCrmBooking } from './create-prepared-crm-booking.js';
@@ -31,6 +32,7 @@ const input: PreparedNoDepositCrmBooking = {
   collectionModeSnapshot: 'ALL_PROFESSIONAL',
 };
 const now = new Date('2026-12-10T17:30:00Z');
+const preparedEndAt = new Date('2026-12-10T18:45:00Z');
 const preparation = {
   booking: input,
   depositRequired: false,
@@ -38,9 +40,6 @@ const preparation = {
   customerRestriction: 'NONE' as 'NONE' | 'BLOCKED' | 'FULL_PREPAYMENT',
   acknowledgeBlockedCustomer: false,
   bookingLeadMinutes: 30,
-  openWindows: [
-    { startAt: input.startAt, endAt: new Date('2026-12-10T18:45:00Z') },
-  ],
   futureBookingLimit: null as number | null,
 };
 
@@ -61,6 +60,15 @@ function setup(facts = compatible, granted = ['bookings.create']) {
     runner.use(scope, 'catalog');
     return Promise.resolve(facts);
   });
+  const readWindows = vi.fn<EffectiveResourceWindowsReader['read']>(
+    (scope, { tenantId }) => {
+      runner.use(scope, 'windows', tenantId);
+      return Promise.resolve({
+        kind: 'found',
+        windows: [{ startAt: input.startAt, endAt: preparedEndAt }],
+      });
+    },
+  );
   const insertConfirmedCrmBooking = vi.fn<
     BookingCreationRepository['insertConfirmedCrmBooking']
   >((scope) => {
@@ -85,6 +93,7 @@ function setup(facts = compatible, granted = ['bookings.create']) {
   });
   const occupancy = new CreateCrmBookingOccupancy(
     new CheckServiceResourceCompatibility({ read }),
+    { read: readWindows },
     {
       insertConfirmedCrmBooking,
       insertBookingClaim,
@@ -105,6 +114,7 @@ function setup(facts = compatible, granted = ['bookings.create']) {
     prepare,
     countFutureBookings,
     read,
+    readWindows,
     insertConfirmedCrmBooking,
     insertBookingClaim,
     appendBookingCreated,
@@ -113,12 +123,13 @@ function setup(facts = compatible, granted = ['bookings.create']) {
 }
 
 describe('CreatePreparedCrmBooking', () => {
-  it('checks the tenant link before writing the booking, claim and history in one scope', async () => {
+  it('checks compatibility and reads the final interval before writing on the same scope', async () => {
     const {
       runner,
       permissions,
       prepare,
       read,
+      readWindows,
       insertConfirmedCrmBooking,
       insertBookingClaim,
       appendBookingCreated,
@@ -142,6 +153,12 @@ describe('CreatePreparedCrmBooking', () => {
       serviceId: input.serviceId,
       resourceId: input.resourceId,
     });
+    expect(readWindows).toHaveBeenCalledExactlyOnceWith(scope, {
+      tenantId: context.tenantId,
+      resourceId: input.resourceId,
+      from: input.startAt,
+      to: preparedEndAt,
+    });
     expect(insertConfirmedCrmBooking).toHaveBeenCalledExactlyOnceWith(scope, {
       tenantId: 'tenant-a',
       customerId: input.customerId,
@@ -157,7 +174,7 @@ describe('CreatePreparedCrmBooking', () => {
       bookingId: 'booking-a',
       resourceId: input.resourceId,
       startAt: input.startAt,
-      endAt: new Date('2026-12-10T18:45:00Z'),
+      endAt: preparedEndAt,
     });
     expect(appendBookingCreated).toHaveBeenCalledExactlyOnceWith(scope, {
       tenantId: 'tenant-a',
@@ -168,6 +185,7 @@ describe('CreatePreparedCrmBooking', () => {
       { type: 'lockTenant', tenantId: 'tenant-a', scope },
       { type: 'use', label: 'prepare', scope },
       { type: 'use', label: 'catalog', scope },
+      { type: 'use', label: 'windows', scope },
       { type: 'use', label: 'booking', scope },
       { type: 'use', label: 'claim', scope },
       { type: 'use', label: 'event', scope },
@@ -176,15 +194,20 @@ describe('CreatePreparedCrmBooking', () => {
   });
 
   it('denies a member lacking bookings.create before opening a transaction', async () => {
-    const { runner, prepare, read, insertConfirmedCrmBooking, execute } = setup(
-      compatible,
-      ['catalog.manage'],
-    );
+    const {
+      runner,
+      prepare,
+      read,
+      readWindows,
+      insertConfirmedCrmBooking,
+      execute,
+    } = setup(compatible, ['catalog.manage']);
 
     await expect(execute()).rejects.toBeInstanceOf(PermissionDeniedError);
     expect(runner.events).toEqual([]);
     expect(prepare).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
+    expect(readWindows).not.toHaveBeenCalled();
     expect(insertConfirmedCrmBooking).not.toHaveBeenCalled();
   });
 
@@ -215,9 +238,7 @@ describe('CreatePreparedCrmBooking', () => {
     { reason: 'booking_lead_not_met', facts: { bookingLeadMinutes: 31 } },
     {
       reason: 'outside_open_hours',
-      facts: {
-        openWindows: [{ startAt: input.startAt, endAt: input.endAt }],
-      },
+      facts: { serviceDurationMinutes: 0 },
     },
   ] satisfies { reason: string; facts: Partial<typeof preparation> }[])(
     'rejects $reason without writing booking, claim or event',
@@ -279,24 +300,21 @@ describe('CreatePreparedCrmBooking', () => {
     expect(insertConfirmedCrmBooking).not.toHaveBeenCalled();
   });
 
-  it('keeps the catalog refusal when a selection is unlinked and no windows are open', async () => {
-    const { prepare, insertConfirmedCrmBooking, execute } = setup({
-      ...compatible,
-      linked: false,
-    });
-    prepare.mockResolvedValueOnce({ ...preparation, openWindows: [] });
-
+  it('keeps the selection error when the windows reader reports a missing resource', async () => {
+    const { readWindows, insertConfirmedCrmBooking, execute } = setup();
+    readWindows.mockResolvedValueOnce({ kind: 'not_found' });
     await expect(execute()).rejects.toMatchObject({
-      reason: 'incompatible_resource',
+      name: 'BookingSelectionError',
+      reason: 'not_found',
     });
     expect(insertConfirmedCrmBooking).not.toHaveBeenCalled();
   });
 
   it('rejects a slot crossing the gap between two open windows', async () => {
-    const { prepare, execute } = setup();
-    prepare.mockResolvedValueOnce({
-      ...preparation,
-      openWindows: [
+    const { readWindows, insertConfirmedCrmBooking, execute } = setup();
+    readWindows.mockResolvedValueOnce({
+      kind: 'found',
+      windows: [
         { startAt: input.startAt, endAt: input.endAt },
         {
           startAt: new Date('2026-12-10T18:31:00Z'),
@@ -307,13 +325,14 @@ describe('CreatePreparedCrmBooking', () => {
     await expect(execute()).rejects.toMatchObject({
       reason: 'outside_open_hours',
     });
+    expect(insertConfirmedCrmBooking).not.toHaveBeenCalled();
   });
 
   it('accepts continuous coverage across an opening touching regular hours', async () => {
-    const { prepare, execute } = setup();
-    prepare.mockResolvedValueOnce({
-      ...preparation,
-      openWindows: [
+    const { readWindows, execute } = setup();
+    readWindows.mockResolvedValueOnce({
+      kind: 'found',
+      windows: [
         { startAt: input.endAt, endAt: new Date('2026-12-10T19:00:00Z') },
         { startAt: input.startAt, endAt: input.endAt },
       ],
@@ -348,6 +367,7 @@ describe('CreatePreparedCrmBooking', () => {
     async ({ reason, facts }) => {
       const {
         runner,
+        readWindows,
         insertConfirmedCrmBooking,
         insertBookingClaim,
         appendBookingCreated,
@@ -355,6 +375,7 @@ describe('CreatePreparedCrmBooking', () => {
       } = setup(facts);
 
       await expect(execute()).rejects.toMatchObject({ reason });
+      expect(readWindows).not.toHaveBeenCalled();
       expect(insertConfirmedCrmBooking).not.toHaveBeenCalled();
       expect(insertBookingClaim).not.toHaveBeenCalled();
       expect(appendBookingCreated).not.toHaveBeenCalled();

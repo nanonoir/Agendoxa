@@ -1,12 +1,37 @@
-// Sign-in entry (FEF-01 §7.1). Static: no form, session or redirect yet.
-// After sign-in, the flow continues as described in /select-business.
-export default function LoginPage() {
+import { redirect } from "next/navigation";
+import { SectionHeader } from "@/components/section-header";
+import { sessionDestination } from "@/features/access/format-retry-after";
+import {
+  LoginForm,
+  type LoginInitialNotice,
+} from "@/features/access/login-form";
+import { getCurrentSession } from "@/lib/api/session";
+
+export default async function LoginPage({ searchParams }: PageProps<"/login">) {
+  const sessionResult = await getCurrentSession();
+  if (sessionResult.kind === "authenticated") {
+    redirect(sessionDestination(sessionResult.session));
+  }
+
+  const query = await searchParams;
+  const rawReason = Array.isArray(query.reason)
+    ? query.reason[0]
+    : query.reason;
+
+  let initialNotice: LoginInitialNotice | undefined;
+  if (sessionResult.kind === "unavailable") {
+    initialNotice = "unavailable";
+  } else if (rawReason === "expired") {
+    initialNotice = "expired";
+  }
+
   return (
-    <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-2 px-4 py-12">
-      <h1 className="text-2xl font-semibold tracking-tight">Iniciar sesión</h1>
-      <p className="text-zinc-600 dark:text-zinc-400">
-        El inicio de sesión todavía no está disponible.
-      </p>
+    <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center gap-6 px-4 py-12">
+      <SectionHeader
+        title="Iniciar sesión"
+        description="Ingresá con tu cuenta de personal para acceder al CRM de Agendoxa."
+      />
+      <LoginForm initialNotice={initialNotice} />
     </main>
   );
 }
