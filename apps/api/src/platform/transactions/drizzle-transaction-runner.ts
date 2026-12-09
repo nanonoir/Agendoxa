@@ -29,7 +29,20 @@ export const LOCK_TIMEOUT_MS = 5_000;
 // Declared in the plain contract; re-exported for existing imports.
 export { TenantNotFoundError };
 
-const openTransactions = new WeakMap<TransactionScope, DatabaseTransaction>();
+interface OpenTransaction {
+  readonly transaction: DatabaseTransaction;
+  tenantId: string | null;
+}
+
+const openTransactions = new WeakMap<TransactionScope, OpenTransaction>();
+
+function openTransactionOf(scope: TransactionScope): OpenTransaction {
+  const entry = openTransactions.get(scope);
+  if (!entry) {
+    throw new Error('The transaction scope is not open');
+  }
+  return entry;
+}
 
 /**
  * The transaction a scope stands for. Persistence adapters use it for every
@@ -37,11 +50,45 @@ const openTransactions = new WeakMap<TransactionScope, DatabaseTransaction>();
  * has ended, so a leaked scope cannot fall back to autocommit work.
  */
 export function transactionOf(scope: TransactionScope): DatabaseTransaction {
-  const transaction = openTransactions.get(scope);
-  if (!transaction) {
-    throw new Error('The transaction scope is not open');
+  return openTransactionOf(scope).transaction;
+}
+
+/** Adapter-only access that also enforces ownership by the locked tenant. */
+export function tenantTransactionOf(
+  scope: TransactionScope,
+  tenantId: string,
+): DatabaseTransaction {
+  const entry = openTransactionOf(scope);
+  if (entry.tenantId === null || entry.tenantId !== tenantId.toLowerCase()) {
+    throw new Error(
+      'The transaction scope does not protect the operation tenant',
+    );
   }
-  return transaction;
+  return entry.transaction;
+}
+
+/**
+ * Takes several tenant guards, in ascending ID order, inside a transaction that
+ * a persistence adapter opened itself for a global operation. Resolves `false`
+ * at the first missing tenant. The scope handed to the guard ends here.
+ */
+export async function lockTenants(
+  transaction: DatabaseTransaction,
+  guard: TenantGuard,
+  tenantIds: readonly string[],
+): Promise<boolean> {
+  const scope = Object.freeze({}) as unknown as TransactionScope;
+  // No `tenantId`: the scope serves the guard and never authorizes tenant work.
+  openTransactions.set(scope, { transaction, tenantId: null });
+  try {
+    // Default sort compares code units: the same order under any process locale.
+    for (const tenantId of [...new Set(tenantIds)].sort()) {
+      if (!(await guard.lock(scope, tenantId))) return false;
+    }
+    return true;
+  } finally {
+    openTransactions.delete(scope);
+  }
 }
 
 export class DrizzleTransactionRunner implements TransactionRunner {
@@ -74,12 +121,14 @@ export class DrizzleTransactionRunner implements TransactionRunner {
         `SET LOCAL lock_timeout = '${this.lockTimeoutMs}ms'`,
       );
       const scope = Object.freeze({}) as unknown as TransactionScope;
-      openTransactions.set(scope, transaction);
+      const entry: OpenTransaction = { transaction, tenantId: null };
+      openTransactions.set(scope, entry);
       try {
         return await this.current.run(scope, async () => {
           if (!(await this.tenantGuard.lock(scope, tenantId))) {
             throw new TenantNotFoundError(tenantId);
           }
+          entry.tenantId = tenantId.toLowerCase();
           return work(scope);
         });
       } finally {

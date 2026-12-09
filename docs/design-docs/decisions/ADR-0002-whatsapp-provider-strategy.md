@@ -1,9 +1,9 @@
 # ADR-0002 — Use WAHA behind a provider-neutral messaging boundary
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-07
 - **Level:** 3 (global)
-- **Agreement:** Pending team vote. The technical owner authorized the local documentary proposal only.
+- **Agreement:** Accepted on 2026-12-08 under [DOC-03 §6](../governance.md#6-acuerdos-y-desacuerdos), with two of four favorable votes: [Agustín (@AgustindelosReyes), 2026-12-07](https://github.com/nanonoir/Agendoxa/pull/135#pullrequestreview-6228036567) and [Nahuel (@nanonoir, author), 2026-12-08](https://github.com/nanonoir/Agendoxa/pull/135#issuecomment-7533987649). Both also voted to apply DOC-03 to ADR-0002 and ADR-0003.
 - **References:** [MSG-01 #110](https://github.com/nanonoir/Agendoxa/issues/110), [MSG-03 #112](https://github.com/nanonoir/Agendoxa/issues/112), [roadmap G-2 and T-1](../../references/roadmap.md), [CON-03](../integration-contracts.md), [ADR-0003](./ADR-0003-whatsapp-connections-and-handoff.md).
 
 ## Context

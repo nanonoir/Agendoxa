@@ -1,0 +1,117 @@
+"use client";
+
+import { useActionState, useState } from "react";
+import type { BusinessProfile } from "@/lib/api/mock-business-profile";
+import type { ProfileSaveResult } from "./save-business-profile";
+
+const inputStyle =
+  "w-full rounded-md border border-border bg-background px-3 py-2 text-foreground outline-focus disabled:opacity-70";
+
+export function BusinessProfileForm({
+  profile,
+  saveProfileAction,
+}: {
+  profile: BusinessProfile;
+  saveProfileAction: (fields: FormData) => Promise<ProfileSaveResult>;
+}) {
+  const [saved, setSaved] = useState(profile);
+  const [name, setName] = useState(profile.name);
+  const [branding, setBranding] = useState(profile.branding ?? "");
+  const nameChanged = name !== saved.name;
+  const brandingChanged = branding !== (saved.branding ?? "");
+  const dirty = nameChanged || brandingChanged;
+
+  const [result, save, pending] = useActionState<
+    ProfileSaveResult | null,
+    FormData
+  >(async (_, fields) => {
+    if (!nameChanged) fields.delete("name");
+    if (!brandingChanged) fields.delete("branding");
+    const next = await saveProfileAction(fields);
+    if (next.kind === "saved") {
+      setSaved(next.profile);
+      setName(next.profile.name);
+      setBranding(next.profile.branding ?? "");
+    }
+    return next;
+  }, null);
+  const errors = result?.kind === "validation" ? result.errors : undefined;
+
+  return (
+    <form action={save} className="space-y-4">
+      <fieldset disabled={pending} className="space-y-4">
+        <div className="space-y-1">
+          <label className="block text-sm font-medium" htmlFor="business-name">
+            Nombre del negocio
+          </label>
+          <input
+            id="business-name"
+            name="name"
+            required
+            maxLength={120}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            aria-invalid={errors?.name ? true : undefined}
+            aria-describedby={errors?.name ? "business-name-error" : undefined}
+            className={`${inputStyle} min-h-11`}
+          />
+          {errors?.name ? (
+            <p id="business-name-error" role="alert" className="text-sm">
+              {errors.name}
+            </p>
+          ) : null}
+        </div>
+        <div className="space-y-1">
+          <label
+            className="block text-sm font-medium"
+            htmlFor="business-branding"
+          >
+            Marca
+          </label>
+          <textarea
+            id="business-branding"
+            name="branding"
+            rows={3}
+            maxLength={2000}
+            value={branding}
+            onChange={(event) => setBranding(event.target.value)}
+            aria-invalid={errors?.branding ? true : undefined}
+            aria-describedby={
+              errors?.branding ? "business-branding-error" : undefined
+            }
+            className={inputStyle}
+          />
+          {errors?.branding ? (
+            <p id="business-branding-error" role="alert" className="text-sm">
+              {errors.branding}
+            </p>
+          ) : null}
+        </div>
+      </fieldset>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="submit"
+          disabled={pending || !dirty}
+          className="min-h-11 rounded-md bg-accent px-4 text-sm font-semibold text-background outline-focus disabled:opacity-50"
+        >
+          {pending ? "Guardando…" : "Guardar cambios"}
+        </button>
+        {pending ? (
+          <p role="status" className="text-sm text-muted">
+            Guardando el perfil.
+          </p>
+        ) : null}
+        {!pending && result?.kind === "saved" && !dirty ? (
+          <p role="status" className="text-sm">
+            Cambios guardados.
+          </p>
+        ) : null}
+        {!pending && result?.kind === "error" ? (
+          <p role="alert" className="text-sm">
+            {result.message}
+          </p>
+        ) : null}
+      </div>
+    </form>
+  );
+}
