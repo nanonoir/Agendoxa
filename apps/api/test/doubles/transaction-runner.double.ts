@@ -3,6 +3,7 @@
 // PostgreSQL isolation, locking, data rollback or retries.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type {
+  RunInTenantOptions,
   TransactionRunner,
   TransactionScope,
 } from '../../src/platform/transactions/transaction-runner.js';
@@ -25,6 +26,7 @@ export class RecordingTransactionRunner implements TransactionRunner {
   async runInTenant<T>(
     tenantId: string,
     work: (scope: TransactionScope) => Promise<T>,
+    options: RunInTenantOptions = {},
   ): Promise<T> {
     if (this.current.getStore()) {
       throw new Error(
@@ -39,9 +41,12 @@ export class RecordingTransactionRunner implements TransactionRunner {
       resolve = finish;
     });
     this.open.set(scope, { tenantId, settled });
-    this.events.push({ type: 'lockTenant', tenantId, scope });
     try {
-      const result = await this.current.run(scope, () => work(scope));
+      const result = await this.current.run(scope, async () => {
+        await options.admit?.(scope);
+        this.events.push({ type: 'lockTenant', tenantId, scope });
+        return work(scope);
+      });
       this.events.push({ type: 'commit', scope });
       return result;
     } catch (error) {

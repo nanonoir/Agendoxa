@@ -4,7 +4,6 @@ import {
   Delete,
   Get,
   Header,
-  Headers,
   HttpCode,
   Inject,
   NotFoundException,
@@ -14,9 +13,9 @@ import {
   Put,
   Query,
   Req,
+  Res,
 } from '@nestjs/common';
 import {
-  catalogIdempotencyKeySchema,
   catalogIncludeInactiveSchema,
   createResourceRequestSchema,
   createServiceRequestSchema,
@@ -28,9 +27,15 @@ import {
   updateServiceRequestSchema,
   uuidSchema,
 } from '@agendoxa/shared';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import type { TenantContext } from '../../../../../platform/context/tenant-context.js';
+import {
+  describeRequest,
+  HTTP_IDEMPOTENCY,
+  type HttpIdempotency,
+} from '../../../../../platform/http/idempotency/index.js';
 import { parseRequest } from '../../../../../platform/http/request-validation.js';
+import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import {
   CatalogAdminService,
   CatalogItemNotFoundError,
@@ -43,7 +48,19 @@ export interface CatalogRequestContext {
   resolve(request: Request, tenantId: string): Promise<TenantContext>;
 }
 
-// Register when IAM-02 (#81) and PLT-01 (#85) are wired.
+/** An answer of the command's owner, so it can be recorded and replayed. */
+async function mapNotFound<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof CatalogItemNotFoundError)
+      throw new NotFoundException();
+    throw error;
+  }
+}
+
+// Not registered by `AppModule`: the explicit composition provides the context
+// (IAM-02), the catalog service and `HTTP_IDEMPOTENCY` (PLT-01).
 @Controller('tenants/:tenantId')
 export class CatalogAdminController {
   constructor(
@@ -51,6 +68,8 @@ export class CatalogAdminController {
     private readonly catalog: CatalogAdminService,
     @Inject(CATALOG_REQUEST_CONTEXT)
     private readonly requestContext: CatalogRequestContext,
+    @Inject(HTTP_IDEMPOTENCY)
+    private readonly idempotency: HttpIdempotency,
   ) {}
 
   @Get('services')
@@ -74,21 +93,27 @@ export class CatalogAdminController {
   }
 
   @Post('services')
-  async createService(
+  createService(
     @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
     @Param('tenantId') tenantId: string,
-    @Headers('idempotency-key') key: unknown,
     @Body() body: unknown,
   ) {
-    const result = await this.run(request, tenantId, (context) => {
-      // PLT-01 (#85) owns replay and conflict handling for this key.
-      parseRequest(catalogIdempotencyKeySchema, key, '/Idempotency-Key');
-      return this.catalog.createService(
-        context,
-        parseRequest(createServiceRequestSchema, body, ''),
-      );
-    });
-    return serviceSchema.parse(result);
+    return this.runKeyed(
+      request,
+      response,
+      tenantId,
+      'catalog.services.create',
+      body,
+      async (scope, context) =>
+        serviceSchema.parse(
+          await this.catalog.createServiceInScope(
+            scope,
+            context,
+            parseRequest(createServiceRequestSchema, body, ''),
+          ),
+        ),
+    );
   }
 
   @Get('services/:serviceId')
@@ -145,20 +170,27 @@ export class CatalogAdminController {
   }
 
   @Post('resources')
-  async createResource(
+  createResource(
     @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
     @Param('tenantId') tenantId: string,
-    @Headers('idempotency-key') key: unknown,
     @Body() body: unknown,
   ) {
-    const result = await this.run(request, tenantId, (context) => {
-      parseRequest(catalogIdempotencyKeySchema, key, '/Idempotency-Key');
-      return this.catalog.createResource(
-        context,
-        parseRequest(createResourceRequestSchema, body, ''),
-      );
-    });
-    return resourceSchema.parse(result);
+    return this.runKeyed(
+      request,
+      response,
+      tenantId,
+      'catalog.resources.create',
+      body,
+      async (scope, context) =>
+        resourceSchema.parse(
+          await this.catalog.createResourceInScope(
+            scope,
+            context,
+            parseRequest(createResourceRequestSchema, body, ''),
+          ),
+        ),
+    );
   }
 
   @Get('resources/:resourceId')
@@ -244,11 +276,53 @@ export class CatalogAdminController {
     );
   }
 
+  /**
+   * A creation POST (API-DM-10): same session and tenant resolution as `run`,
+   * then one transaction that holds the effect and its replay record. The
+   * command answers `201`; a replay answers the recorded status and body.
+   */
+  private async runKeyed(
+    request: Request,
+    response: Response,
+    rawTenantId: string,
+    operation: string,
+    payload: unknown,
+    effect: (
+      scope: TransactionScope,
+      context: TenantContext,
+    ) => Promise<unknown>,
+  ): Promise<unknown> {
+    const context = await this.resolve(request, rawTenantId);
+    const result = await this.idempotency.execute({
+      context,
+      operation,
+      request: describeRequest(request),
+      payload,
+      authorize: () => this.catalog.requireManage(context),
+      authorizeInScope: (scope) =>
+        this.catalog.requireManageInScope(scope, context),
+      run: async (scope) => ({
+        status: 201,
+        body: await mapNotFound(() => effect(scope, context)),
+      }),
+    });
+    response.status(result.status);
+    return result.body;
+  }
+
   private async run<T>(
     request: Request,
     rawTenantId: string,
     work: (context: TenantContext) => Promise<T>,
   ): Promise<T> {
+    const context = await this.resolve(request, rawTenantId);
+    return mapNotFound(() => work(context));
+  }
+
+  private async resolve(
+    request: Request,
+    rawTenantId: string,
+  ): Promise<TenantContext> {
     const tenantId = parseRequest(
       uuidSchema,
       rawTenantId,
@@ -256,12 +330,6 @@ export class CatalogAdminController {
     ).toLowerCase();
     const context = await this.requestContext.resolve(request, tenantId);
     if (context.tenantId !== tenantId) throw new NotFoundException();
-    try {
-      return await work(context);
-    } catch (error) {
-      if (error instanceof CatalogItemNotFoundError)
-        throw new NotFoundException();
-      throw error;
-    }
+    return context;
   }
 }

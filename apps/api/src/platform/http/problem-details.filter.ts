@@ -15,6 +15,7 @@ import {
 } from '../context/tenant-context.js';
 import { DependencyUnavailableError } from '../errors/dependency-unavailable.js';
 import { TenantNotFoundError } from '../transactions/transaction-runner.js';
+import { IdempotencyConflictException } from './idempotency/idempotency-conflict.js';
 import { RequestValidationException } from './request-validation.js';
 import { SessionProblemException } from './session-problem.js';
 
@@ -227,7 +228,11 @@ export class ProblemDetailsFilter implements ExceptionFilter {
         ? exception.problem
         : undefined;
     const reason =
-      session && 'reason' in session ? session.reason : category.reason;
+      session && 'reason' in session
+        ? session.reason
+        : exception instanceof IdempotencyConflictException
+          ? exception.reason
+          : category.reason;
     if (session?.status === 429) {
       response.setHeader('Retry-After', session.retryAfterSeconds);
     }

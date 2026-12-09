@@ -9,6 +9,7 @@ import {
 } from '@agendoxa/database';
 import type { TenantGuard } from './tenant-guard.js';
 import {
+  type RunInTenantOptions,
   TenantNotFoundError,
   type TransactionRunner,
   type TransactionScope,
@@ -107,6 +108,7 @@ export class DrizzleTransactionRunner implements TransactionRunner {
   async runInTenant<T>(
     tenantId: string,
     work: (scope: TransactionScope) => Promise<T>,
+    options: RunInTenantOptions = {},
   ): Promise<T> {
     if (this.current.getStore()) {
       throw new Error(
@@ -125,6 +127,7 @@ export class DrizzleTransactionRunner implements TransactionRunner {
       openTransactions.set(scope, entry);
       try {
         return await this.current.run(scope, async () => {
+          await options.admit?.(scope);
           if (!(await this.tenantGuard.lock(scope, tenantId))) {
             throw new TenantNotFoundError(tenantId);
           }

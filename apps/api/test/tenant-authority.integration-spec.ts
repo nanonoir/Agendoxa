@@ -37,6 +37,7 @@ import {
   type PermissionChecker,
 } from '../src/platform/context/tenant-context.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
+import { httpIdempotencyProvider } from '../src/platform/http/idempotency/index.js';
 import { memberContext } from './doubles/tenant-context.double.js';
 
 const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
@@ -214,6 +215,7 @@ describe('tenant authority over the private catalog (IAM-02)', () => {
       controllers: [CatalogAdminController],
       providers: [
         catalogAdminServiceProvider,
+        httpIdempotencyProvider,
         {
           provide: CATALOG_REQUEST_CONTEXT,
           useExisting: TENANT_REQUEST_CONTEXT,
