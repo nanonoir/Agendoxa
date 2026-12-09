@@ -52,7 +52,8 @@ export function isLegacyUnauthenticatedDemo(): boolean {
     process.env.CFG_04_MOCK_POLICIES === "1" ||
     process.env.CFG_05_MOCK_STAFF === "1" ||
     process.env.CFG_06_MOCK_WHATSAPP === "1" ||
-    process.env.OPE_01_MOCK_AGENDA === "1"
+    process.env.OPE_01_MOCK_AGENDA === "1" ||
+    process.env.OPE_04_MOCK_CUSTOMERS === "1"
   );
 }
 
