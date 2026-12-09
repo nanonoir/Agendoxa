@@ -5,6 +5,11 @@ import { instantSchema, uuidSchema } from "@agendoxa/shared";
 /** @typedef {{imageBase64: string, expiresAt: string}} DemoQr */
 
 export const connectionLabelLimit = 80;
+export const whatsappDemoTenants = {
+  admin: "00000000-0000-4000-8000-000000001080",
+  staff: "00000000-0000-4000-8000-000000001081",
+  otherAdmin: "00000000-0000-4000-8000-000000001087",
+};
 
 /** @param {unknown} data @returns {data is Record<string, unknown>} */
 export function isWhatsAppRecord(data) {

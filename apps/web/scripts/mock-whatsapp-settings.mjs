@@ -11,16 +11,19 @@ import {
   isConnectionNumber,
   isConnectionScope,
   isWhatsAppRecord,
+  whatsappDemoTenants,
 } from "../src/lib/api/whatsapp-contract.mjs";
 
-const adminId = "00000000-0000-4000-8000-000000001080";
-const staffId = "00000000-0000-4000-8000-000000001081";
+const {
+  admin: adminId,
+  staff: staffId,
+  otherAdmin: otherAdminId,
+} = whatsappDemoTenants;
 const roomA = "00000000-0000-4000-8000-000000001082";
 const roomB = "00000000-0000-4000-8000-000000001083";
 const generalId = "00000000-0000-4000-8000-000000001084";
 const limitedId = "00000000-0000-4000-8000-000000001085";
 const demoMembershipId = "00000000-0000-4000-8000-000000001086";
-const otherAdminId = "00000000-0000-4000-8000-000000001087";
 const demoQr = readFileSync(
   new URL("./fixtures/waha-demo-qr.png", import.meta.url),
 ).toString("base64");

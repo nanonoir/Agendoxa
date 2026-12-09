@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
@@ -6,18 +7,34 @@ import {
   getBusinessProfilePermissions,
   isBusinessProfileMockEnabled,
 } from "@/lib/api/mock-business-profile";
+import { whatsappMockEnabled } from "@/lib/api/mock-whatsapp-settings";
+import { whatsappDemoTenants } from "@/lib/api/whatsapp-contract.mjs";
 import { BusinessProfileForm } from "./business-profile-form";
 import { saveBusinessProfile } from "./save-business-profile";
 
-export default function SettingsPage({
+export default async function SettingsPage({
   params,
 }: PageProps<"/crm/[tenantId]/settings">) {
-  if (!isBusinessProfileMockEnabled()) {
+  const tenantId = whatsappMockEnabled() ? (await params).tenantId : undefined;
+  const showWhatsApp = Object.values(whatsappDemoTenants).some(
+    (demoTenant) => demoTenant === tenantId,
+  );
+  if (showWhatsApp || !isBusinessProfileMockEnabled()) {
     return (
-      <SectionHeader
-        title="Configuración"
-        description="Datos del negocio, servicios, recursos, horarios y personal. Sección en preparación."
-      />
+      <>
+        <SectionHeader
+          title="Configuración"
+          description="Datos del negocio, servicios, recursos, horarios y personal. Sección en preparación."
+        />
+        {showWhatsApp && (
+          <Link
+            className="self-start text-sm underline underline-offset-4"
+            href={`/crm/${tenantId}/settings/whatsapp`}
+          >
+            Conexiones WhatsApp e IA
+          </Link>
+        )}
+      </>
     );
   }
 
