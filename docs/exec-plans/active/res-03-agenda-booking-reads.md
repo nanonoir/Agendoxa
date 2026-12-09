@@ -60,6 +60,7 @@ Filter in the owner query to that tenant, that requester, authorized resources a
 - Nahuel owns API-Q-10. The decision blocks only the composed CRM views. Adopt the agreed location once recorded.
 - Confirm the `startAt > now` boundary and verified CLI-01 identity handoff with @nanonoir in the requester-owned read PR.
 - Coordinate the CAT-02 inheritance join for OPE-01 and any newly discovered contract differences with @AgustindelosReyes.
+- OpenAPI from #209 lists 200/401/403/404 for history. The backend uses shared UUID validation and returns `400 validation` for a malformed path ID. Coordinate documenting that response with @AgustindelosReyes. The published schemas and fixtures require no changes in the owner cut.
 
 ## Execution plan
 
@@ -72,11 +73,13 @@ Filter in the owner query to that tenant, that requester, authorized resources a
 
 - [x] Reviewed the issue, current develop, contracts, mocks, authority and owner seams. Drafted the plan on 2026-12-09.
 - [x] Merged the updated base and adopted #209 contracts. Recorded the agreed ordering, date bounds, inactive resource selection and deposit projection.
-- [ ] Deliver owner reads and history, then the requester facade. Deliver composed CRM views after API-Q-10.
+- [x] Implemented owner reads and history in [draft PR #213](https://github.com/nanonoir/Agendoxa/pull/213). Review and integration are pending.
+- [ ] Deliver the requester facade, then integrate the composed CRM views after API-Q-10.
 - [ ] Verify real CRM authorization and the consumer handoffs. Record actual validation per cut.
 
 ## Validation
 
+- **Owner reads and history, draft PR #213.** Shared, database and API lint, typecheck and build passed. API passed 587 unit and 19 E2E tests. Isolated PostgreSQL 18.6 passed 97 database and 122 API integration tests. The first API integration run lost a Vitest worker. The full serial retry passed. Prettier on changed TypeScript and `git diff --check` passed. Live IAM validation remains pending.
 - **Plan-only cut.** Repository paths, anchors, command names, UTF-8 and `git diff --check` verified. Runtime typecheck, lint, tests and build were skipped for this Markdown-only change.
 - **Contracts and HTTP.** Run the focused agenda and booking contract specs with `pnpm --filter @agendoxa/api test <files>`, and the new route specs via `pnpm --filter @agendoxa/api test:e2e <files>`. Validate representative requests and responses against Zod and OpenAPI. Run `node --test apps/web/scripts/mock-agenda.test.mjs` for the OPE-01 handoff and `node --test apps/web/scripts/mock-bookings.test.mjs` for OPE-02. Exercise 14 versus 15 dates, midnight and DST, touching versus overlapping intervals, repeated IDs, mixed tenants, active/inactive resources, cancelled/expired omissions, distinct inheritance and deposit cases, and protected history.
 - **PostgreSQL and authority.** Use `pnpm db:test:up` and `pnpm --filter @agendoxa/api test:integration <files>` with `DATABASE_URL_TEST`. Include same-time cursor ties in both directions, next/last pages, combined filters, invalid or cross-tenant cursors, historical claims, actor/reason ordering, two tenants/two users and revocation. For I8 cover another requester, foreign rows, restricted/general/empty scopes and scope changes, verified links across connections, unresolved identity, attendee-only matches, past or terminal bookings, and exact absence of internal fields.
