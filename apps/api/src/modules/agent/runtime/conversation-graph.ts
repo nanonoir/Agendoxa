@@ -413,10 +413,12 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
     try {
       const thread = await this.inspectThread(tenantId, conversationId);
       if (this.now() >= deadlineMs) return failed('timeout');
+      if (thread.exists && thread.values.version !== CONVERSATION_STATE_VERSION)
+        return failed('unavailable');
       if (mode === 'resume') {
         const persisted = thread.values;
         if (
-          persisted.version !== CONVERSATION_STATE_VERSION ||
+          !thread.exists ||
           persisted.batchId?.toLowerCase() !== batch.batchId.toLowerCase() ||
           persisted.fingerprint !== batchFingerprint(batch) ||
           persisted.controlRevision !== controlRevision ||
@@ -429,13 +431,7 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
         if (!checkControl()) return { kind: 'superseded' };
         if (this.now() >= deadlineMs) return failed('timeout');
         if (!thread.unfinished) return failed('unavailable');
-      } else if (
-        thread.unfinished ||
-        (thread.exists &&
-          !thread.retired &&
-          thread.values.version !== CONVERSATION_STATE_VERSION)
-      )
-        return failed('unavailable');
+      } else if (thread.unfinished) return failed('unavailable');
 
       const controller = new AbortController();
       const cancel = signal

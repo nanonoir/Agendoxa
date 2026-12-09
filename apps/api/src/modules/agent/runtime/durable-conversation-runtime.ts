@@ -208,13 +208,14 @@ export class DurableConversationRuntime
           );
           const state = stored.values;
           if (exhausted()) return failed('timeout');
+          if (stored.exists && state.version !== CONVERSATION_STATE_VERSION)
+            return failed('unavailable');
           if (
             stored.exists &&
             (!stored.batchId ||
               !UUID.test(stored.batchId) ||
               (!stored.retired &&
-                (state.version !== CONVERSATION_STATE_VERSION ||
-                  typeof state.batchId !== 'string' ||
+                (typeof state.batchId !== 'string' ||
                   state.batchId.toLowerCase() !== stored.batchId)))
           )
             return failed('unavailable');
@@ -222,7 +223,6 @@ export class DurableConversationRuntime
           if (stored.batchId === id) {
             if (stored.retired) return { kind: 'superseded' };
             if (
-              state.version !== CONVERSATION_STATE_VERSION ||
               state.batchId?.toLowerCase() !== id ||
               state.fingerprint !== batchFingerprint(batch) ||
               typeof state.deadlineMs !== 'number' ||
