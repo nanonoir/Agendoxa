@@ -4196,7 +4196,36 @@ components:
         exceptions:
           type: array
           items:
-            $ref: '#/components/schemas/AvailabilityException'
+            $ref: '#/components/schemas/AgendaException'
+      additionalProperties: false
+    AgendaException:
+      description: |
+        Proposal of OPE-01 (#97), to confirm with RES-03 (#92) and CON-02: an
+        AvailabilityException plus the resource whose calendar it changes, so the CRM
+        can place it without reading every calendar. `resourceId` is null for the
+        tenant calendar.
+      type: object
+      required: [id, calendarId, resourceId, kind, startAt, endAt, reason, createdByMembershipId]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        calendarId:
+          $ref: '#/components/schemas/Uuid'
+        resourceId:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        kind:
+          type: string
+          enum: [BLOCK, OPENING]
+        startAt:
+          $ref: '#/components/schemas/Instant'
+        endAt:
+          $ref: '#/components/schemas/Instant'
+        reason:
+          type: [string, 'null']
+        createdByMembershipId:
+          $ref: '#/components/schemas/Uuid'
       additionalProperties: false
     CustomerInput:
       description: An existing customer, or the data to create one in the same operation.

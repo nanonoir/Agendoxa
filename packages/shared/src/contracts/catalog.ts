@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { moneySchema, uuidSchema } from "./common.js";
+import { instantSchema, moneySchema, uuidSchema } from "./common.js";
 
 // Respuesta de GET /api/v1/public/businesses/{slug}/services (listPublicServices).
 // Estrictos como `additionalProperties: false` del OpenAPI.
@@ -94,6 +94,20 @@ export const updateResourceRequestSchema = z
     },
   );
 
+// Bloqueo o apertura puntual de un calendario (CON-02 §7.4, schema
+// `AvailabilityException`). Intervalo semiabierto [startAt, endAt).
+export const availabilityExceptionKindSchema = z.enum(["BLOCK", "OPENING"]);
+
+export const availabilityExceptionSchema = z.strictObject({
+  id: uuidSchema,
+  calendarId: uuidSchema,
+  kind: availabilityExceptionKindSchema,
+  startAt: instantSchema,
+  endAt: instantSchema,
+  reason: z.string().nullable(),
+  createdByMembershipId: uuidSchema,
+});
+
 export type Service = z.infer<typeof serviceSchema>;
 export type ServiceList = z.infer<typeof serviceListSchema>;
 export type CreateServiceRequest = z.infer<typeof createServiceRequestSchema>;
@@ -102,3 +116,7 @@ export type Resource = z.infer<typeof resourceSchema>;
 export type ResourceList = z.infer<typeof resourceListSchema>;
 export type CreateResourceRequest = z.infer<typeof createResourceRequestSchema>;
 export type UpdateResourceRequest = z.infer<typeof updateResourceRequestSchema>;
+export type AvailabilityExceptionKind = z.infer<
+  typeof availabilityExceptionKindSchema
+>;
+export type AvailabilityException = z.infer<typeof availabilityExceptionSchema>;
