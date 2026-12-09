@@ -9,8 +9,10 @@ import {
 import type { Problem, ProblemCode } from '@agendoxa/shared';
 import type { Request, Response } from 'express';
 import { PermissionDeniedError } from '../context/tenant-context.js';
+import { DependencyUnavailableError } from '../errors/dependency-unavailable.js';
 import { TenantNotFoundError } from '../transactions/transaction-runner.js';
 import { RequestValidationException } from './request-validation.js';
+import { SessionProblemException } from './session-problem.js';
 
 interface Category {
   code: ProblemCode;
@@ -99,8 +101,57 @@ function hasSqlState(exception: unknown, sqlState: string): boolean {
   return false;
 }
 
+const unavailable: PlatformMapping = { status: 503, category: categories[503] };
+
+const sqlStatePattern = /^[0-9A-Z]{5}$/;
+// Node codes of a dependency that cannot be reached or dropped the connection.
+const transportCodes = new Set([
+  'EAI_AGAIN',
+  'ECONNABORTED',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EPIPE',
+  'ETIMEDOUT',
+]);
+
+/**
+ * Driver and Drizzle errors quote SQL and parameter values in their message,
+ * which opens the stack. A message can span lines that look like frames, so the
+ * whole stack is withheld and only a category is logged: an SQLSTATE from a
+ * PostgreSQL error (the one with `severity`) or an allowlisted transport code.
+ */
+function logDetail(exception: unknown): string | undefined {
+  if (!(exception instanceof Error)) return String(exception);
+  let withheld = false;
+  let category: string | undefined;
+  let current: unknown = exception;
+  for (let depth = 0; depth < maxCauseDepth; depth++) {
+    if (typeof current !== 'object' || current === null) break;
+    const { code, severity, cause } = current as {
+      code?: unknown;
+      severity?: unknown;
+      cause?: unknown;
+    };
+    withheld ||= 'params' in current || 'severity' in current;
+    if (typeof code === 'string') {
+      if (typeof severity === 'string' && sqlStatePattern.test(code)) {
+        category ??= `SQLSTATE ${code}`;
+      } else if (transportCodes.has(code)) {
+        category ??= `transport ${code}`;
+      }
+    }
+    current = cause;
+  }
+  if (!withheld && !category) return exception.stack;
+  return `${exception.name}: ${category ?? 'unclassified'}, detail withheld`;
+}
+
 function platformMapping(exception: unknown): PlatformMapping | undefined {
   if (exception instanceof TenantNotFoundError) return tenantNotFound;
+  if (exception instanceof DependencyUnavailableError) return unavailable;
   if (exception instanceof PermissionDeniedError) return permissionDenied;
   if (hasSqlState(exception, LOCK_NOT_AVAILABLE)) return resourceBusy;
   return undefined;
@@ -148,7 +199,7 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     if (category === internal) {
       this.logger.error(
         `Unhandled error for ${request.method} ${request.path} (${requestId})`,
-        exception instanceof Error ? exception.stack : String(exception),
+        logDetail(exception),
       );
     } else if (platform === tenantNotFound) {
       // A defect of the caller's context, not a client mistake. Only the
@@ -159,6 +210,16 @@ export class ProblemDetailsFilter implements ExceptionFilter {
       );
     }
 
+    const session =
+      exception instanceof SessionProblemException
+        ? exception.problem
+        : undefined;
+    const reason =
+      session && 'reason' in session ? session.reason : category.reason;
+    if (session?.status === 429) {
+      response.setHeader('Retry-After', session.retryAfterSeconds);
+    }
+
     // Titles are fixed per status: an exception message is never copied, since
     // a problem carries no stack traces, SQL or secrets (API-DM-09).
     const problem: Problem = {
@@ -166,7 +227,7 @@ export class ProblemDetailsFilter implements ExceptionFilter {
       title: category.title,
       status,
       code: category.code,
-      ...(category.reason ? { reason: category.reason } : {}),
+      ...(reason ? { reason } : {}),
       requestId,
       ...(exception instanceof RequestValidationException
         ? { errors: exception.issues }

@@ -1,6 +1,6 @@
 # Architecture Decision Records (ADR)
 
-> Convenciones propuestas por DOC-03 ([Issue #20](https://github.com/nanonoir/Agendoxa/issues/20)), pendientes de revisión del equipo. Los niveles, la coordinación y la regla de acuerdo están en la [gobernanza](../governance.md).
+> Convenciones aceptadas con DOC-03 ([Issue #20](https://github.com/nanonoir/Agendoxa/issues/20)). Los niveles, la coordinación, la regla de acuerdo y la constancia de aceptación están en la [gobernanza](../governance.md).
 
 Un ADR registra una decisión arquitectónica significativa, su fundamento y sus consecuencias. No es un plan de implementación, una especificación de producto ni un resumen de PR.
 
@@ -47,6 +47,7 @@ Agregar cada ADR integrado en orden numérico, con enlace, estado y sucesor si c
 | ADR | Título | Estado | Reemplazado por |
 | --- | --- | --- | --- |
 | [ADR-0001](./ADR-0001-crm-session-security.md) | CRM session security policy | Proposed | — |
-| [ADR-0002](./ADR-0002-whatsapp-provider-strategy.md) | Use WAHA behind a provider-neutral messaging boundary | Proposed | — |
-| [ADR-0003](./ADR-0003-whatsapp-connections-and-handoff.md) | Isolate WhatsApp connections and separate handoff from business execution | Proposed | — |
+| [ADR-0002](./ADR-0002-whatsapp-provider-strategy.md) | Use WAHA behind a provider-neutral messaging boundary | Accepted | — |
+| [ADR-0003](./ADR-0003-whatsapp-connections-and-handoff.md) | Isolate WhatsApp connections and separate handoff from business execution | Accepted | — |
 | [ADR-0004](./ADR-0004-drizzle-orm-in-api-adapters.md) | Import Drizzle operators from `drizzle-orm` in API adapters | Proposed | — |
+| [ADR-0005](./ADR-0005-adopt-pg-boss-for-durable-jobs.md) | Adopt pg-boss for durable jobs | Accepted | — |

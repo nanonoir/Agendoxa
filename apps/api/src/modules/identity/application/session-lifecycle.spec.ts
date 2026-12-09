@@ -8,7 +8,6 @@ import type {
   Account,
   BcryptWorkloadLimits,
   Clock,
-  CommitResult,
   PasswordHasher,
   SessionInsert,
   SessionLifecycleStore,
@@ -18,6 +17,7 @@ import type {
 import {
   commitAllowsInitiator,
   commitAllowsIssue,
+  selfServiceRejection,
   SessionLifecycle,
   type AuthenticatedActor,
   type SignInSessionResult,
@@ -174,13 +174,13 @@ class MemorySessions implements SessionLifecycleStore {
   closeOthers(input: In<'closeOthers'>) {
     return this.run(input.userId, 'closeOthers', () => {
       const at = input.clock.now();
-      const stored = this.accept(
-        input.userId,
+      const rejection = selfServiceRejection(
+        this.seen(input.userId),
+        this.byDigest(input.initiatingDigest),
         input.verifiedSnapshot,
-        input.initiatingDigest,
-        at,
+        at.getTime(),
       );
-      if (!stored) return 'rejected' as const;
+      if (rejection) return rejection;
       return this.commit(() => {
         this.revoke(input.userId, at, input.initiatingDigest);
       });
@@ -288,11 +288,7 @@ class MemorySessions implements SessionLifecycleStore {
     this.resume?.();
   }
 
-  private run(
-    userId: string,
-    kind: string,
-    apply: () => CommitResult | Promise<CommitResult>,
-  ) {
+  private run<T>(userId: string, kind: string, apply: () => T | Promise<T>) {
     return this.lock(userId, async () => {
       this.attempts.push(kind);
       await this.barrier();
@@ -326,8 +322,7 @@ class MemorySessions implements SessionLifecycleStore {
   ) {
     const stored = this.accounts.find((row) => row.userId === userId) ?? null;
     if (!stored) return null;
-    const seen =
-      this.drift?.userId === userId ? { ...stored, ...this.drift } : stored;
+    const seen = this.seen(userId);
     if (snapshot !== null && !commitAllowsIssue(seen, snapshot)) return null;
     if (
       digest !== undefined &&
@@ -336,6 +331,13 @@ class MemorySessions implements SessionLifecycleStore {
       return null;
     }
     return stored;
+  }
+
+  private seen(userId: string) {
+    const stored = this.accounts.find((row) => row.userId === userId) ?? null;
+    return stored && this.drift?.userId === userId
+      ? { ...stored, ...this.drift }
+      : stored;
   }
 
   private revoke(userId: string, at: Date, except?: string, fail = false) {
@@ -497,6 +499,25 @@ function expireAtTurn(env: Env, at: number) {
 }
 
 describe('current session lifecycle', () => {
+  it('resets the login count on verification even when issuance fails', async () => {
+    for (const failure of ['stale', 'storage'] as const) {
+      const env = await open();
+      const wrong = () => env.life.signIn('ada@example.com', 'wrong');
+      for (let index = 0; index < 9; index += 1) await wrong();
+      if (failure === 'storage') env.store.fault = true;
+      else env.store.drift = { userId: 'user-1', credentialRef: 'changed' };
+      // The directory still verifies the old credential.
+      expect(await env.life.signIn('ada@example.com', 'secret')).toEqual(
+        failure === 'storage' ? DOWN : { kind: 'rejected' },
+      );
+      // Ten more failures fit: neither the nine nor the issuance counted.
+      for (let index = 0; index < 10; index += 1) {
+        expect(await wrong()).toEqual(BAD);
+      }
+      expect(await wrong()).toMatchObject({ kind: 'throttled' });
+    }
+  });
+
   it('issues one digest after admission, or rolls the insert back', async () => {
     const denied = await open();
     const rows: Array<[string, string, SignInSessionResult]> = [
@@ -660,10 +681,14 @@ describe('current session lifecycle', () => {
     const kept = await issued(env);
     const prior = await issued(env);
     const bea = await issued(env, 'bea@example.com');
-    const quiet: Array<[string, string, { kind: string }]> = [
+    const quiet: Array<[string, string, { kind: string; cause?: string }]> = [
       ['wrong', kept.token, { kind: 'invalid_credentials' }],
       ['x'.repeat(73), kept.token, { kind: 'validation' }],
-      ['secret', 'not-a-session', { kind: 'rejected' }],
+      [
+        'secret',
+        'not-a-session',
+        { kind: 'rejected', cause: 'initiator_invalid' },
+      ],
     ];
     for (const [password, token, want] of quiet) {
       await holds(
@@ -673,11 +698,15 @@ describe('current session lifecycle', () => {
       );
     }
     expect(env.store.attempts).toEqual(['issue', 'issue', 'issue']);
-    for (const drift of [
-      null,
-      { userId: 'user-1', credentialRef: 'changed' },
-      { userId: 'user-1', active: false },
-    ]) {
+    const gone = { kind: 'rejected', cause: 'initiator_invalid' };
+    for (const [drift, want] of [
+      [null, gone],
+      [
+        { userId: 'user-1', credentialRef: 'changed' },
+        { kind: 'rejected', cause: 'proof_stale' },
+      ],
+      [{ userId: 'user-1', active: false }, gone],
+    ] as const) {
       env.store.drift = drift;
       await holds(
         env,
@@ -686,24 +715,24 @@ describe('current session lifecycle', () => {
             actor(drift === null ? bea.token : kept.token),
             'secret',
           ),
-        { kind: 'rejected' },
+        want,
       );
     }
     env.store.drift = null;
     const expiry = row(env, kept.token).expiresAt.getTime();
     expireAtTurn(env, expiry);
-    await holds(env, () => env.life.closeOthers(actor(kept.token), 'secret'), {
-      kind: 'rejected',
-    });
+    await holds(
+      env,
+      () => env.life.closeOthers(actor(kept.token), 'secret'),
+      gone,
+    );
     env.state.ms = expiry - DAY;
     const dropped = await issued(env);
     expect(await env.life.signOut(dropped.token)).toEqual({ kind: 'revoked' });
     await holds(
       env,
       () => env.life.closeOthers(actor(dropped.token), 'secret'),
-      {
-        kind: 'rejected',
-      },
+      gone,
     );
     env.store.fault = true;
     await holds(env, () => env.life.closeOthers(actor(kept.token), 'secret'), {

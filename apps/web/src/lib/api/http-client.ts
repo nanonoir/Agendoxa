@@ -26,11 +26,10 @@ export class ApiInvalidJsonError extends Error {
   }
 }
 
-// Endpoints own schema validation and the meaning of each status.
-export async function requestJson(
+async function request(
   path: `/${string}`,
   options?: Omit<RequestInit, "credentials" | "redirect">,
-): Promise<unknown> {
+) {
   let response: Response;
   try {
     response = await fetch(`${apiBaseUrl.replace(/\/+$/, "")}${path}`, {
@@ -47,10 +46,29 @@ export async function requestJson(
     throw new ApiHttpError(response.status, body);
   }
 
+  return response;
+}
+
+// Endpoints own schema validation and the meaning of each status.
+export async function requestJson(
+  path: `/${string}`,
+  options?: Omit<RequestInit, "credentials" | "redirect">,
+): Promise<unknown> {
+  const response = await request(path, options);
+
   try {
     return await response.json();
   } catch (cause) {
     if (cause instanceof SyntaxError) throw new ApiInvalidJsonError(cause);
     throw new ApiNetworkError(cause);
   }
+}
+
+export async function requestNoContent(
+  path: `/${string}`,
+  options?: Omit<RequestInit, "credentials" | "redirect">,
+) {
+  const response = await request(path, options);
+  if (response.status !== 204)
+    throw new Error("Expected an empty API response");
 }
