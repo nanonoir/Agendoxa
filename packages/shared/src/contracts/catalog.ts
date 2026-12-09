@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { instantSchema, moneySchema, uuidSchema } from "./common.js";
+import {
+  instantSchema,
+  localDateSchema,
+  moneySchema,
+  uuidSchema,
+} from "./common.js";
 
 // Respuesta de GET /api/v1/public/businesses/{slug}/services (listPublicServices).
 // Estrictos como `additionalProperties: false` del OpenAPI.
@@ -108,6 +113,132 @@ export const availabilityExceptionSchema = z.strictObject({
   createdByMembershipId: uuidSchema,
 });
 
+export const calendarSchema = z.discriminatedUnion("scope", [
+  z.strictObject({
+    id: uuidSchema,
+    scope: z.literal("TENANT"),
+    resourceId: z.null(),
+  }),
+  z.strictObject({
+    id: uuidSchema,
+    scope: z.literal("RESOURCE"),
+    resourceId: uuidSchema,
+  }),
+]);
+
+export const calendarListSchema = z.strictObject({
+  items: z.array(calendarSchema),
+});
+
+const weekdaySchema = z.enum([
+  "MONDAY",
+  "TUESDAY",
+  "WEDNESDAY",
+  "THURSDAY",
+  "FRIDAY",
+  "SATURDAY",
+  "SUNDAY",
+]);
+const localTimeSchema = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/);
+
+const weeklyRuleSchema = z
+  .strictObject({
+    weekday: weekdaySchema,
+    startTime: localTimeSchema,
+    endTime: z.union([localTimeSchema, z.literal("24:00")]),
+  })
+  .refine(({ startTime, endTime }) => startTime < endTime, {
+    error: "Must be later than startTime",
+    path: ["endTime"],
+  });
+
+export const weeklyRulesSchema = z
+  .strictObject({
+    rules: z.array(weeklyRuleSchema).max(70),
+  })
+  .superRefine(({ rules }, context) => {
+    const ordered = rules
+      .map((rule, index) => ({ ...rule, index }))
+      .sort(
+        (a, b) =>
+          a.weekday.localeCompare(b.weekday) ||
+          a.startTime.localeCompare(b.startTime),
+      );
+
+    for (const [index, rule] of ordered.entries()) {
+      const previous = ordered[index - 1];
+      if (
+        previous?.weekday === rule.weekday &&
+        previous.endTime > rule.startTime
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["rules", rule.index, "startTime"],
+          message: "Must not overlap another rule on this weekday",
+        });
+      }
+    }
+  });
+
+export const availabilityExceptionListSchema = z.strictObject({
+  items: z.array(availabilityExceptionSchema),
+});
+
+export const availabilityExceptionsQuerySchema = z
+  .strictObject({
+    from: instantSchema,
+    to: instantSchema,
+    calendarId: uuidSchema.optional(),
+  })
+  .refine(({ from, to }) => Date.parse(from) < Date.parse(to), {
+    error: "Must be later than from",
+    path: ["to"],
+  });
+
+const instantRangeSchema = z.strictObject({
+  startAt: instantSchema,
+  endAt: instantSchema,
+});
+
+export const createAvailabilityExceptionRequestSchema = instantRangeSchema
+  .extend({
+    calendarId: uuidSchema,
+    kind: availabilityExceptionKindSchema,
+    reason: catalogTextSchema.max(500).nullable().optional(),
+  })
+  .refine(({ startAt, endAt }) => Date.parse(startAt) < Date.parse(endAt), {
+    error: "Must be later than startAt",
+    path: ["endAt"],
+  });
+
+export const resourceWindowsQuerySchema = z
+  .strictObject({
+    from: localDateSchema,
+    to: localDateSchema,
+  })
+  .refine(({ from, to }) => from <= to, {
+    error: "Must not be earlier than from",
+    path: ["to"],
+  })
+  .refine(
+    ({ from, to }) => Date.parse(to) - Date.parse(from) < 31 * 86_400_000,
+    {
+      error: "Must cover at most 31 days",
+      path: ["to"],
+      params: { reason: "range_too_large" },
+    },
+  );
+
+export const resourceWindowsSchema = z.strictObject({
+  resourceId: uuidSchema,
+  windows: z.array(
+    instantRangeSchema.refine(
+      ({ startAt, endAt }) => Date.parse(startAt) < Date.parse(endAt),
+      { error: "Must be later than startAt", path: ["endAt"] },
+    ),
+  ),
+});
+
 export type Service = z.infer<typeof serviceSchema>;
 export type ServiceList = z.infer<typeof serviceListSchema>;
 export type CreateServiceRequest = z.infer<typeof createServiceRequestSchema>;
@@ -120,3 +251,17 @@ export type AvailabilityExceptionKind = z.infer<
   typeof availabilityExceptionKindSchema
 >;
 export type AvailabilityException = z.infer<typeof availabilityExceptionSchema>;
+export type Calendar = z.infer<typeof calendarSchema>;
+export type CalendarList = z.infer<typeof calendarListSchema>;
+export type WeeklyRules = z.infer<typeof weeklyRulesSchema>;
+export type AvailabilityExceptionList = z.infer<
+  typeof availabilityExceptionListSchema
+>;
+export type AvailabilityExceptionsQuery = z.infer<
+  typeof availabilityExceptionsQuerySchema
+>;
+export type CreateAvailabilityExceptionRequest = z.infer<
+  typeof createAvailabilityExceptionRequestSchema
+>;
+export type ResourceWindowsQuery = z.infer<typeof resourceWindowsQuerySchema>;
+export type ResourceWindows = z.infer<typeof resourceWindowsSchema>;

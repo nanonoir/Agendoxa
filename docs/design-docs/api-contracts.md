@@ -399,14 +399,18 @@ When the tenant field is `null`, the effective policy uses the product default a
 
 | Method and path | Operation | Permission | Notes |
 |---|---|---|---|
-| `GET /calendars` | `listCalendars` | `schedule.view` | The tenant calendar and each resource-specific one |
-| `PUT /resources/{resourceId}/calendar` | `ensureResourceCalendar` | `availability.manage` | `201` creates it with no hours; `200` if it exists |
-| `DELETE /resources/{resourceId}/calendar` | `deleteResourceCalendar` | `availability.manage` | The resource inherits tenant hours again (BR-DISP-01); `409 calendar_has_exceptions` if it still has blocks or openings |
-| `GET`, `PUT /calendars/{calendarId}/rules` | `getCalendarRules`, `replaceCalendarRules` | `schedule.view`, `availability.manage` | Replaces the whole weekly set at once. Ranges of one weekday must not overlap (`400`). Confirmed bookings outside new hours are kept (BR-DISP-08) |
-| `GET /availability-exceptions?from&to&calendarId` | `listAvailabilityExceptions` | `schedule.view` | Instant range |
+| `GET /calendars` | `listCalendars` | `schedule.view` | The active tenant and resource calendars. A resource with no own calendar inherits the tenant calendar |
+| `PUT /resources/{resourceId}/calendar` | `ensureResourceCalendar` | `availability.manage` | `201` creates an empty calendar that replaces tenant regular hours for the resource. `200` returns the existing calendar |
+| `DELETE /resources/{resourceId}/calendar` | `deleteResourceCalendar` | `availability.manage` | The resource inherits tenant hours again (BR-DISP-01). Active exceptions return `409 calendar_has_exceptions` |
+| `GET`, `PUT /calendars/{calendarId}/rules` | `getCalendarRules`, `replaceCalendarRules` | `schedule.view`, `availability.manage` | Replaces the whole weekly set. Only an end time can be `24:00`. Split overnight hours into two rules. Overlapping ranges on the same weekday return `400`. Confirmed bookings are preserved (BR-DISP-08) |
+| `GET /availability-exceptions?from&to&calendarId` | `listAvailabilityExceptions` | `schedule.view` | Active exceptions overlapping the half-open UTC instant range. The calendar filter is optional |
 | `POST /availability-exceptions` | `createAvailabilityException` | `availability.manage` | `BLOCK` or `OPENING`; the actor is recorded. An opening never overrides a block or an active claim (DM-05): the block wins when windows are computed |
-| `DELETE /availability-exceptions/{exceptionId}` | `deleteAvailabilityException` | `availability.manage` | Removing a block is an explicit action (BR-DISP-02) and may release capacity to the waitlist ([UC-02 §4.2](../product-specs/uc-02/use-cases.md#42-triggering-events)). Through `workflows`: the same transaction records the range/resource reevaluation intent in `bookings`, even with no earlier booking or round ([modules §6.3](./modules.md#63-events-and-durable-intents)). An opening used by a booking returns `409 opening_in_use` |
-| `GET /resources/{resourceId}/windows?from&to` | `getResourceWindows` | `schedule.view` | Open windows, ignoring occupancy ([modules MOD-DM-05](./modules.md#mod-dm-05-catalog-supplies-windows-bookings-finds-free-slots)) |
+| `DELETE /availability-exceptions/{exceptionId}` | `deleteAvailabilityException` | `availability.manage` | Logical removal records the actor and time. Returns `204`, or `409 opening_in_use` when active occupancy on an affected resource overlaps an opening. Removing a block may release capacity to the waitlist |
+| `GET /resources/{resourceId}/windows?from&to` | `getResourceWindows` | `schedule.view` | Effective schedule windows for up to 31 inclusive local dates. Bookings applies occupancy separately ([modules MOD-DM-05](./modules.md#mod-dm-05-catalog-supplies-windows-bookings-finds-free-slots)) |
+
+Tenant blocks apply to all resources. Tenant openings apply only to resources that inherit the tenant calendar. Resource exceptions apply to that resource's calendar. [CAT-02 fixtures for CFG-03 and OPE-01](../../packages/shared/fixtures/catalog-calendars.examples.json)
+
+For block removal, the target workflow records a range/resource reevaluation intent in `bookings` in the same transaction, even with no earlier booking or round. CAT-02 proposes deferring that intent with the waitlist under G-4, pending team confirmation. The T-6 payloads apply in either case. [Modules §6.3](./modules.md#63-events-and-durable-intents) · [CAT-02 ExecPlan](../exec-plans/active/cat-02-calendars-schedules-exceptions.md)
 
 ### 7.5 `bookings`: free slots, agenda and lifecycle commands
 
@@ -430,7 +434,7 @@ The participants follow the same-transaction effects of [modules §6.2](./module
 
 *Proposed 2026-12-07 (MSG-01, [API-DM-27](#api-dm-27-channel-scope-handoff-and-internal-notices-stay-outside-new-http-routes)):* `notifications` on these booking commands is not a separate WhatsApp confirmation and not the professional internal notice. The HTTP result is the visual confirmation of a personnel command. Reminder suppression stays a deferred constraint and does not activate a WhatsApp send. The internal notice for a successful automatic create, cancel or reschedule is projected after the commit and cannot roll the command back.
 
-*Proposed 2026-12-09 (OPE-01, [#97](https://github.com/nanonoir/Agendoxa/issues/97), to confirm with RES-03 and CON-02):* each item of `AgendaView.exceptions` is an `AgendaException`: the `AvailabilityException` fields plus `resourceId`, the resource whose calendar the block or opening changes, or `null` for the tenant calendar. Without it the CRM would have to read every calendar to place an exception on its resource. `GET /availability-exceptions` keeps returning `AvailabilityException`.
+*Proposed 2026-12-09 (OPE-01, to confirm with RES-03 and CON-02):* each item of `AgendaView.exceptions` is an `AgendaException`, the `AvailabilityException` fields plus `resourceId`. A resource ID places the exception directly. A null ID identifies the tenant calendar. Tenant blocks apply to all resources. To place tenant openings, CAT-02 proposes joining the agenda's resources to the same tenant's active RESOURCE calendars from `GET /calendars`. Resources absent from that set inherit. `GET /availability-exceptions` keeps returning `AvailabilityException`. [OPE-01 #97](https://github.com/nanonoir/Agendoxa/issues/97)
 
 HOLD creation, confirmation and expiry have no HTTP endpoint: a HOLD exists only in the WhatsApp flow, through the agent (**Defined:** the CRM never creates a HOLD, BR-SEN-09), and expiry is a job (CU-22).
 
