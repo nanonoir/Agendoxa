@@ -8,6 +8,7 @@ import {
   availabilityExceptions,
   availabilityRules,
   bookingEvents,
+  bookingPolicies,
   bookings,
   createDatabase,
   customers,
@@ -30,19 +31,25 @@ import { DrizzleBookingCreationRepository } from '../src/modules/bookings/adapte
 import {
   CRM_BOOKING_OCCUPANCY,
   type CrmBookingOccupancy,
-  type PreparedNoDepositCrmBooking,
 } from '../src/modules/bookings/contracts/crm-booking-occupancy.js';
 import { DrizzleCatalogAdminRepository } from '../src/modules/catalog/adapters/out/persistence/drizzle-catalog-admin-repository.js';
 import {
   CatalogAdminService,
   CatalogItemNotFoundError,
 } from '../src/modules/catalog/application/use-cases/catalog-admin.service.js';
+import {
+  EFFECTIVE_BOOKING_POLICY_READER,
+  type EffectiveBookingPolicyReader,
+} from '../src/modules/catalog/contracts/effective-booking-policy-reader.js';
 import { tenantTransactionOf } from '../src/platform/transactions/drizzle-transaction-runner.js';
 import {
   TRANSACTION_RUNNER,
   type TransactionRunner,
 } from '../src/platform/transactions/transaction-runner.js';
-import { CreatePreparedCrmBooking } from '../src/workflows/application/use-cases/create-prepared-crm-booking.js';
+import {
+  CreatePreparedCrmBooking,
+  type CrmBookingPreparation,
+} from '../src/workflows/application/use-cases/create-prepared-crm-booking.js';
 import {
   FakePermissionChecker,
   memberContext,
@@ -72,6 +79,7 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
   let moduleRef: TestingModule | undefined;
   let runner: TransactionRunner;
   let occupancy: CrmBookingOccupancy;
+  let policyReader: EffectiveBookingPolicyReader;
   let catalogRepository: DrizzleCatalogAdminRepository;
   let bookingRepository: DrizzleBookingCreationRepository;
   const permissions = new FakePermissionChecker([
@@ -101,6 +109,9 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     }).compile();
     runner = moduleRef.get<TransactionRunner>(TRANSACTION_RUNNER);
     occupancy = moduleRef.get<CrmBookingOccupancy>(CRM_BOOKING_OCCUPANCY);
+    policyReader = moduleRef.get<EffectiveBookingPolicyReader>(
+      EFFECTIVE_BOOKING_POLICY_READER,
+    );
     catalogRepository = new DrizzleCatalogAdminRepository(
       moduleRef.get<DatabaseConnection>(DATABASE_CONNECTION),
     );
@@ -192,14 +203,13 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     const link = { tenantId, serviceId, resourceId };
     if (linked) await db.insert(serviceResources).values(link);
     const context = memberContext({ tenantId, userId, membershipId });
-    const booking: PreparedNoDepositCrmBooking = {
+    const booking: CrmBookingPreparation['booking'] & { endAt: Date } = {
       customerId,
       serviceId,
       resourceId,
       startAt: new Date('2031-06-10T18:00:00Z'),
       endAt: new Date('2031-06-10T18:30:00Z'),
       agreedPrice: '7500.00',
-      noticeSnapshot: 600,
       collectionModeSnapshot: 'ALL_PROFESSIONAL',
     };
     return { context, booking, link, calendarId };
@@ -237,20 +247,19 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
   const create = (
     { context, booking }: Fixture,
     transactions = runner,
-    depositRequired = false,
-    futureBookingLimit: number | null = null,
+    clock?: () => Date,
   ) =>
-    new CreatePreparedCrmBooking(permissions, transactions, occupancy).execute(
-      context,
-      async () => ({
-        booking,
-        serviceDurationMinutes: 30,
-        depositRequired,
-        bookingLeadMinutes: 0,
-        futureBookingLimit,
-        customerRestriction: 'NONE',
-      }),
-    );
+    new CreatePreparedCrmBooking(
+      permissions,
+      transactions,
+      occupancy,
+      policyReader,
+      clock,
+    ).execute(context, async () => ({
+      booking,
+      serviceDurationMinutes: 30,
+      customerRestriction: 'NONE',
+    }));
 
   const catalogAdmin = (transactions = runner) =>
     new CatalogAdminService(catalogRepository, permissions, transactions);
@@ -331,6 +340,7 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
           serviceId: data.booking.serviceId,
           agreedPrice: '7500.00',
           noticeSnapshot: 600,
+          depositRefundPolicySnapshot: null,
           collectionModeSnapshot: 'ALL_PROFESSIONAL',
           requiredDeposit: null,
           status: 'CONFIRMED',
@@ -533,15 +543,195 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     ]);
   });
 
-  it('keeps the slot free when the prepared effective policy requires a deposit', async () => {
+  it.each([
+    ['FIXED', '1500.00'],
+    ['PERCENTAGE', '15.00'],
+  ] as const)(
+    'keeps the slot free when a stored %s deposit is required',
+    async (depositMode, depositValue) => {
+      const data = await fixture();
+      await db.insert(bookingPolicies).values({
+        tenantId: data.context.tenantId,
+        scope: 'SERVICE',
+        serviceId: data.booking.serviceId,
+        depositMode,
+        depositValue,
+      });
+      await expect(create(data)).rejects.toMatchObject({
+        reason: 'deposit_required',
+      });
+      expect(await bookingState(data)).toEqual({
+        records: [],
+        claims: [],
+        events: [],
+      });
+    },
+  );
+
+  it('snapshots the resource notice and service refund when the resource disables an inherited deposit', async () => {
     const data = await fixture();
-    await expect(create(data, runner, true)).rejects.toMatchObject({
-      reason: 'deposit_required',
+    const { tenantId, serviceId, resourceId } = data.link;
+    await db.insert(bookingPolicies).values([
+      {
+        tenantId,
+        scope: 'TENANT',
+        notice: 120,
+        depositMode: 'FIXED',
+        depositValue: '1500.00',
+      },
+      {
+        tenantId,
+        scope: 'SERVICE',
+        serviceId,
+        notice: 90,
+        depositRefundPolicy: 'REFUND_POSSIBLE',
+      },
+      {
+        tenantId,
+        scope: 'RESOURCE',
+        resourceId,
+        notice: 0,
+        depositMode: 'DISABLED',
+      },
+    ]);
+
+    const id = await create(data);
+    expect((await bookingState(data)).records).toEqual([
+      expect.objectContaining({
+        id,
+        noticeSnapshot: 0,
+        depositRefundPolicySnapshot: 'REFUND_POSSIBLE',
+        requiredDeposit: null,
+      }),
+    ]);
+  });
+
+  it('accepts the exact stored lead time and rejects a start one millisecond earlier', async () => {
+    const data = await fixture();
+    await db.insert(bookingPolicies).values({
+      tenantId: data.context.tenantId,
+      scope: 'TENANT',
+      bookingLead: 30,
+    });
+    const clock = () => new Date('2031-06-10T17:30:00Z');
+    const tooEarly = startingAt(data, '2031-06-10T17:59:59.999Z');
+
+    await expect(create(tooEarly, runner, clock)).rejects.toMatchObject({
+      reason: 'booking_lead_not_met',
     });
     expect(await bookingState(data)).toEqual({
       records: [],
       claims: [],
       events: [],
+    });
+
+    const id = await create(data, runner, clock);
+    expect((await bookingState(data)).claims).toEqual([
+      expect.objectContaining({ bookingId: id, startAt: data.booking.startAt }),
+    ]);
+  });
+
+  it('rejects both a foreign tenant guard and a scope that has already committed', async () => {
+    const data = await fixture();
+    const other = await fixture();
+    await expect(
+      runner.runInTenant(other.context.tenantId, (scope) =>
+        policyReader.read(scope, data.link),
+      ),
+    ).rejects.toThrow(
+      'The transaction scope does not protect the operation tenant',
+    );
+
+    const closed = await runner.runInTenant(
+      data.context.tenantId,
+      async (scope) => scope,
+    );
+    await expect(policyReader.read(closed, data.link)).rejects.toThrow(
+      'The transaction scope is not open',
+    );
+  });
+
+  describe('booking creation vs a policy edit', () => {
+    const storeInitialPolicy = ({ context: { tenantId } }: Fixture) =>
+      db.insert(bookingPolicies).values({
+        tenantId,
+        scope: 'TENANT',
+        notice: 45,
+        depositMode: 'DISABLED',
+        depositRefundPolicy: 'NO_MONEY_BACK',
+      });
+
+    const requireDeposit = (
+      { context: { tenantId } }: Fixture,
+      transactions = runner,
+    ) =>
+      transactions.runInTenant(tenantId, async (scope) => {
+        await tenantTransactionOf(scope, tenantId)
+          .update(bookingPolicies)
+          .set({
+            depositMode: 'FIXED',
+            depositValue: '1500.00',
+            notice: 240,
+            depositRefundPolicy: 'REFUND_POSSIBLE',
+          })
+          .where(
+            and(
+              eq(bookingPolicies.tenantId, tenantId),
+              eq(bookingPolicies.scope, 'TENANT'),
+            ),
+          );
+      });
+
+    it('refuses the waiting booking when the policy edit commits first', async () => {
+      const data = await fixture();
+      await storeInitialPolicy(data);
+
+      const [edit, booking] = await compete(
+        (tx) => requireDeposit(data, tx),
+        () => create(data),
+      );
+
+      expect(edit.status).toBe('fulfilled');
+      expect(booking).toMatchObject({
+        status: 'rejected',
+        reason: { reason: 'deposit_required' },
+      });
+      expect(await bookingState(data)).toEqual({
+        records: [],
+        claims: [],
+        events: [],
+      });
+    });
+
+    it('keeps the original snapshots, claim and event when the booking commits first', async () => {
+      const data = await fixture();
+      await storeInitialPolicy(data);
+
+      const [booking, edit] = await compete(
+        (tx) => create(data, tx),
+        () => requireDeposit(data),
+      );
+
+      expect(edit.status).toBe('fulfilled');
+      if (booking.status === 'rejected') throw booking.reason;
+      const bookingId = booking.value;
+      await expect(
+        create(startingAt(data, '2031-06-10T18:30:00Z')),
+      ).rejects.toMatchObject({
+        reason: 'deposit_required',
+      });
+      expect(await bookingState(data)).toEqual({
+        records: [
+          expect.objectContaining({
+            id: bookingId,
+            status: 'CONFIRMED',
+            noticeSnapshot: 45,
+            depositRefundPolicySnapshot: 'NO_MONEY_BACK',
+          }),
+        ],
+        claims: [expect.objectContaining({ bookingId, status: 'ACTIVE' })],
+        events: [expect.objectContaining({ bookingId, eventType: 'CREATED' })],
+      });
     });
   });
 
@@ -716,8 +906,13 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     expect(events).toHaveLength(1);
   });
 
-  it('serializes the requester cap across concurrent bookings for adjacent slots', async () => {
+  it('serializes the stored requester cap across concurrent bookings for adjacent slots', async () => {
     const data = await fixture();
+    await db.insert(bookingPolicies).values({
+      tenantId: data.context.tenantId,
+      scope: 'TENANT',
+      futureBookingLimit: 1,
+    });
     const next = {
       ...data,
       booking: {
@@ -727,15 +922,18 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
       },
     };
     const [first, second] = await compete(
-      (tx) => create(data, tx, false, 1),
-      () => create(next, runner, false, 1),
+      (tx) => create(data, tx),
+      () => create(next),
     );
     expect(first).toMatchObject({ status: 'fulfilled' });
     expect(second).toMatchObject({
       status: 'rejected',
       reason: { reason: 'future_booking_limit_reached' },
     });
-    expect((await bookingState(data)).records).toHaveLength(1);
+    const { records, claims, events } = await bookingState(data);
+    expect(records).toHaveLength(1);
+    expect(claims).toHaveLength(1);
+    expect(events).toHaveLength(1);
   });
 
   it('counts only future occupying bookings of the requester, including those for a guest', async () => {
