@@ -1,0 +1,209 @@
+// Outbound persistence port for channel connections, credentials, external
+// sender identities, and public WhatsApp link projections (MSG-04).
+// Plain TypeScript only: zero NestJS or Drizzle imports.
+
+import type {
+  ChannelConnectionStatus,
+  ChannelLifecycle,
+  ChannelProvider,
+  ChannelScope,
+  HandoffPresetMinutes,
+  PublicWhatsappLink,
+} from '@agendoxa/shared';
+import type { TransactionScope } from '../../../../platform/transactions/transaction-runner.js';
+import type {
+  TrustedConnectionAssignment,
+  WebhookCredentialRef,
+} from './messaging-transport.port.js';
+
+export interface ChannelConnectionRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly label: string;
+  readonly provider: ChannelProvider;
+  readonly providerInstanceKey: string;
+  readonly number: string;
+  readonly scope: ChannelScope;
+  readonly lifecycle: ChannelLifecycle;
+  readonly status: ChannelConnectionStatus;
+  readonly error: 'PROVIDER_UNAVAILABLE' | null;
+  readonly isPublic: boolean;
+  readonly aiEnabled: boolean;
+  readonly handoffPresetMinutes: HandoffPresetMinutes;
+  readonly ambiguitySuspensionEnabled: boolean;
+  readonly webhookCredentialRef: string;
+  readonly pausedAt: string | null;
+  readonly retiredAt: string | null;
+  readonly lastConnectedAt: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface CreateChannelConnectionData {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly label: string;
+  readonly provider: ChannelProvider;
+  readonly providerInstanceKey: string;
+  readonly phoneNumber: string;
+  readonly scope: ChannelScope;
+  readonly isPublic: boolean;
+  readonly aiEnabled: boolean;
+  readonly handoffPresetMinutes: HandoffPresetMinutes;
+  readonly webhookCredentialRef: string;
+  readonly activeSecretEncrypted: string;
+  readonly now: Date;
+}
+
+export interface UpdateChannelConnectionData {
+  readonly label?: string;
+  readonly scope?: ChannelScope;
+  readonly isPublic?: boolean;
+  readonly now: Date;
+}
+
+export interface UpdateChannelConnectionControlsData {
+  readonly aiEnabled?: boolean;
+  readonly handoffPresetMinutes?: HandoffPresetMinutes;
+  readonly ambiguitySuspensionEnabled?: boolean;
+  readonly now: Date;
+}
+
+export interface ExternalIdentityRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly connectionId: string;
+  readonly provider: ChannelProvider;
+  readonly externalSenderId: string;
+  readonly verifiedPhoneE164: string | null;
+  readonly customerId: string | null;
+}
+
+export type TrustedConnectionLookupResult =
+  | {
+      readonly kind: 'found';
+      readonly assignment: TrustedConnectionAssignment;
+      readonly credential: WebhookCredentialRef;
+    }
+  | { readonly kind: 'not_found' };
+
+export interface ChannelConnectionRepository {
+  listByTenant(
+    scope: TransactionScope,
+    tenantId: string,
+  ): Promise<ChannelConnectionRecord[]>;
+
+  findById(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+  ): Promise<ChannelConnectionRecord | null>;
+
+  findByIdForUpdate(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+  ): Promise<ChannelConnectionRecord | null>;
+
+  verifyActiveTenantResources(
+    scope: TransactionScope,
+    tenantId: string,
+    resourceIds: readonly string[],
+  ): Promise<boolean>;
+
+  create(
+    scope: TransactionScope,
+    data: CreateChannelConnectionData,
+  ): Promise<ChannelConnectionRecord>;
+
+  updateConfig(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    data: UpdateChannelConnectionData,
+  ): Promise<ChannelConnectionRecord>;
+
+  updateControls(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    data: UpdateChannelConnectionControlsData,
+  ): Promise<ChannelConnectionRecord>;
+
+  updateLifecycle(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    next: {
+      readonly lifecycle: ChannelLifecycle;
+      readonly pausedAt: Date | null;
+      readonly retiredAt: Date | null;
+      readonly now: Date;
+    },
+  ): Promise<ChannelConnectionRecord>;
+
+  updateConnectionStatus(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    next: {
+      readonly status: ChannelConnectionStatus;
+      readonly error: 'PROVIDER_UNAVAILABLE' | null;
+      readonly lastConnectedAt?: Date;
+      readonly now: Date;
+    },
+  ): Promise<ChannelConnectionRecord | null>;
+
+  rotateWebhookCredential(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    next: {
+      readonly newCredentialRef: string;
+      readonly newActiveSecretEncrypted: string;
+      readonly previousSecretExpiresAt: Date;
+      readonly now: Date;
+    },
+  ): Promise<{
+    readonly credentialRef: string;
+    readonly rotatedAt: string;
+    readonly previousKeyExpiresAt: string;
+  }>;
+
+  /**
+   * Bootstrap lookup for inbound webhooks (TEN-DM-07) before tenant scope exists.
+   * Resolves assignment + credential ref strictly from backend records.
+   */
+  resolveForWebhookByConnectionId(
+    connectionId: string,
+  ): Promise<TrustedConnectionLookupResult>;
+
+  resolveForWebhookByInstanceKey(
+    provider: ChannelProvider,
+    providerInstanceKey: string,
+  ): Promise<TrustedConnectionLookupResult>;
+
+  /** Public landing projection (WEB-01, BR-CH-02): active + public + connected only. */
+  listPublicWhatsappLinks(
+    tenantId: string,
+    resourceId?: string,
+  ): Promise<PublicWhatsappLink[]>;
+
+  /** Scoped external sender identity persistence (T-2). */
+  upsertExternalIdentity(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly connectionId: string;
+      readonly provider: ChannelProvider;
+      readonly externalSenderId: string;
+      readonly verifiedPhoneE164?: string;
+      readonly customerId?: string;
+      readonly now: Date;
+    },
+  ): Promise<ExternalIdentityRecord>;
+}
+
+export const CHANNEL_CONNECTION_REPOSITORY = Symbol(
+  'CHANNEL_CONNECTION_REPOSITORY',
+);
