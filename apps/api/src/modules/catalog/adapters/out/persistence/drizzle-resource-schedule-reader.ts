@@ -20,59 +20,87 @@ export class DrizzleResourceScheduleReader implements ResourceScheduleReader {
     const [resource] = await tx
       .select({ id: resources.id })
       .from(resources)
-      .where(and(eq(resources.tenantId, tenantId), eq(resources.id, resourceId)));
+      .where(
+        and(eq(resources.tenantId, tenantId), eq(resources.id, resourceId)),
+      );
     if (!resource) return null;
 
     const calendars = await tx
-      .select({ id: availabilityCalendars.id, scope: availabilityCalendars.scope })
+      .select({
+        id: availabilityCalendars.id,
+        scope: availabilityCalendars.scope,
+      })
       .from(availabilityCalendars)
-      .where(and(
-        eq(availabilityCalendars.tenantId, tenantId),
-        isNull(availabilityCalendars.archivedAt),
-        or(
-          eq(availabilityCalendars.scope, 'TENANT'),
-          and(eq(availabilityCalendars.scope, 'RESOURCE'), eq(availabilityCalendars.resourceId, resourceId)),
+      .where(
+        and(
+          eq(availabilityCalendars.tenantId, tenantId),
+          isNull(availabilityCalendars.archivedAt),
+          or(
+            eq(availabilityCalendars.scope, 'TENANT'),
+            and(
+              eq(availabilityCalendars.scope, 'RESOURCE'),
+              eq(availabilityCalendars.resourceId, resourceId),
+            ),
+          ),
         ),
-      ));
+      );
 
     const tenantCalendar = calendars.find(({ scope }) => scope === 'TENANT');
-    const resourceCalendar = calendars.find(({ scope }) => scope === 'RESOURCE');
+    const resourceCalendar = calendars.find(
+      ({ scope }) => scope === 'RESOURCE',
+    );
     const calendarIds = calendars.map(({ id }) => id);
-    const rules = calendarIds.length === 0 ? [] : await tx
-      .select({
-        calendarId: availabilityRules.calendarId,
-        weekday: availabilityRules.weekday,
-        startTime: availabilityRules.startTime,
-        endTime: availabilityRules.endTime,
-      })
-      .from(availabilityRules)
-      .where(and(
-        eq(availabilityRules.tenantId, tenantId),
-        inArray(availabilityRules.calendarId, calendarIds),
-      ));
-    const exceptions = calendarIds.length === 0 ? [] : await tx
-      .select({
-        calendarId: availabilityExceptions.calendarId,
-        kind: availabilityExceptions.kind,
-        startAt: availabilityExceptions.startAt,
-        endAt: availabilityExceptions.endAt,
-      })
-      .from(availabilityExceptions)
-      .where(and(
-        eq(availabilityExceptions.tenantId, tenantId),
-        inArray(availabilityExceptions.calendarId, calendarIds),
-        isNull(availabilityExceptions.removedAt),
-        lt(availabilityExceptions.startAt, to),
-        gt(availabilityExceptions.endAt, from),
-      ));
+    const rules =
+      calendarIds.length === 0
+        ? []
+        : await tx
+            .select({
+              calendarId: availabilityRules.calendarId,
+              weekday: availabilityRules.weekday,
+              startTime: availabilityRules.startTime,
+              endTime: availabilityRules.endTime,
+            })
+            .from(availabilityRules)
+            .where(
+              and(
+                eq(availabilityRules.tenantId, tenantId),
+                inArray(availabilityRules.calendarId, calendarIds),
+              ),
+            );
+    const exceptions =
+      calendarIds.length === 0
+        ? []
+        : await tx
+            .select({
+              calendarId: availabilityExceptions.calendarId,
+              kind: availabilityExceptions.kind,
+              startAt: availabilityExceptions.startAt,
+              endAt: availabilityExceptions.endAt,
+            })
+            .from(availabilityExceptions)
+            .where(
+              and(
+                eq(availabilityExceptions.tenantId, tenantId),
+                inArray(availabilityExceptions.calendarId, calendarIds),
+                isNull(availabilityExceptions.removedAt),
+                lt(availabilityExceptions.startAt, to),
+                gt(availabilityExceptions.endAt, from),
+              ),
+            );
 
     return {
-      tenantRules: rules.filter(({ calendarId }) => calendarId === tenantCalendar?.id),
+      tenantRules: rules.filter(
+        ({ calendarId }) => calendarId === tenantCalendar?.id,
+      ),
       resourceRules: resourceCalendar
         ? rules.filter(({ calendarId }) => calendarId === resourceCalendar.id)
         : null,
-      tenantExceptions: exceptions.filter(({ calendarId }) => calendarId === tenantCalendar?.id),
-      resourceExceptions: exceptions.filter(({ calendarId }) => calendarId === resourceCalendar?.id),
+      tenantExceptions: exceptions.filter(
+        ({ calendarId }) => calendarId === tenantCalendar?.id,
+      ),
+      resourceExceptions: exceptions.filter(
+        ({ calendarId }) => calendarId === resourceCalendar?.id,
+      ),
     };
   }
 }
