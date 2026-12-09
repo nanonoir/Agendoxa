@@ -53,6 +53,7 @@ Run from the repository root:
 | `pnpm db:up` / `pnpm db:test:up` | Start local development/test PostgreSQL; requires root `.env` |
 | `pnpm db:migrate` / `pnpm db:seed` | Apply versioned SQL / load development fixtures |
 | `pnpm --filter @agendoxa/api jobs:migrate` | Bootstrap/migrate the standalone `pg-boss` schema outside Drizzle (requires built API and `PGBOSS_DATABASE_URL`; `DATABASE_URL` fallback only in explicit `development`/`test`) |
+| `pnpm --filter @agendoxa/api operator:console` | Local interactive instance-operator console on a built API; needs a TTY, an OS account mapped in `AGENDOXA_OPERATORS_FILE` and `DATABASE_URL` ([prerequisites](docs/design-docs/iam-03-authentication.md#operational-follow-ups-outside-iam-03)) |
 | `pnpm db:generate` / `pnpm db:check` | Generate schema migrations / check metadata consistency |
 | `pnpm test:db` | Isolated PostgreSQL integration tests; requires DATABASE_URL_TEST |
 

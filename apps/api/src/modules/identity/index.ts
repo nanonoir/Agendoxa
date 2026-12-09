@@ -8,6 +8,11 @@ export {
   type ReassignOutcome,
 } from './application/membership-commands.js';
 export {
+  OperatorCommands,
+  type DisableOutcome,
+  type OperatorCommandResult,
+} from './application/operator-commands.js';
+export {
   OperatorOnboarding,
   type AdminInput,
   type BootstrapOutcome,
