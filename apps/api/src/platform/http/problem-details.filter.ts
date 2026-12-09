@@ -215,7 +215,11 @@ export class ProblemDetailsFilter implements ExceptionFilter {
         ? exception.problem
         : undefined;
     const reason =
-      session && 'reason' in session ? session.reason : category.reason;
+      session && 'reason' in session
+        ? session.reason
+        : exception instanceof RequestValidationException
+          ? exception.reason
+          : category.reason;
     if (session?.status === 429) {
       response.setHeader('Retry-After', session.retryAfterSeconds);
     }

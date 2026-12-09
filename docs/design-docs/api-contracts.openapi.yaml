@@ -937,6 +937,7 @@ paths:
       tags: [catalog]
       operationId: listCalendars
       summary: Tenant calendar and resource-specific calendars
+      description: Lists active calendars. A resource without an item of scope RESOURCE inherits the tenant calendar.
       parameters:
         - $ref: '#/components/parameters/TenantId'
       responses:
@@ -946,6 +947,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CalendarList'
+              examples:
+                agendaCalendars:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/calendars'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -957,6 +961,7 @@ paths:
       tags: [catalog]
       operationId: ensureResourceCalendar
       summary: Give a resource its own calendar instead of inheriting the tenant hours
+      description: The new calendar starts with no regular hours. Its resource uses only its own weekly rules and openings. Tenant blocks still apply.
       security:
         - sessionCookie: []
           csrfToken: []
@@ -970,31 +975,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Calendar'
+              examples:
+                existing:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/customCalendar'
         '201':
           description: Calendar created, with no rules yet.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Calendar'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-    delete:
-      tags: [catalog]
-      operationId: deleteResourceCalendar
-      summary: Make a resource inherit the tenant hours again
-      security:
-        - sessionCookie: []
-          csrfToken: []
-      parameters:
-        - $ref: '#/components/parameters/TenantId'
-        - $ref: '#/components/parameters/ResourceId'
-      responses:
-        '204':
-          description: Removed with its weekly rules.
+              examples:
+                created:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/customCalendar'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1003,6 +995,35 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [catalog]
+      operationId: deleteResourceCalendar
+      summary: Make a resource inherit the tenant hours again
+      description: A calendar with active exceptions returns 409 calendar_has_exceptions.
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '204':
+          description: Resource inherits again. Its previous weekly rules were removed if it had a custom calendar.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The calendar still has active exceptions or the resource is temporarily busy.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                activeExceptions:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/calendarHasExceptions'
   /tenants/{tenantId}/calendars/{calendarId}/rules:
     get:
       tags: [catalog]
@@ -1018,6 +1039,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WeeklyRules'
+              examples:
+                overnight:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/weeklyRules'
+                empty:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/emptyWeeklyRules'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1028,7 +1054,10 @@ paths:
       tags: [catalog]
       operationId: replaceCalendarRules
       summary: Replace all weekly hours of a calendar in one change
-      description: Confirmed bookings are preserved even if they fall outside the new hours (BR-DISP-08).
+      description: |
+        Use two rules for overnight hours. Only endTime accepts 24:00.
+        A new empty resource calendar has no regular hours. Confirmed bookings
+        are preserved even if they fall outside the new hours (BR-DISP-08).
       security:
         - sessionCookie: []
           csrfToken: []
@@ -1041,6 +1070,11 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/WeeklyRules'
+            examples:
+              overnight:
+                $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/weeklyRules'
+              clear:
+                $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/emptyWeeklyRules'
       responses:
         '200':
           description: Stored rules.
@@ -1049,18 +1083,28 @@ paths:
               schema:
                 $ref: '#/components/schemas/WeeklyRules'
         '400':
-          $ref: '#/components/responses/ValidationError'
+          description: Invalid weekly rules, including overlapping ranges on the same weekday.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                overlappingRules:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/invalidWeeklyRules'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantId}/availability-exceptions:
     get:
       tags: [catalog]
       operationId: listAvailabilityExceptions
       summary: Blocks and openings overlapping a range
+      description: Returns active exceptions overlapping the half-open UTC interval. Both bounds are required and from must precede to. Omit calendarId to list exceptions across calendars.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/FromInstant'
@@ -1077,6 +1121,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AvailabilityExceptionList'
+              examples:
+                exceptions:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/exceptions'
+                empty:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/emptyExceptions'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -1089,7 +1138,10 @@ paths:
       tags: [catalog]
       operationId: createAvailabilityException
       summary: Register a block or an authorized opening
-      description: An opening never overrides a block or an active claim (DM-05); the authorizing actor is recorded.
+      description: |
+        An opening respects blocks and active claims (DM-05). A tenant opening
+        extends only inheriting resources. A tenant block applies to all resources.
+        The server records the authorizing actor.
       security:
         - sessionCookie: []
           csrfToken: []
@@ -1102,6 +1154,11 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateAvailabilityExceptionRequest'
+            examples:
+              block:
+                $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/createBlock'
+              opening:
+                $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/createOpening'
       responses:
         '201':
           description: Created.
@@ -1109,6 +1166,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AvailabilityException'
+              examples:
+                block:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/createdBlock'
+                opening:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/createdOpening'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -1118,7 +1180,16 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          description: Idempotency conflict or guarded write temporarily busy.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                keyReused:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/idempotencyKeyReused'
+                inProgress:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/idempotencyRequestInProgress'
   /tenants/{tenantId}/availability-exceptions/{exceptionId}:
     delete:
       tags: [catalog]
@@ -1126,8 +1197,12 @@ paths:
       x-agendoxa-invokes:
         coordinator: workflows
         participants: [catalog, bookings]
-      summary: Remove a block or an unused opening
-      description: Removing a block may release capacity; an opening used by a booking cannot be removed (409).
+      summary: Logically remove a block or an opening
+      description: |
+        Removal records the actor and time and excludes the exception from active
+        reads. An opening returns 409 opening_in_use when active occupancy for an
+        affected resource overlaps its interval. Removing a block preserves
+        existing bookings and may release capacity.
       security:
         - sessionCookie: []
           csrfToken: []
@@ -1140,7 +1215,7 @@ paths:
             $ref: '#/components/schemas/Uuid'
       responses:
         '204':
-          description: Removed.
+          description: Removed or already removed within the tenant.
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1148,13 +1223,24 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          description: Active occupancy overlaps the opening or the guarded write is temporarily busy.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                openingInUse:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/openingInUse'
   /tenants/{tenantId}/resources/{resourceId}/windows:
     get:
       tags: [catalog]
       operationId: getResourceWindows
       summary: Effective open windows of a resource, ignoring occupancy
-      description: Regular or inherited hours plus openings, minus blocks. Not free slots (MOD-DM-05).
+      description: |
+        Returns regular hours and applicable openings minus blocks, using the
+        tenant timezone and up to 31 inclusive local dates. Windows are clipped
+        to the range and touching windows are merged. Bookings applies occupancy
+        separately to derive free slots (MOD-DM-05).
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/ResourceId'
@@ -1167,6 +1253,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResourceWindows'
+              examples:
+                inherited:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/inheritedWindows'
+                custom:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/customWindows'
+                empty:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/emptyWindows'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -1175,6 +1268,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantId}/free-slots:
     get:
       tags: [bookings]
@@ -3915,6 +4010,19 @@ components:
             - $ref: '#/components/schemas/Uuid'
             - type: 'null'
       additionalProperties: false
+      oneOf:
+        - required: [scope, resourceId]
+          properties:
+            scope:
+              const: TENANT
+            resourceId:
+              type: 'null'
+        - required: [scope, resourceId]
+          properties:
+            scope:
+              const: RESOURCE
+            resourceId:
+              $ref: '#/components/schemas/Uuid'
     CalendarList:
       type: object
       required: [items]
@@ -3929,11 +4037,25 @@ components:
       required: [rules]
       properties:
         rules:
-          description: startTime before endTime; ranges of the same weekday must not overlap.
+          description: startTime precedes endTime. Ranges on the same weekday cannot overlap. Adjacent ranges are valid.
           type: array
           maxItems: 70
           items:
-            $ref: '#/components/schemas/WeeklyHours'
+            $ref: '#/components/schemas/WeeklyRule'
+      additionalProperties: false
+    WeeklyRule:
+      type: object
+      required: [weekday, startTime, endTime]
+      properties:
+        weekday:
+          $ref: '#/components/schemas/Weekday'
+        startTime:
+          $ref: '#/components/schemas/LocalTime'
+        endTime:
+          description: Wall-clock end time. 24:00 is the next local midnight.
+          anyOf:
+            - $ref: '#/components/schemas/LocalTime'
+            - const: '24:00'
       additionalProperties: false
     AvailabilityException:
       type: object
@@ -3966,6 +4088,7 @@ components:
       additionalProperties: false
     CreateAvailabilityExceptionRequest:
       type: object
+      description: A half-open interval whose startAt precedes its endAt.
       required: [calendarId, kind, startAt, endAt]
       properties:
         calendarId:
@@ -3980,9 +4103,10 @@ components:
         reason:
           type: [string, 'null']
           maxLength: 500
+          pattern: '^[^\u0000]*$'
       additionalProperties: false
     TimeRange:
-      description: Half-open interval `[startAt, endAt)`.
+      description: Half-open interval `[startAt, endAt)` with startAt strictly before endAt.
       type: object
       required: [startAt, endAt]
       properties:
@@ -4201,9 +4325,10 @@ components:
     AgendaException:
       description: |
         Proposal of OPE-01 (#97), to confirm with RES-03 (#92) and CON-02: an
-        AvailabilityException plus the resource whose calendar it changes, so the CRM
-        can place it without reading every calendar. `resourceId` is null for the
-        tenant calendar.
+        AvailabilityException plus the resource whose calendar it changes.
+        `resourceId` is null for the tenant calendar. A tenant block affects all
+        resources. For tenant openings, the CRM can use the active RESOURCE
+        calendars from GET /calendars to identify which resources inherit.
       type: object
       required: [id, calendarId, resourceId, kind, startAt, endAt, reason, createdByMembershipId]
       properties:

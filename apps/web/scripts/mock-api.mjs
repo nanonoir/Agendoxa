@@ -12,6 +12,10 @@ import {
 } from "./mock-public-business.mjs";
 import { handleMockWhatsAppSettings } from "./mock-whatsapp-settings.mjs";
 import { handleMockStaffAccess } from "./mock-staff-access.mjs";
+import {
+  handleMockSession,
+  handleMockSessionMeFallback,
+} from "./mock-session.mjs";
 
 const host = "127.0.0.1";
 const port = 3101;
@@ -38,6 +42,7 @@ const notFound = problemSchema.parse({
 });
 
 createServer(async (request, response) => {
+  if (await handleMockSession(request, response)) return;
   if (await handleMockWhatsAppSettings(request, response)) return;
   if (await handleMockStaffAccess(request, response)) return;
   if (await handleMockBookingPolicies(request, response)) return;
@@ -46,6 +51,7 @@ createServer(async (request, response) => {
   if (await handleMockBusinessProfile(request, response)) return;
   if (await handleMockCustomers(request, response)) return;
   if (handleMockPublicBusiness(request, response)) return;
+  if (await handleMockSessionMeFallback(request, response)) return;
 
   const [path] = (request.url ?? "").split("?", 1);
   const match = catalogPath.exec(path);

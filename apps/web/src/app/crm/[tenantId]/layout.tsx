@@ -1,13 +1,37 @@
+import type { TenantContextView } from "@agendoxa/shared";
+import { redirect } from "next/navigation";
+import {
+  CrmTemporaryUnavailable,
+  CrmTenantAccessDenied,
+  CrmTenantForbidden,
+} from "@/features/access/crm-access-gate";
+import {
+  getCurrentSession,
+  getTenantAccess,
+  isLegacyUnauthenticatedDemo,
+} from "@/lib/api/session";
 import { CrmNav } from "./crm-nav";
 
-// The CRM's single private layout, shared by both lanes (FEF-01 map in
-// docs/design-docs/target-architecture.md §7.1): Operation at /crm/[tenantId]
-// and its subpaths, Configuration under /crm/[tenantId]/settings.
-//
-// Not protected yet: the session check arrives with sign-in. The tenantId in
-// the URL only selects context and grants nothing; the API checks every
-// request (API-DM-07). Until then these pages show no private data and make
-// no authenticated calls.
+const CONFIGURATION_PERMISSIONS = new Set([
+  "tenant.manage",
+  "catalog.manage",
+  "policies.manage",
+  "availability.manage",
+]);
+
+// Usability only: hiding Configuración never replaces backend permission
+// checks (API-DM-08). Admin or any configuration-management permission shows it.
+function canShowSettingsNav(context: TenantContextView): boolean {
+  if (context.role.systemKey === "ADMIN") return true;
+  return context.permissions.some((permission) =>
+    CONFIGURATION_PERMISSIONS.has(permission),
+  );
+}
+
+// The CRM's single private layout, shared by both lanes (FEF-01 §7.1):
+// Operation at /crm/[tenantId] and Configuration under /crm/[tenantId]/settings.
+// Protects access with `GET /session` and `GET /tenants/{tenantId}/me` without
+// changing the URL. Selecting a tenantId in the URL never authorizes (CU-17 A3).
 export default async function CrmLayout({
   children,
   params,
@@ -17,9 +41,59 @@ export default async function CrmLayout({
   const { tenantId } = await params;
   const base = `/crm/${tenantId}`;
 
+  if (isLegacyUnauthenticatedDemo()) {
+    return (
+      <div className="flex flex-1 flex-col">
+        <CrmNav base={base} />
+        <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-8">
+          {children}
+        </main>
+      </div>
+    );
+  }
+
+  const sessionResult = await getCurrentSession();
+  if (sessionResult.kind === "unauthenticated") {
+    redirect(sessionResult.hadCookie ? "/login?reason=expired" : "/login");
+  }
+  if (sessionResult.kind === "unavailable") {
+    return <CrmTemporaryUnavailable retryHref={base} />;
+  }
+
+  const { session } = sessionResult;
+  const accessResult = await getTenantAccess(tenantId);
+
+  if (accessResult.kind === "unauthenticated") {
+    redirect("/login?reason=expired");
+  }
+  if (accessResult.kind === "unavailable") {
+    return <CrmTemporaryUnavailable retryHref={base} />;
+  }
+  if (accessResult.kind === "not_found") {
+    return <CrmTenantAccessDenied session={session} />;
+  }
+  if (accessResult.kind === "forbidden") {
+    return <CrmTenantForbidden session={session} />;
+  }
+
+  const { context } = accessResult;
+  const activeMembership = session.memberships.find(
+    (membership) => membership.tenantId === context.tenantId,
+  );
+
   return (
     <div className="flex flex-1 flex-col">
-      <CrmNav base={base} />
+      <CrmNav
+        base={base}
+        showSettings={canShowSettingsNav(context)}
+        session={{
+          userFullName: session.user.fullName,
+          tenantName: activeMembership?.tenantName ?? null,
+          roleName: context.role.name,
+          canSwitchBusiness: session.memberships.length > 1,
+          csrfToken: session.csrfToken,
+        }}
+      />
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-8">
         {children}
       </main>
