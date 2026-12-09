@@ -111,13 +111,16 @@ Treat shared HTTP and in-process contracts, catalog composition and migration or
 
 - [x] Review #90, its required sources, the current repository delivery workflow and the adjacent merged and parallel work.
 - [x] Approve the plan and record the decisions on permissions, CFG-04 replacement writes, HOLD confirmation, assignment and migration order.
-- [ ] Publish the T-6 contracts and agree on the CFG-04 differences.
+- [x] Prepare the T-6 contracts, shared fixtures and CFG-04 mock alignment for draft review.
+- [ ] Coordinate live CFG-04 integration with Nuria.
 - [ ] Deliver the scoped reader, CRM policy integration and TD-03 constraint.
 - [ ] Deliver the administrative operations and verify real IAM and booking consumers.
 
 ## Validation
 
-The planning stage checks UTF-8/LF, relative links and anchors, repository commands, acceptance coverage and the staged diff. Application lint, typecheck, tests and build are pending for the implementation cuts.
+The planning stage verified UTF-8/LF, relative links and anchors, repository commands, acceptance coverage and the staged diff.
+
+PR 1 passed shared lint, typecheck and build, API lint and typecheck, and 519 API unit tests. The CFG-04 mock test passed after the shared build. Zod and OpenAPI agreed on all 12 fixture entries and 47 total checks (27 accepted and 20 rejected). Redocly 2.78.0 reported zero errors and the existing info-license warning. Scoped Prettier and git diff --check passed. PostgreSQL, live HTTP and browser integration belong to the subsequent cuts.
 
 | Cut | Checks planned |
 | --- | --- |
@@ -128,4 +131,4 @@ The planning stage checks UTF-8/LF, relative links and anchors, repository comma
 
 ## Final implementation outcome
 
-Planning only. Record delivered behavior, actual validation results and remaining integrations here before moving this plan to `completed/`.
+The first cut delivers contracts and fixtures for CFG-04. The effective reader, writes, migration and real integrations are pending. Record the final behavior and evidence before moving this plan to `completed/`.
