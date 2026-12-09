@@ -1,5 +1,9 @@
 import { Module } from '@nestjs/common';
 import {
+  EFFECTIVE_RESOURCE_WINDOWS_READER,
+  type EffectiveResourceWindowsReader,
+} from '../catalog/contracts/effective-resource-windows-reader.js';
+import {
   SERVICE_RESOURCE_COMPATIBILITY,
   type ServiceResourceCompatibility,
 } from '../catalog/contracts/service-resource-compatibility.js';
@@ -17,10 +21,12 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
       provide: CRM_BOOKING_OCCUPANCY,
       useFactory: (
         catalog: ServiceResourceCompatibility,
+        windows: EffectiveResourceWindowsReader,
         bookings: BookingCreationRepository,
-      ) => new CreateCrmBookingOccupancy(catalog, bookings),
+      ) => new CreateCrmBookingOccupancy(catalog, windows, bookings),
       inject: [
         SERVICE_RESOURCE_COMPATIBILITY,
+        EFFECTIVE_RESOURCE_WINDOWS_READER,
         DrizzleBookingCreationRepository,
       ],
     },

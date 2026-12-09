@@ -146,7 +146,7 @@ Clients never compute availability, prices or deposits; they display what the AP
 | `schedule.view` | Agenda, free slots, booking reads and history, customer reads, catalog and availability reads, effective policy |
 | `tenant.manage` | Update the business profile |
 | `catalog.manage` | Create and update services and resources; compatibility links |
-| `policies.manage` | Booking policies |
+| `policies.manage` | Booking policies and resource assignment |
 | `availability.manage` | Resource calendars, weekly hours, blocks and openings (BR-IAM-05) |
 | `bookings.create` | CRM bookings and remainder walk-ins, including a `BLOCKED` customer after the warning (BR-CLI-09) |
 | `bookings.cancel` | Cancel, including operational business cancellations (BR-CAN-06) |
@@ -371,11 +371,13 @@ Changing the slug, timezone or currency is not offered: the slug is an installat
 | `PUT`, `DELETE /services/{serviceId}/resources/{resourceId}` | `linkServiceResource`, `unlinkServiceResource` | `catalog.manage` | Idempotent; unlinking leaves existing bookings unchanged ([API-Q-04](#13-decisions-and-open-questions)) |
 | `GET /resources`, `POST /resources` | `listResources`, `createResource` | `schedule.view`, `catalog.manage` | `kind` is `PROFESSIONAL` or `PHYSICAL`; a professional needs no CRM user (BR-CAT-02) |
 | `GET`, `PATCH /resources/{resourceId}` | `getResource`, `updateResource` | `schedule.view`, `catalog.manage` | Deactivate with `isActive: false`. The receiving account belongs to `payments` |
-| `GET /booking-policies` | `listBookingPolicies` | `schedule.view` | Tenant policy and every override as stored |
+| `GET /booking-policies` | `listBookingPolicies` | `schedule.view` | Stored tenant policy and overrides, in scope and target order. Returns `{ items: [] }` when none are stored |
 | `PUT /booking-policies/tenant` | `putTenantBookingPolicy` | `policies.manage` | Replaces the base policy |
 | `PUT`, `DELETE /booking-policies/services/{serviceId}` | `putServiceBookingPolicy`, `deleteServiceBookingPolicy` | `policies.manage` | Override; `DELETE` makes every field inherit again |
 | `PUT`, `DELETE /booking-policies/resources/{resourceId}` | `putResourceBookingPolicy`, `deleteResourceBookingPolicy` | `policies.manage` | Same, for a resource |
-| `GET /booking-policies/effective?serviceId&resourceId` | `getEffectiveBookingPolicy` | `schedule.view` | Resolved values and the source of each one |
+| `GET /booking-policies/effective?serviceId&resourceId` | `getEffectiveBookingPolicy` | `schedule.view` | Resolved values and field sources for an active compatible pair |
+| `GET /settings/resource-assignment` | `getResourceAssignment` | `schedule.view` | Current tenant mode as `{ mode }` |
+| `PUT /settings/resource-assignment` | `putResourceAssignment` | `policies.manage` | Complete replacement with `{ mode }`, returning the stored mode |
 
 **Policy fields.** **Defined:** each field resolves resource > service > tenant, distinguishing inherit, set and disable (DM-06, BR-SEN-02); booking lead time and the future-booking limit exist only at tenant scope; bookings keep snapshots ([REP-02 T-05](./rep-02-core-persistence.md#t-05-calendar-and-policy-subset)). In overrides, `null` means inherit. As in the schema, an override cannot express "unlimited reschedules" for one service while the tenant has a limit.
 
@@ -393,20 +395,32 @@ When the tenant field is `null`, the effective policy uses the product default a
 | `depositRefundPolicy` | `null`, not configured | **Defined:** no default was agreed (P-07) |
 | `reminderLeadMinutes` | `null`, no reminder scheduled | **Proposed**, pending a product default ([API-Q-05](#13-decisions-and-open-questions)) |
 
+CAT-03's policy PUTs take a complete scope-specific body and use last-write-wins ([API-DM-11](#api-dm-11-commands-are-checked-against-current-state-configuration-is-last-write-wins)). A stale form can overwrite newer values. CFG-04 displays deposit and refund settings read-only in the no-deposit increment. Review an `expectedRevision` precondition with the first deposit editor, following [API-DM-18](#api-dm-18-money-operations-rely-on-state-guards-and-caps-the-cash-close-and-adjustments-add-a-revision-precondition). Deleting an override returns `204` even if the override is already absent on a known target. Policy and assignment writes require CSRF and can return `409 resource_busy` on a tenant lock timeout.
+
+The effective preview requires both UUIDs and returns `404 not_found` for missing, foreign, inactive or incompatible selections. Tenant-only values can report `TENANT` or `DEFAULT`. All numeric policy fields fit a PostgreSQL integer.
+
+Resource assignment is owned by `bookings` and stored by `tenants` ([§11.2](#112-next-contract-increment)). The strict body and response contain only `mode`, either `PREFERENCE_ORDER` (the tenant default) or `ROTATION`. The cursor stays internal. The final ordering and cursor update rules belong to [RES-02 #91](https://github.com/nanonoir/Agendoxa/issues/91). The permission keys follow [API-Q-02](#13-decisions-and-open-questions).
+
+**CFG-04 fixtures (T-6).** Use the [shared schemas](../../packages/shared/src/contracts/catalog.ts) and [booking policy examples](../../packages/shared/fixtures/booking-policies.examples.json) for stored and effective policy, replacement fields and assignment. The development mock keeps its read-only deposit guard and blocks override DELETE. The contract models full policy replacement and override removal.
+
 ### 7.4 `catalog`: calendars, hours, blocks and openings
 
 > **Reconciled 2026-11-10:** these endpoints moved from the former `availability` module to `catalog` ([modules MOD-DM-01](./modules.md#mod-dm-01-nine-business-modules-and-two-platform-modules)); paths, schemas and permissions are unchanged.
 
 | Method and path | Operation | Permission | Notes |
 |---|---|---|---|
-| `GET /calendars` | `listCalendars` | `schedule.view` | The tenant calendar and each resource-specific one |
-| `PUT /resources/{resourceId}/calendar` | `ensureResourceCalendar` | `availability.manage` | `201` creates it with no hours; `200` if it exists |
-| `DELETE /resources/{resourceId}/calendar` | `deleteResourceCalendar` | `availability.manage` | The resource inherits tenant hours again (BR-DISP-01); `409 calendar_has_exceptions` if it still has blocks or openings |
-| `GET`, `PUT /calendars/{calendarId}/rules` | `getCalendarRules`, `replaceCalendarRules` | `schedule.view`, `availability.manage` | Replaces the whole weekly set at once. Ranges of one weekday must not overlap (`400`). Confirmed bookings outside new hours are kept (BR-DISP-08) |
-| `GET /availability-exceptions?from&to&calendarId` | `listAvailabilityExceptions` | `schedule.view` | Instant range |
+| `GET /calendars` | `listCalendars` | `schedule.view` | The active tenant and resource calendars. A resource with no own calendar inherits the tenant calendar |
+| `PUT /resources/{resourceId}/calendar` | `ensureResourceCalendar` | `availability.manage` | `201` creates an empty calendar that replaces tenant regular hours for the resource. `200` returns the existing calendar |
+| `DELETE /resources/{resourceId}/calendar` | `deleteResourceCalendar` | `availability.manage` | The resource inherits tenant hours again (BR-DISP-01). Active exceptions return `409 calendar_has_exceptions` |
+| `GET`, `PUT /calendars/{calendarId}/rules` | `getCalendarRules`, `replaceCalendarRules` | `schedule.view`, `availability.manage` | Replaces the whole weekly set. Only an end time can be `24:00`. Split overnight hours into two rules. Overlapping ranges on the same weekday return `400`. Confirmed bookings are preserved (BR-DISP-08) |
+| `GET /availability-exceptions?from&to&calendarId` | `listAvailabilityExceptions` | `schedule.view` | Active exceptions overlapping the half-open UTC instant range. The calendar filter is optional |
 | `POST /availability-exceptions` | `createAvailabilityException` | `availability.manage` | `BLOCK` or `OPENING`; the actor is recorded. An opening never overrides a block or an active claim (DM-05): the block wins when windows are computed |
-| `DELETE /availability-exceptions/{exceptionId}` | `deleteAvailabilityException` | `availability.manage` | Removing a block is an explicit action (BR-DISP-02) and may release capacity to the waitlist ([UC-02 §4.2](../product-specs/uc-02/use-cases.md#42-triggering-events)). Through `workflows`: the same transaction records the range/resource reevaluation intent in `bookings`, even with no earlier booking or round ([modules §6.3](./modules.md#63-events-and-durable-intents)). An opening used by a booking returns `409 opening_in_use` |
-| `GET /resources/{resourceId}/windows?from&to` | `getResourceWindows` | `schedule.view` | Open windows, ignoring occupancy ([modules MOD-DM-05](./modules.md#mod-dm-05-catalog-supplies-windows-bookings-finds-free-slots)) |
+| `DELETE /availability-exceptions/{exceptionId}` | `deleteAvailabilityException` | `availability.manage` | Logical removal records the actor and time. Returns `204`, or `409 opening_in_use` when active occupancy on an affected resource overlaps an opening. Removing a block may release capacity to the waitlist |
+| `GET /resources/{resourceId}/windows?from&to` | `getResourceWindows` | `schedule.view` | Effective schedule windows for up to 31 inclusive local dates. Bookings applies occupancy separately ([modules MOD-DM-05](./modules.md#mod-dm-05-catalog-supplies-windows-bookings-finds-free-slots)) |
+
+Tenant blocks apply to all resources. Tenant openings apply only to resources that inherit the tenant calendar. Resource exceptions apply to that resource's calendar. [CAT-02 fixtures for CFG-03 and OPE-01](../../packages/shared/fixtures/catalog-calendars.examples.json)
+
+For block removal, the target workflow records a range/resource reevaluation intent in `bookings` in the same transaction, even with no earlier booking or round. CAT-02 proposes deferring that intent with the waitlist under G-4, pending team confirmation. The T-6 payloads apply in either case. [Modules §6.3](./modules.md#63-events-and-durable-intents) · [CAT-02 ExecPlan](../exec-plans/active/cat-02-calendars-schedules-exceptions.md)
 
 ### 7.5 `bookings`: free slots, agenda and lifecycle commands
 
@@ -429,6 +443,8 @@ When the tenant field is `null`, the effective policy uses the product default a
 The participants follow the same-transaction effects of [modules §6.2](./modules.md#62-transactions): a booking creation includes the applied deposit snapshot, the service charge (created from the agreed price whether or not a deposit applies), any payment instruction and its notices; a cancellation its notice suppression and release intent; a reschedule its charge correction and notices. Whether a participant has work to do depends on the request (for example, no deposit instruction without a deposit; the charge exists either way, so the financial state still shows the amount owed); the coordinator is the same.
 
 *Proposed 2026-12-07 (MSG-01, [API-DM-27](#api-dm-27-channel-scope-handoff-and-internal-notices-stay-outside-new-http-routes)):* `notifications` on these booking commands is not a separate WhatsApp confirmation and not the professional internal notice. The HTTP result is the visual confirmation of a personnel command. Reminder suppression stays a deferred constraint and does not activate a WhatsApp send. The internal notice for a successful automatic create, cancel or reschedule is projected after the commit and cannot roll the command back.
+
+*Proposed 2026-12-09 (OPE-01, to confirm with RES-03 and CON-02):* each item of `AgendaView.exceptions` is an `AgendaException`, the `AvailabilityException` fields plus `resourceId`. A resource ID places the exception directly. A null ID identifies the tenant calendar. Tenant blocks apply to all resources. To place tenant openings, CAT-02 proposes joining the agenda's resources to the same tenant's active RESOURCE calendars from `GET /calendars`. Resources absent from that set inherit. `GET /availability-exceptions` keeps returning `AvailabilityException`. [OPE-01 #97](https://github.com/nanonoir/Agendoxa/issues/97)
 
 HOLD creation, confirmation and expiry have no HTTP endpoint: a HOLD exists only in the WhatsApp flow, through the agent (**Defined:** the CRM never creates a HOLD, BR-SEN-09), and expiry is a job (CU-22).
 
@@ -1287,8 +1303,8 @@ If another member already allocated $3,000 of a different payment to that charge
 | `src/contracts/problem.ts` | `Problem`, `LateChangeNotice`, `AllocationLimit` | Web error handling; API error filter |
 | `src/contracts/session.ts` | `SignInRequest`, `RevokeOtherSessionsRequest`, `SessionView`, `MembershipSummary`, `TenantContextView`, session cookie and logout metadata | Web sign-in, closing other sessions and the business selector. Exported for mocks; no live session endpoint in this delivery |
 | `src/contracts/tenants.ts` | `TenantProfile`, `UpdateTenantProfileRequest`, `PublicBusinessProfile`, `PublicLocation`, `PublicWhatsappLink`, `PublicWhatsappGeneralLink`, `PublicWhatsappResourceLink`, `PublicWhatsappUrl`, `PublicWhatsappResource`, `WeeklyHours` | CRM settings; landing |
-| `src/contracts/catalog.ts` | `Service`, `Resource`, their create and update requests, `PublicService`, `DepositRule` (a union discriminated by `mode`: `DepositRuleDisabled`, `DepositRuleFixed`, `DepositRulePercentage`), `TenantPolicyFields`, `OverridePolicyFields`, `BookingPolicy`, `EffectiveBookingPolicy`, `PolicySource`; calendars: `Calendar`, `WeeklyRules`, `AvailabilityException`, `CreateAvailabilityExceptionRequest`, `ResourceWindows` | CRM configuration, hours and blocks; landing |
-| `src/contracts/bookings.ts` | `BookingStatus`, `DepositState`, `SupplementalDepositState`, `BookingSummary`, `BookingDetail`, `BookingEvent`, `FreeSlot`, `AgendaView`, `CustomerInput`, `AdminException`, `DepositInput`, `DepositAllocationItem`, the command requests, `RescheduleResult` | CRM agenda and booking actions |
+| `src/contracts/catalog.ts` | `Service`, `Resource`, their create and update requests, `PublicService`, `DepositRule` (a union discriminated by `mode`: `DepositRuleDisabled`, `DepositRuleFixed`, `DepositRulePercentage`), `TenantPolicyFields`, `OverridePolicyFields`, `BookingPolicy`, `BookingPolicyList`, `EffectiveBookingPolicy`, `PolicySource`, `ResourceAssignment`; calendars: `Calendar`, `WeeklyRules`, `AvailabilityException`, `CreateAvailabilityExceptionRequest`, `ResourceWindows` | CRM configuration, hours and blocks; landing |
+| `src/contracts/bookings.ts` | `BookingStatus`, `DepositState`, `SupplementalDepositState`, `BookingSummary`, `BookingDetail`, `BookingEvent`, `FreeSlot`, `AgendaView`, `AgendaException` *(proposed by OPE-01)*, `CustomerInput`, `AdminException`, `DepositInput`, `DepositAllocationItem`, the command requests, `RescheduleResult` | CRM agenda and booking actions |
 | `src/contracts/customers.ts` | `CustomerSummary`, `CustomerDetail`, `CustomerIndicators`, `CreateCustomerRequest`, `UpdateCustomerRequest`, `Restriction`, `RestrictionKind`, the restriction requests, `Incident`, `CreateIncidentRequest` | CRM customers |
 | `src/contracts/payments.ts` *(added 2026-11-10)* | Evidence: `EvidenceUpload`, `EvidenceInput`, `SubmitPaymentEvidenceRequest`, `PaymentReview`, `PaymentReviewStatus`, `ReviewArrival`, `ApprovePaymentReviewRequest`, `RejectPaymentReviewRequest`, `PaymentReviewDecisionResult`. Money: `PaymentMethod`, `Payment`, `PaymentAllocation`, `AllocationItem`, `RecordPaymentRequest`, `PaymentResult`, `AllocatePaymentRequest`, `ReverseAllocationRequest`, `AllocationResult`, `ReceivingAccount`. Financial state: `BookingFinancialState`, `ChargeView`, `InitialDeposit`, `SupplementalDeposit`, `CloseSupplementalDepositRequest`, `SupplementalDepositClosure`. Cash: `CashSession`, `CashTotals`, `CashMovement`, `CashAdjustment`, `CurrentCashSessionView` and the cash requests | CRM review queue, collection and cash register |
 
@@ -1407,7 +1423,7 @@ CON-03 ([#12](https://github.com/nanonoir/Agendoxa/issues/12)) defines these con
 
 ### 11.2 Next contract increment
 
-These CRM operations are needed by the MVP and identified here so that their contracts follow the same conventions. Paths are relative to `/api/v1/tenants/{tenantId}` and are **Proposed**; schemas come in the next increment.
+These CRM operations are needed by the MVP and identified here so that their contracts follow the same conventions. Paths are relative to `/api/v1/tenants/{tenantId}` and are **Proposed**; schemas come in the next increment unless a row links to a published contract.
 
 > **Reconciled 2026-11-10:** the former `cash-register` rows belong to `payments`; the "Through" column names the `workflows` coordinator where an operation changes several owners ([API-DM-12](#api-dm-12-each-endpoint-belongs-to-the-module-that-owns-its-operation)). Paths are unchanged.
 >
@@ -1419,7 +1435,7 @@ These CRM operations are needed by the MVP and identified here so that their con
 | `payments` | `POST`, `PATCH /receiving-accounts`; `PUT /settings/collection` | Owner; `tenants` stores the field ([modules MOD-DM-06](./modules.md#mod-dm-06-shared-rows-have-one-row-owner-and-named-field-owners)) | CU-15 | Collection mode and rotation (BR-COB-19) |
 | `payments` | `PUT /settings/cash` | Owner; `tenants` stores `cash_auto_open` | CU-13, CU-15 | Automatic opening (BR-CAJA-03); configuration, last-write-wins. It takes effect only after a counted close; the first session is manual ([API-DM-22](#api-dm-22-one-shared-cash-session-with-physical-totals-transfers-shown-apart)) |
 | `bookings` | `POST /bookings/{bookingId}/agreed-price` | `workflows` (`bookings`, `payments`) | CU-11 A5, BR-COB-13 | Admin-only; customer acceptance when it increases |
-| `bookings` | `PUT /settings/resource-assignment` | Owner; `tenants` stores the field | CU-15 | Preference order or rotation (BR-DISP-05) |
+| `bookings` | `GET`, `PUT /settings/resource-assignment` | Owner via the `tenants` settings contract | CU-15 | Preference order or rotation (BR-DISP-05). Contract published for CAT-03 in [§7.3](#73-catalog-services-resources-compatibility-and-policies) |
 | `messaging` | `GET /conversations`; `GET /conversations/{conversationId}/messages` | Owner | CU-14 | Shared inbox |
 | `messaging` | `POST /conversations/{conversationId}/takeover`, `/handback`; `PUT /settings/ai` | Owner | CU-14, CU-15 | Global AI is Admin-only (BR-HND-04). Takeover does not cancel an admitted command and does not admit a new one ([API-DM-27](#api-dm-27-channel-scope-handoff-and-internal-notices-stay-outside-new-http-routes)). No preset, ambiguity or reply route is added |
 | `messaging` | `GET /channel-connections`; `POST /channel-connections`; `POST /channel-connections/{connectionId}/pause`, `/retire` | Owner | CU-18 | Several connections per tenant. Pause, retire and a technical outage are distinct (API-DM-27). Schemas are not fixed here |

@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import { policyMockEnabled } from "@/lib/api/mock-booking-policies";
+import { catalogMockEnabled } from "@/lib/api/mock-catalog";
 import { staffMockEnabled } from "@/lib/api/mock-staff-access";
 import { whatsappMockEnabled } from "@/lib/api/mock-whatsapp-settings";
 import { whatsappDemoTenants } from "@/lib/api/whatsapp-contract.mjs";
@@ -26,6 +27,10 @@ export default async function SettingsPage({
     whatsappMockEnabled() &&
     Object.values(whatsappDemoTenants).some((tenant) => tenant === tenantId);
   const links = [
+    catalogMockEnabled() && {
+      href: `/crm/${tenantId}/settings/catalog`,
+      label: "Servicios y recursos",
+    },
     policyMockEnabled() && {
       href: `/crm/${tenantId}/settings/policies`,
       label: "Políticas de reserva y asignación",
