@@ -13,7 +13,7 @@ Alta y administración del piloto conforme a G-5 y [diseño IAM-03](../../design
 
 ## Progreso, validación y resultado
 
-D3A aprobado: [normalización completa del email](../../design-docs/iam-03-authentication.md#ownership-and-persistence) sin fusionar colisiones ni transformar contraseñas. Cortes estimados: bootstrap/altas; membresía protegida; composición de operador y credenciales/global. Cada corte incluye sus pruebas y auditoría cuando escribe. Verificar rollback del alta, dos últimos Admin con conexiones independientes, carreras de desactivación con afiliaciones y login/reset/revocar, operación sobre dos negocios y preservación del historial. Usar [matriz común](../active/identity-lane-coordination.md#validación). La prueba operativa local y el despliegue con identidad nominada son evidencias distintas.
+D3A aprobado: [normalización completa del email](../../design-docs/iam-03-authentication.md#ownership-and-persistence) sin fusionar colisiones ni transformar contraseñas. Cortes estimados: bootstrap/altas; membresía protegida; composición de operador y credenciales/global. Cada corte incluye sus pruebas y auditoría cuando escribe. Verificar rollback del alta, dos últimos Admin con conexiones independientes, carreras de desactivación con afiliaciones y login/reset/revocar, operación sobre dos negocios y preservación del historial. Usar [matriz común](identity-lane-coordination.md#validación). La prueba operativa local y el despliegue con identidad nominada son evidencias distintas.
 
 **Incremento 4 — alta y cuentas:** `feat/30-operator-onboarding` parte de `837d69a`. Implementer entregó alta atómica con auditoría, cuenta global con política compartida de email y `0010_users-email-case-insensitive`. Reportó 160 unitarias, 88 pruebas PostgreSQL de API y 92 de base de datos, más lint, tipos, formato y `db:check`. Queda la aceptación independiente (incluidos datos legados y carreras de usuario/membresía); todavía no se expone un ingreso operativo ni se inicia IAM-04/05.
 
@@ -60,4 +60,4 @@ No se certificó en este cierre el despliegue real con SSH, cuentas, ACL, mapeo 
 - Mantener el issue #30 **abierto** hasta integración, publicación y aceptación coordinada del carril (este plan no equivale a cierre de issue).
 - Integración/publicación: registro en `AppModule`, endpoints HTTP IAM-04/05 y activación por defecto quedan fuera del alcance entregado aquí.
 - Certificar operación en instancia real: operadores nominados, `AGENDOXA_OPERATORS_FILE`, límites de acceso a `DATABASE_URL` y sesión SSH interactiva.
-- Actualizar [identity-lane-coordination](../active/identity-lane-coordination.md) y dependientes cuando el orquestador autorice (no modificado en este cierre local).
+- Los resultados transversales y la cadena de publicación pendiente están en el [plan coordinador](identity-lane-coordination.md).

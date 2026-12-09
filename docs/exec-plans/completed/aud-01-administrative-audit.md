@@ -69,7 +69,7 @@ Atomicidad: fallo tras la mutación de negocio y antes o durante el append revie
 
 ### Follow-up
 
-- **IAM-01 (PR4–PR6):** conectar altas, membresías y comandos de operador al puerto; eso no se considera aceptado hasta esos cortes.
+- **IAM-01 (PR4-PR6):** las altas, membresías y acciones globales de operador se conectaron y aceptaron localmente en los [cortes de IAM-01](iam-01-operator-and-memberships.md). Esto no sustituye la adopción de los demás dueños.
 - Integrar auditoría en CLI-01 (restricciones), Mensajería (takeover/devolución e IA global) y DAT-01 cuando existan escritores ejecutables y pruebas conjuntas con el dueño.
 - Precio acordado de reserva y demás acciones de BR-AUD-01 en sus módulos dueños.
 - Consulta HTTP / proyección de incidentes de login para Admin: frontend y contrato de lectura fuera de PR3.
