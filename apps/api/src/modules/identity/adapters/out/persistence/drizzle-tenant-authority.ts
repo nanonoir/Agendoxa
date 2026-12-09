@@ -169,6 +169,58 @@ export class DrizzleTenantAuthority
     );
   }
 
+  /**
+   * The non-delegable Admin check (BR-IAM-04, G-5): the actor's role must be
+   * the one whose `system_key` is ADMIN, never its name, and no permission key
+   * stands in for it. Same active user, membership and role predicate.
+   */
+  requireAdmin(context: TenantContext): Promise<void> {
+    return this.checkAdmin(this.db, context);
+  }
+
+  requireAdminInScope(
+    scope: TransactionScope,
+    context: TenantContext,
+  ): Promise<void> {
+    return this.checkAdmin(
+      tenantTransactionOf(scope, context.tenantId),
+      context,
+      true,
+    );
+  }
+
+  private async checkAdmin(
+    reader: Reader,
+    context: TenantContext,
+    inTenantTransaction = false,
+  ): Promise<void> {
+    const [row] = await this.read('checkAdmin', inTenantTransaction, () =>
+      reader
+        .select({ systemKey: roles.systemKey })
+        .from(tenantMemberships)
+        .innerJoin(users, eq(users.id, tenantMemberships.userId))
+        .innerJoin(
+          roles,
+          and(
+            eq(roles.tenantId, tenantMemberships.tenantId),
+            eq(roles.id, tenantMemberships.roleId),
+          ),
+        )
+        .where(
+          and(
+            eq(tenantMemberships.id, context.actor.membershipId),
+            eq(tenantMemberships.tenantId, context.tenantId),
+            eq(tenantMemberships.userId, context.actor.userId),
+            eq(tenantMemberships.status, 'ACTIVE'),
+            eq(users.status, 'ACTIVE'),
+            eq(roles.isActive, true),
+          ),
+        ),
+    );
+    if (!row) throw new MembershipNotActiveError();
+    if (row.systemKey !== 'ADMIN') throw new AdminOnlyError('admin');
+  }
+
   private async read<T>(
     operation: string,
     inTenantTransaction: boolean,

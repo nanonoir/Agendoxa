@@ -4,9 +4,13 @@
 // effect itself stay with the command's owner.
 import { createHash } from 'node:crypto';
 import { HttpException } from '@nestjs/common';
-import { idempotencyKeySchema } from '@agendoxa/shared';
+import {
+  idempotencyKeySchema,
+  STAFF_ACCESS_CONFLICT_REASONS,
+} from '@agendoxa/shared';
 import type { Request } from 'express';
 import type { TenantContext } from '../../context/tenant-context.js';
+import { ConflictReasonError } from '../../errors/conflict-reason.js';
 import type {
   TransactionRunner,
   TransactionScope,
@@ -35,7 +39,7 @@ export interface IdempotentCommand {
   readonly context: TenantContext;
   /** Stable identifier of the command, part of the replay scope. */
   readonly operation: string;
-  /** The key and target of the request, from `describeRequest`. */
+  /** The key and target, read after `authorize` (may defer `describeRequest`). */
   readonly request: RequestIdentity;
   /** The parsed JSON body as received, before any schema. */
   readonly payload: unknown;
@@ -45,8 +49,8 @@ export interface IdempotentCommand {
   authorizeInScope(scope: TransactionScope): Promise<void>;
   /**
    * The effect. It receives the open scope and must neither commit nor open a
-   * transaction. A `4xx` `HttpException` is a final answer and is recorded with
-   * its effects undone; any other error rolls everything back and is retryable.
+   * transaction. Final client errors are recorded with their effects undone;
+   * other errors roll everything back and are retryable.
    */
   run(scope: TransactionScope): Promise<IdempotentResult>;
 }
@@ -101,28 +105,33 @@ export function canonicalJson(value: unknown): string {
 }
 
 /** Binds the key to the tenant, the target and the payload; stores no payload. */
-function fingerprintOf(command: IdempotentCommand): string {
+function fingerprintOf(
+  command: IdempotentCommand,
+  request: RequestIdentity,
+): string {
   return createHash('sha256')
     .update(
       canonicalJson([
         command.context.tenantId,
-        command.request.target,
+        request.target,
         command.payload ?? null,
       ]),
     )
     .digest('hex');
 }
 
-interface FinalProblem {
-  readonly status: number;
-  readonly issues?: ValidationIssue[];
-}
+const roleNameTaken = STAFF_ACCESS_CONFLICT_REASONS.roleNameTaken;
 
 /**
- * A client error the command decided on. Only the status and validation issues
- * are kept: a problem carrying more (a `reason`, a body) is not replayable yet.
+ * A client error the command decided on. Only the status, validation issues
+ * or an explicitly allowlisted reason are kept.
  */
-function finalProblem(error: unknown): FinalProblem | undefined {
+function finalProblem(
+  error: unknown,
+): { status: number; body: unknown } | undefined {
+  if (error instanceof ConflictReasonError && error.reason === roleNameTaken) {
+    return { status: 409, body: { reason: roleNameTaken } };
+  }
   if (
     !(error instanceof HttpException) ||
     error instanceof SessionProblemException ||
@@ -132,12 +141,22 @@ function finalProblem(error: unknown): FinalProblem | undefined {
   }
   const status = error.getStatus();
   if (status < 400 || status >= 500 || status === 408) return undefined;
-  return error instanceof RequestValidationException
-    ? { status, issues: error.issues }
-    : { status };
+  return {
+    status,
+    body: error instanceof RequestValidationException ? error.issues : null,
+  };
 }
 
-function replayProblem(status: number, body: unknown): HttpException {
+function replayProblem(status: number, body: unknown): Error {
+  if (
+    status === 409 &&
+    typeof body === 'object' &&
+    body !== null &&
+    'reason' in body &&
+    body.reason === roleNameTaken
+  ) {
+    return new ConflictReasonError(roleNameTaken);
+  }
   if (Array.isArray(body)) {
     return new RequestValidationException(body as ValidationIssue[]);
   }
@@ -176,7 +195,7 @@ export class HttpIdempotency {
       operation,
       key: request.key,
     };
-    const fingerprint = fingerprintOf(command);
+    const fingerprint = fingerprintOf(command, request);
 
     const outcome = await this.transactions.runInTenant(
       context.tenantId,
@@ -246,8 +265,7 @@ export class HttpIdempotency {
       await this.store.undo(transaction);
       return {
         kind: 'problem',
-        status: problem.status,
-        body: problem.issues ?? null,
+        ...problem,
       };
     }
   }
