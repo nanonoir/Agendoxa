@@ -1484,6 +1484,11 @@ paths:
       x-agendoxa-invokes:
         composition: [bookings, payments]
       summary: Search bookings
+      description: |
+        Proposed by OPE-02, to confirm with RES-03. Unknown query parameters are rejected.
+        Omitting `status` lists every status, including CANCELLED and EXPIRED. `from` is
+        inclusive and `to` exclusive on `startAt`; `from` must be earlier than `to`. Ties in
+        `sort` are broken by booking UUID.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - name: customerId
@@ -1528,8 +1533,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BookingPage'
+              examples:
+                firstPage:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/firstPage'
+                lastPage:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/lastPage'
+                byCustomer:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/byCustomer'
+                empty:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/empty'
         '400':
-          $ref: '#/components/responses/ValidationError'
+          description: Invalid query, such as `to` not later than `from`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                validation:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/validation'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1565,6 +1586,14 @@ paths:
             examples:
               walkInNewCustomer:
                 $ref: '#/components/examples/CreateCrmBookingRequest'
+              anyResource:
+                $ref: '../../packages/shared/fixtures/bookings.examples.json#/createRequests/anyResource'
+              specificResource:
+                $ref: '../../packages/shared/fixtures/bookings.examples.json#/createRequests/specificResource'
+              blockedCustomer:
+                $ref: '../../packages/shared/fixtures/bookings.examples.json#/createRequests/blockedCustomer'
+              blockedAcknowledged:
+                $ref: '../../packages/shared/fixtures/bookings.examples.json#/createRequests/blockedAcknowledged'
       responses:
         '201':
           description: Booking created, CONFIRMED or PENDING_PAYMENT_REVIEW.
@@ -1580,6 +1609,10 @@ paths:
               examples:
                 confirmedWalkIn:
                   $ref: '#/components/examples/BookingDetailConfirmed'
+                anyResource:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/createResponses/anyResource'
+                blockedAcknowledged:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/createResponses/blockedAcknowledged'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -1589,9 +1622,33 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          description: Occupied slot, reused idempotency key, or a lock wait that timed out (`resource_busy`, retried with the same key).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                slotUnavailable:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/slotUnavailable'
+                idempotencyKeyReused:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/idempotencyKeyReused'
+                resourceBusy:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/resourceBusy'
         '422':
-          $ref: '#/components/responses/RuleViolation'
+          description: A business rule refuses the request as sent.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                customerBlocked:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/customerBlocked'
+                depositRequired:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/depositRequired'
+                bookingLeadNotMet:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/bookingLeadNotMet'
+                outsideOpenHours:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/outsideOpenHours'
   /tenants/{tenantId}/bookings/{bookingId}:
     get:
       tags: [bookings]
@@ -1609,6 +1666,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BookingDetail'
+              examples:
+                detail:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/detail'
+                whatsappDetail:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/whatsappDetail'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1625,11 +1687,16 @@ paths:
         - $ref: '#/components/parameters/BookingId'
       responses:
         '200':
-          description: Events ordered by occurrence.
+          description: Events ordered by occurrence, not paginated. Never empty; the first is CREATED with a null `fromStatus`.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/BookingEventList'
+              examples:
+                events:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/events'
+                whatsappEvents:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/whatsappEvents'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4446,7 +4513,9 @@ components:
         id:
           $ref: '#/components/schemas/Uuid'
         eventType:
+          description: Free text (ERD `BookingEvent`); clients show an unknown value as a generic change.
           type: string
+          minLength: 1
         fromStatus:
           oneOf:
             - $ref: '#/components/schemas/BookingStatus'
@@ -4459,6 +4528,7 @@ components:
           type: string
           enum: [CUSTOMER, MEMBER, AI, SYSTEM]
         actorMembershipId:
+          description: Present only for a MEMBER actor, and then required.
           oneOf:
             - $ref: '#/components/schemas/Uuid'
             - type: 'null'
@@ -4471,11 +4541,13 @@ components:
           $ref: '#/components/schemas/Instant'
       additionalProperties: false
     BookingEventList:
+      description: The history of one booking. Creating a booking always writes its CREATED event, so it is never empty.
       type: object
       required: [items]
       properties:
         items:
           type: array
+          minItems: 1
           items:
             $ref: '#/components/schemas/BookingEvent'
       additionalProperties: false
