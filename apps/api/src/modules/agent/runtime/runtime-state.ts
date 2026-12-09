@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 import { StateSchema } from '@langchain/langgraph';
 import { z } from 'zod';
 import type { ConversationBatch } from '../contracts/conversation-runtime.js';
+import type { DraftToolOutcome, ToolProposal } from '../tools/contracts.js';
+
+export const CONVERSATION_STATE_VERSION = 2 as const;
 
 /** Backend-derived thread id. Callers never supply a checkpoint or thread id. */
 export function conversationThreadKey(
@@ -36,8 +39,28 @@ export function batchFingerprint(batch: ConversationBatch): string {
     .digest('hex');
 }
 
+const pendingToolSchema = z
+  .custom<ToolProposal>(
+    (value) => typeof value === 'object' && value !== null && 'name' in value,
+  )
+  .nullable()
+  .default(null);
+
+const toolOutcomeSchema = z
+  .custom<DraftToolOutcome>(
+    (value) => typeof value === 'object' && value !== null && 'kind' in value,
+  )
+  .nullable()
+  .default(null);
+
+/**
+ * Bounded, minimal checkpoint state (v2, D4A).
+ * Never stores CustomerContext authority/scopes, credentials, or raw payloads.
+ */
 export const ConversationState = new StateSchema({
-  version: z.literal(1).default(1),
+  version: z
+    .literal(CONVERSATION_STATE_VERSION)
+    .default(CONVERSATION_STATE_VERSION),
   batchId: z.string().default(''),
   fingerprint: z.string().default(''),
   controlRevision: z.string().default(''),
@@ -48,8 +71,8 @@ export const ConversationState = new StateSchema({
   failureCode: z
     .enum(['', 'timeout', 'invalid_response', 'unavailable'])
     .default(''),
-  operands: z.tuple([z.number(), z.number()]).nullable().default(null),
-  toolSum: z.number().nullable().default(null),
+  pendingTool: pendingToolSchema,
+  toolOutcome: toolOutcomeSchema,
   toolCalls: z.number().int().nonnegative().default(0),
 });
 

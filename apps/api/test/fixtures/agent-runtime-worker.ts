@@ -8,6 +8,9 @@ import {
 } from '../../src/modules/agent/index.js';
 import { DurableAgentModule } from '../../src/modules/agent/durable-agent.module.js';
 import { ScriptedModel } from '../../src/modules/agent/runtime/scripted-model.js';
+import { CentralizedCustomerToolExecutor } from '../../src/modules/agent/tools/index.js';
+import { FakeCustomerAuthorityResolver } from '../doubles/agent-authority.double.js';
+import { FakeServiceCatalogReadPort } from '../doubles/agent-read-facades.double.js';
 
 const batch = JSON.parse(
   process.env.AGENT_TEST_BATCH ?? '{}',
@@ -53,7 +56,32 @@ class CrashAfterInputCheckpoint extends PostgresSaver {
 const Saver = crashOnInput ? CrashAfterInputCheckpoint : CrashBeforeCheckpoint;
 const model = new ScriptedModel();
 const draftId = '469eaa3d-da57-4552-87b1-26683ba83b24';
-let sum: number | undefined;
+const serviceId = '99999999-9999-4999-8999-999999999991';
+const resourceId = '88888888-8888-4888-8888-888888888881';
+const tools = new CentralizedCustomerToolExecutor({
+  authority: new FakeCustomerAuthorityResolver([
+    {
+      tenantId: batch.context.tenantId,
+      connectionId: batch.context.connectionId,
+      scope: { kind: 'GENERAL' },
+      activeRequesters: [batch.context.requesterId],
+    },
+  ]),
+  ports: {
+    serviceCatalog: new FakeServiceCatalogReadPort([
+      {
+        tenantId: batch.context.tenantId,
+        id: serviceId,
+        name: 'Corte',
+        durationMinutes: 30,
+        price: '8000.00',
+        active: true,
+        compatibleResourceIds: [resourceId],
+      },
+    ]),
+  },
+});
+let serviceCount: number | undefined;
 let drafts = 0;
 const moduleRef = await Test.createTestingModule({
   imports: [
@@ -70,15 +98,18 @@ const moduleRef = await Test.createTestingModule({
       profile: {
         provider: 'fake',
         model: 'scripted-v1',
-        profile: 'calculator',
+        profile: 'tools',
       },
       model,
+      tools,
       control: () => true,
       interruptBeforeTool: pause,
       artifacts: {
-        prepareDraft: (_batch, calculation) => {
+        prepareDraft: (_batch, outcome) => {
           drafts += 1;
-          sum = calculation?.sum;
+          if (outcome?.kind === 'ok' && outcome.tool === 'listServices') {
+            serviceCount = outcome.value.items.length;
+          }
           return draftId;
         },
         prepareSummary: () => null,
@@ -95,7 +126,7 @@ try {
       pid: process.pid,
       outcome,
       modelCalls: model.calls,
-      sum,
+      serviceCount,
       drafts,
     }),
   );

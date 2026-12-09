@@ -41,9 +41,34 @@ export const localDateSchema = z.string().refine(
 
 const emptyArgsSchema = z.strictObject({});
 
+export const resourceSelectionSchema = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('ANY') }),
+  z.strictObject({ mode: z.literal('SPECIFIC'), resourceId: uuidSchema }),
+]);
+
+export const slotSelectionSchema = z.strictObject({
+  serviceId: uuidSchema,
+  resource: resourceSelectionSchema,
+  startAt: instantSchema,
+});
+
+const findFreeSlotsArgsSchema = z
+  .strictObject({
+    serviceId: uuidSchema,
+    resource: resourceSelectionSchema,
+    from: localDateSchema,
+    to: localDateSchema,
+  })
+  .refine((value) => value.from <= value.to, {
+    error: 'Date range start must not exceed end',
+    path: ['to'],
+  });
+
 export const ENABLED_TOOL_NAMES = [
   'getBusinessInformation',
   'listServices',
+  'findFreeSlots',
+  'listOwnBookings',
 ] as const satisfies readonly EnabledToolName[];
 
 const ENABLED_TOOL_SET = new Set<string>(ENABLED_TOOL_NAMES);
@@ -53,6 +78,8 @@ export const TOOL_INPUT_SCHEMAS: {
 } = {
   getBusinessInformation: emptyArgsSchema,
   listServices: emptyArgsSchema,
+  findFreeSlots: findFreeSlotsArgsSchema,
+  listOwnBookings: emptyArgsSchema,
 };
 
 const rawProposalSchema = z.strictObject({

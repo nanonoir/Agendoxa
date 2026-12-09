@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   END,
   START,
@@ -10,10 +11,15 @@ import {
   type RuntimeOutcome,
 } from '../contracts/conversation-runtime.js';
 import type { ConversationBatchExecutor } from '../conversation-runtime.facade.js';
-import { acceptDemoProposal, demoSum } from './demo-tool.js';
+import {
+  parseToolProposal,
+  type CustomerToolExecutor,
+  type DraftToolOutcome,
+} from '../tools/index.js';
 import { resolveAgentProfile, type ResolvedProfile } from './model-profile.js';
 import { ScriptedModel } from './scripted-model.js';
 import {
+  CONVERSATION_STATE_VERSION,
   ConversationState,
   batchFingerprint,
   conversationThreadKey,
@@ -23,7 +29,7 @@ import {
 export interface ArtifactProducer {
   prepareDraft(
     batch: ConversationBatch,
-    calculation: { sum: number } | null,
+    toolOutcome: DraftToolOutcome | null,
   ): string | null;
   prepareSummary(
     batch: ConversationBatch,
@@ -55,11 +61,12 @@ export interface GraphRuntimeOptions {
   checkpointer: BaseCheckpointSaver;
   profile: unknown;
   model?: ScriptedModel;
+  tools?: CustomerToolExecutor;
   artifacts?: ArtifactProducer | null;
   control?: (scope: ConversationControlScope) => boolean;
   budgetMs?: number;
   now?: () => number;
-  /** Test-only pause after a valid proposal and before the demo tool. */
+  /** Test-only pause after a valid proposal and before tool execution. */
   interruptBeforeTool?: boolean;
 }
 
@@ -115,9 +122,9 @@ export function compileConversationGraph(
         const late = stop(state, runtime.context);
         if (late) return late;
         if (turn.kind === 'reply') return { route: 'reply' };
-        const args = acceptDemoProposal(turn.proposal);
-        return args
-          ? { route: 'tool', operands: [args.left, args.right] }
+        const parsed = parseToolProposal(turn.proposal);
+        return parsed.ok
+          ? { route: 'tool', pendingTool: parsed.proposal }
           : fallback;
       } catch (error: unknown) {
         if (error instanceof Error && error.name === 'AbortError')
@@ -125,16 +132,106 @@ export function compileConversationGraph(
         return stop(state, runtime.context) ?? fallback;
       }
     })
-    .addNode('tool', (state, runtime) => {
+    .addNode('tool', async (state, runtime) => {
       const stopped = stop(state, runtime.context);
       if (stopped) return stopped;
-      if (!state.operands)
-        return { route: 'failed', failureCode: 'unavailable' };
-      const sum = demoSum(...state.operands);
+      const proposal = state.pendingTool;
+      const context = runtime.context as
+        | {
+            cancel?: unknown;
+            batch?: ConversationBatch;
+            tools?: CustomerToolExecutor;
+            requestId?: unknown;
+          }
+        | undefined;
+      const signal = context?.cancel;
+      const batch = context?.batch;
+      const tools = context?.tools;
+      const requestId = context?.requestId;
+      if (
+        !proposal ||
+        !(signal instanceof AbortSignal) ||
+        !batch ||
+        !tools ||
+        typeof requestId !== 'string'
+      ) {
+        return {
+          route: 'failed',
+          failureCode: 'unavailable',
+          pendingTool: null,
+        };
+      }
+
       const toolCalls = state.toolCalls + 1;
-      return Number.isFinite(sum)
-        ? { route: 'reply', toolSum: sum, toolCalls }
-        : { ...fallback, toolCalls };
+      try {
+        const result = await tools.execute(
+          proposal.name,
+          proposal.arguments,
+          { customer: batch.context, requestId },
+          signal,
+        );
+        const late = stop(state, runtime.context);
+        if (late) return { ...late, pendingTool: null };
+        if (result.kind === 'ok') {
+          return {
+            route: 'reply',
+            pendingTool: null,
+            toolOutcome: {
+              kind: 'ok',
+              tool: proposal.name,
+              value: result.value,
+            } as DraftToolOutcome,
+            toolCalls,
+          };
+        }
+        if (
+          result.error.reason === 'control_superseded' ||
+          result.error.reason === 'takeover_active' ||
+          result.error.reason === 'connection_paused' ||
+          result.error.reason === 'connection_retired' ||
+          result.error.reason === 'ai_disabled'
+        ) {
+          return { route: 'superseded', pendingTool: null, toolCalls };
+        }
+        if (
+          result.error.code === 'external_dependency' ||
+          result.error.code === 'internal' ||
+          result.error.code === 'unauthorized' ||
+          result.error.code === 'forbidden'
+        ) {
+          return {
+            route: 'failed',
+            failureCode: 'unavailable',
+            pendingTool: null,
+            toolCalls,
+          };
+        }
+        return {
+          route: 'reply',
+          pendingTool: null,
+          toolOutcome: {
+            kind: 'refused',
+            tool: proposal.name,
+            code: result.error.code,
+            ...(result.error.reason !== undefined
+              ? { reason: result.error.reason }
+              : {}),
+          },
+          toolCalls,
+        };
+      } catch (error: unknown) {
+        if (error instanceof Error && error.name === 'AbortError') {
+          return { ...timeout, pendingTool: null };
+        }
+        return (
+          stop(state, runtime.context) ?? {
+            route: 'failed',
+            failureCode: 'unavailable',
+            pendingTool: null,
+            toolCalls,
+          }
+        );
+      }
     })
     .addEdge(START, 'interpret')
     .addConditionalEdges('interpret', (state) =>
@@ -147,10 +244,16 @@ export function compileConversationGraph(
 export function threadRunConfig(
   threadId: string,
   cancel: AbortSignal,
-  execution?: { deadlineMs: number; checkControl: () => boolean },
+  execution?: {
+    deadlineMs?: number;
+    checkControl?: () => boolean;
+    batch?: ConversationBatch;
+    tools?: CustomerToolExecutor;
+    requestId?: string;
+  },
 ) {
   // Do not abort the graph runner: let the cooperative node write a terminal
-  // timeout before returning. The model receives the linked signal explicitly.
+  // timeout before returning. The model and tools receive the linked signal.
   return {
     configurable: { thread_id: threadId },
     durability: 'sync' as const,
@@ -163,15 +266,15 @@ export function initialConversationState(
   deadlineMs: number,
 ): ConversationUpdate {
   return {
-    version: 1,
+    version: CONVERSATION_STATE_VERSION,
     batchId: batch.batchId,
     fingerprint: batchFingerprint(batch),
     controlRevision: batch.context.controlRevision,
     deadlineMs,
     route: 'run',
     failureCode: '',
-    operands: null,
-    toolSum: null,
+    pendingTool: null,
+    toolOutcome: null,
     toolCalls: 0,
   };
 }
@@ -310,10 +413,12 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
     try {
       const thread = await this.inspectThread(tenantId, conversationId);
       if (this.now() >= deadlineMs) return failed('timeout');
+      if (thread.exists && thread.values.version !== CONVERSATION_STATE_VERSION)
+        return failed('unavailable');
       if (mode === 'resume') {
         const persisted = thread.values;
         if (
-          persisted.version !== 1 ||
+          !thread.exists ||
           persisted.batchId?.toLowerCase() !== batch.batchId.toLowerCase() ||
           persisted.fingerprint !== batchFingerprint(batch) ||
           persisted.controlRevision !== controlRevision ||
@@ -338,7 +443,13 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
       const state = await this.graph.invoke(
         mode === 'new' ? initialConversationState(batch, deadlineMs) : null,
         {
-          ...threadRunConfig(threadId, cancel, { deadlineMs, checkControl }),
+          ...threadRunConfig(threadId, cancel, {
+            deadlineMs,
+            checkControl,
+            batch,
+            tools: this.options.tools,
+            requestId: randomUUID(),
+          }),
           ...(mode === 'new' && this.options.interruptBeforeTool
             ? { interruptBefore: ['tool'] }
             : {}),
@@ -350,11 +461,9 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
       if (state.route === 'failed')
         return failed(state.failureCode || 'unavailable');
       if (state.route === 'reply') {
-        const calculation =
-          state.toolSum === null ? null : { sum: state.toolSum };
         const draftId = this.options.artifacts?.prepareDraft(
           batch,
-          calculation,
+          state.toolOutcome ?? null,
         );
         if (draftId)
           return {
