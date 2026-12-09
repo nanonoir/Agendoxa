@@ -4,8 +4,20 @@ export {
   MESSAGING_PERMISSIONS,
   toChannelConnectionDto,
 } from './application/use-cases/channel-connections.service.js';
+export {
+  CONVERSATION_DEBOUNCE_WINDOW_MS,
+  WebhookIntakeService,
+  type WebhookHttpResult,
+} from './application/use-cases/webhook-intake.service.js';
+export {
+  OutboundDispatchService,
+  type DispatchExecutionResult,
+} from './application/use-cases/outbound-dispatch.service.js';
+export { MessagingWorkerService } from './application/use-cases/messaging-worker.service.js';
 export * from './application/ports/index.js';
 export * from './application/ports/channel-connection.repository.js';
 export * from './application/ports/customer-identity.port.js';
 export * from './application/ports/messaging-audit.port.js';
+export * from './application/ports/messaging-intake.repository.js';
+export * from './domain/delivery-state.js';
 export * from './domain/messaging-errors.js';
