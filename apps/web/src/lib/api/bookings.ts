@@ -4,11 +4,14 @@ import {
   bookingDetailSchema,
   bookingEventListSchema,
   bookingPageSchema,
+  createCrmBookingWithoutDepositRequestSchema,
+  idempotencyKeySchema,
   tenantContextViewSchema,
   uuidSchema,
   type BookingDetail,
   type BookingEvent,
   type BookingPage,
+  type CreateCrmBookingWithoutDepositRequest,
   type TenantContextView,
 } from "@agendoxa/shared";
 import {
@@ -24,7 +27,7 @@ export type { BookingFailure, BookingListInput };
 export type BookingResult<T> =
   { ok: true; value: T } | { ok: false; failure: BookingFailure };
 
-// OPE-02 booking reads over the proposed CON-02 §7.5 paths.
+// OPE-02 booking reads and CRM creation over the proposed CON-02 §7.5 paths.
 // Until RES-03 (#92) ships them, they only run against the local mock: with
 // the flag off, every call answers not_found without calling the API. Like
 // the agenda, the real API also needs the session cookie forwarded.
@@ -55,18 +58,22 @@ const requestOptions = () =>
 async function run<T>(
   path: `/${string}` | undefined,
   parse: (data: unknown) => T,
+  options: RequestInit = requestOptions(),
 ): Promise<BookingResult<T>> {
   if (!path) return notFound;
   try {
     return {
       ok: true,
-      value: parse(await requestJson(path, requestOptions())),
+      value: parse(await requestJson(path, options)),
     };
   } catch (cause) {
     if (cause instanceof ApiHttpError)
       return { ok: false, failure: bookingFailure(cause.status, cause.body) };
     if (cause instanceof ApiNetworkError)
-      return { ok: false, failure: { kind: "unavailable" } };
+      return {
+        ok: false,
+        failure: { kind: "unavailable", retryWithSameKey: true },
+      };
     throw cause;
   }
 }
@@ -89,7 +96,13 @@ export async function getBookingPermissions(
     context =
       access.kind === "ok"
         ? { ok: true, value: access.context }
-        : { ok: false, failure: { kind: access.kind } };
+        : {
+            ok: false,
+            failure:
+              access.kind === "unavailable"
+                ? { kind: "unavailable", retryWithSameKey: true }
+                : { kind: access.kind },
+          };
   }
   if (!context.ok) return context;
   const granted = new Set(context.value.permissions);
@@ -133,5 +146,32 @@ export function getBookingEvents(
   return run(
     bookingPath(tenantId, bookingId, "/events"),
     (data) => bookingEventListSchema.parse(data).items,
+  );
+}
+
+// Needs bookings.create (API-DM-08), which getBookingPermissions reports as
+// canCreate. With `resourceId: null`, the API assigns a compatible resource
+// and the 201 names it. The caller generates the key once per intended
+// booking and reuses it only when the failure says `retryWithSameKey`; a
+// changed request needs a new one.
+export function createBooking(
+  tenantId: string,
+  input: CreateCrmBookingWithoutDepositRequest,
+  idempotencyKey: string,
+): Promise<BookingResult<BookingDetail>> {
+  return run(
+    tenantPath(tenantId, "/bookings"),
+    (data) => bookingDetailSchema.parse(data),
+    {
+      ...requestOptions(),
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKeySchema.parse(idempotencyKey),
+      },
+      body: JSON.stringify(
+        createCrmBookingWithoutDepositRequestSchema.parse(input),
+      ),
+    },
   );
 }

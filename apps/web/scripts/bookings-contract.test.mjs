@@ -6,7 +6,7 @@ import {
   bookingListSearch,
 } from "../src/lib/api/bookings-contract.mjs";
 
-// Adapter helpers of OPE-02, checked against the shared fixture.
+// Adapter helpers of OPE-02, checked against the shared fixture problems.
 const { queries, problems } = JSON.parse(
   readFileSync(
     new URL(
@@ -35,6 +35,40 @@ test("the list query repeats status and omits absent filters", () => {
   assert.equal(bookingListSearch({}), "");
 });
 
+test("refusals keep their code and reason", () => {
+  for (const [name, reason] of [
+    ["customerBlocked", "customer_blocked_requires_acknowledgement"],
+    ["depositRequired", "deposit_required"],
+    ["bookingLeadNotMet", "booking_lead_not_met"],
+    ["outsideOpenHours", "outside_open_hours"],
+    ["slotUnavailable", "slot_unavailable"],
+    ["idempotencyKeyReused", "idempotency_key_reused"],
+  ]) {
+    const problem = problems[name].value;
+    assert.deepEqual(bookingFailure(problem.status, problem), {
+      kind: "refused",
+      status: problem.status,
+      code: problem.code,
+      reason,
+      retryWithSameKey: false,
+    });
+  }
+});
+
+test("only transient failures retry with the same key", () => {
+  const busy = problems.resourceBusy.value;
+  assert.equal(bookingFailure(409, busy).retryWithSameKey, true);
+  assert.equal(
+    bookingFailure(409, { ...busy, reason: "idempotency_request_in_progress" })
+      .retryWithSameKey,
+    true,
+  );
+  assert.deepEqual(bookingFailure(503, undefined), {
+    kind: "unavailable",
+    retryWithSameKey: true,
+  });
+});
+
 test("statuses without a reason map to their kind", () => {
   const validation = problems.validation.value;
   assert.deepEqual(bookingFailure(400, validation), {
@@ -55,6 +89,6 @@ test("statuses without a reason map to their kind", () => {
     status: 409,
     code: "unknown",
     reason: null,
+    retryWithSameKey: false,
   });
-  assert.deepEqual(bookingFailure(503, undefined), { kind: "unavailable" });
 });
