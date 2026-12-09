@@ -1353,7 +1353,12 @@ paths:
       tags: [bookings]
       operationId: listFreeSlots
       summary: Free slots for a service
-      description: A read never reserves a slot (BR-DISP-04); the same check runs again when booking.
+      description: |
+        Requires `schedule.view`. Supply each documented query parameter at most once. Unknown query parameters are rejected.
+        The inclusive local date range must be ordered and span at most 14 calendar days
+        in the tenant timezone. Each slot fits entirely within the range. Offered starts
+        fall on a 15-minute local grid. Both real instants in a repeated hour can be offered.
+        A read never reserves a slot (BR-DISP-04). The booking command rechecks availability.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - name: serviceId
@@ -1364,26 +1369,77 @@ paths:
         - name: resourceId
           in: query
           required: false
-          description: Omit to search every compatible resource.
+          description: Omit to search every active, compatible resource.
           schema:
             $ref: '#/components/schemas/Uuid'
         - $ref: '#/components/parameters/FromDate'
         - $ref: '#/components/parameters/ToDate'
       responses:
         '200':
-          description: Free slots ordered by start, then resource preference.
+          description: Free slots ordered by start, then resource preference (nulls last), then resource UUID.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/FreeSlotList'
+              examples:
+                any:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/responses/any'
+                specific:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/responses/specific'
+                empty:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/responses/empty'
+                crossMidnight:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/responses/crossMidnight'
         '400':
-          $ref: '#/components/responses/ValidationError'
+          description: Invalid query. A range longer than 14 inclusive local dates returns `range_too_large`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                validation:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/problems/validation'
+                rangeTooLarge:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/problems/rangeTooLarge'
         '401':
-          $ref: '#/components/responses/Unauthorized'
+          description: No valid session. Reason `session_required`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                sessionRequired:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/problems/sessionRequired'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: The tenant member lacks `schedule.view`. Reason `missing_permission`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                missingPermission:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/problems/missingPermission'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: No active membership, missing or foreign selection, inactive service, or named inactive or incompatible resource.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                resourceUnavailable:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/problems/resourceUnavailable'
+        '409':
+          description: The tenant guard wait timed out. Reason `resource_busy`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                resourceBusy:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/problems/resourceBusy'
   /tenants/{tenantId}/agenda:
     get:
       tags: [bookings]

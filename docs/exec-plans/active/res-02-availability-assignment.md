@@ -91,11 +91,14 @@ Land independent CRM and WhatsApp integration cuts when their dependencies are r
 - [x] Read issue #91 and its comments, roadmap, UC-03, CON-02, CON-01, ADR-0003 and the backend module reference. Checked the prior PRs and current base.
 - [x] Drafted the ExecPlan, including the rotation rules delegated by CAT-03 and the contracts for OPE-01, RES-05 and AGT-02.
 - [x] Gonzalo approved the 15-minute grid and repeated-hour behavior, full containment and CRM 404. He directed searches to use `runInTenant` and authorized PR 1.
-- [ ] Deliver PRs 1–4 and record real integration results before closing #91.
+- [x] Published the T-6 contract and fixture cut for OPE-01 in PR 1. The endpoint is implemented in PR 2.
+- [ ] Deliver PRs 2–4 and record real integration results before closing #91.
 
 ## Validation
 
-Planning validation on 2026-12-09 passed UTF-8, relative links and anchors, required ExecPlan sections and `git diff --check`. Application lint, typecheck, tests and builds are deferred to the implementation cuts.
+Planning validation passed UTF-8, relative links and anchors, required ExecPlan sections and `git diff --check`.
+
+PR 1 passed shared lint, typecheck and build, API lint and typecheck, and all 576 API unit tests in 45 files. Zod and Ajv validated 10 OpenAPI examples against the shared response and problem fixtures and accepted five query examples. Both rejected seven invalid query shapes and three invalid response shapes. Zod also rejected reversed dates and a 15-day range. Redocly 2.78.0 reported zero errors and the existing `info-license` warning. Scoped Prettier and `git diff --check` passed. Live HTTP and PostgreSQL checks belong to the next cuts.
 
 - **Contracts:** run `pnpm --filter @agendoxa/shared lint`, `typecheck` and `build`, the API's focused fixture contract test and `pnpm --filter @agendoxa/web typecheck` once the consumer uses the contract. Check parsed OpenAPI examples and problem responses.
 - **API:** build `@agendoxa/shared` and `@agendoxa/database` before filtered API commands. Run `pnpm --filter @agendoxa/api lint`, `typecheck` and `build`, `pnpm --filter @agendoxa/api test src/modules/bookings src/module-graph.spec.ts` plus the affected workflow tests, and `pnpm --filter @agendoxa/api test:e2e` for the free-slots contract.
