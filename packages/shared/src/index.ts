@@ -269,6 +269,16 @@ export {
   type UpdateTenantAiSettingsRequest,
 } from "./contracts/messaging.js";
 export {
+  TENANT_BRANDING_MAX_LENGTH,
+  TENANT_NAME_MAX_LENGTH,
+  tenantBrandingSchema,
+  tenantNameSchema,
+  tenantProfileSchema,
+  updateTenantProfileRequestSchema,
+  type TenantProfile,
+  type UpdateTenantProfileRequest,
+} from "./contracts/tenant-profile.js";
+export {
   createStaffRoleRequestSchema,
   permissionKeyListSchema,
   replaceStaffRolePermissionsRequestSchema,

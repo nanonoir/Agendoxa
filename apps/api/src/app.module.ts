@@ -1,6 +1,7 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import { AppController } from './app.controller.js';
 import { PrivateCatalogModule } from './composition/private-catalog.module.js';
+import { PrivateTenantProfileModule } from './composition/private-tenant-profile.module.js';
 import { DatabaseModule } from './database/database.module.js';
 import { AgentModule } from './modules/agent/index.js';
 import { BookingsModule } from './modules/bookings/index.js';
@@ -32,10 +33,15 @@ export class AppModule {
    * app is exactly `AppModule`. Tests keep importing `AppModule` directly.
    */
   static register(identity: IdentityConfig | null): DynamicModule {
+    // One identity instance: both private compositions import this object.
+    const identityModule = identity ? IdentityModule.register(identity) : null;
     return {
       module: AppModule,
-      imports: identity
-        ? [PrivateCatalogModule.register(IdentityModule.register(identity))]
+      imports: identityModule
+        ? [
+            PrivateCatalogModule.register(identityModule),
+            PrivateTenantProfileModule.register(identityModule),
+          ]
         : [],
     };
   }

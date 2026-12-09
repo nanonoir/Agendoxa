@@ -275,7 +275,12 @@ describe('role administration over HTTP on PostgreSQL (IAM-04)', () => {
     // A non-delegable key is not grantable: it is not offered.
     expect(
       (json(permissions).items as { key: string }[]).map((item) => item.key),
-    ).toEqual(['bookings.create', 'catalog.manage', 'schedule.view']);
+    ).toEqual([
+      'bookings.create',
+      'catalog.manage',
+      'schedule.view',
+      'tenant.manage',
+    ]);
 
     const roles = await send(adminA, 'get', A('/roles'));
     expect(roles.status).toBe(200);
@@ -292,6 +297,7 @@ describe('role administration over HTTP on PostgreSQL (IAM-04)', () => {
         'catalog.manage',
         'schedule.view',
         probeKey,
+        'tenant.manage',
       ],
     });
     expect(byName('Catalog')).toMatchObject({

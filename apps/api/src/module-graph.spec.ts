@@ -17,6 +17,7 @@ import { readdirSync } from 'node:fs';
 import { forwardRef, Module } from '@nestjs/common';
 import { AppModule } from './app.module.js';
 import { PrivateCatalogModule } from './composition/private-catalog.module.js';
+import { PrivateTenantProfileModule } from './composition/private-tenant-profile.module.js';
 import { IdentityModule } from './modules/identity/index.js';
 
 type ModuleClass = abstract new (...args: never[]) => unknown;
@@ -176,15 +177,15 @@ describe('Nest module graph', () => {
     const business = await discoverBusinessModules();
     // The composition is not under src/modules, so only cycles and forwardRef
     // apply to it. It imports `identity` as a dynamic module.
+    const identity = IdentityModule.register({
+      bcrypt: { concurrency: 1, queueSize: 1, waitMs: 1_000 },
+      admission: { maxKeys: 1, maxInflight: 1, maxWaitMs: 1_000 },
+      http: { publicOrigin: 'http://localhost', cookieProfile: 'http' },
+    });
     @Module({
       imports: [
-        PrivateCatalogModule.register(
-          IdentityModule.register({
-            bcrypt: { concurrency: 1, queueSize: 1, waitMs: 1_000 },
-            admission: { maxKeys: 1, maxInflight: 1, maxWaitMs: 1_000 },
-            http: { publicOrigin: 'http://localhost', cookieProfile: 'http' },
-          }),
-        ),
+        PrivateCatalogModule.register(identity),
+        PrivateTenantProfileModule.register(identity),
       ],
     })
     class Activation {}
