@@ -1,0 +1,137 @@
+import "server-only";
+
+import {
+  bookingDetailSchema,
+  bookingEventListSchema,
+  bookingPageSchema,
+  tenantContextViewSchema,
+  uuidSchema,
+  type BookingDetail,
+  type BookingEvent,
+  type BookingPage,
+  type TenantContextView,
+} from "@agendoxa/shared";
+import {
+  bookingFailure,
+  bookingListSearch,
+  type BookingFailure,
+  type BookingListInput,
+} from "./bookings-contract.mjs";
+import { ApiHttpError, ApiNetworkError, requestJson } from "./http-client";
+import { getTenantAccess, isLegacyUnauthenticatedDemo } from "./session";
+
+export type { BookingFailure, BookingListInput };
+export type BookingResult<T> =
+  { ok: true; value: T } | { ok: false; failure: BookingFailure };
+
+// OPE-02 booking reads over the proposed CON-02 §7.5 paths.
+// Until RES-03 (#92) ships them, they only run against the local mock: with
+// the flag off, every call answers not_found without calling the API. Like
+// the agenda, the real API also needs the session cookie forwarded.
+export function bookingsMockEnabled() {
+  return (
+    process.env.NODE_ENV === "development" &&
+    process.env.OPE_02_MOCK_BOOKINGS === "1" &&
+    process.env.API_BASE_URL === "http://127.0.0.1:3101"
+  );
+}
+
+const notFound = { ok: false, failure: { kind: "not_found" } } as const;
+
+function tenantPath(
+  tenantId: string,
+  endpoint: string,
+): `/api/v1/tenants/${string}` | undefined {
+  if (!bookingsMockEnabled() || !uuidSchema.safeParse(tenantId).success)
+    return undefined;
+  return `/api/v1/tenants/${tenantId}${endpoint}`;
+}
+
+const requestOptions = () =>
+  ({ cache: "no-store", signal: AbortSignal.timeout(5_000) }) as const;
+
+// Statuses become a typed failure; a success that breaks the contract still
+// throws, since no screen can recover from it.
+async function run<T>(
+  path: `/${string}` | undefined,
+  parse: (data: unknown) => T,
+): Promise<BookingResult<T>> {
+  if (!path) return notFound;
+  try {
+    return {
+      ok: true,
+      value: parse(await requestJson(path, requestOptions())),
+    };
+  } catch (cause) {
+    if (cause instanceof ApiHttpError)
+      return { ok: false, failure: bookingFailure(cause.status, cause.body) };
+    if (cause instanceof ApiNetworkError)
+      return { ok: false, failure: { kind: "unavailable" } };
+    throw cause;
+  }
+}
+
+// Which booking actions to offer. Hiding one is usability only: the API
+// checks the permission again on every command (API-DM-08).
+export type BookingPermissions = { canCreate: boolean };
+
+// With a session (ACC-01), the grants come from the cookie-bound /me, like
+// the agenda's. The legacy demo without login reads the mock /me.
+export async function getBookingPermissions(
+  tenantId: string,
+): Promise<BookingResult<BookingPermissions>> {
+  const path = tenantPath(tenantId, "/me");
+  let context: BookingResult<TenantContextView>;
+  if (!path || isLegacyUnauthenticatedDemo()) {
+    context = await run(path, (data) => tenantContextViewSchema.parse(data));
+  } else {
+    const access = await getTenantAccess(tenantId);
+    context =
+      access.kind === "ok"
+        ? { ok: true, value: access.context }
+        : { ok: false, failure: { kind: access.kind } };
+  }
+  if (!context.ok) return context;
+  const granted = new Set(context.value.permissions);
+  if (context.value.tenantId !== tenantId || !granted.has("schedule.view"))
+    return { ok: false, failure: { kind: "forbidden" } };
+  return { ok: true, value: { canCreate: granted.has("bookings.create") } };
+}
+
+// `from` is inclusive and `to` exclusive, both instants on the start. A
+// cursor is valid only with the filters that produced it (API-DM-05).
+export function listBookings(
+  tenantId: string,
+  query: BookingListInput = {},
+): Promise<BookingResult<BookingPage>> {
+  const search = bookingListSearch(query);
+  return run(
+    tenantPath(tenantId, `/bookings${search ? `?${search}` : ""}`),
+    (data) => bookingPageSchema.parse(data),
+  );
+}
+
+const bookingPath = (tenantId: string, bookingId: string, endpoint = "") =>
+  uuidSchema.safeParse(bookingId).success
+    ? tenantPath(tenantId, `/bookings/${bookingId}${endpoint}`)
+    : undefined;
+
+export function getBooking(
+  tenantId: string,
+  bookingId: string,
+): Promise<BookingResult<BookingDetail>> {
+  return run(bookingPath(tenantId, bookingId), (data) =>
+    bookingDetailSchema.parse(data),
+  );
+}
+
+// Ordered by occurrence and never empty: the first event is CREATED.
+export function getBookingEvents(
+  tenantId: string,
+  bookingId: string,
+): Promise<BookingResult<BookingEvent[]>> {
+  return run(
+    bookingPath(tenantId, bookingId, "/events"),
+    (data) => bookingEventListSchema.parse(data).items,
+  );
+}
