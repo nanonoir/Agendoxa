@@ -227,6 +227,73 @@ export function extractSafeWahaMediaRef(
   return decodedFile;
 }
 
+function stripJidDeviceSuffix(jid: string): string {
+  const atIndex = jid.indexOf('@');
+  if (atIndex <= 0) {
+    return jid.toLowerCase();
+  }
+  const local = jid.slice(0, atIndex);
+  const domain = jid.slice(atIndex).toLowerCase();
+  const colonIndex = local.indexOf(':');
+  const bareLocal = colonIndex >= 0 ? local.slice(0, colonIndex) : local;
+  return `${bareLocal.toLowerCase()}${domain}`;
+}
+
+function extractGowsInfo(
+  payload: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const rawData = isPlainRecord(payload._data) ? payload._data : undefined;
+  return rawData && isPlainRecord(rawData.Info) ? rawData.Info : undefined;
+}
+
+function extractOwnSessionBaseJids(
+  envelope: Record<string, unknown>,
+): ReadonlySet<string> {
+  const own = new Set<string>();
+  const me = isPlainRecord(envelope.me) ? envelope.me : undefined;
+  if (!me) {
+    return own;
+  }
+  const meId = nonEmptyString(me.id);
+  const meLid = nonEmptyString(me.lid);
+  if (meId) {
+    own.add(stripJidDeviceSuffix(meId));
+  }
+  if (meLid) {
+    own.add(stripJidDeviceSuffix(meLid));
+  }
+  return own;
+}
+
+function resolveWahaCounterpartyJid(
+  envelope: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  fromJid: string | undefined,
+  toJid: string | undefined,
+  gowsChatJid: string | undefined,
+): string | undefined {
+  if (payload.fromMe === true) {
+    if (toJid !== undefined) {
+      return toJid;
+    }
+    const ownJids = extractOwnSessionBaseJids(envelope);
+    if (
+      gowsChatJid !== undefined &&
+      !ownJids.has(stripJidDeviceSuffix(gowsChatJid))
+    ) {
+      return gowsChatJid;
+    }
+    // WAHA 2026.11.1 / GOWS sends outbound `message.any` with `payload.to: null`
+    // and places the conversation counterparty JID in `payload.from` (while own
+    // account identity lives in `envelope.me` and `_data.Info.Sender`).
+    if (fromJid !== undefined && !ownJids.has(stripJidDeviceSuffix(fromJid))) {
+      return fromJid;
+    }
+    return undefined;
+  }
+  return fromJid ?? gowsChatJid ?? toJid;
+}
+
 function resolveWahaAuthorship(
   data: Record<string, unknown>,
   nativeHumanDetection: NativeHumanDetectionStatus,
@@ -238,12 +305,22 @@ function resolveWahaAuthorship(
 } {
   const fromMe = data.fromMe;
   const rawSource = nonEmptyString(data.source)?.toLowerCase();
+  const gowsInfo = extractGowsInfo(data);
+  const gowsIsFromMe =
+    typeof gowsInfo?.IsFromMe === 'boolean' ? gowsInfo.IsFromMe : undefined;
 
   if (fromMe === false) {
     // Only a non-contradictory inbound event becomes a CUSTOMER command.
-    // If `fromMe: false` carries a non-customer origin (e.g. `source: 'api'`),
-    // stay indeterminate (MSG-02 PR #147 correction #1).
-    if (rawSource === undefined || rawSource === 'customer_inbound') {
+    // WAHA 2026.11.1 / GOWS sets `source: 'app'` on customer inbound messages
+    // because it only distinguishes `'api'` vs `'app'`. However, `fromMe: false`
+    // with `source: 'api'` (or `_data.Info.IsFromMe: true`) is contradictory and
+    // must remain indeterminate (MSG-02 PR #147 correction #1).
+    if (
+      gowsIsFromMe !== true &&
+      (rawSource === undefined ||
+        rawSource === 'customer_inbound' ||
+        rawSource === 'app')
+    ) {
       return {
         direction: 'INBOUND',
         author: 'CUSTOMER',
@@ -260,7 +337,7 @@ function resolveWahaAuthorship(
     };
   }
 
-  if (fromMe !== true) {
+  if (fromMe !== true || gowsIsFromMe === false) {
     return {
       direction: 'OUTBOUND',
       author: 'UNRESOLVED',
@@ -498,11 +575,14 @@ export function normalizeWahaEvent(
 
     const fromJid = nonEmptyString(payload.from);
     const toJid = nonEmptyString(payload.to);
+    const gowsInfo = extractGowsInfo(payload);
+    const gowsChatJid = nonEmptyString(gowsInfo?.Chat);
 
     // Filter out group, broadcast, status, and newsletter chats (BR-CH-01 / BR-CH-07).
     if (
       (fromJid !== undefined && isNonIndividualChatJid(fromJid)) ||
-      (toJid !== undefined && isNonIndividualChatJid(toJid))
+      (toJid !== undefined && isNonIndividualChatJid(toJid)) ||
+      (gowsChatJid !== undefined && isNonIndividualChatJid(gowsChatJid))
     ) {
       return {
         kind: 'ignored',
@@ -512,10 +592,13 @@ export function normalizeWahaEvent(
     }
 
     const providerMessageId = extractWahaMessageId(payload.id);
-    // For outbound (`fromMe: true`), `payload.from` is the session's own JID and
-    // the conversation counterparty is `payload.to`.
-    const externalSenderId =
-      payload.fromMe === true ? toJid : (fromJid ?? toJid);
+    const externalSenderId = resolveWahaCounterpartyJid(
+      envelope,
+      payload,
+      fromJid,
+      toJid,
+      gowsChatJid,
+    );
 
     if (!providerMessageId || !externalSenderId) {
       return {

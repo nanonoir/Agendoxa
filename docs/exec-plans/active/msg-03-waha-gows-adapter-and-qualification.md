@@ -1,7 +1,7 @@
 # MSG-03 · WAHA/GOWS adapter and technical qualification (`INT-Q-05`)
 
 > **Issue:** [MSG-03 #112](https://github.com/nanonoir/Agendoxa/issues/112) · **Lane:** Carril B (Mensajería) · **Branch:** `feat/112-waha-gows-adapter` (branched from `origin/develop` at `b230997`, after PR #147 merged MSG-02 #111).
-> **Status:** Active (offline phase I1–I5 approved; Pre-WhatsApp Checkpoint approved on 2026-12-08; live `INT-Q-05` qualification I6 in progress with authorized OnflowLabs test accounts).
+> **Status:** Active (offline phase I1–I5 approved; Pre-WhatsApp Checkpoint approved on 2026-12-08; partial live `INT-Q-05` evidence captured and two live normalizer defects fixed with regression tests on 2026-12-09; remaining manual live probes Q4, Q9, Q11 and post-restart Q7/Q8/Q10 grouped into the unified final manual validation checklist per [MSG-03 to MSG-07 ExecPlan](./msg-03-to-07-messaging-lane.md)).
 
 ## Objective
 
@@ -11,7 +11,7 @@ Implement the concrete **WAHA `2026.11.1` / GOWS** messaging adapter in `apps/ap
 
 - [AGENTS.md](../../../AGENTS.md), [CONTRIBUTING.md](../../../CONTRIBUTING.md), [ARCHITECTURE.md](../../../ARCHITECTURE.md), [docs/PLANS.md](../../PLANS.md).
 - [Messaging port reference](../../references/messaging-port-reference.md), [MSG-02 completed ExecPlan](../completed/msg-02-messaging-port-and-doubles.md), and [MSG-02 PR #147 corrections](../completed/msg-02-pr147-corrections.md).
-- [ADR-0002 WhatsApp provider strategy](../../design-docs/decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003 WhatsApp connections and handoff](../../design-docs/decisions/ADR-0003-whatsapp-connections-and-handoff.md). *(Note: both ADRs were merged verbatim in MSG-01 and still show `Status: Proposed` in their headers; MSG-03 records this observation without editing those ADR files.)*
+- [ADR-0002 WhatsApp provider strategy](../../design-docs/decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003 WhatsApp connections and handoff](../../design-docs/decisions/ADR-0003-whatsapp-connections-and-handoff.md) (both `Accepted` on 2026-12-08 via PR #181).
 - [CON-03 integration contracts](../../design-docs/integration-contracts.md) (§§1–4.3, §8, §10, §11/`INT-DM-12`, §12 `INT-Q-05`), [CON-01 modules](../../design-docs/modules.md) (§§5, 7, 8.2), [DOM-02 tenancy](../../design-docs/tenancy.md) (`TEN-DM-07`), [UC-03 business rules](../../product-specs/uc-03/business-rules.md) (`BR-CH`, `BR-CLI-01`, `BR-HND-02`–`07`), [UC-03 invariants](../../product-specs/uc-03/invariants.md) (`INV-MSG`, `EJ-65`–`EJ-69`).
 - [Backend module reference](../../references/backend-module-reference.md), [Functional increment 01 roadmap](../../references/roadmap.md) (§§4–7).
 
@@ -103,6 +103,22 @@ Inspecting `apps/api/test/conformance/messaging-transport.conformance.ts` on `or
   2. Added `.catch(...)` error boundary around `handleRequest` in `waha-webhook-receiver.ts` and wrapped `receiver.stop()` in `try/finally` in `waha-live-qualification.runner.ts`.
   3. Updated this validation log with final post-C-A and post-review counts.
 
-### Pending (strictly gated by Pre-WhatsApp Checkpoint)
+### Partial live `INT-Q-05` evidence captured (2026-12-08) & normalizer fixes (2026-12-09)
 
-- Live `INT-Q-05` execution (`I6`) and sanitized qualification report (`I7` -> `docs/references/waha-gows-qualification-report.md`).
+- **Confirmed live (sanitized):**
+  - **Q1:** `2026.11.1` + `GOWS` pinned `amd64` digest verified.
+  - **Q2:** Real HMAC-SHA512 signed webhooks accepted; unsigned (`401`), tampered (`401`), and oversized (`413`) rejected.
+  - **Q3 (`@lid`):** Inbound customer arrived as `@lid` in `payload.from` (with `@s.whatsapp.net` only in `_data.Info.SenderAlt`); normalizer preserved `@lid` without fabricating `verifiedPhoneE164`.
+  - **Q5 (timestamps):** Valid UTC `providerSentAt`, measured skew `+186 ms`.
+  - **Q6 (acks):** Real `sendText` -> `accepted`, `message.ack` `2 (DEVICE)` -> `DELIVERED` (+502 ms), `3 (READ)` -> `READ` (+6.2 s).
+  - **Q7 (pre-restart `recoverStatus`):** `GET /api/{session}/chats/{chatId}/messages/{messageId}?downloadMedia=false` returned `200 OK` -> `known: DELIVERED`.
+  - **Q8 (out-of-order ack observed):** Late `ack: 2 (DEVICE)` arrived 11 minutes after `READ` (`outOfOrderDetected: true`), confirming the need for monotonic delivery state in MSG-05.
+  - **Q11 (API call side):** `markRead`, `startTyping`, and `stopTyping` returned `applied` on `@lid` (visual/push-notification confirmation deferred to final manual checklist).
+- **Two live normalizer defects fixed with sanitized regression tests (`waha-event-normalizer.ts` / `waha-event-normalizer.spec.ts`):**
+  1. `fromMe: false` + `source: "app"` (observed on real WAHA/GOWS inbound customer messages) now normalizes to `INBOUND / CUSTOMER`, while contradictory `fromMe: false` + `source: "api"` (or `_data.Info.IsFromMe: true`) stays indeterminate (`OUTBOUND / UNRESOLVED`).
+  2. `fromMe: true` with `payload.to: null` (observed on real WAHA/GOWS outbound `message.any` echoes) now resolves counterparty JID from `_data.Info.Chat` / `payload.from` when distinct from own session JID (`envelope.me`), rejecting own-JID-only payloads (`missing_stable_identity`) and non-individual chats (`unsupported_event`).
+- **Grouped into unified final manual validation checklist (no new real sends during autonomous phase; `capabilities.nativeHumanDetection` stays `'unqualified'`):**
+  - **Q4** (>= 20 alternating turns: mobile + WhatsApp Web + customer + API echoes — mandatory commercial pilot gate).
+  - **Q9** (real image/PDF download + `maxBytes` enforcement).
+  - **Q11** (visual confirmation of blue ticks, typing indicator, and linked phone push notification impact).
+  - **Remaining live Q7/Q8/Q10** (post-restart `recoverStatus`, history-sync flood observation, and full container restart lifecycle).
