@@ -19,14 +19,17 @@ export type CrmNavSession = {
 // permissions is usability only; the API still checks every request (API-DM-08).
 export function CrmNav({
   base,
+  showAgenda = false,
   showSettings = true,
   session,
 }: {
   base: string;
+  showAgenda?: boolean;
   showSettings?: boolean;
   session?: CrmNavSession;
 }) {
-  const settingsActive = useSelectedLayoutSegment() === "settings";
+  const segment = useSelectedLayoutSegment();
+  const settingsActive = segment === "settings";
 
   return (
     <header className="border-b border-border bg-surface">
@@ -61,10 +64,17 @@ export function CrmNav({
       <nav aria-label="Secciones del CRM">
         <ul className="mx-auto flex w-full max-w-3xl gap-1 px-2">
           <li>
-            <NavLink href={base} active={!settingsActive}>
+            <NavLink href={base} active={segment === null}>
               Operación
             </NavLink>
           </li>
+          {showAgenda ? (
+            <li>
+              <NavLink href={`${base}/agenda`} active={segment === "agenda"}>
+                Agenda
+              </NavLink>
+            </li>
+          ) : null}
           {showSettings ? (
             <li>
               <NavLink href={`${base}/settings`} active={settingsActive}>
