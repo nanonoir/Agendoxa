@@ -1,0 +1,123 @@
+{
+  "permissions": {
+    "items": [
+      { "key": "schedule.view", "label": "Ver agenda" },
+      { "key": "bookings.create", "label": "Crear reservas" },
+      { "key": "catalog.manage", "label": "Gestionar catálogo" }
+    ]
+  },
+  "role": {
+    "id": "00000000-0000-4000-8000-000000001074",
+    "name": "Recepción",
+    "systemKey": null,
+    "isProtected": false,
+    "permissions": ["schedule.view", "bookings.create"]
+  },
+  "adminRole": {
+    "id": "00000000-0000-4000-8000-000000001072",
+    "name": "Admin",
+    "systemKey": "ADMIN",
+    "isProtected": true,
+    "permissions": ["schedule.view", "bookings.create", "catalog.manage"]
+  },
+  "roles": {
+    "items": [
+      {
+        "id": "00000000-0000-4000-8000-000000001072",
+        "name": "Admin",
+        "systemKey": "ADMIN",
+        "isProtected": true,
+        "permissions": ["schedule.view", "bookings.create", "catalog.manage"]
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000001073",
+        "name": "Staff",
+        "systemKey": "STAFF",
+        "isProtected": false,
+        "permissions": ["schedule.view"]
+      }
+    ]
+  },
+  "membership": {
+    "id": "00000000-0000-4000-8000-000000001075",
+    "displayName": "Ana Demo",
+    "roleId": "00000000-0000-4000-8000-000000001072",
+    "status": "ACTIVE"
+  },
+  "deactivatedMembership": {
+    "id": "00000000-0000-4000-8000-000000001076",
+    "displayName": "Leo Demo",
+    "roleId": "00000000-0000-4000-8000-000000001073",
+    "status": "DEACTIVATED"
+  },
+  "memberships": {
+    "items": [
+      {
+        "id": "00000000-0000-4000-8000-000000001075",
+        "displayName": "Ana Demo",
+        "roleId": "00000000-0000-4000-8000-000000001072",
+        "status": "ACTIVE"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000001076",
+        "displayName": "Leo Demo",
+        "roleId": "00000000-0000-4000-8000-000000001073",
+        "status": "DEACTIVATED"
+      }
+    ]
+  },
+  "createRole": { "name": "Recepción" },
+  "updateRole": { "name": "Recepción nocturna" },
+  "replacePermissions": { "permissions": ["schedule.view", "bookings.create"] },
+  "reassignMembership": { "roleId": "00000000-0000-4000-8000-000000001073" },
+  "deactivateMembership": { "status": "DEACTIVATED" },
+  "problems": {
+    "adminOnly": {
+      "type": "urn:agendoxa:problem:forbidden",
+      "title": "Only Admin can manage staff access",
+      "status": 403,
+      "code": "forbidden",
+      "reason": "admin_only",
+      "requestId": "fixture-request-1"
+    },
+    "protectedRole": {
+      "type": "urn:agendoxa:problem:conflict",
+      "title": "Staff access conflict",
+      "status": 409,
+      "code": "conflict",
+      "reason": "protected_role",
+      "requestId": "fixture-request-2"
+    },
+    "roleNameTaken": {
+      "type": "urn:agendoxa:problem:conflict",
+      "title": "Staff access conflict",
+      "status": 409,
+      "code": "conflict",
+      "reason": "role_name_taken",
+      "requestId": "fixture-request-3"
+    },
+    "membershipInactive": {
+      "type": "urn:agendoxa:problem:conflict",
+      "title": "Staff access conflict",
+      "status": 409,
+      "code": "conflict",
+      "reason": "membership_inactive",
+      "requestId": "fixture-request-4"
+    },
+    "lastActiveAdmin": {
+      "type": "urn:agendoxa:problem:conflict",
+      "title": "Staff access conflict",
+      "status": 409,
+      "code": "conflict",
+      "reason": "last_active_admin",
+      "requestId": "fixture-request-5"
+    },
+    "notFound": {
+      "type": "urn:agendoxa:problem:not-found",
+      "title": "Role or membership not found",
+      "status": 404,
+      "code": "not_found",
+      "requestId": "fixture-request-6"
+    }
+  }
+}

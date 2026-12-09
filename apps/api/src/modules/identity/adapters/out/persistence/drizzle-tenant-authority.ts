@@ -6,7 +6,8 @@ import {
   users,
   type DatabaseConnection,
 } from '@agendoxa/database';
-import { and, eq } from 'drizzle-orm';
+import type { TenantContextView } from '@agendoxa/shared';
+import { and, eq, or, sql } from 'drizzle-orm';
 import {
   AdminOnlyError,
   MembershipNotActiveError,
@@ -18,7 +19,10 @@ import {
 } from '../../../../../platform/context/tenant-context.js';
 import { tenantTransactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
-import type { TenantMembershipReader } from '../../../application/ports.js';
+import type {
+  TenantContextReader,
+  TenantMembershipReader,
+} from '../../../application/ports.js';
 import { storeFailure } from './session-store-error.js';
 
 type Reader = Pick<DatabaseConnection['db'], 'select'>;
@@ -29,7 +33,7 @@ type Reader = Pick<DatabaseConnection['db'], 'select'>;
  * revocation that committed is seen by the next request (API-DM-07).
  */
 export class DrizzleTenantAuthority
-  implements PermissionChecker, TenantMembershipReader
+  implements PermissionChecker, TenantMembershipReader, TenantContextReader
 {
   constructor(
     private readonly db: DatabaseConnection['db'],
@@ -75,6 +79,77 @@ export class DrizzleTenantAuthority
           },
         })
       : null;
+  }
+
+  /**
+   * One statement, one snapshot. ADMIN holds every catalog key; any other role
+   * holds only its granted, delegable ones, as `check` decides. The same
+   * active-user, active-membership and active-role predicate applies.
+   */
+  async describe(context: TenantContext): Promise<TenantContextView | null> {
+    const rows = await this.read('describeTenantContext', false, () =>
+      this.db
+        .select({
+          roleId: roles.id,
+          roleName: roles.name,
+          systemKey: roles.systemKey,
+          permissionKey: permissions.key,
+        })
+        .from(tenantMemberships)
+        .innerJoin(users, eq(users.id, tenantMemberships.userId))
+        .innerJoin(
+          roles,
+          and(
+            eq(roles.tenantId, tenantMemberships.tenantId),
+            eq(roles.id, tenantMemberships.roleId),
+          ),
+        )
+        .leftJoin(
+          rolePermissions,
+          and(
+            eq(rolePermissions.tenantId, roles.tenantId),
+            eq(rolePermissions.roleId, roles.id),
+            // Custom roles have no system key: a plain `<>` would drop them.
+            sql`${roles.systemKey} IS DISTINCT FROM 'ADMIN'`,
+          ),
+        )
+        .leftJoin(
+          permissions,
+          or(
+            eq(roles.systemKey, 'ADMIN'),
+            and(
+              eq(permissions.id, rolePermissions.permissionId),
+              eq(permissions.isDelegable, true),
+            ),
+          ),
+        )
+        .where(
+          and(
+            eq(tenantMemberships.id, context.actor.membershipId),
+            eq(tenantMemberships.tenantId, context.tenantId),
+            eq(tenantMemberships.userId, context.actor.userId),
+            eq(tenantMemberships.status, 'ACTIVE'),
+            eq(users.status, 'ACTIVE'),
+            eq(roles.isActive, true),
+          ),
+        ),
+    );
+    const [first] = rows;
+    if (!first) return null;
+    const keys = new Set<string>();
+    for (const { permissionKey } of rows) {
+      if (permissionKey !== null) keys.add(permissionKey);
+    }
+    return {
+      tenantId: context.tenantId,
+      membershipId: context.actor.membershipId,
+      role: {
+        id: first.roleId,
+        name: first.roleName,
+        systemKey: first.systemKey,
+      },
+      permissions: [...keys].sort(),
+    };
   }
 
   require(context: TenantContext, permission: PermissionKey): Promise<void> {

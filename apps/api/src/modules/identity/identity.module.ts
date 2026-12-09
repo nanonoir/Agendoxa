@@ -20,6 +20,7 @@ import {
   type SessionHttpConfig,
 } from './adapters/in/http/session-http.js';
 import { SessionController } from './adapters/in/http/session.controller.js';
+import { TenantContextController } from './adapters/in/http/tenant-context.controller.js';
 import {
   TENANT_REQUEST_CONTEXT,
   TenantRequestContext,
@@ -48,6 +49,7 @@ import {
   type BcryptWorkloadLimits,
   type Clock,
   SESSION_VIEW_READER,
+  TENANT_CONTEXT_READER,
   type SessionLifecycleStore,
   type SessionViewReader,
   type UserDirectory,
@@ -203,7 +205,7 @@ export class IdentityModule {
       config.http && new SessionHttp(config.http, config.clock ?? systemClock);
     return {
       module: IdentityModule,
-      controllers: http ? [SessionController] : [],
+      controllers: http ? [SessionController, TenantContextController] : [],
       // Consumers bind these in their composition; `identity` imports none.
       exports: [
         PERMISSION_CHECKER,
@@ -220,6 +222,7 @@ export class IdentityModule {
           inject: [DATABASE_CONNECTION],
         },
         { provide: PERMISSION_CHECKER, useExisting: DrizzleTenantAuthority },
+        { provide: TENANT_CONTEXT_READER, useExisting: DrizzleTenantAuthority },
         ...(http
           ? [
               { provide: SessionHttp, useValue: http },
