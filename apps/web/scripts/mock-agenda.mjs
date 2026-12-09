@@ -3,6 +3,7 @@ import {
   agendaQuerySchema,
   agendaViewSchema,
   problemSchema,
+  SESSION_COOKIE_PROFILES,
   tenantContextViewSchema,
 } from "@agendoxa/shared";
 
@@ -141,8 +142,18 @@ function getAgenda(response, url) {
   );
 }
 
+// The mock session (ACC-01) uses the http cookie profile.
+const sessionCookiePrefix = `${SESSION_COOKIE_PROFILES.http.name}=`;
+const hasSessionCookie = (request) =>
+  (request.headers.cookie ?? "")
+    .split(";")
+    .some((pair) => pair.trim().startsWith(sessionCookiePrefix));
+
 // GET /me and GET /agenda for the agenda demo tenants. Other tenants' /me
-// belongs to the other mocks, so it is left unanswered here.
+// belongs to the other mocks, so it is left unanswered here. A /me with a
+// session cookie goes to mock-session too, which checks the membership and
+// grants the role's permissions; without one, the legacy demo (no login)
+// keeps a read-only context.
 export async function handleMockAgenda(request, response) {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   const match = agendaPath.exec(url.pathname);
@@ -150,7 +161,7 @@ export async function handleMockAgenda(request, response) {
 
   const [, tenantId, endpoint] = match;
   const known = tenantId === agendaTenantId || tenantId === noAgendaTenantId;
-  if (endpoint === "me" && !known) return false;
+  if (endpoint === "me" && (!known || hasSessionCookie(request))) return false;
   if (request.method !== "GET" || !known) return problem(response, "notFound");
 
   if (endpoint === "me")

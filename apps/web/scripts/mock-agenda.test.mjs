@@ -26,9 +26,10 @@ async function serve(t) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}/api/v1/tenants/`;
-  return async (path) => {
-    const response = await fetch(base + path);
-    return { status: response.status, body: await response.json() };
+  return async (path, headers) => {
+    const response = await fetch(base + path, { headers });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : null };
   };
 }
 
@@ -38,6 +39,18 @@ test("/me grants schedule.view and no booking actions", async (t) => {
   assert.equal(status, 200);
   assert.equal(body.tenantId, agendaTenantId);
   assert.deepEqual(body.permissions, ["schedule.view"]);
+});
+
+test("/me with a session cookie is left to mock-session", async (t) => {
+  const get = await serve(t);
+  for (const tenantId of [agendaTenantId, noAgendaTenantId]) {
+    const { status } = await get(`${tenantId}/me`, {
+      Cookie: "theme=dark; agendoxa_session=token",
+    });
+    assert.equal(status, 599);
+  }
+  const other = await get(`${agendaTenantId}/me`, { Cookie: "theme=dark" });
+  assert.equal(other.status, 200);
 });
 
 test("today's agenda comes from the fixture moved to today", async (t) => {

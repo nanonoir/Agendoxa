@@ -5,13 +5,16 @@ import {
   tenantContextViewSchema,
   uuidSchema,
   type AgendaView,
+  type TenantContextView,
 } from "@agendoxa/shared";
 import { ApiHttpError, requestJson } from "./http-client";
+import { getTenantAccess, isLegacyUnauthenticatedDemo } from "./session";
 
 // OPE-01 agenda reads over the real API paths. Until RES-03 (#92) ships
 // GET /agenda, the screen only runs against the local mock: with the flag
 // off, the page calls notFound() and this adapter refuses to call the API.
-// Removing the flag is the only change the real API needs.
+// Besides removing the flag, the real API needs getAgenda to forward the
+// session cookie (requestAuthenticatedJson), as permissions already do.
 export function agendaMockEnabled() {
   return (
     process.env.NODE_ENV === "development" &&
@@ -42,12 +45,31 @@ export type AgendaPermissions = {
   canRecordOutcome: boolean;
 };
 
+const accessStatus = {
+  unauthenticated: 401,
+  forbidden: 403,
+  not_found: 404,
+  unavailable: 503,
+} as const;
+
+// With a session (ACC-01), the caller's grants come from the cookie-bound
+// /me, like the CRM layout's. The legacy demo without login has no cookie.
+async function readTenantContext(tenantId: string): Promise<TenantContextView> {
+  if (isLegacyUnauthenticatedDemo())
+    return tenantContextViewSchema.parse(
+      await requestJson(tenantPath(tenantId, "/me"), requestOptions()),
+    );
+  tenantPath(tenantId, "/me"); // Same guards as every read: flag and UUID.
+  const access = await getTenantAccess(tenantId);
+  if (access.kind !== "ok")
+    throw new ApiHttpError(accessStatus[access.kind], undefined);
+  return access.context;
+}
+
 export async function getAgendaPermissions(
   tenantId: string,
 ): Promise<AgendaPermissions> {
-  const context = tenantContextViewSchema.parse(
-    await requestJson(tenantPath(tenantId, "/me"), requestOptions()),
-  );
+  const context = await readTenantContext(tenantId);
   const granted = new Set(context.permissions);
   if (context.tenantId !== tenantId || !granted.has("schedule.view"))
     throw new ApiHttpError(403, undefined);
