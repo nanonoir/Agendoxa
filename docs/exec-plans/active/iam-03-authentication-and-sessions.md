@@ -1,6 +1,6 @@
 # ExecPlan — IAM-03 authentication and sessions
 
-**State:** Deliveries 1, 1B and 2 are integrated into `develop`. The lane owner approved delivery 3 and decisions D1/D2 for local implementation only. Delivery 4 and remote writes remain unauthorized.
+**State:** Deliveries 1, 1B and 2 are integrated into `develop`. Delivery 3 is implemented; the owner has authorized publication after validating reconciliation. No merge, default runtime activation or delivery 4 is authorized.
 
 ## Objective
 
@@ -80,9 +80,9 @@ Budgets are estimates, not measured implementation diffs. Branch each unit from 
 | **3F.2 — Composition** | Compose private dependencies, storage diagnostics and D2 regression without registering routes. Verify the module graph and bounded composition. Depends on 3F.1. | 597 accepted |
 | **3G.1 — Current session HTTP rules** | Add strict configuration, cookie, Origin, CSRF and validation rules with unit tests, without registering routes. Split from 3G.2 to keep the complete HTTP evidence under the per-PR ceiling. | 267 accepted |
 | **3G.2 — HTTP current session routes** | Implement `POST/GET/DELETE /session` using 3G.1. Register only in an explicitly configured test app with real PostgreSQL. Exercise HTTP-to-DB, outage recovery and public reads with a cookie. | 595 accepted |
-| **3H — HTTP close-others** | Implement `POST /session/revoke-others` in the same configurable module; preserve the initiator, verify separate reauthentication, ensure no cookie/idempotency, test uncertain failure and match ACC-01 fixtures. Runtime activation remains gated. | 280–420 |
+| **3H — HTTP close-others** | Implement `POST /session/revoke-others` in the same configurable module; preserve the initiator, verify separate reauthentication, ensure no cookie/idempotency, test uncertain failure and match ACC-01 fixtures. Runtime activation remains gated. | 399 accepted |
 
-Before requesting review, use `git diff --numstat <actual-PR-base>...<head>` and record both SHAs, authored additions/deletions, generated metadata, docs and lockfiles separately; also report the cumulative diff against refreshed `origin/develop`. Retarget and recheck isolated diffs after predecessor integration. Confirm migration order against other changes to `packages/database/drizzle` before review; never rewrite a migration already published or applied outside disposable local databases.
+Before requesting review, use `git diff --numstat <actual-PR-base>...<head>` and record both SHAs, authored additions/deletions, generated metadata, docs and lockfiles separately; also report the cumulative diff against refreshed `origin/develop`. Retarget and recheck isolated diffs after predecessor integration. Recheck the migration chain immediately before publication and integration; never rewrite a migration already published or applied outside disposable local databases. If a later collision appears, follow the database guide and rerun both fresh and upgrade validation.
 
 ### Historical checkpoint after deliveries 1 and 2
 
@@ -167,10 +167,11 @@ Carry forward PR #145. Require coordination across all affected businesses in th
 - [x] INF-01 implementation commits #136–#138 verified on the refreshed `origin/develop`; #74 remains open.
 - [x] Explorer audited the integrated Identity code, contracts and outstanding dependencies.
 - [x] Design resolved the implementation boundaries and identified a wire-contract decision before HTTP activation.
-- [x] Specs reconciled the contract ambiguity and identified the login counter timing choice; canonical texts remain unchanged pending owner confirmation.
+- [x] Specs reconciled the contract ambiguity and identified the login counter timing choice; D1/D2 were documented after owner confirmation.
 - [x] Lane owner approved delivery 3 (3A–3H) and D1/D2 for local implementation.
 - [x] Refetched `origin/develop` (`b230997` unchanged); checked open `develop` PRs and known lane branch tips for competing database migrations. No competing migration found at inspection; repeat before publication.
-- [ ] Implement and independently validate 3A–3H in order, subject to the coordination gates.
+- [x] Resolve the CAT-01 #165 migration collision: after its merge, regenerated `0006_user-sessions` against `5dba8d8`; unchanged `0005` SQL/snapshot, ordered journal and Identity-only snapshot delta verified. Both empty and upgrade chains passed.
+- [x] Implement and independently validate 3A–3H in order, subject to the coordination gates.
 - [x] 3A schema and reads accepted after independent revalidation. `0005` was
   the local cut's numbering; PR #171 adds `0006_user-sessions` on top of
   `0005_catalog-query-indexes`, already integrated into `develop`.
@@ -182,7 +183,9 @@ Carry forward PR #145. Require coordination across all affected businesses in th
 - [x] 3F.2 module composition, D1 and D2 accepted after independent revalidation.
 - [x] 3G.1 session HTTP rules accepted after independent revalidation.
 - [x] 3G.2 login, current session and logout accepted after independent HTTP-to-PostgreSQL revalidation; no default activation.
-- [ ] Deliveries 3 and 4 independently reviewed and accepted with real integration.
+- [x] 3H revoke-others accepted after independent HTTP-to-PostgreSQL revalidation; no default activation.
+- [x] Delivery 3 (3A–3H) independently reviewed and accepted locally with real PostgreSQL/HTTP integration.
+- [ ] Delivery 4 remains pending: ACC-01/browser integration and the outstanding IAM-01, OPS-01, shared-contract and consumer coordination gates are not cleared. Do not register Identity in the default `AppModule` or begin delivery 4.
 
 **Delivery 1 evidence:** independent initial review found four contract gaps. Fix preserved `session_required` for absent, expired or revoked sessions, declared `no-store` across all 13 session responses, aligned schema metadata, and removed non-wire public exports. Re-review passed with no blockers. Shared build, shared/API lint and typecheck, and 15 focused session/catalog tests passed. Functional scope: 435 lines including fixtures and tests; no runtime or real writes. ACC-01 confirmation of `origin_not_allowed` remains a coordination item, not a new authentication decision.
 
@@ -268,6 +271,10 @@ Run focused checks and independent acceptance review per unit, locally (no CI on
 
 **Delivery 3 baseline:** selected Node 24.23.0 / pnpm 12.16.1 and confirmed PostgreSQL 18.7 in a dedicated loopback-only test Compose project. A stale `shared/dist` initially caused two focused contract failures; after rebuilding `@agendoxa/shared`, all 28 focused admission, lifecycle and contract tests passed. The three platform HTTP error tests and ten real transaction-runner integration tests also passed; they are baseline evidence for preserving INF-01, not validation of the new session adapter. No product data was used.
 
+**Publication reconciliation evidence:** the frozen install, shared/database builds and typechecks, database lint, `db:check`, no-op migration generation, and 92 PostgreSQL 18.7 database tests passed, including `0000`–`0005` → `0006` and the fresh schema. Existing CAT-01 tables and indexes are byte-for-byte preserved in the previous snapshot and unchanged in the next snapshot. All changed TypeScript files pass formatting; root `format:check` reports only a pre-existing indentation issue in upstream `apps/api/src/app.module.ts`, which this delivery does not modify.
+
+**Publication independent acceptance:** the reviewer passed API build/lint/typecheck, 227 focused unit cases, 12 HTTP E2E cases and 86 PostgreSQL API cases (Identity, runner, JOB-01, CAT-01 and AGT-01), with the PG cases repeated. All ten publication branch heads were individually typechecked and exercised against their relevant unit tests. JOB-01's tenant scope authorization and AGT-01's graph entries remain intact; the new multi-tenant guard-only scope cannot authorize tenant work. The 3E replay commits `1d0edc4` and `f139a03` precede that adaptation and do not typecheck in isolation; the fix `d2e0ef9` is part of 3E, whose head passes. The reviewer identified stale module documentation, corrected in the final publication copy.
+
 **3A review evidence:** on Node 24.23.0 and PostgreSQL 18.7, independent review passed 92 database integration tests (fresh and upgraded database), 18 API integration tests, 28 focused Identity unit tests, workspace builds, lint, typecheck, format, `db:check`, and a no-op schema generation check. The reviewer requested direct coverage of business-metadata failure and current architecture documentation. The fix checks both error and missing-metadata paths with a healthy database; independent revalidation passed all four focused read tests plus lint/typecheck, formatting, and `git diff --check`, with no findings left. Implementation `f1536ad` on `feat/82-session-schema`, against `b230997`: functional `+596/-3` (599 including SQL/tests), generated metadata `+2541/-0`; documentation measured separately; no lockfile changes. No runtime module/routes or production writes are part of 3A.
 
 **3B review evidence:** Node 24.23.0 / PostgreSQL 18.7; independent review passed 11 focused read/write integration cases, 10 lifecycle unit cases and API lint, typecheck, build and format. Separate connections observed the user lock, expiry while waiting, isolation and persistence after reopening a pool. Timeout and failed-commit scenarios preserved persisted state and returned/discarded the connection as applicable. The reviewer requested a redaction regression where the underlying error actually contains secrets. Fix added a duplicate-digest INSERT control and asserted that the writer strips SQL, digest, CSRF and cause, while preserving prior rollback coverage. Fix passed all eight write cases; no production code changed during this correction.
@@ -288,6 +295,26 @@ Run focused checks and independent acceptance review per unit, locally (no CI on
 
 **3G.2 acceptance:** independent review passed 50 API PostgreSQL integration cases, 125 unit cases, 12 E2E cases and API lint/typecheck/build, formatting and diff checks. The fix proves missing views and elapsed `Max-Age` can produce no cookie even after a committed issuance; revalidation passed 13 focused PostgreSQL HTTP/composition cases. Explicit test composition verifies contract states, headers, both cookie profiles, real lock timeout without cookie clearing, recovery, public-cache independence and secret redaction. Framework-wide 413/415 are not part of the endpoint-specific matrix. Implementation `fbe3b14` on `feat/82-current-session-routes`, against `f9c2e82`: functional `+590/-5` (595); no metadata or lockfile changes. The default `AppModule` remains unchanged.
 
+**3H review evidence:** PostgreSQL 18.7/Node 24.23.0 independent review passed 56 API integration cases, 125 focused unit cases, 12 E2E cases and API lint/typecheck/build, formatting and diff checks. HTTP tests check reauthentication, exact reasons and headers, session/user isolation, redaction, contract fixtures, real lock contention and a real commit followed by simulated lost confirmation. HTTP interleavings use synthetic SQL/spies to test mapping; the separate-connection writer scenarios in 3B–3E prove transaction ordering and rollback. Review accepted the following races without changing policy: if reset happens after initial session authentication but before bcrypt verifies against the new credential, a conclusive mismatch may count for reauthentication even though the HTTP recheck returns `401`; a stale proof after successful bcrypt is not a wrong-password count. A request already in cooldown may return `429` once if the session is lost between reads, without verifying a password or modifying sessions; the next request returns `401`. Independent revalidation passed 14 focused cases and confirmed the fix keeps spy and database cleanup in `finally`.
+
 ## Final implementation outcome
 
-Pending. Prior checkpoints are integrated; delivery 3 is authorized locally and IAM-03 is not complete. Before archival, record actual shipped behavior, remaining separately owned commands/alert integrations, verified status of issue acceptance, deviations and real test evidence. Do not close #82 or the alert work based on mock-only results. Archive in the delivery that completes this plan, per [ExecPlan conventions](../../PLANS.md).
+Delivery 3 is closed as a local checkpoint only. This ExecPlan remains active for IAM-03 delivery 4 and overall completion; it is not archived here.
+
+### Delivery 3 checkpoint outcome
+
+#### Implemented
+
+All 3A–3H increments (including the 3F and 3G splits) were implemented and independently accepted on the local chain through `c793472` (`feat/82-revoke-other-sessions-http`), based on `origin/develop` `b230997`. Delivery 3 includes the session schema and PostgreSQL persistence, lifecycle operations, Identity composition, session HTTP rules and routes, and revoke-others. The 3H functional diff against `a2a7127` is `+356/-43` (399 lines); no metadata or lockfile changes. Runtime activation remains deliberately gated: `IdentityModule` is not registered in the default `AppModule`.
+
+#### Deviations from Design
+
+The session HTTP module was validated with explicit configuration in a real PostgreSQL test application instead of default `AppModule` activation, because the real-data and deployment decisions are not confirmed. 3F and 3G were split by the agreed size cap. The four wire contracts and persistence guarantees are unchanged; the explicit non-goals and activation gates remain in force.
+
+#### Validation
+
+Independent review on PostgreSQL 18.7 passed 56 API integration tests, 125 unit tests, 12 E2E tests, and API lint, typecheck, build, formatting and diff checks. Post-fix independent revalidation passed 14 focused HTTP/PostgreSQL cases. No material review findings remain. Evidence for prior units is recorded above.
+
+#### Follow-up
+
+Do not start delivery 4. Default `AppModule` registration and consumer/browser integration remain blocked pending IAM-01 credential/email decisions, OPS-01 Origin/proxy/IP configuration, Agus's shared-boundary coordination, and Nuria's contract confirmation. Delivery 4 is not authorized or started; IAM-03 and Issue #82 are not complete. The historical collision with CAT-01 #165 was resolved in the publication reconciliation; the operator timestamp-before-lock behavior and external last-Admin writer protocol remain documented above.
