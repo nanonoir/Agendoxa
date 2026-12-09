@@ -332,10 +332,30 @@ export class WahaMessagingTransportAdapter implements MessagingTransportPort {
     const path =
       `/api/files/${encodeURIComponent(session)}/${encodeURIComponent(mediaRef)}` as const;
 
-    const download = await this.httpClient.getBinary({
+    let download = await this.httpClient.getBinary({
       path,
       maxBytes: effectiveMaxBytes,
     });
+
+    // WAHA expires cached media files after WHATSAPP_FILES_LIFETIME (default 180s).
+    // On 404, re-hydrate on demand once from the exact message record and retry
+    // the bounded binary download without ever changing the validated mediaRef.
+    if (download.kind === 'failed' && download.failure.code === 'not_found') {
+      const rehydrate = await this.httpClient.requestJson({
+        method: 'GET',
+        path: `/api/${encodeURIComponent(session)}/chats/${encodeURIComponent(externalSenderId)}/messages/${encodeURIComponent(providerMessageId)}?downloadMedia=true`,
+      });
+      if (
+        rehydrate.kind === 'http' &&
+        rehydrate.status >= 200 &&
+        rehydrate.status < 300
+      ) {
+        download = await this.httpClient.getBinary({
+          path,
+          maxBytes: effectiveMaxBytes,
+        });
+      }
+    }
 
     if (download.kind === 'failed') {
       return download;

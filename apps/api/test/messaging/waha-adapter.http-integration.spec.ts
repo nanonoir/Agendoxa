@@ -838,4 +838,88 @@ describe('WAHA/GOWS adapters · simulated HTTP integration (MSG-03 I4)', () => {
     expect(putCount).toBe(1);
     expect(storedWebhookKey).toBe(currentSecret);
   });
+
+  it('re-hydrates expired WAHA media files on 404 via downloadMedia=true and enforces maxBytes', async () => {
+    const primary = identityAndAttributionFixtures.activePrimary;
+    const chatId = '184729104829104@lid';
+    const providerMessageId = `false_${chatId}_MEDIAEXPIRED1`;
+    const mediaRef = 'MEDIAEXPIRED1.pdf';
+    const pdfPayload = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF');
+    let hydrated = false;
+    let rehydrateCalls = 0;
+
+    const mock = await startMockWahaServer((req, res) => {
+      if (
+        req.method === 'GET' &&
+        req.url === `/api/files/${primary.providerInstanceKey}/${mediaRef}`
+      ) {
+        if (!hydrated) {
+          res.writeHead(404, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ message: 'File expired' }));
+          return;
+        }
+        res.writeHead(200, {
+          'content-type': 'application/pdf',
+          'content-length': String(pdfPayload.length),
+        });
+        res.end(pdfPayload);
+        return;
+      }
+
+      if (
+        req.method === 'GET' &&
+        req.url ===
+          `/api/${primary.providerInstanceKey}/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(providerMessageId)}?downloadMedia=true`
+      ) {
+        rehydrateCalls += 1;
+        hydrated = true;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            id: providerMessageId,
+            media: {
+              url: `http://127.0.0.1:3100/api/files/${primary.providerInstanceKey}/${mediaRef}`,
+              mimetype: 'application/pdf',
+            },
+          }),
+        );
+        return;
+      }
+
+      res.writeHead(404).end();
+    });
+    openServers.push(mock.server);
+
+    const { transport } = createHarness(mock.baseUrl);
+
+    const downloaded = await transport.readMessageMedia({
+      tenantId: primary.tenantId,
+      connectionId: primary.connectionId,
+      providerInstanceKey: primary.providerInstanceKey,
+      providerMessageId,
+      externalSenderId: chatId,
+      mediaRef,
+      maxBytes: 1024,
+    });
+    expect(rehydrateCalls).toBe(1);
+    expect(downloaded.kind).toBe('bytes');
+    if (downloaded.kind === 'bytes') {
+      expect(downloaded.declaredMimeType).toBe('application/pdf');
+      expect(Buffer.from(downloaded.bytes).equals(pdfPayload)).toBe(true);
+    }
+
+    const tooLarge = await transport.readMessageMedia({
+      tenantId: primary.tenantId,
+      connectionId: primary.connectionId,
+      providerInstanceKey: primary.providerInstanceKey,
+      providerMessageId,
+      externalSenderId: chatId,
+      mediaRef,
+      maxBytes: 8,
+    });
+    expect(tooLarge).toEqual({
+      kind: 'failed',
+      failure: { code: 'payload_too_large' },
+    });
+  });
 });
