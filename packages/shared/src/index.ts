@@ -134,6 +134,19 @@ export {
   type UpdateCustomerRequest,
 } from "./contracts/customers.js";
 export {
+  AUTOMATIC_BOOKING_OPERATIONS,
+  INTERNAL_NOTICE_PAGE_DEFAULT_LIMIT,
+  INTERNAL_NOTICE_PAGE_MAX_LIMIT,
+  automaticBookingOperationSchema,
+  internalNoticeListQuerySchema,
+  internalNoticePageSchema,
+  internalNoticeSchema,
+  type AutomaticBookingOperation,
+  type InternalNotice,
+  type InternalNoticeListQuery,
+  type InternalNoticePage,
+} from "./contracts/notifications.js";
+export {
   allocationLimitSchema,
   lateChangeNoticeSchema,
   problemCodeSchema,
