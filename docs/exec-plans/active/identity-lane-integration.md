@@ -27,4 +27,6 @@ Agotar el trabajo local verificable de IAM-01/02/03/04/05, PLT-01 y AUD-01, sin 
 
 Por corte: Implementer, Reviewer independiente, corrección y revalidación cuando corresponda; Node 24, PG18 aislado, builds y checks afectados, HTTP y casos de autorización, rollback, concurrencia, redacción y contrato. Por cambio de esquema: `db:check`, desde vacío y upgrade poblado. Registrar evidencia y SHA exactos; los bloqueos de dueños no frenan los cortes independientes.
 
-Primer corte local: `feat/81-catalog-authority-adoption`, parte de `3a31bfe`. Ningún cambio posterior a #198 está autorizado para publicación. D1A–D4A se preservan; no hay una nueva elección que bloquee este corte.
+Primer corte local: `feat/81-catalog-authority-adoption`, parte de `3a31bfe`. Reviewer **PASS** en Node `24.23.0` y PG `18.7`: 29 integraciones y 9 pruebas de grafo. La sonda de Nest comprobó una única instancia de Identity al compartir el mismo objeto de `IdentityModule.register()`, y rechazo de la composición si falta HTTP. No hay cambio de esquema ni activación por defecto. Ningún cambio posterior a #198 está autorizado para publicación.
+
+D1A–D4A se preservan. Siguiente corte: purga TD-08 mediante mantenimiento de plataforma, por lotes con límite temporal y de filas, sin borrar replay vigente ni introducir un scheduler paralelo; proveer la invocación para planificación operativa externa, sin instalarla en un entorno real.
