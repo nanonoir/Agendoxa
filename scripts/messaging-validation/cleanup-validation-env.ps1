@@ -16,15 +16,17 @@ Set-Location $RepoRoot
 
 Write-Host '=== Limpieza Segura del Entorno de Validación de Mensajería ===' -ForegroundColor Cyan
 
-# 1. Stop API + Worker started by start-validation-env.ps1
-$pidFile = Join-Path $RuntimeDir 'api.pid'
-if (Test-Path $pidFile) {
-  $apiPid = Get-Content $pidFile | Select-Object -First 1
-  if ($apiPid) {
-    Stop-Process -Id ([int]$apiPid) -Force -ErrorAction SilentlyContinue
-    Write-Host "[1/4] API/Worker detenidos (PID $apiPid)."
+# 1. Stop API + Worker + Harness started by start-validation-env.ps1
+foreach ($procEntry in @(@('api.pid', 'API/Worker'), @('harness.pid', 'Harness'))) {
+  $pidFile = Join-Path $RuntimeDir $procEntry[0]
+  if (Test-Path $pidFile) {
+    $targetPid = Get-Content $pidFile | Select-Object -First 1
+    if ($targetPid) {
+      Stop-Process -Id ([int]$targetPid) -Force -ErrorAction SilentlyContinue
+      Write-Host "[1/4] $($procEntry[1]) detenido (PID $targetPid)."
+    }
+    Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
   }
-  Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
 }
 
 # 2. Remove local runtime session cookie file while keeping sanitized evidence reports

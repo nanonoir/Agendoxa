@@ -226,6 +226,7 @@ function renderHtml(session) {
     <h2>1. Conexiones WhatsApp (MSG-04 / CFG-06) &amp; IA Global (MSG-07)</h2>
     <div style="margin-bottom:8px">
       <button onclick="refreshAll()">↻ Refrescar todo</button>
+      <label style="font-size:0.82rem;margin:0 8px"><input id="autoRefresh" type="checkbox" checked /> Auto-refresco 3s</label>
       <button class="ok" onclick="setGlobalAi(true)">IA Global ON</button>
       <button class="warn" onclick="setGlobalAi(false)">IA Global OFF</button>
       <span id="aiBadge" class="pill">IA: ?</span>
@@ -236,7 +237,7 @@ function renderHtml(session) {
       <button onclick="createConn()">+ Crear conexión</button>
     </div>
     <div id="connList"></div>
-    <pre id="qrBox" style="display:none"></pre>
+    <div id="qrBox" style="display:none;margin-top:10px;padding:12px;background:#020617;border-radius:8px;text-align:center"></div>
     <h2 style="margin-top:12px">Links Públicos (WEB-01)</h2>
     <pre id="publicLinks">[]</pre>
   </section>
@@ -245,6 +246,7 @@ function renderHtml(session) {
     <h2>2. Conversaciones, Historial y Controles Humanos (MSG-06 / MSG-07)</h2>
     <div id="convList"></div>
     <div id="convActions" style="margin:8px 0"></div>
+    <div id="probeResult" style="font-size:0.8rem;color:#93c5fd;margin:4px 0"></div>
     <div style="margin:8px 0">
       <input id="manualText" style="width:68%" placeholder="Responder manualmente desde CRM..." />
       <button class="ok" onclick="sendManual()">Enviar manual</button>
@@ -316,10 +318,24 @@ async function createConn() {
   await refreshAll();
 }
 async function pullQr(id) {
-  const r = await api('/_harness/proxy?path=' + encodeURIComponent('/api/v1/tenants/${session.tenantId}/channel-connections/' + id + '/qr'), { method: 'POST', body: '{}' });
   const box = document.getElementById('qrBox');
   box.style.display = 'block';
-  box.textContent = JSON.stringify(r.body, null, 2);
+  box.innerHTML = '<div>Preparando sesión WAHA/GOWS y obteniendo QR...</div>';
+  let r = null;
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    r = await api('/_harness/proxy?path=' + encodeURIComponent('/api/v1/tenants/${session.tenantId}/channel-connections/' + id + '/qr'), { method: 'POST', body: '{}' });
+    if (r.ok || r.body?.reason !== 'qr_expired') break;
+    box.innerHTML = '<div>WAHA iniciando sesión (intento ' + attempt + '/5)...</div>';
+    await new Promise(res => setTimeout(res, 1500));
+  }
+  if (r.ok) {
+    box.innerHTML =
+      '<div style="margin-bottom:8px;color:#34d399">QR listo · Escanealo desde WhatsApp -> Dispositivos vinculados</div>' +
+      '<img src="/_harness/qr-image?connectionId=' + encodeURIComponent(id) + '&t=' + Date.now() + '" alt="QR WhatsApp" style="background:#fff;padding:12px;border-radius:8px;max-width:260px" />' +
+      '<div style="margin-top:6px;font-size:0.75rem;color:#94a3b8">API qrData confirmado (longitud: ' + String(r.body?.qrData ?? '').length + ' caracteres, sin registrar secreto)</div>';
+  } else {
+    box.innerHTML = '<pre>' + JSON.stringify(r.body, null, 2) + '</pre>';
+  }
   await refreshAll();
 }
 async function connAction(id, action) {
@@ -340,8 +356,15 @@ async function selectConv(id) {
     '<button class="warn" onclick="handoff(\\'takeover\\',{mode:\\'TIMED\\',durationMinutes:15})">Takeover 15m</button>' +
     '<button class="danger" onclick="handoff(\\'takeover\\',{mode:\\'INDEFINITE\\'})">Takeover Indefinido</button>' +
     '<button class="ok" onclick="handoff(\\'handback\\',{clearAmbiguity:true})">Handback a IA</button>' +
-    '<button class="sec" onclick="handoff(\\'ambiguity/clear\\',{})">Limpiar Ambigüedad</button>';
+    '<button class="sec" onclick="handoff(\\'ambiguity/clear\\',{})">Limpiar Ambigüedad</button>' +
+    '<button class="sec" onclick="runPresenceProbe()">Probe Q11 (Presencia)</button>';
   await loadMessages(id);
+}
+async function runPresenceProbe() {
+  if (!selectedConvId) return;
+  document.getElementById('probeResult').textContent = 'Ejecutando markRead + startTyping (3s) + stopTyping...';
+  const r = await api('/_harness/presence', { method: 'POST', body: JSON.stringify({ conversationId: selectedConvId }) });
+  document.getElementById('probeResult').textContent = 'Probe Q11: ' + JSON.stringify(r);
 }
 async function handoff(action, body) {
   if (!selectedConvId) return;
@@ -376,7 +399,9 @@ async function captureEvidence() {
   document.getElementById('evidenceLog').textContent = JSON.stringify(r, null, 2);
 }
 refreshAll();
-setInterval(refreshHealth, 10000);
+setInterval(() => {
+  if (document.getElementById('autoRefresh')?.checked) refreshAll();
+}, 3000);
 </script>
 </body>
 </html>`;
@@ -400,6 +425,83 @@ function startServer() {
 
       if (req.method === "GET" && url.pathname === "/_harness/health") {
         sendJson(res, 200, await checkHealth());
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/_harness/qr-image") {
+        const connectionId = url.searchParams.get("connectionId") ?? "";
+        if (!/^[0-9a-f-]{36}$/i.test(connectionId) || !WAHA_API_KEY) {
+          sendJson(res, 400, { error: "Invalid connectionId or WAHA key" });
+          return;
+        }
+        const sessionName = `agx-${connectionId.replaceAll("-", "").slice(0, 16)}`;
+        const qrRes = await fetch(
+          `${WAHA_BASE}/api/${encodeURIComponent(sessionName)}/auth/qr`,
+          {
+            headers: {
+              "X-Api-Key": WAHA_API_KEY,
+              Accept: "image/png",
+            },
+          },
+        );
+        if (!qrRes.ok) {
+          sendJson(res, qrRes.status, { error: "WAHA QR image not ready" });
+          return;
+        }
+        const buf = Buffer.from(await qrRes.arrayBuffer());
+        res.writeHead(200, {
+          "Content-Type": qrRes.headers.get("content-type") ?? "image/png",
+          "Cache-Control": "no-store",
+        });
+        res.end(buf);
+        return;
+      }
+
+      if (req.method === "POST" && url.pathname === "/_harness/presence") {
+        const input = await readJsonBody(req);
+        if (!input.conversationId || !WAHA_API_KEY) {
+          sendJson(res, 400, {
+            error: "conversationId and WAHA_API_KEY required",
+          });
+          return;
+        }
+        const convRes = await callApi(
+          session,
+          "admin",
+          "GET",
+          `/api/v1/tenants/${session.tenantId}/conversations/${input.conversationId}`,
+        );
+        const conv = convRes.body;
+        if (!convRes.ok || !conv?.connectionId || !conv?.externalSenderId) {
+          sendJson(res, 404, { error: "Conversation not found" });
+          return;
+        }
+        const sessionName = `agx-${conv.connectionId.replaceAll("-", "").slice(0, 16)}`;
+        const wahaPost = async (path, payload) => {
+          const r = await fetch(`${WAHA_BASE}${path}`, {
+            method: "POST",
+            headers: {
+              "X-Api-Key": WAHA_API_KEY,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(payload),
+          });
+          return { ok: r.ok, status: r.status };
+        };
+        const seen = await wahaPost("/api/sendSeen", {
+          session: sessionName,
+          chatId: conv.externalSenderId,
+        });
+        const startTyping = await wahaPost("/api/startTyping", {
+          session: sessionName,
+          chatId: conv.externalSenderId,
+        });
+        await new Promise((r) => setTimeout(r, 3000));
+        const stopTyping = await wahaPost("/api/stopTyping", {
+          session: sessionName,
+          chatId: conv.externalSenderId,
+        });
+        sendJson(res, 200, { seen, startTyping, stopTyping });
         return;
       }
 

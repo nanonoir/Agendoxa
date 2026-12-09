@@ -12,7 +12,9 @@ param(
   [string]$WahaApiKey = $env:WAHA_QUAL_API_KEY,
   [int]$WahaPort = 3100,
   [int]$ApiPort = 3001,
-  [int]$HarnessPort = 3200
+  [int]$HarnessPort = 3200,
+  [switch]$NoBuild,
+  [switch]$Detached
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,6 +27,18 @@ Write-Host '=== Agendoxa Messaging · Bootstrap de Entorno de Validación Manual
 if (-not (Test-Path '.env')) {
   Copy-Item '.env.example' '.env'
   Write-Host '[1/7] Copiado .env desde .env.example'
+}
+
+# Reuse running WAHA container API key in-memory (never echoed or written to disk) if not supplied
+if (-not $WahaApiKey) {
+  $runningWaha = docker ps --filter 'name=^agendoxa-waha-qual-waha-qual-1$' --format '{{.Names}}' 2>$null
+  if ($runningWaha -eq 'agendoxa-waha-qual-waha-qual-1') {
+    $detected = docker exec agendoxa-waha-qual-waha-qual-1 node -e "process.stdout.write(process.env.WAHA_API_KEY || '')" 2>$null
+    if ($detected) {
+      $WahaApiKey = $detected.Trim()
+      Write-Host '[1/7] Reutilizada WAHA_API_KEY en memoria del contenedor WAHA activo (sin imprimir ni persistir).'
+    }
+  }
 }
 
 # Generate ephemeral local keys if not already supplied in environment
@@ -63,9 +77,13 @@ pnpm db:up
 if ($LASTEXITCODE -ne 0) { throw 'Falló pnpm db:up' }
 
 # 3. Build workspace & apply Drizzle + pg-boss migrations
-Write-Host '[3/7] Compilando paquetes y aplicando migraciones Drizzle + pg-boss...'
-pnpm build
-if ($LASTEXITCODE -ne 0) { throw 'Falló pnpm build' }
+if (-not $NoBuild) {
+  Write-Host '[3/7] Compilando paquetes y aplicando migraciones Drizzle + pg-boss...'
+  pnpm build
+  if ($LASTEXITCODE -ne 0) { throw 'Falló pnpm build' }
+} else {
+  Write-Host '[3/7] Omitiendo build (-NoBuild) y aplicando migraciones Drizzle + pg-boss...'
+}
 pnpm db:migrate
 if ($LASTEXITCODE -ne 0) { throw 'Falló pnpm db:migrate' }
 pnpm --filter @agendoxa/api jobs:migrate
@@ -102,13 +120,18 @@ if ($LASTEXITCODE -ne 0) { throw 'Falló seed-validation-data.mjs' }
 Write-Host "[6/7] Iniciando API + Worker pg-boss en 127.0.0.1:$ApiPort (JOBS_ENABLED=true)..."
 $runtimeDir = Join-Path $PSScriptRoot '.runtime'
 New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
+$existingApiPidFile = Join-Path $runtimeDir 'api.pid'
+if (Test-Path $existingApiPidFile) {
+  $oldPid = Get-Content $existingApiPidFile | Select-Object -First 1
+  if ($oldPid) { Stop-Process -Id ([int]$oldPid) -Force -ErrorAction SilentlyContinue }
+}
 $apiLogOut = Join-Path $runtimeDir 'api-stdout.log'
 $apiLogErr = Join-Path $runtimeDir 'api-stderr.log'
 $apiProc = Start-Process -FilePath 'node' -ArgumentList 'apps/api/dist/src/main.js' -WorkingDirectory $RepoRoot -RedirectStandardOutput $apiLogOut -RedirectStandardError $apiLogErr -PassThru
-$apiProc.Id | Set-Content (Join-Path $runtimeDir 'api.pid')
+$apiProc.Id | Set-Content $existingApiPidFile
 
 $apiReady = $false
-for ($i = 0; $i -lt 20; $i++) {
+for ($i = 0; $i -lt 25; $i++) {
   Start-Sleep -Seconds 1
   try {
     $h = Invoke-RestMethod -Uri "http://127.0.0.1:$ApiPort/health" -TimeoutSec 2
@@ -121,8 +144,32 @@ if (-not $apiReady) {
 }
 Write-Host "  API + Worker saludables (PID $($apiProc.Id))" -ForegroundColor Green
 
-# 7. Launch local Validation Harness UI in foreground (Ctrl+C stops harness; run cleanup script afterwards)
+# 7. Launch local Validation Harness UI
 Write-Host "[7/7] Abriendo Harness Local en http://127.0.0.1:$HarnessPort" -ForegroundColor Green
 Write-Host '  Seguí el checklist paso a paso en: scripts/messaging-validation/CHECKLIST.md' -ForegroundColor Yellow
 Write-Host '  Al terminar, ejecutá: .\scripts\messaging-validation\cleanup-validation-env.ps1' -ForegroundColor Yellow
-node scripts/messaging-validation/validation-harness.mjs
+if ($Detached) {
+  $existingHarnessPidFile = Join-Path $runtimeDir 'harness.pid'
+  if (Test-Path $existingHarnessPidFile) {
+    $oldHPid = Get-Content $existingHarnessPidFile | Select-Object -First 1
+    if ($oldHPid) { Stop-Process -Id ([int]$oldHPid) -Force -ErrorAction SilentlyContinue }
+  }
+  $harnessOut = Join-Path $runtimeDir 'harness-stdout.log'
+  $harnessErr = Join-Path $runtimeDir 'harness-stderr.log'
+  $hProc = Start-Process -FilePath 'node' -ArgumentList 'scripts/messaging-validation/validation-harness.mjs' -WorkingDirectory $RepoRoot -RedirectStandardOutput $harnessOut -RedirectStandardError $harnessErr -PassThru
+  $hProc.Id | Set-Content $existingHarnessPidFile
+  $harnessReady = $false
+  for ($i = 0; $i -lt 15; $i++) {
+    Start-Sleep -Milliseconds 500
+    try {
+      $hh = Invoke-RestMethod -Uri "http://127.0.0.1:$HarnessPort/_harness/health" -TimeoutSec 2
+      if ($hh.api.ok -and $hh.waha.ok) { $harnessReady = $true; break }
+    } catch {}
+  }
+  if (-not $harnessReady) {
+    throw "El Harness no respondió en http://127.0.0.1:$HarnessPort/_harness/health. Revisá $harnessErr"
+  }
+  Write-Host "  Harness activo en segundo plano (PID $($hProc.Id)) -> http://127.0.0.1:$HarnessPort" -ForegroundColor Green
+} else {
+  node scripts/messaging-validation/validation-harness.mjs
+}
