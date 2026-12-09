@@ -1,7 +1,10 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useActionState, useState } from "react";
 import type { BusinessProfile } from "@/lib/api/mock-business-profile";
+import { buildProfileUpdate } from "@/lib/api/profile-request";
+import { writeProfileFromBrowser, type ProfileOutcome } from "./profile-client";
 import type { ProfileSaveResult } from "./save-business-profile";
 
 const inputStyle =
@@ -10,10 +13,14 @@ const inputStyle =
 export function BusinessProfileForm({
   profile,
   saveProfileAction,
+  expectedUserId = null,
 }: {
   profile: BusinessProfile;
   saveProfileAction: (fields: FormData) => Promise<ProfileSaveResult>;
+  /** Real mode: the user verified at render time; null selects the mock action. */
+  expectedUserId?: string | null;
 }) {
+  const router = useRouter();
   const [saved, setSaved] = useState(profile);
   const [name, setName] = useState(profile.name);
   const [branding, setBranding] = useState(profile.branding ?? "");
@@ -27,7 +34,27 @@ export function BusinessProfileForm({
   >(async (_, fields) => {
     if (!nameChanged) fields.delete("name");
     if (!brandingChanged) fields.delete("branding");
-    const next = await saveProfileAction(fields);
+    let next: ProfileOutcome;
+    if (expectedUserId === null) {
+      next = await saveProfileAction(fields);
+    } else {
+      const built = buildProfileUpdate(fields);
+      if (!built.ok) {
+        next =
+          "errors" in built
+            ? { kind: "validation", errors: built.errors }
+            : { kind: "error", message: "No hay cambios para guardar." };
+      } else {
+        next = await writeProfileFromBrowser(
+          profile.id,
+          expectedUserId,
+          built.update,
+        );
+      }
+    }
+    if (next.kind === "error" && "signedOut" in next && next.signedOut) {
+      router.replace("/login?reason=expired");
+    }
     if (next.kind === "saved") {
       setSaved(next.profile);
       setName(next.profile.name);
