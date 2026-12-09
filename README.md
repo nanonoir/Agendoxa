@@ -89,6 +89,20 @@ Para sumar un endpoint cuando tenga un esquema en `@agendoxa/shared`, agregá un
 
 El ejemplo exitoso del catálogo vive en [`packages/shared/fixtures/public-service-list.success.json`](packages/shared/fixtures/public-service-list.success.json), fuera de `src` y de los exports del paquete. Lo consumen el mock, que lo valida con `publicServiceListSchema` al arrancar, y la prueba de contrato [`catalog-contract.spec.ts`](apps/api/src/modules/catalog/catalog-contract.spec.ts) de `pnpm test`, que falla si deja de cumplir el esquema. Ambos lo leen con una ruta relativa a su propio archivo. Las pruebas de negocio conservan sus datos y no comparan la API con este ejemplo. Compartí otro ejemplo solo cuando la web y el backend necesiten la misma respuesta válida de un contrato de `@agendoxa/shared`; los casos de error del mock, como su 404, y los datos del seed o de cada test siguen siendo locales.
 
+#### Acceso, sesión y protección del CRM con datos de prueba (ACC-01)
+
+Con el mock levantado y `API_BASE_URL=http://127.0.0.1:3101` en `apps/web/.env.local`, Next reescribe `/api/*` hacia el mock en desarrollo (decisión G-6) para operar bajo el mismo origen (`http://localhost:3000`). Si usás además alguna bandera de demo previa (`CFG_*` / `OPE_*`), agregá `ACC_01_MOCK_SESSION=1` para mantener activa la protección del layout.
+
+Abrí [Iniciar sesión](http://localhost:3000/login) con la contraseña `correct horse battery` y cualquiera de las cuentas de prueba basadas en los fixtures compartidos:
+
+- `ana@example.com` (**2 negocios**): abre `/select-business` con **Barbería Centro** (`Admin`, muestra Operación y Configuración) y **Club Norte** (`Staff`, oculta Configuración en la navegación). Permite abrir cada negocio en una pestaña distinta y verificar el cierre de sesión o de otras sesiones (`POST /api/v1/session/revoke-others`).
+- `uno@example.com` (**1 negocio**): entra directo a `/crm/2d4c6e8a-1b3d-4f5a-9c7e-0a2b4c6d8e01` sin pasar por el selector.
+- `sin-negocio@example.com` (**0 negocios**): abre `/select-business` con el mensaje de cuenta sin negocios activos y sin datos de ningún tenant.
+- `throttled@example.com` y `unavailable@example.com`: simulan `429` con `Retry-After` y `503` temporal sin borrar la sesión.
+- Con sesión iniciada, navegar a `/crm/00000000-0000-4000-8000-000000000103` (negocio ajeno o inexistente) muestra acceso denegado sin revelar existencia y conservando la sesión; `/crm/00000000-0000-4000-8000-000000000503` simula `503` temporal en `/me` sin cerrar la sesión.
+
+Los Server Components reenvían únicamente la cookie configurada por `SESSION_COOKIE_PROFILE` (`agendoxa_session` en desarrollo HTTP por defecto; `__Host-agendoxa_session` fuera de desarrollo, sin fallback). La integración con la sesión real y permisos persistidos depende de [IAM-02 #81](https://github.com/nanonoir/Agendoxa/issues/81), [IAM-03 #82](https://github.com/nanonoir/Agendoxa/issues/82) e [IAM-04 #83](https://github.com/nanonoir/Agendoxa/issues/83).
+
 #### Landing pública con datos de prueba (WEB-01)
 
 Con el mock levantado como arriba, agregá `WEB_01_MOCK_LANDING=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
@@ -121,6 +135,24 @@ Con el mock levantado, agregá `CFG_04_MOCK_POLICIES=1` a `apps/web/.env.local` 
 - En el [escenario de solo lectura](http://localhost:3000/crm/00000000-0000-4000-8000-000000001061/settings/policies) podés consultar la política y su origen.
 
 Los cambios se guardan en memoria hasta reiniciar el mock. Los permisos de los dos escenarios vienen de un `/me` sintético. La conexión con la API real y la confirmación del contrato de asignación dependen de [CAT-03 #90](https://github.com/nanonoir/Agendoxa/issues/90).
+
+#### Agenda con datos de prueba (OPE-01)
+
+Con el mock levantado, agregá `OPE_01_MOCK_AGENDA=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`. Sin el flag, la agenda responde 404.
+
+- El mock sirve `GET /agenda` y `GET /me` para `2d4c6e8a-1b3d-4f5a-9c7e-0a2b4c6d8e01`, con el fixture compartido [`agenda.json`](packages/shared/fixtures/agenda.json) movido al día de hoy en la zona del negocio: tres profesionales, turnos en todos los estados que muestra la agenda, un bloqueo y una apertura. Mañana no tiene turnos.
+- `/me` concede solo `schedule.view`, sin permisos de acciones. `resourceId` filtra profesionales. Un rango de más de 14 días responde `400 range_too_large`, el tenant `00000000-0000-4000-8000-000000000097` responde `403` y cualquier otro, `404`.
+
+La pantalla llega en un PR posterior de OPE-01. El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92), y la integración con el backend depende de ese issue.
+
+#### Servicios y recursos con datos de prueba (CFG-02)
+
+Con el mock levantado, agregá `CFG_02_MOCK_CATALOG=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
+
+- En el [escenario editable](http://localhost:3000/crm/00000000-0000-4000-8000-000000001040/settings/catalog) podés crear, editar y desactivar/reactivar servicios y recursos sin borrado destructivo, alternar **Mostrar inactivos** para ver históricos y vincular o desvincular recursos compatibles en cada servicio (incluso sobre servicios o recursos inactivos para dejarlos preparados antes de reactivarlos).
+- En el [escenario de solo lectura](http://localhost:3000/crm/00000000-0000-4000-8000-000000001041/settings/catalog) podés consultar servicios, recursos y compatibilidades sin controles de edición; las mutaciones directas al mock responden `403 missing_permission`.
+
+Los cambios se guardan en memoria hasta reiniciar el mock. Usa los contratos compartidos de `@agendoxa/shared` (`CON-02 §7.3`) y sus fixtures. La integración con la API real depende de conectar `CatalogAdminController` ([CAT-01 #88](https://github.com/nanonoir/Agendoxa/issues/88)) junto con [IAM-02 #81](https://github.com/nanonoir/Agendoxa/issues/81) y [PLT-01 #85](https://github.com/nanonoir/Agendoxa/issues/85).
 
 #### Horarios y calendarios con datos de prueba (CFG-03)
 

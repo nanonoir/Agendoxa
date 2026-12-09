@@ -192,6 +192,38 @@ describe('versioned core persistence', () => {
     expect(result.rows[0].count).toBe(18);
   });
 
+  it('creates nullable calendar archival and exception removal columns from an empty database', async () => {
+    const result = await pool.query(`
+      SELECT table_name, column_name, data_type, is_nullable
+      FROM information_schema.columns
+      WHERE table_schema = 'public' AND (
+        (table_name = 'availability_calendars' AND column_name = 'archived_at')
+        OR (table_name = 'availability_exceptions' AND column_name IN ('removed_at', 'removed_by_membership_id'))
+      )
+      ORDER BY table_name, column_name
+    `);
+    expect(result.rows).toEqual([
+      {
+        table_name: 'availability_calendars',
+        column_name: 'archived_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'YES',
+      },
+      {
+        table_name: 'availability_exceptions',
+        column_name: 'removed_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'YES',
+      },
+      {
+        table_name: 'availability_exceptions',
+        column_name: 'removed_by_membership_id',
+        data_type: 'uuid',
+        is_nullable: 'YES',
+      },
+    ]);
+  });
+
   it('can apply the same migration chain twice without changing the schema', async () => {
     await migrate(drizzle(pool), { migrationsFolder });
     const result = await pool.query<{ count: number }>(
