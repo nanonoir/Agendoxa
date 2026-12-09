@@ -5,6 +5,7 @@ import {
   boolean,
   check,
   foreignKey,
+  index,
   pgEnum,
   pgTable,
   primaryKey,
@@ -89,6 +90,38 @@ export const users = pgTable('users', {
     .notNull()
     .defaultNow(),
 });
+
+// Global CRM sessions (IAM-03): no tenant, role, raw token or credential.
+export const userSessions = pgTable(
+  'user_sessions',
+  {
+    tokenDigest: text('token_digest').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    csrfToken: text('csrf_token').notNull(),
+    issuedAt: timestamp('issued_at', { withTimezone: true }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('user_sessions_user_id_idx').on(t.userId),
+    // SHA-256 in lowercase hex, so the base64url cookie value cannot be stored.
+    check(
+      'user_sessions_token_digest_format',
+      sql`${t.tokenDigest} ~ '^[0-9a-f]{64}$'`,
+    ),
+    // 32 random bytes in unpadded base64url.
+    check(
+      'user_sessions_csrf_token_format',
+      sql`${t.csrfToken} ~ '^[A-Za-z0-9_-]{43}$'`,
+    ),
+    check(
+      'user_sessions_expiry_after_issue',
+      sql`${t.expiresAt} > ${t.issuedAt}`,
+    ),
+  ],
+);
 
 export const permissions = pgTable('permissions', {
   id: uuid('id').defaultRandom().primaryKey(),

@@ -191,4 +191,4 @@ Esta DoD evalúa el resultado final. Antes del merge, la plantilla del PR permit
 
 ## Evolución del acuerdo
 
-Proponé ajustes justificados mediante PR y revisión del equipo; no conviertas una preferencia personal en una regla unilateral. Las decisiones de herramientas de calidad y CI están en el [diseño DOC-02](docs/design-docs/doc-02-quality-ci.md); la gobernanza arquitectónica y el proceso de ADRs, a la [propuesta DOC-03](docs/design-docs/governance.md). Este acuerdo no exige crear un Plan Maestro ni ExecPlans para completar DOC-01.
+Proponé ajustes justificados mediante PR y revisión del equipo; no conviertas una preferencia personal en una regla unilateral. Las decisiones de herramientas de calidad y CI están en el [diseño DOC-02](docs/design-docs/doc-02-quality-ci.md); la gobernanza arquitectónica y el proceso de ADRs, en [DOC-03](docs/design-docs/governance.md). Este acuerdo no exige crear un Plan Maestro ni ExecPlans para completar DOC-01.
