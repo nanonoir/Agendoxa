@@ -106,6 +106,8 @@ export {
   type ProblemCode,
 } from "./contracts/problem.js";
 export {
+  accountEmailSchema,
+  canonicalizeEmail,
   SESSION_ABSOLUTE_LIFETIME_SECONDS,
   SESSION_COOKIE_PATH,
   SESSION_COOKIE_PROFILES,

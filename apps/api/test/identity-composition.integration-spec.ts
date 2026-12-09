@@ -47,7 +47,6 @@ describe('composed identity module on PostgreSQL', () => {
   let module: TestingModule | undefined;
   let life: SessionLifecycle;
   const config = {
-    canonicalEmail: (value: string) => value.toLowerCase(),
     bcrypt: { concurrency: 1, queueSize: 4, waitMs: 1_000 },
     bcryptCost: 4,
     admission: { maxKeys: 8, maxInflight: 4, maxWaitMs: 1_000 },

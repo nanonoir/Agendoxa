@@ -32,7 +32,7 @@ export class DrizzleLoginIncidentStore implements LoginIncidentSink {
         );
         await transaction.execute(sql`
           INSERT INTO login_security_incidents (episode_id, user_id)
-          SELECT ${episodeId}, id FROM users WHERE email = ${canonicalEmail}
+          SELECT ${episodeId}, id FROM users WHERE lower(email COLLATE "C") = ${canonicalEmail}
           ON CONFLICT (episode_id) DO NOTHING`);
       });
     } catch (error) {

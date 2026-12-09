@@ -133,7 +133,6 @@ describe('administrative audit on PostgreSQL', () => {
     created = true;
     await migrate(observer.db, { migrationsFolder });
     const config = {
-      canonicalEmail: (value: string) => value.toLowerCase(),
       bcrypt: { concurrency: 1, queueSize: 4, waitMs: 1_000 },
       bcryptCost: 4,
       admission: { maxKeys: 8, maxInflight: 4, maxWaitMs: 1_000 },
