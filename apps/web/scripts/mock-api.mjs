@@ -5,6 +5,10 @@ import { handleMockBookingPolicies } from "./mock-booking-policies.mjs";
 import { handleMockCalendars } from "./mock-calendars.mjs";
 import { handleMockBusinessProfile } from "./mock-business-profile.mjs";
 import { handleMockCustomers } from "./mock-customers.mjs";
+import {
+  handleMockPublicBusiness,
+  publicBusinesses,
+} from "./mock-public-business.mjs";
 import { handleMockWhatsAppSettings } from "./mock-whatsapp-settings.mjs";
 import { handleMockStaffAccess } from "./mock-staff-access.mjs";
 
@@ -22,6 +26,8 @@ const catalog = publicServiceListSchema.parse(
   JSON.parse(readFileSync(catalogFixture, "utf8")),
 );
 
+const emptyCatalog = publicServiceListSchema.parse({ items: [] });
+
 const notFound = problemSchema.parse({
   type: "urn:agendoxa:problem:not-found",
   title: "Not found",
@@ -37,16 +43,25 @@ createServer(async (request, response) => {
   if (await handleMockCalendars(request, response)) return;
   if (await handleMockBusinessProfile(request, response)) return;
   if (await handleMockCustomers(request, response)) return;
+  if (handleMockPublicBusiness(request, response)) return;
 
   const [path] = (request.url ?? "").split("?", 1);
   const match = catalogPath.exec(path);
 
-  if (request.method === "GET" && match?.[1] === "demo-barber") {
+  // The other landing demos (WEB-01) have no published services yet.
+  const services =
+    match?.[1] === "demo-barber"
+      ? catalog
+      : publicBusinesses.has(match?.[1])
+        ? emptyCatalog
+        : undefined;
+
+  if (request.method === "GET" && services) {
     response.writeHead(200, {
       "Content-Type": "application/json",
       "Cache-Control": "public, max-age=300",
     });
-    response.end(JSON.stringify(catalog));
+    response.end(JSON.stringify(services));
     return;
   }
 
