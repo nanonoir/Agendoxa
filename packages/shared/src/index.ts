@@ -13,6 +13,7 @@ export {
   instantSchema,
   localDateSchema,
   moneySchema,
+  phoneE164Schema,
   slugSchema,
   uuidSchema,
   type LocalDate,
