@@ -172,12 +172,43 @@ export const agendaViewSchema = z.strictObject({
   exceptions: z.array(agendaExceptionSchema),
 });
 
+// Query and page contracts of GET /bookings (CON-02 §7.5, RES-03).
+export const bookingListSortSchema = z.enum(["startAt", "-startAt"]);
+
+export const bookingListQuerySchema = z.strictObject({
+  customerId: uuidSchema.optional(),
+  status: z
+    .union([bookingStatusSchema, z.array(bookingStatusSchema).max(7)])
+    .optional()
+    .transform((value) =>
+      value === undefined ? [] : Array.isArray(value) ? value : [value],
+    ),
+  from: instantSchema.optional(),
+  to: instantSchema.optional(),
+  sort: bookingListSortSchema.default("startAt"),
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z
+    .string()
+    .regex(/^[0-9]+$/, "Must contain only digits")
+    .default("25")
+    .transform(Number)
+    .pipe(z.int().min(1).max(100)),
+});
+
+export const bookingPageSchema = z.strictObject({
+  items: z.array(bookingSummarySchema),
+  nextCursor: z.string().nullable(),
+});
+
 export type BookingStatus = z.infer<typeof bookingStatusSchema>;
 export type DepositState = z.infer<typeof depositStateSchema>;
 export type SupplementalDepositState = z.infer<
   typeof supplementalDepositStateSchema
 >;
 export type BookingSummary = z.infer<typeof bookingSummarySchema>;
+export type BookingListSort = z.infer<typeof bookingListSortSchema>;
+export type BookingListQuery = z.infer<typeof bookingListQuerySchema>;
+export type BookingPage = z.infer<typeof bookingPageSchema>;
 export type AgendaQuery = z.infer<typeof agendaQuerySchema>;
 export type AgendaException = z.infer<typeof agendaExceptionSchema>;
 export type AgendaView = z.infer<typeof agendaViewSchema>;
