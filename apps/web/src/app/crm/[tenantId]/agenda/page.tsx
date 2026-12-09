@@ -146,7 +146,7 @@ async function AgendaContent({ params, searchParams }: Props) {
               role="region"
               aria-label="Turnos por profesional"
               tabIndex={0}
-              className="-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-2"
+              className="-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-2 [color-scheme:light_dark] [scrollbar-color:var(--skeleton)_transparent] [scrollbar-width:thin]"
             >
               {resources.map((resource) => {
                 const items = bookings.filter(
@@ -155,7 +155,7 @@ async function AgendaContent({ params, searchParams }: Props) {
                 return (
                   <div
                     key={resource.id}
-                    className="w-60 shrink-0 snap-start rounded-xl border border-border bg-surface p-3"
+                    className="w-4/5 shrink-0 snap-start sm:w-58 rounded-xl border border-border bg-surface p-3"
                   >
                     <h2
                       id={`agenda-col-${resource.id}`}

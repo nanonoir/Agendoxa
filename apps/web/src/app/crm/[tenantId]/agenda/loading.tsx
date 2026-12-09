@@ -21,7 +21,7 @@ export default function AgendaLoading() {
         {columns.map((count, index) => (
           <div
             key={index}
-            className="w-60 shrink-0 space-y-2 rounded-xl border border-border bg-surface p-3"
+            className="w-4/5 shrink-0 space-y-2 sm:w-58 rounded-xl border border-border bg-surface p-3"
           >
             <Skeleton className="mb-3 h-5 w-20" />
             {Array.from({ length: count }, (_, row) => (
