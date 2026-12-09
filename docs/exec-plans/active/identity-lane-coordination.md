@@ -2,7 +2,7 @@
 
 ## Objetivo y estado
 
-Entregar los cuatro incrementos sobre `develop` sin activar Identity por defecto. Base inspeccionada: `ae3cc4487c79f39a0774789f6f3422b5352ba1ce`. IAM-03 entregas 1/1B/2 (#139–#146) y 3 (#171–#180), e INF-01 (#136–#138), están integradas. Los cuatro issues objetivo están abiertos, en Todo y asignados a `@nanonoir`. La rama anterior se preservó. Checkpoint de planificación; falta aprobación antes de cualquier implementación.
+Entregar los cuatro incrementos sobre `develop` sin activar Identity por defecto. Base inspeccionada y confirmada por fetch al iniciar la ejecución: `ae3cc4487c79f39a0774789f6f3422b5352ba1ce`. IAM-03 entregas 1/1B/2 (#139–#146) y 3 (#171–#180), e INF-01 (#136–#138), están integradas. Los cuatro issues objetivo están abiertos, en Todo y asignados a `@nanonoir`. La rama anterior se preservó. Checkpoint aprobado; ejecución local autorizada.
 
 ## Planes y secuencia
 
@@ -40,13 +40,13 @@ Progreso de base: fetch, inspección del historial, verificación estática del 
 
 ## Decisiones y resultado
 
-Las decisiones del checkpoint están pendientes:
+Decisiones aprobadas en el checkpoint de este carril (2026-12-09):
 
-| ID | A (recomendada) | B |
-|---|---|---|
-| D1 · API-Q-02 | Fijar las claves usadas por consumidores reales y conservar las demás como propuestas | Fijar todo el catálogo de API-DM-08 en esta entrega |
-| D2 · TEN-Q2 | `OPERATOR` explícito para eventos scoped y registro de instancia separado para acciones globales | Cabecera de comando operador y eventos scoped asociados, con vínculo transaccional |
-| D3 · Email | Cuenta de piloto insensible al caso completo, validación compartida y clave normalizada | Preservar caso de la parte local y normalizar solo el dominio |
-| D4 · API-Q-06 | PostgreSQL común; adopción inicial con resultado formado antes del commit | PostgreSQL común y fase de recuperación de respuesta poscommit, acordada con el dueño consumidor |
+| ID | Decisión y fuente canónica |
+|---|---|
+| D1A | Fijar solo las claves de consumidores reales; preservar Admin y operaciones no delegables. [API-DM-08](../../design-docs/api-contracts.md#api-dm-08-permissions-are-checked-per-operation-admin-only-operations-stay-admin-only). |
+| D2A | `OPERATOR` explícito para acciones de un tenant y registro separado para acciones globales; ambos atómicos con su acción. [TEN-Q2](../../design-docs/tenancy.md#10-open-questions). |
+| D3A | Email insensible al caso completo; política compartida, sin fusionar colisiones ni normalizar contraseñas. [Diseño de autenticación](../../design-docs/iam-03-authentication.md#ownership-and-persistence). |
+| D4A | PostgreSQL común y replay atómico solo donde el resultado se forma antes del commit; Catalog primero. [API-DM-10](../../design-docs/api-contracts.md#api-dm-10-state-changing-posts-require-an-idempotency-key). |
 
-El workflow autónomo comienza tras su aprobación. La aprobación de este plan no sustituye la coordinación y revisión del repositorio. Solo escalar incompatibilidades reales, decisiones de producto, seguridad irresoluble o bloqueos que requieran intervención. No hay resultado de implementación ni publicación.
+La aprobación de este plan no sustituye la coordinación y revisión del repositorio ni autoriza publicación. Solo escalar incompatibilidades reales, decisiones de producto, seguridad irresoluble o bloqueos que requieran intervención. El primer incremento está en ejecución.

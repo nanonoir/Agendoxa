@@ -973,13 +973,16 @@ Deferred provider delivery record, not used by MVP CRM notices or employed as a 
 | Attribute | Type | Req | Notes |
 |---|---|---|---|
 | action | Text | Y | Listed in BR-AUD-01, plus consent and deletion changes |
-| actor_kind | Enum | Y | MEMBER, CUSTOMER, SYSTEM |
+| actor_kind | Enum | Y | MEMBER, CUSTOMER, SYSTEM, OPERATOR |
 | actor_membership_id | Identifier | Cond. | FK → `TenantMembership`, when MEMBER |
+| operator_id | Identifier | Cond. | Stable audited operator identifier, when OPERATOR; see [TEN-Q2](./tenancy.md#10-open-questions) |
 | target_type | Text | Y | |
 | target_id | Identifier | Y | Polymorphic reference, so `ERD-I01` cannot be enforced as a foreign key; the application must verify that the target belongs to the event's tenant |
 | channel | Enum | N | WHATSAPP, CRM, SYSTEM |
 | reason | Text | N | |
 | occurred_at | Instant | Y | |
+
+`AuditEvent` is tenant-owned. Global operator actions use a separate instance audit record, not an absent or synthetic tenant on this entity.
 
 ## 7. Compatibility checks
 

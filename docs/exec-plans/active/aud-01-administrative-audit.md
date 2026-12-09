@@ -13,4 +13,4 @@ Construir el puerto append-only y persistencia del `AuditEvent` conceptual del [
 
 ## Progreso, validación y resultado
 
-Plan pendiente; un PR de infraestructura y composición si cabe. Validación contra PostgreSQL con fallos inducidos, atribución, rollback y redacción; [matriz común](identity-lane-coordination.md#validación). No cerrar #87 por disponer de una tabla y un consumidor: restantes acciones reales deben quedar listadas con sus dependencias.
+D2A aprobado: actor `OPERATOR` explícito para acciones de tenant y registro de instancia separado para acciones globales; [TEN-Q2 canónica](../../design-docs/tenancy.md#10-open-questions). Implementación pendiente; un PR de infraestructura y composición si cabe. Validación contra PostgreSQL con fallos inducidos, atribución, rollback y redacción; [matriz común](identity-lane-coordination.md#validación). No cerrar #87 por disponer de una tabla y un consumidor: restantes acciones reales deben quedar listadas con sus dependencias.

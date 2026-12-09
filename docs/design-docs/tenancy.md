@@ -94,7 +94,7 @@
   - Personnel of a tenant see no information about a person's other memberships.
   - Authorization reads the active membership on each request. Choosing another business re-establishes the context; it never carries the previous role over.
 - **Example:** A person is Admin of a barbershop and Staff of a club. If the club deactivates that membership, only access to the club ends, past actions keep their attribution ([BR-IAM-06](../product-specs/uc-03/business-rules.md#3-personnel-roles-and-privileges-iam)), and the barbershop role is unchanged.
-- **Open:** Who can disable a `User`, given that it affects every tenant ([TEN-Q1](#10-open-questions)), and how personnel is added to a tenant ([TEN-Q6](#10-open-questions)).
+- **Pilot:** Only the instance operator can disable a global `User`, protecting the last eligible Admin of every affected tenant ([TEN-Q1](#10-open-questions)). Invitations remain deferred ([TEN-Q6](#10-open-questions)).
 - **Reference:** [ERD §6.3](./erd.md#63-module-1--identity), [BR-TEN-08](../product-specs/uc-03/business-rules.md#2-tenants-and-isolation-ten).
 
 ## 5. Tenant context
@@ -252,14 +252,14 @@ These are flagged, not resolved here.
 
 | ID | Question | Why it matters | Owner | Blocks |
 |---|---|---|---|---|
-| `TEN-Q1` | Who can disable a global `User`, and what happens if that person is a tenant's last active Admin? | [BR-IAM-02](../product-specs/uc-03/business-rules.md#3-personnel-roles-and-privileges-iam) protects the last Admin, and the ERD applies that to the membership only. Disabling a `User` could leave a business without an Admin. | Product | User administration |
-| `TEN-Q2` | How are technical operator actions recorded? | [CU-20](../product-specs/uc-02/use-cases.md#cu-20) proposes the operator as an actor (its actor is still pending), and `AuditEvent.actor_kind` has no such value. | Team | Onboarding audit |
+| `TEN-Q1` | Who can disable a global `User`, and what happens if that person is a tenant's last active Admin? | Resolved for the pilot by [G-5](../references/roadmap.md): only the instance operator may disable the user; refuse if any affected tenant would lose its last Admin with an active membership and active user. | IAM-01 | User administration |
+| `TEN-Q2` | How are technical operator actions recorded? | Resolved for the Identity increment: an explicit `OPERATOR` actor with a stable identifier derived from a verified named instance identity. Tenant actions use tenant `AuditEvent`s; global commands use a separate instance record, never a synthetic tenant. The action and its audit record commit together. | AUD-01 and IAM-01 | Onboarding audit |
 | `TEN-Q3` | Who authorizes a move, and what happens to the source's data afterward, including pending customer deletions? | The operator has [no default business authorization](../product-specs/uc-01/actors.md#11-human-actors), the export holds personal and financial data, and financial records have [retention duties](../product-specs/uc-03/business-rules.md#18-personal-data-and-retention-dat). A pending deletion travels with the tenant, but a copy kept at the source would also have to be deleted on its date. Needs the legal validation in P-32. | Product and legal | Any real move, not the MVP |
 | `TEN-Q4` | How is a tenant frozen during a move? | `Tenant` has no status attribute. Adding one later is compatible with this model, so it is not requested now. | Team | Any real move, not the MVP |
 | `TEN-Q5` | Is RLS adopted? | See [TEN-DM-09](#ten-dm-09-application-and-database-constraints-are-required-rls-is-evaluated-in-rep-02). | REP-02 | Nothing in DOM-02 |
 | `TEN-Q6` | How is personnel added to a tenant, and may adding someone by email reveal whether that person already has an account? | No use case defines it; [CU-17 A1](../product-specs/uc-02/use-cases.md#cu-17) covers sign-in only. Hiding whether an account exists probably needs an invitation flow. | Product | Personnel management |
 
-`TEN-Q1` and `TEN-Q2` are also listed in [ERD §7.3](./erd.md#73-pending-architectural-validation) as not blocking the ERD.
+The [ERD](./erd.md#auditevent) describes the tenant audit event. Resolving TEN-Q1 and TEN-Q2 for this increment does not establish availability of operator commands or audit queries.
 
 ## 11. Traceability
 
