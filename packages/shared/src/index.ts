@@ -22,6 +22,7 @@ export {
 } from "./contracts/common.js";
 export {
   AGENDA_MAX_DAYS,
+  agendaExceptionSchema,
   agendaQuerySchema,
   agendaViewSchema,
   bookingStatusSchema,
@@ -30,6 +31,7 @@ export {
   createCrmBookingWithoutDepositRequestSchema,
   depositStateSchema,
   supplementalDepositStateSchema,
+  type AgendaException,
   type AgendaQuery,
   type AgendaView,
   type BookingStatus,

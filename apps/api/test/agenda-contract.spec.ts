@@ -94,4 +94,20 @@ describe('OPE-01 agenda contracts', () => {
       reason: 'range_too_large',
     });
   });
+
+  // Proposal of OPE-01, to confirm with Gonza and Nahuel.
+  it('places each exception on a listed resource or on the tenant calendar', () => {
+    const { exceptions, resources } = data.agenda;
+    const listed = new Set(resources.map(({ id }) => id));
+
+    expect(
+      exceptions.every(
+        ({ resourceId }) => resourceId === null || listed.has(resourceId),
+      ),
+    ).toBe(true);
+    expect(exceptions.map(({ resourceId }) => resourceId === null)).toEqual([
+      false,
+      true,
+    ]);
+  });
 });

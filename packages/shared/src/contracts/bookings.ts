@@ -154,6 +154,13 @@ export const agendaQuerySchema = z
     params: { reason: "range_too_large" },
   });
 
+// Proposal of OPE-01, to confirm with Gonza and Nahuel: an agenda exception
+// also names the resource whose calendar it changes, or null for the tenant
+// calendar, so the CRM can place it without reading every calendar.
+export const agendaExceptionSchema = availabilityExceptionSchema.extend({
+  resourceId: uuidSchema.nullable(),
+});
+
 // Response of GET /agenda (CU-21). `bookings` holds occupying and terminal
 // bookings in range; CANCELLED and EXPIRED are omitted.
 export const agendaViewSchema = z.strictObject({
@@ -162,7 +169,7 @@ export const agendaViewSchema = z.strictObject({
   timezone: z.string(),
   resources: z.array(resourceSchema),
   bookings: z.array(bookingSummarySchema),
-  exceptions: z.array(availabilityExceptionSchema),
+  exceptions: z.array(agendaExceptionSchema),
 });
 
 export type BookingStatus = z.infer<typeof bookingStatusSchema>;
@@ -172,4 +179,5 @@ export type SupplementalDepositState = z.infer<
 >;
 export type BookingSummary = z.infer<typeof bookingSummarySchema>;
 export type AgendaQuery = z.infer<typeof agendaQuerySchema>;
+export type AgendaException = z.infer<typeof agendaExceptionSchema>;
 export type AgendaView = z.infer<typeof agendaViewSchema>;

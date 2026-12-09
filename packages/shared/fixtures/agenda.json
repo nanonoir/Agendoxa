@@ -215,7 +215,8 @@
         "startAt": "2026-12-14T15:00:00Z",
         "endAt": "2026-12-14T16:00:00Z",
         "reason": "Trámite personal",
-        "createdByMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f"
+        "createdByMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+        "resourceId": "51520da3-df5a-4b96-8310-aaedf568be9f"
       },
       {
         "id": "a4f1c8e2-7b3d-4a9e-b5c6-8d2e4f7a1b3c",
@@ -224,7 +225,8 @@
         "startAt": "2026-12-14T23:00:00Z",
         "endAt": "2026-12-15T00:00:00Z",
         "reason": "Apertura especial de fin de año",
-        "createdByMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f"
+        "createdByMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+        "resourceId": null
       }
     ]
   },
