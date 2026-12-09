@@ -30,3 +30,9 @@ Por corte: Implementer, Reviewer independiente, corrección y revalidación cuan
 Primer corte local: `feat/81-catalog-authority-adoption`, parte de `3a31bfe`. Reviewer **PASS** en Node `24.23.0` y PG `18.7`: 29 integraciones y 9 pruebas de grafo. La sonda de Nest comprobó una única instancia de Identity al compartir el mismo objeto de `IdentityModule.register()`, y rechazo de la composición si falta HTTP. No hay cambio de esquema ni activación por defecto. Ningún cambio posterior a #198 está autorizado para publicación.
 
 D1A–D4A se preservan. Siguiente corte: purga TD-08 mediante mantenimiento de plataforma, por lotes con límite temporal y de filas, sin borrar replay vigente ni introducir un scheduler paralelo; proveer la invocación para planificación operativa externa, sin instalarla en un entorno real.
+
+**Purga TD-08 — PASS:** Reviewer comprobó 9 integraciones, 3 unitarias y una sonda de índice/deadline en Node `24.23.0`/PG `18.7`. Implementer comprobó 20 integraciones incluyendo replay existente, 9 unitarias de plataforma, builds y smoke del CLI. No hay nueva migración. La implementación y el runbook de purga están listos localmente; programarla, otorgar la credencial de mantenimiento y alertar por backlog son pasos de provisión. Los cuatro POST materializados son los dos de Catalog (adoptados) y las dos excepciones expresas de sesión. No hay escritor HTTP poscommit materializado: no corresponde alterar D4A ahora.
+
+**Auditoría:** no se agrega un segundo escritor para #96, #113–#115, cambios de precio acordado o #131. Las mutaciones de roles se auditan cuando se entreguen en IAM-04. Ya están conectados Catalog (precio de lista), altas, membresías y comandos de operador.
+
+> Numeración D2: la deuda que este plan llama `TD-08` (retención de idempotencia) es hoy `TD-09`, porque `develop` ocupó `TD-08`. Los resultados fechados conservan el nombre original.
