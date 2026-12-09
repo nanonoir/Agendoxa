@@ -147,32 +147,43 @@ test("CFG-02 catalog mock enforces CON-02 §7.3 schemas, idempotency, deactivati
   );
   assert.equal(illegalKindPatch.status, 400);
 
-  // 6. Compatibility: link active resource (idempotent 204), reject inactive service/resource with 422, unlink (idempotent 204).
-  const inactiveLink = await fetch(
+  // 6. Compatibility: link active and inactive pairs idempotently (204), unlink idempotently (204), reject missing pair (404).
+  const inactiveResourceLink = await fetch(
     `${editable}/services/${ACTIVE_SERVICE}/resources/${INACTIVE_RESOURCE}`,
     { method: "PUT" },
   );
-  assert.equal(inactiveLink.status, 422);
-  assert.equal(
-    problemSchema.parse(await inactiveLink.json()).reason,
-    "inactive_resource",
-  );
+  assert.equal(inactiveResourceLink.status, 204);
 
   const inactiveServiceLink = await fetch(
     `${editable}/services/${INACTIVE_SERVICE}/resources/${ACTIVE_RESOURCE}`,
     { method: "PUT" },
   );
-  assert.equal(inactiveServiceLink.status, 422);
-  assert.equal(
-    problemSchema.parse(await inactiveServiceLink.json()).reason,
-    "inactive_service",
+  assert.equal(inactiveServiceLink.status, 204);
+
+  const missingPairLink = await fetch(
+    `${editable}/services/${ACTIVE_SERVICE}/resources/00000000-0000-4000-8000-000000009999`,
+    { method: "PUT" },
   );
+  assert.equal(missingPairLink.status, 404);
+
+  const unlinkInactiveResource = await fetch(
+    `${editable}/services/${ACTIVE_SERVICE}/resources/${INACTIVE_RESOURCE}`,
+    { method: "DELETE" },
+  );
+  assert.equal(unlinkInactiveResource.status, 204);
 
   const linkRes = await fetch(
     `${editable}/services/${ACTIVE_SERVICE}/resources/${SECOND_ACTIVE_RESOURCE}`,
     { method: "PUT" },
   );
   assert.equal(linkRes.status, 204);
+
+  // Repeating PUT is idempotent (CON-02 §7.3).
+  const linkAgainRes = await fetch(
+    `${editable}/services/${ACTIVE_SERVICE}/resources/${SECOND_ACTIVE_RESOURCE}`,
+    { method: "PUT" },
+  );
+  assert.equal(linkAgainRes.status, 204);
 
   const linkedList = resourceListSchema.parse(
     await (

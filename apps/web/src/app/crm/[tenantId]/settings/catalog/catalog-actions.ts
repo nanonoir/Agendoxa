@@ -5,6 +5,7 @@ import {
   catalogIdempotencyKeySchema,
   createResourceRequestSchema,
   createServiceRequestSchema,
+  moneySchema,
   problemSchema,
   updateResourceRequestSchema,
   updateServiceRequestSchema,
@@ -59,7 +60,8 @@ function parseMoneyInput(raw: string): string | null {
   const trimmed = raw.trim().replace(",", ".");
   if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) return null;
   const [integer, decimals = ""] = trimmed.split(".");
-  return `${integer}.${decimals.padEnd(2, "0")}`;
+  const formatted = `${integer}.${decimals.padEnd(2, "0")}`;
+  return moneySchema.safeParse(formatted).success ? formatted : null;
 }
 
 function parseDurationInput(raw: string): number | null {
@@ -178,10 +180,10 @@ async function executeCommand(
       const price = parseMoneyInput(readString(form, "price"));
 
       const fieldErrors: Record<string, string> = {};
-      if (name.length < 1 || name.length > 120) {
+      if (name.length < 1 || name.length > 120 || name.includes("\u0000")) {
         fieldErrors.name = "Ingresá un nombre de entre 1 y 120 caracteres.";
       }
-      if (rawDescription.length > 2000) {
+      if (rawDescription.length > 2000 || rawDescription.includes("\u0000")) {
         fieldErrors.description =
           "La descripción no puede superar los 2000 caracteres.";
       }
@@ -191,7 +193,7 @@ async function executeCommand(
       }
       if (price === null) {
         fieldErrors.price =
-          "Ingresá un precio válido con hasta 2 decimales (por ejemplo, 7500.00).";
+          "Ingresá un precio válido sin ceros iniciales, de hasta 10 dígitos enteros y 2 decimales (por ejemplo, 7500.00).";
       }
       if (Object.keys(fieldErrors).length > 0) {
         return fail(
@@ -201,15 +203,18 @@ async function executeCommand(
       }
 
       if (command === "createService") {
-        const payload = createServiceRequestSchema.parse({
+        const parsed = createServiceRequestSchema.safeParse({
           name,
           description,
           durationMinutes: duration,
           price,
         });
+        if (!parsed.success) {
+          return fail("Corregí los campos marcados antes de guardar.");
+        }
         await createCatalogService(
           tenantId,
-          payload,
+          parsed.data,
           resolveIdempotencyKey(form),
         );
         return { kind: "ok", message: "Servicio creado." };
@@ -218,13 +223,16 @@ async function executeCommand(
       if (!uuidSchema.safeParse(targetId).success) {
         return fail("El servicio indicado no es válido.");
       }
-      const patch = updateServiceRequestSchema.parse({
+      const parsedPatch = updateServiceRequestSchema.safeParse({
         name,
         description,
         durationMinutes: duration,
         price,
       });
-      await updateCatalogService(tenantId, targetId, patch);
+      if (!parsedPatch.success) {
+        return fail("Corregí los campos marcados antes de guardar.");
+      }
+      await updateCatalogService(tenantId, targetId, parsedPatch.data);
       return {
         kind: "ok",
         message:
@@ -254,7 +262,7 @@ async function executeCommand(
       );
 
       const fieldErrors: Record<string, string> = {};
-      if (name.length < 1 || name.length > 120) {
+      if (name.length < 1 || name.length > 120 || name.includes("\u0000")) {
         fieldErrors.name = "Ingresá un nombre de entre 1 y 120 caracteres.";
       }
       if (kind !== "PROFESSIONAL" && kind !== "PHYSICAL") {
@@ -271,14 +279,17 @@ async function executeCommand(
         );
       }
 
-      const payload = createResourceRequestSchema.parse({
+      const parsed = createResourceRequestSchema.safeParse({
         name,
         kind,
         preferenceOrder: preferenceOrder.ok ? preferenceOrder.value : null,
       });
+      if (!parsed.success) {
+        return fail("Corregí los campos marcados antes de guardar.");
+      }
       await createCatalogResource(
         tenantId,
-        payload,
+        parsed.data,
         resolveIdempotencyKey(form),
       );
       return { kind: "ok", message: "Recurso creado." };
@@ -294,7 +305,7 @@ async function executeCommand(
       );
 
       const fieldErrors: Record<string, string> = {};
-      if (name.length < 1 || name.length > 120) {
+      if (name.length < 1 || name.length > 120 || name.includes("\u0000")) {
         fieldErrors.name = "Ingresá un nombre de entre 1 y 120 caracteres.";
       }
       if (!preferenceOrder.ok) {
@@ -308,11 +319,14 @@ async function executeCommand(
         );
       }
 
-      const patch = updateResourceRequestSchema.parse({
+      const parsedPatch = updateResourceRequestSchema.safeParse({
         name,
         preferenceOrder: preferenceOrder.ok ? preferenceOrder.value : null,
       });
-      await updateCatalogResource(tenantId, targetId, patch);
+      if (!parsedPatch.success) {
+        return fail("Corregí los campos marcados antes de guardar.");
+      }
+      await updateCatalogResource(tenantId, targetId, parsedPatch.data);
       return { kind: "ok", message: "Recurso actualizado." };
     }
 

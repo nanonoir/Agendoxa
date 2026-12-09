@@ -419,24 +419,6 @@ export function createMockCatalogHandler() {
         );
       }
       if (method === "PUT") {
-        if (!service.isActive) {
-          return sendProblem(
-            response,
-            422,
-            "rule_violation",
-            "Cannot link resources to an inactive service",
-            { reason: "inactive_service" },
-          );
-        }
-        if (!resource.isActive) {
-          return sendProblem(
-            response,
-            422,
-            "rule_violation",
-            "Cannot link an inactive resource",
-            { reason: "inactive_resource" },
-          );
-        }
         const linked = tenant.links.get(serviceId) ?? new Set();
         linked.add(resourceId);
         tenant.links.set(serviceId, linked);

@@ -126,7 +126,7 @@ Los cambios se guardan en memoria hasta reiniciar el mock. Los permisos de los d
 
 Con el mock levantado, agregá `CFG_02_MOCK_CATALOG=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
 
-- En el [escenario editable](http://localhost:3000/crm/00000000-0000-4000-8000-000000001040/settings/catalog) podés crear, editar y desactivar/reactivar servicios y recursos sin borrado destructivo, alternar **Mostrar inactivos** para ver históricos y vincular o desvincular recursos compatibles en cada servicio. Intentar vincular un recurso o servicio inactivo devuelve el error de regla de negocio (`422`).
+- En el [escenario editable](http://localhost:3000/crm/00000000-0000-4000-8000-000000001040/settings/catalog) podés crear, editar y desactivar/reactivar servicios y recursos sin borrado destructivo, alternar **Mostrar inactivos** para ver históricos y vincular o desvincular recursos compatibles en cada servicio (incluso sobre servicios o recursos inactivos para dejarlos preparados antes de reactivarlos).
 - En el [escenario de solo lectura](http://localhost:3000/crm/00000000-0000-4000-8000-000000001041/settings/catalog) podés consultar servicios, recursos y compatibilidades sin controles de edición; las mutaciones directas al mock responden `403 missing_permission`.
 
 Los cambios se guardan en memoria hasta reiniciar el mock. Usa los contratos compartidos de `@agendoxa/shared` (`CON-02 §7.3`) y sus fixtures. La integración con la API real depende de conectar `CatalogAdminController` ([CAT-01 #88](https://github.com/nanonoir/Agendoxa/issues/88)) junto con [IAM-02 #81](https://github.com/nanonoir/Agendoxa/issues/81) y [PLT-01 #85](https://github.com/nanonoir/Agendoxa/issues/85).
