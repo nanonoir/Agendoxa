@@ -6,7 +6,7 @@ Entregar los cuatro incrementos sobre `develop` sin activar Identity por defecto
 
 ## Planes y secuencia
 
-1. [IAM-02](iam-02-tenant-authorization.md): autoridad real sobre la sesión ya integrada.
+1. [IAM-02](../completed/iam-02-tenant-authorization.md): autoridad real sobre la sesión ya integrada; incremento local aceptado, código `d086c8f` (1.087 adiciones + 7 eliminaciones de código, pruebas y SQL; 2.613 adiciones de metadata).
 2. [PLT-01](plt-01-http-idempotency.md): primer consumidor real y primera migración del carril, siguiendo la precedencia sugerida en T-5.
 3. [AUD-01](aud-01-administrative-audit.md): base transaccional y persistencia separada de incidentes de login.
 4. [IAM-01](iam-01-operator-and-memberships.md): usa autorización y auditoría definitivas y conserva la unidad transaccional de IAM-03.
@@ -49,4 +49,4 @@ Decisiones aprobadas en el checkpoint de este carril (2026-12-09):
 | D3A | Email insensible al caso completo; política compartida, sin fusionar colisiones ni normalizar contraseñas. [Diseño de autenticación](../../design-docs/iam-03-authentication.md#ownership-and-persistence). |
 | D4A | PostgreSQL común y replay atómico solo donde el resultado se forma antes del commit; Catalog primero. [API-DM-10](../../design-docs/api-contracts.md#api-dm-10-state-changing-posts-require-an-idempotency-key). |
 
-La aprobación de este plan no sustituye la coordinación y revisión del repositorio ni autoriza publicación. Solo escalar incompatibilidades reales, decisiones de producto, seguridad irresoluble o bloqueos que requieran intervención. El primer incremento está en ejecución.
+La aprobación de este plan no sustituye la coordinación y revisión del repositorio ni autoriza publicación. Solo escalar incompatibilidades reales, decisiones de producto, seguridad irresoluble o bloqueos que requieran intervención. El primer incremento está aceptado localmente; la integración posterior no cierra #81.

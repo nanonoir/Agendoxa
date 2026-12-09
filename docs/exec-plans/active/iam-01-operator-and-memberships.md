@@ -2,7 +2,7 @@
 
 ## Objetivo y contexto
 
-Alta y administración del piloto conforme a G-5 y [diseño IAM-03](../../design-docs/iam-03-authentication.md): operador local acreditado, recuperación por operador, desactivación global solo por operador, sin invitaciones, sin HTTP público de instancia y sin trabajo de IAM-04/05. Consume [IAM-02](iam-02-tenant-authorization.md) y [AUD-01](aud-01-administrative-audit.md).
+Alta y administración del piloto conforme a G-5 y [diseño IAM-03](../../design-docs/iam-03-authentication.md): operador local acreditado, recuperación por operador, desactivación global solo por operador, sin invitaciones, sin HTTP público de instancia y sin trabajo de IAM-04/05. Consume [IAM-02](../completed/iam-02-tenant-authorization.md) y [AUD-01](aud-01-administrative-audit.md).
 
 ## Ejecución y aceptación
 

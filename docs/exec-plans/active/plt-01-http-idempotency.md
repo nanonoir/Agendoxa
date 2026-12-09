@@ -2,7 +2,7 @@
 
 ## Objetivo y contexto
 
-Aplicar [API-DM-10](../../design-docs/api-contracts.md#api-dm-10-state-changing-posts-require-an-idempotency-key) en `platform/http` con autoridad real de [IAM-02](iam-02-tenant-authorization.md), sin reemplazar la autoridad, los errores ni el protocolo del dueño del comando.
+Aplicar [API-DM-10](../../design-docs/api-contracts.md#api-dm-10-state-changing-posts-require-an-idempotency-key) en `platform/http` con autoridad real de [IAM-02](../completed/iam-02-tenant-authorization.md), sin reemplazar la autoridad, los errores ni el protocolo del dueño del comando.
 
 ## Ejecución y aceptación
 
