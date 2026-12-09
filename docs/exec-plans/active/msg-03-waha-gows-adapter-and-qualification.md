@@ -1,7 +1,7 @@
 # MSG-03 · WAHA/GOWS adapter and technical qualification (`INT-Q-05`)
 
 > **Issue:** [MSG-03 #112](https://github.com/nanonoir/Agendoxa/issues/112) · **Lane:** Carril B (Mensajería) · **Branch:** `feat/112-waha-gows-adapter` (branched from `origin/develop` at `b230997`, after PR #147 merged MSG-02 #111).
-> **Status:** Active (autonomous offline phase I1–I5 in progress; mandatory stop before real WhatsApp linking / live I6–I7).
+> **Status:** Active (offline phase I1–I5 approved; Pre-WhatsApp Checkpoint approved on 2026-12-08; live `INT-Q-05` qualification I6 in progress with authorized OnflowLabs test accounts).
 
 ## Objective
 
@@ -69,8 +69,8 @@ Inspecting `apps/api/test/conformance/messaging-transport.conformance.ts` on `or
   - [x] Simulated-HTTP end-to-end integration tests (`apps/api/test/messaging/waha-adapter.http-integration.spec.ts`).
   - [x] Explicit harness capability variants (`qrDeliveryMode: 'pull_only'`, `supportsDefinitiveDeliveryFailure: false`) in `apps/api/test/conformance/messaging-transport.conformance.ts` and `apps/api/test/conformance/waha-transport.conformance.spec.ts`.
 - [x] **I5:** `infra/docker-compose.waha-qual.yml`, `apps/api/test/qualification/{waha-webhook-receiver.ts,waha-webhook-receiver.spec.ts,waha-live-qualification.runner.ts,README.md}`, offline validations (Node `24.23.0` & Node `26.13.1`), pinned Docker `amd64` image pull/verification, independent review (`PASS_WITH_MINOR_NOTES`), and minor fixes applied + revalidated.
-- [ ] **Mandatory checkpoint (STOPPED HERE):** Present 10-point Pre-WhatsApp Checkpoint report; do NOT start WAHA sessions, scan QR, link WhatsApp, or run `I6`/`I7` without explicit authorization.
-- [ ] **I6 (gated):** Live `INT-Q-05` qualification against pinned WAHA/GOWS with authorized OnflowLabs test accounts.
+- [x] **Mandatory checkpoint (APPROVED 2026-12-08):** 10-point Pre-WhatsApp Checkpoint report approved by project owner; explicit authorization granted for live `I6` (`INT-Q-05`) and `I7` using authorized OnflowLabs test accounts (Number A for WAHA, Number B as test client counterparty) with local-only commits.
+- [ ] **I6 (in progress):** Live `INT-Q-05` qualification against pinned WAHA/GOWS with authorized OnflowLabs test accounts.
 - [ ] **I7 (gated):** Sanitized qualification report (`docs/references/waha-gows-qualification-report.md`), final validation, independent review, and ExecPlan archival if criteria are met.
 
 ## Validation log
