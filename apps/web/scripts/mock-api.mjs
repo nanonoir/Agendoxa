@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { problemSchema, publicServiceListSchema } from "@agendoxa/shared";
+import { handleMockAgenda } from "./mock-agenda.mjs";
 import { handleMockBookingPolicies } from "./mock-booking-policies.mjs";
 import { handleMockCalendars } from "./mock-calendars.mjs";
 import { handleMockBusinessProfile } from "./mock-business-profile.mjs";
@@ -37,6 +38,7 @@ const notFound = problemSchema.parse({
 });
 
 createServer(async (request, response) => {
+  if (await handleMockAgenda(request, response)) return;
   if (await handleMockWhatsAppSettings(request, response)) return;
   if (await handleMockStaffAccess(request, response)) return;
   if (await handleMockBookingPolicies(request, response)) return;
