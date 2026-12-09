@@ -61,6 +61,7 @@ import {
 } from '../src/modules/messaging/application/ports/index.js';
 import { MessagingWorkerService } from '../src/modules/messaging/application/use-cases/messaging-worker.service.js';
 import { OutboundDispatchService } from '../src/modules/messaging/application/use-cases/outbound-dispatch.service.js';
+import { ConversationOrchestrationService } from '../src/workflows/messaging/conversation-orchestration.service.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
 import {
   JOB_OBSERVABILITY_PORT,
@@ -242,6 +243,8 @@ describe('MSG-05 durable intake, 5s grouping, pg-boss worker & outbound correlat
       .useValue(workerService)
       .overrideProvider(MESSAGING_TRANSPORT_PORT)
       .useValue(hybridTransport)
+      .overrideProvider(ConversationOrchestrationService)
+      .useValue({ onModuleInit() {} })
       .compile();
 
     app = moduleRef.createNestApplication({ rawBody: true });
