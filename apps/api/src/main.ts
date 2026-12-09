@@ -8,7 +8,7 @@ const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { rawBody: true });
   configureHttp(app);
   app.enableShutdownHooks();
   await app.listen(process.env.PORT ?? 3001);

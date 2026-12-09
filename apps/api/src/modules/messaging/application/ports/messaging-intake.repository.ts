@@ -1,0 +1,397 @@
+// Outbound persistence port for durable intake, batching, delivery correlation,
+// outbound dispatches, and restart reconciliation (MSG-05/07).
+// Plain TypeScript only: zero NestJS or Drizzle imports.
+
+import type {
+  ChannelConnectionStatus,
+  ChannelLifecycle,
+  ConversationControlMode,
+  ConversationHandoffKind,
+  HandoffPresetMinutes,
+  MessageAuthorKind,
+  MessageContentKind,
+  MessageDirection,
+  OutboundDispatchStatus,
+} from '@agendoxa/shared';
+import type { TransactionScope } from '../../../../platform/transactions/transaction-runner.js';
+import type {
+  DeliveryState,
+  FailureEvidence,
+} from './messaging-transport.port.js';
+
+export interface ConversationRowState {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly connectionId: string;
+  readonly externalIdentityId: string;
+  readonly externalSenderId: string;
+  readonly customerId: string | null;
+  readonly controlMode: ConversationControlMode;
+  readonly handoffKind: ConversationHandoffKind;
+  readonly handoffExpiresAt: Date | null;
+  readonly handoffGeneration: number;
+  readonly takenOverByMembershipId: string | null;
+  readonly lastHumanReplyAt: Date | null;
+  readonly lastHandbackAt: Date | null;
+  readonly ambiguitySuspended: boolean;
+  readonly ambiguitySuspendedAt: Date | null;
+  readonly ambiguityReason: string | null;
+  readonly escalationReason: string | null;
+  readonly escalationSummary: string | null;
+  readonly controlRevision: number;
+  readonly inboundGeneration: number;
+  readonly groupJobId: string | null;
+  readonly aiReturnJobId: string | null;
+  readonly activeBatchId: string | null;
+  readonly lastMessageAt: Date | null;
+}
+
+export interface TenantAiState {
+  readonly aiEnabled: boolean;
+  readonly aiDisabledUntil: Date | null;
+}
+
+export interface PersistedMessageRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly connectionId: string;
+  readonly conversationId: string;
+  readonly direction: MessageDirection;
+  readonly authorKind: MessageAuthorKind;
+  readonly providerMessageId: string | null;
+  readonly occurredAt: Date;
+  readonly receivedAt: Date;
+}
+
+export type InsertMessageOutcome =
+  | { readonly kind: 'stored'; readonly message: PersistedMessageRecord }
+  | { readonly kind: 'duplicate'; readonly messageId: string };
+
+export interface ConversationBatchRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly connectionId: string;
+  readonly conversationId: string;
+  readonly inboundGeneration: number;
+  readonly controlRevision: string;
+  readonly messageIds: readonly string[];
+  readonly status:
+    'READY' | 'RUNNING' | 'COMPLETED' | 'SUPERSEDED' | 'HANDED_OFF' | 'FAILED';
+  readonly draftId: string | null;
+  readonly draftText: string | null;
+  readonly summaryId: string | null;
+  readonly failureCode: string | null;
+  readonly deadlineAt: Date;
+}
+
+export interface OutboundDispatchRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly connectionId: string;
+  readonly conversationId: string;
+  readonly messageId: string | null;
+  readonly batchId: string | null;
+  readonly sourceKind: 'AI_REPLY' | 'CRM_MANUAL';
+  readonly authorMembershipId: string | null;
+  readonly recipientExternalId: string;
+  readonly body: string;
+  readonly attemptId: string;
+  readonly correlationRef: string;
+  readonly authorizationRevision: string;
+  readonly dispatchStatus: OutboundDispatchStatus;
+  readonly suppressionReason: string | null;
+  readonly rejectionCode: string | null;
+  readonly providerMessageId: string | null;
+  readonly needsAttention: boolean;
+  readonly deliveryContradiction: boolean;
+  readonly idempotencyKey: string | null;
+  readonly submittedAt: Date | null;
+  readonly lastStatusAt: Date | null;
+}
+
+export type ClaimDispatchResult =
+  | {
+      readonly kind: 'ready_to_submit';
+      readonly dispatch: OutboundDispatchRecord;
+      readonly providerInstanceKey: string;
+    }
+  | {
+      readonly kind: 'suppressed';
+      readonly dispatch: OutboundDispatchRecord;
+      readonly reason: string;
+    }
+  | {
+      readonly kind: 'already_terminal_or_inflight';
+      readonly dispatch: OutboundDispatchRecord;
+    }
+  | {
+      readonly kind: 'blocked_manual';
+      readonly reason:
+        'connection_paused' | 'connection_retired' | 'connection_not_ready';
+    }
+  | { readonly kind: 'not_found' };
+
+export interface DueRecoveryTarget {
+  readonly tenantId: string;
+  readonly dispatchId: string;
+}
+
+export interface DueConversationGroupTarget {
+  readonly tenantId: string;
+  readonly conversationId: string;
+  readonly inboundGeneration: number;
+  readonly dueAt: Date;
+}
+
+export interface DueHandoffExpiryTarget {
+  readonly tenantId: string;
+  readonly conversationId: string;
+  readonly handoffGeneration: number;
+  readonly dueAt: Date;
+}
+
+export interface MessagingIntakeRepository {
+  readTenantAiState(
+    scope: TransactionScope,
+    tenantId: string,
+  ): Promise<TenantAiState>;
+
+  findOrCreateConversationForUpdate(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly connectionId: string;
+      readonly externalIdentityId: string;
+      readonly externalSenderId: string;
+      readonly customerId: string | null;
+      readonly now: Date;
+    },
+  ): Promise<ConversationRowState>;
+
+  findConversationForUpdate(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+  ): Promise<ConversationRowState | null>;
+
+  findOutboundDispatchByProviderMessageId(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    providerMessageId: string,
+  ): Promise<OutboundDispatchRecord | null>;
+
+  insertMessage(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly connectionId: string;
+      readonly conversationId: string;
+      readonly direction: MessageDirection;
+      readonly authorKind: MessageAuthorKind;
+      readonly technicalOrigin: string;
+      readonly authorshipEvidence: string;
+      readonly authorMembershipId?: string | null;
+      readonly providerMessageId?: string | null;
+      readonly quotedProviderMessageId?: string | null;
+      readonly contentKind: MessageContentKind;
+      readonly body?: string | null;
+      readonly mediaRef?: string | null;
+      readonly declaredMimeType?: string | null;
+      readonly providerContentType?: string | null;
+      readonly providerSentAt?: Date | null;
+      readonly receivedAt: Date;
+      readonly timelinessInstant: Date;
+      readonly timelinessBasis: 'PROVIDER_SENT_AT' | 'RECEIVED_AT';
+      readonly occurredAt: Date;
+      readonly eligibleForAi: boolean;
+    },
+  ): Promise<InsertMessageOutcome>;
+
+  updateConversationState(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+    patch: {
+      readonly customerId?: string | null;
+      readonly controlMode?: ConversationControlMode;
+      readonly handoffKind?: ConversationHandoffKind;
+      readonly handoffExpiresAt?: Date | null;
+      readonly handoffGeneration?: number;
+      readonly takenOverByMembershipId?: string | null;
+      readonly lastHumanReplyAt?: Date | null;
+      readonly lastHandbackAt?: Date | null;
+      readonly ambiguitySuspended?: boolean;
+      readonly ambiguitySuspendedAt?: Date | null;
+      readonly ambiguityReason?: string | null;
+      readonly escalationReason?: string | null;
+      readonly escalationSummary?: string | null;
+      readonly controlRevision?: number;
+      readonly inboundGeneration?: number;
+      readonly groupJobId?: string | null;
+      readonly aiReturnJobId?: string | null;
+      readonly activeBatchId?: string | null;
+      readonly lastMessageAt?: Date | null;
+      readonly now: Date;
+    },
+  ): Promise<ConversationRowState>;
+
+  /**
+   * Atomically groups all unbatched `eligibleForAi = true` messages for
+   * `(conversationId, expectedGeneration)` into a `conversation_batches` row.
+   */
+  createReadyBatchForGeneration(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly connectionId: string;
+      readonly conversationId: string;
+      readonly expectedGeneration: number;
+      readonly controlRevision: string;
+      readonly deadlineAt: Date;
+      readonly now: Date;
+    },
+  ): Promise<ConversationBatchRecord | null>;
+
+  findBatchById(
+    scope: TransactionScope,
+    tenantId: string,
+    batchId: string,
+  ): Promise<ConversationBatchRecord | null>;
+
+  updateBatchStatus(
+    scope: TransactionScope,
+    tenantId: string,
+    batchId: string,
+    patch: {
+      readonly status: ConversationBatchRecord['status'];
+      readonly draftId?: string | null;
+      readonly draftText?: string | null;
+      readonly summaryId?: string | null;
+      readonly failureCode?: string | null;
+      readonly now: Date;
+    },
+  ): Promise<void>;
+
+  createOutboundDispatch(
+    scope: TransactionScope,
+    input: {
+      readonly id: string;
+      readonly tenantId: string;
+      readonly connectionId: string;
+      readonly conversationId: string;
+      readonly messageId?: string | null;
+      readonly batchId?: string | null;
+      readonly sourceKind: 'AI_REPLY' | 'CRM_MANUAL';
+      readonly authorMembershipId?: string | null;
+      readonly recipientExternalId: string;
+      readonly body: string;
+      readonly attemptId: string;
+      readonly correlationRef: string;
+      readonly authorizationRevision: string;
+      readonly idempotencyKey?: string | null;
+      readonly now: Date;
+    },
+  ): Promise<OutboundDispatchRecord>;
+
+  findOutboundDispatchByIdempotencyKey(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+    idempotencyKey: string,
+  ): Promise<OutboundDispatchRecord | null>;
+
+  findOutboundDispatchById(
+    scope: TransactionScope,
+    tenantId: string,
+    dispatchId: string,
+  ): Promise<OutboundDispatchRecord | null>;
+
+  /**
+   * TX1 (Submission linearization point): locks connection + conversation +
+   * dispatch, rechecks all applicable controls, and transitions either to
+   * permanent `SUPPRESSED` or to `SUBMITTING` before any external I/O.
+   */
+  claimDispatchForSubmission(
+    scope: TransactionScope,
+    tenantId: string,
+    dispatchId: string,
+    now: Date,
+  ): Promise<ClaimDispatchResult>;
+
+  /** TX2: records the transport result after `sendText` returns. */
+  recordSubmissionOutcome(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly dispatchId: string;
+      readonly outcome:
+        | {
+            readonly kind: 'accepted';
+            readonly providerMessageId: string;
+            readonly acceptedAt: Date;
+          }
+        | {
+            readonly kind: 'rejected';
+            readonly rejectionCode: string;
+            readonly occurredAt: Date;
+          }
+        | {
+            readonly kind: 'unknown';
+            readonly occurredAt: Date;
+          };
+      readonly now: Date;
+    },
+  ): Promise<OutboundDispatchRecord>;
+
+  /** Monotonically reconciles a `message.ack` or `recoverStatus` observation. */
+  applyDeliveryUpdate(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly connectionId: string;
+      readonly providerMessageId?: string;
+      readonly dispatchId?: string;
+      readonly state: DeliveryState;
+      readonly failureEvidence?: FailureEvidence;
+      readonly occurredAt: Date;
+      readonly now: Date;
+    },
+  ): Promise<OutboundDispatchRecord | null>;
+
+  /** Reads connection metadata needed inside intake/handoff transactions. */
+  readConnectionRuntimeControl(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+  ): Promise<{
+    readonly id: string;
+    readonly providerInstanceKey: string;
+    readonly lifecycle: ChannelLifecycle;
+    readonly status: ChannelConnectionStatus;
+    readonly aiEnabled: boolean;
+    readonly handoffPresetMinutes: HandoffPresetMinutes;
+    readonly ambiguitySuspensionEnabled: boolean;
+  } | null>;
+
+  // Owner-level reconciliation queries (return IDs only; re-verified inside tenant tx).
+  listStuckSubmittingDispatches(
+    cutoff: Date,
+    limit?: number,
+  ): Promise<DueRecoveryTarget[]>;
+  listUnknownDispatchesForRecovery(
+    limit?: number,
+  ): Promise<DueRecoveryTarget[]>;
+  listDueHandoffExpiries(
+    now: Date,
+    limit?: number,
+  ): Promise<DueHandoffExpiryTarget[]>;
+  listDueUngroupedConversations(
+    quietBefore: Date,
+    limit?: number,
+  ): Promise<DueConversationGroupTarget[]>;
+}
+
+export const MESSAGING_INTAKE_REPOSITORY = Symbol(
+  'MESSAGING_INTAKE_REPOSITORY',
+);

@@ -17,6 +17,8 @@ export const JOB_KINDS = [
   'conversation.group.v1',
   'conversation.batch-ready.v1',
   'conversation.ai-return.v1',
+  'conversation.reply-dispatch.v1',
+  'conversation.status-recovery.v1',
   'evidence.screen.v1',
   'evidence.screening-timeout.v1',
   'customer.deletion-execute.v1',
