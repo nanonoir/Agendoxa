@@ -1,12 +1,59 @@
 "use client";
 
-import { useActionState, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { useActionState, useRef, useState, type ReactNode } from "react";
 import {
   roleNameLimit,
   type StaffPermission,
   type StaffRole,
 } from "@/lib/api/staff-access-contract.mjs";
-import type { StaffAction, StaffResult } from "./staff-actions";
+import {
+  buildStaffRequest,
+  type StaffCommand,
+  type StaffResult,
+} from "@/lib/api/staff-request";
+import { updateStaffAccess } from "./staff-actions";
+import {
+  writeStaffFromBrowser,
+  type PendingKey,
+  type StaffOutcome,
+} from "./staff-client";
+
+/**
+ * In real mode, the form is bound to the user verified at render time.
+ * A null user ID selects the CFG-05 mock server action.
+ */
+export interface StaffTarget {
+  tenantId: string;
+  command: StaffCommand;
+  id: string;
+  expectedUserId: string | null;
+}
+
+async function runStaff(
+  target: StaffTarget,
+  previous: StaffResult | null,
+  data: FormData,
+  pending: { current: PendingKey | null },
+): Promise<StaffOutcome> {
+  if (target.expectedUserId === null) {
+    return updateStaffAccess(
+      target.tenantId,
+      target.command,
+      target.id,
+      previous,
+      data,
+    );
+  }
+  const request = buildStaffRequest(target.command, target.id, data);
+  if (!request.ok) return { kind: "error", message: request.message };
+  return writeStaffFromBrowser(
+    target.tenantId,
+    target.expectedUserId,
+    request,
+    pending,
+  );
+}
 
 const control =
   "min-h-11 w-full min-w-0 rounded-md border border-border bg-background px-3 text-sm";
@@ -25,24 +72,32 @@ function useStaffDraft<T>(persistedValue: T, revision: string) {
 }
 
 function StaffForm({
-  action,
+  target,
   submitLabel,
   children,
   onSuccess,
   secondary = false,
 }: {
-  action: StaffAction;
+  target: StaffTarget;
   submitLabel: string;
   children?: ReactNode;
   onSuccess?: () => void;
   secondary?: boolean;
 }) {
+  const router = useRouter();
+  const pendingKey = useRef<PendingKey | null>(null);
   const [result, submit, pending] = useActionState<
     StaffResult | null,
     FormData
   >(async (previous, data) => {
-    const next = await action(previous, data);
-    if (next.kind === "ok") onSuccess?.();
+    const next = await runStaff(target, previous, data, pendingKey);
+    if (next.kind === "ok") {
+      onSuccess?.();
+      // The mock's server action revalidates the page itself.
+      if (target.expectedUserId !== null) router.refresh();
+    }
+    if ("signedOut" in next && next.signedOut)
+      router.replace("/login?reason=expired");
     return next;
   }, null);
   const button = secondary
@@ -69,10 +124,10 @@ function StaffForm({
 }
 
 export function RoleNameForm({
-  action,
+  target,
   initialName,
 }: {
-  action: StaffAction;
+  target: StaffTarget;
   initialName?: string;
 }) {
   const persistedName = initialName ?? "";
@@ -80,7 +135,7 @@ export function RoleNameForm({
   const creating = initialName === undefined;
   return (
     <StaffForm
-      action={action}
+      target={target}
       submitLabel={creating ? "Crear rol" : "Guardar nombre"}
       onSuccess={creating ? () => setName("") : undefined}
     >
@@ -100,11 +155,11 @@ export function RoleNameForm({
 }
 
 export function RolePermissionsForm({
-  action,
+  target,
   catalog,
   initialPermissions,
 }: {
-  action: StaffAction;
+  target: StaffTarget;
   catalog: StaffPermission[];
   initialPermissions: string[];
 }) {
@@ -114,7 +169,7 @@ export function RolePermissionsForm({
     permissionsRevision,
   );
   return (
-    <StaffForm action={action} submitLabel="Guardar permisos">
+    <StaffForm target={target} submitLabel="Guardar permisos">
       <fieldset className="grid gap-2 sm:grid-cols-2">
         <legend className="mb-2 text-sm font-medium">Permisos del rol</legend>
         {catalog.map((permission) => (
@@ -146,17 +201,17 @@ export function RolePermissionsForm({
 }
 
 export function MembershipRoleForm({
-  action,
+  target,
   roleId,
   roles,
 }: {
-  action: StaffAction;
+  target: StaffTarget;
   roleId: string;
   roles: StaffRole[];
 }) {
   const [selected, setSelected] = useStaffDraft(roleId, roleId);
   return (
-    <StaffForm action={action} submitLabel="Guardar rol">
+    <StaffForm target={target} submitLabel="Guardar rol">
       <label className="grid gap-1 text-sm">
         Rol de la membresía
         <select
@@ -181,8 +236,8 @@ export function MembershipRoleForm({
   );
 }
 
-export function DeactivateMembershipForm({ action }: { action: StaffAction }) {
+export function DeactivateMembershipForm({ target }: { target: StaffTarget }) {
   return (
-    <StaffForm action={action} submitLabel="Desactivar membresía" secondary />
+    <StaffForm target={target} submitLabel="Desactivar membresía" secondary />
   );
 }

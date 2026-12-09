@@ -62,7 +62,11 @@ const CSRF_REQUIRED_METHODS: ReadonlySet<SameOriginMethod> = new Set([
 ]);
 
 export function newIdempotencyKey(): string {
-  return crypto.randomUUID();
+  // This also works on HTTP development origins without randomUUID.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
 }
 
 function assertSameOriginApiPath(path: string): URL {

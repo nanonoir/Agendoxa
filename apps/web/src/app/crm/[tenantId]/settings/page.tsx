@@ -7,6 +7,7 @@ import { catalogMockEnabled } from "@/lib/api/mock-catalog";
 import { staffMockEnabled } from "@/lib/api/mock-staff-access";
 import { whatsappMockEnabled } from "@/lib/api/mock-whatsapp-settings";
 import { whatsappDemoTenants } from "@/lib/api/whatsapp-contract.mjs";
+import { isLegacyUnauthenticatedDemo } from "@/lib/api/session";
 import {
   getBusinessProfile,
   getBusinessProfilePermissions,
@@ -35,7 +36,7 @@ export default async function SettingsPage({
       href: `/crm/${tenantId}/settings/policies`,
       label: "Políticas de reserva y asignación",
     },
-    staffMockEnabled() && {
+    (staffMockEnabled() || !isLegacyUnauthenticatedDemo()) && {
       href: `/crm/${tenantId}/settings/staff`,
       label: "Roles, permisos y membresías",
     },
