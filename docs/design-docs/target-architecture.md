@@ -1,7 +1,7 @@
 # Agendoxa — Architecture: Modular Booking and Customer Service Platform
 
 > **Version:** 1.2 · **Date:** November 4, 2026 · **Status:** Reconciled architecture proposal for team review; not implemented
-> **MSG-01 (2026-12-07):** the WhatsApp provider, connections, handoff and CRM notices in this file follow [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md). Both are `Proposed`. Updating this proposal is not the team vote, does not certify WAHA, and does not mean those components exist.
+> **MSG-01:** the WhatsApp provider, connections, handoff and CRM notices in this file follow the accepted [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md). Acceptance does not ratify the rest of this architecture, certify WAHA, or mean those components exist.
 > **Project:** Devlights bootcamp · Shared codebase with independently operated deployments.  
 > **Product scope:** [`mvp.md`](../product-specs/mvp.md) v0.3
 > **Functional references (UC-01):** [`uc-01/actors.md`](../product-specs/uc-01/actors.md) and [`uc-01/flows.md`](../product-specs/uc-01/flows.md)  
@@ -81,7 +81,7 @@ flowchart TB
 | Exclusive scheduling | **PostgreSQL `tstzrange`, GiST / `btree_gist` where applicable** | Database-enforced overlap protection for exclusive resources, including blocking claims. |
 | Durable background work | **pg-boss** | Hold expiry, five-minute waitlist offers, deferred external reminders, retries and reconciliation. Conversation expiry is a persisted instant, not one timer per reply. Internal CRM notices do not require it unless their projection does ([ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md)). |
 | Conversational agent | **LangGraph.js** | One shared graph and typed, authorized tools. Checkpoints stay isolated by tenant and conversation. |
-| WhatsApp pilot | **WAHA on a private network; GOWS only after qualification** | Sole MVP provider behind a neutral port ([ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md), `Proposed`). No automatic provider, engine or number switch. Not implemented and not certified by this document. |
+| WhatsApp pilot | **WAHA on a private network; GOWS only after qualification** | Sole MVP provider behind a neutral port ([ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md), `Accepted`). No automatic provider, engine or number switch. Not implemented and not certified by this document. |
 | MVP payments | **Manual bank/wallet transfers and cash** | Staff/Admin verify actual accreditation; no integrated payment gateway. |
 | Deployment | **Docker Compose** | Reproducible local setup and independent installations. |
 | CI / images | **GitHub Actions + GHCR** | Targeted checks and versioned container artifacts. |
@@ -387,7 +387,7 @@ The LLM is **an orchestrator and conversation interface**, not an independent bu
 
 ### 10.2 Messaging Adapter, Connections, and Handoff
 
-Proposed in [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md); pending team vote. Not implemented. Module edges are in [CON-01 §5.4](./modules.md#54-channel-limits-proposed-by-msg-01).
+Accepted in [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md). Not implemented. Module edges are in [CON-01 §5.4](./modules.md#54-channel-limits-agreed-in-msg-01).
 
 - Messaging owns the neutral port. The MVP adapter is WAHA, run separately on a private network. GOWS is the initial engine only if MSG-03 qualifies it. There is no automatic switch of provider, engine or number. A private network does not replace webhook authentication or authorization. Provider failure leaves CRM and bookings usable. This document does not certify WAHA. A commercial pilot also requires reliable detection of native human replies; CRM takeover does not replace that gate. Real traffic stays on OnflowLabs and explicitly authorized numbers.
 - Verify the webhook over the raw body before using event fields. Bind the event to one current connection. Deduplicate by stable identity and connection scope. A late event from a retired binding does not enter under a new assignment; if it cannot be distinguished safely, do not route it. Do not assume provider order, history coverage or idempotent resend.
@@ -515,7 +515,7 @@ The repository foundation is ready when:
 
 ## Proposed Architecture Summary
 
-> **Architecture for team review, not an implementation claim:** A NestJS modular monolith with pragmatic hexagonal boundaries; a feature-first Next.js mobile-first CRM and informational landing; PostgreSQL/Drizzle as the transactional source of truth; pg-boss for durable work; WAHA on a private network, behind a neutral port, plus bounded LangGraph tools for WhatsApp self-service; human-verified commercial payments and a shared physical cash register; pnpm/Turborepo and Docker Compose for independent deployments. [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md) stay `Proposed` until the team vote. There is no automatic provider fallback.
+> **Architecture for team review, not an implementation claim:** A NestJS modular monolith with pragmatic hexagonal boundaries; a feature-first Next.js mobile-first CRM and informational landing; PostgreSQL/Drizzle as the transactional source of truth; pg-boss for durable work; WAHA on a private network, behind a neutral port, plus bounded LangGraph tools for WhatsApp self-service; human-verified commercial payments and a shared physical cash register; pnpm/Turborepo and Docker Compose for independent deployments. [ADR-0002](./decisions/ADR-0002-whatsapp-provider-strategy.md) and [ADR-0003](./decisions/ADR-0003-whatsapp-connections-and-handoff.md) are `Accepted`. There is no automatic provider fallback.
 >
 > **Central invariant:** No channel or agent duplicates the booking domain, grants itself extra authority, or bypasses transactional exclusive-occupancy controls.
 >

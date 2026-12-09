@@ -34,11 +34,11 @@ El diseño y sus límites están en la [propuesta de arquitectura](docs/design-d
 | Actual | Previsto en la propuesta, no implementado |
 |---|---|
 | Node.js 24, pnpm workspaces, Turborepo, TypeScript | Trabajos con pg-boss |
-| Next.js, React y Tailwind CSS | WAHA en red privada y LangGraph para WhatsApp e IA; propuesta pendiente de voto, sin servicio local |
+| Next.js, React y Tailwind CSS | WAHA en red privada y LangGraph para WhatsApp e IA, sin servicio local de WhatsApp |
 | NestJS, Zod, Vitest y Supertest; PostgreSQL 18, Drizzle y Compose local | Despliegue continuo (CD) |
 | Prettier, ESLint (web), oxlint y workflow de CI en GitHub Actions para PRs a `staging` y `main` | |
 
-> **Proveedor de WhatsApp:** el objetivo de planificación es **WAHA**, en red privada y sin fallback ([roadmap, G-2](docs/references/roadmap.md#22-ajustes-aprobados-tras-la-auditoría-grill-me-del-6-de-diciembre-de-2026)). [ADR-0002](docs/design-docs/decisions/ADR-0002-whatsapp-provider-strategy.md) y [ADR-0003](docs/design-docs/decisions/ADR-0003-whatsapp-connections-and-handoff.md) siguen `Proposed`. El voto del equipo está pendiente: no autoriza implementación ni certifica WAHA. Evolution API/Baileys no es el proveedor objetivo. No hay adaptador en el código.
+> **Proveedor de WhatsApp:** **WAHA**, en red privada y sin fallback ([roadmap, G-2](docs/references/roadmap.md#22-ajustes-aprobados-tras-la-auditoría-grill-me-del-6-de-diciembre-de-2026)). [ADR-0002](docs/design-docs/decisions/ADR-0002-whatsapp-provider-strategy.md) y [ADR-0003](docs/design-docs/decisions/ADR-0003-whatsapp-connections-and-handoff.md) están `Accepted`. El acuerdo no certifica WAHA ni entrega el adaptador. Evolution API/Baileys no es el proveedor objetivo.
 
 ## Arranque local
 
@@ -85,9 +85,19 @@ Después de `pnpm install --frozen-lockfile`, ejecutá estos comandos desde la r
 
 Para volver a la API real, quitá el valor de `API_BASE_URL` o apuntalo a la API y reiniciá la web. La web usa el mismo cliente en ambos casos.
 
-Para sumar un endpoint cuando tenga un esquema en `@agendoxa/shared`, agregá un adaptador en [`apps/web/src/lib/api`](apps/web/src/lib/api) que llame a `requestJson`, valide la respuesta y decida qué hacer con los status del endpoint. En [`mock-api.mjs`](apps/web/scripts/mock-api.mjs), agregá el mismo método y ruta que en la API real y validá el ejemplo con ese mismo esquema. El mock actual solo simula el catálogo público; no incluye `/me` ni sesión.
+Para sumar un endpoint cuando tenga un esquema en `@agendoxa/shared`, agregá un adaptador en [`apps/web/src/lib/api`](apps/web/src/lib/api) que llame a `requestJson`, valide la respuesta y decida qué hacer con los status del endpoint. En [`mock-api.mjs`](apps/web/scripts/mock-api.mjs), agregá el mismo método y ruta que en la API real y validá el ejemplo con ese mismo esquema.
 
 El ejemplo exitoso del catálogo vive en [`packages/shared/fixtures/public-service-list.success.json`](packages/shared/fixtures/public-service-list.success.json), fuera de `src` y de los exports del paquete. Lo consumen el mock, que lo valida con `publicServiceListSchema` al arrancar, y la prueba de contrato [`catalog-contract.spec.ts`](apps/api/src/modules/catalog/catalog-contract.spec.ts) de `pnpm test`, que falla si deja de cumplir el esquema. Ambos lo leen con una ruta relativa a su propio archivo. Las pruebas de negocio conservan sus datos y no comparan la API con este ejemplo. Compartí otro ejemplo solo cuando la web y el backend necesiten la misma respuesta válida de un contrato de `@agendoxa/shared`; los casos de error del mock, como su 404, y los datos del seed o de cada test siguen siendo locales.
+
+#### Perfil del negocio con datos de prueba (CFG-01)
+
+Con el mock levantado como arriba, agregá `CFG_01_MOCK_PROFILE=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
+
+- [Perfil editable](http://localhost:3000/crm/00000000-0000-4000-8000-000000000103/settings) para cambiar el nombre y la marca. Dejá la marca vacía para borrarla. Los cambios se guardan en memoria hasta reiniciar el mock.
+- [Perfil de solo lectura](http://localhost:3000/crm/00000000-0000-4000-8000-000000000104/settings) para comprobar el escenario sin permiso de edición.
+- [Perfil inexistente](http://localhost:3000/crm/00000000-0000-4000-8000-000000000199/settings) para comprobar el error de carga. Si detenés el mock y recargás, aparece el error de conexión con la opción de reintentar.
+
+La demo requiere `next dev` y el origen local indicado. Su endpoint `/me` devuelve permisos sintéticos para esos dos perfiles. La sesión y la integración con datos reales dependen de [IAM-05 #84](https://github.com/nanonoir/Agendoxa/issues/84).
 
 ### Comandos
 
@@ -182,7 +192,7 @@ El [roadmap del incremento funcional 01](docs/references/roadmap.md) ordena el t
 | **Agus** · [EPIC-11](https://github.com/nanonoir/Agendoxa/issues/77) CRM operativo y [#74](https://github.com/nanonoir/Agendoxa/issues/74) | #74 y [OPE-01](https://github.com/nanonoir/Agendoxa/issues/97) con mocks | `pnpm --filter @agendoxa/web mock:api` y los fixtures de `packages/shared/fixtures/` que publica cada dueño de API | Lecturas de agenda y disponibilidad de Gonza; sesión de IAM-03 |
 | **Nuria** · [EPIC-12](https://github.com/nanonoir/Agendoxa/issues/78) CRM administrativo y acceso | [ACC-01](https://github.com/nanonoir/Agendoxa/issues/102), [CFG-01](https://github.com/nanonoir/Agendoxa/issues/103) y [CFG-02](https://github.com/nanonoir/Agendoxa/issues/104) con mocks | `mock:api` y el contrato de sesión de IAM-03 con `rewrites` de Next hacia `/api` | Sesión, `/me` y catálogo reales a medida que se publican |
 
-- **Gates:** solo bloquean implementación #74 (escrituras reales), las votaciones de los ADRs de MSG-01 y JOB-01, y el contrato de sesión de IAM-03 ([roadmap §5](docs/references/roadmap.md#5-gates-y-dependencias-que-bloquean)). Lo demás se integra cuando la dependencia está lista. La propuesta MSG-01, pendiente de voto, no pone a NOT-01 detrás de WAHA ni de pg-boss, salvo que la proyección recuperable necesite la cola.
+- **Gates:** consultá el [roadmap §5](docs/references/roadmap.md#5-gates-y-dependencias-que-bloquean) para #74 (escrituras reales), el contrato de sesión de IAM-03 y las demás dependencias. La ratificación de MSG-01 ya no bloquea mensajería; las dependencias reales siguen aplicando. NOT-01 no espera WAHA ni pg-boss, salvo que la proyección recuperable necesite la cola.
 - **Ownership:** las asignaciones actuales se mantienen, incluidas [IAM-02](https://github.com/nanonoir/Agendoxa/issues/81) y [PLT-01](https://github.com/nanonoir/Agendoxa/issues/85). Una reasignación solo se coordina y se registra en el issue correspondiente cuando existe un bloqueo concreto.
 - **Avisar no es pedir permiso:** seguí con lo que no está bloqueado y aplicá [Coordinación y conflictos](CONTRIBUTING.md#coordinación-y-conflictos).
 - La validación de los cuatro carriles ([INT-04 #55](https://github.com/nanonoir/Agendoxa/issues/55)) quedó integrada en `develop` con el [PR #72](https://github.com/nanonoir/Agendoxa/pull/72); la matriz y la evidencia están en el [plan completado](docs/exec-plans/completed/int-04-four-lane-validation.md).
