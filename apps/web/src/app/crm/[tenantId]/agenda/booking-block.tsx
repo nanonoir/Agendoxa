@@ -21,23 +21,29 @@ export function BookingBlock({
   const note = bookingNote(booking, timeZone, now);
   const terminal =
     booking.status === "COMPLETED" || booking.status === "NO_SHOW";
+  const short = minutes < 30;
+  const start = clock(booking.startAt, timeZone);
+  const end = clock(booking.endAt, timeZone);
+  const endTime = (
+    <>
+      –<time dateTime={booking.endAt}>{end}</time>
+    </>
+  );
   const time = (
     <p className="shrink-0 font-mono whitespace-nowrap">
-      <time dateTime={booking.startAt}>{clock(booking.startAt, timeZone)}</time>
-      {minutes >= 30 ? (
-        <>
-          –
-          <time dateTime={booking.endAt}>{clock(booking.endAt, timeZone)}</time>
-        </>
-      ) : null}
+      <time dateTime={booking.startAt}>{start}</time>
+      {short ? <span className="sr-only">{endTime}</span> : endTime}
     </p>
   );
 
-  // Its height is its duration, so a short booking uses one row and what
-  // does not fit is clipped; screen readers still get every line.
+  // Its height is its duration. A short booking shows one row (start, name
+  // and status); its end time, service and note stay in the DOM as sr-only
+  // text and in the title. A long booking clips whatever does not fit.
   return (
     <article
-      title={`${name}, ${booking.service.name}`}
+      title={`${name}, ${booking.service.name}, ${start}–${end}${
+        note ? `. ${note}` : ""
+      }`}
       className={`h-full overflow-hidden rounded-md border px-2 py-1 text-xs leading-4 ${
         booking.status === "HOLD"
           ? "border-dashed border-accent bg-background"
@@ -46,10 +52,14 @@ export function BookingBlock({
             : "border-border bg-background"
       }`}
     >
-      {minutes < 30 ? (
+      {short ? (
         <div className="flex items-center gap-1.5">
           {time}
           <h3 className="min-w-0 flex-1 truncate font-semibold">{name}</h3>
+          <p className="sr-only">
+            {booking.service.name}
+            {note ? `. ${note}` : null}
+          </p>
           <StatusChip status={booking.status} compact />
         </div>
       ) : (
