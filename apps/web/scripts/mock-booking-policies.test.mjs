@@ -99,4 +99,28 @@ test("booking policy edits preserve deposits and resolve inherited fields", asyn
   assert.equal(after.bookingLeadMinutes, 30);
   assert.equal(after.futureBookingLimit, 4);
   assert.deepEqual(after.deposit, before.deposit);
+
+  const assignment = base + editorId + "/settings/resource-assignment";
+  assert.deepEqual(await (await fetch(assignment)).json(), {
+    mode: "PREFERENCE_ORDER",
+  });
+  assert.equal(
+    (await update(assignment, { mode: "ROTATION", cursorResourceId: null }))
+      .status,
+    400,
+  );
+  const saved = await update(assignment, { mode: "ROTATION" });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await saved.json(), { mode: "ROTATION" });
+  assert.deepEqual(await (await fetch(assignment)).json(), {
+    mode: "ROTATION",
+  });
+  assert.equal(
+    (
+      await update(base + readerId + "/settings/resource-assignment", {
+        mode: "ROTATION",
+      })
+    ).status,
+    403,
+  );
 });
