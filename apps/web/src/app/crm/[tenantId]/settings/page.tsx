@@ -16,7 +16,6 @@ export default async function SettingsPage({
   params,
 }: PageProps<"/crm/[tenantId]/settings">) {
   const profileEnabled = isBusinessProfileMockEnabled();
-  const policiesEnabled = policyMockEnabled();
   const description = profileEnabled
     ? undefined
     : "Datos del negocio, servicios, recursos, horarios y personal. Sección en preparación.";
