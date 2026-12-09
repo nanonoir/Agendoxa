@@ -1,6 +1,13 @@
 // Nest composition export (MOD-DM-10).
 export { IdentityModule, type IdentityConfig } from './identity.module.js';
 export {
+  MembershipCommands,
+  type AttachOutcome,
+  type DeactivateOutcome,
+  type MembershipResult,
+  type ReassignOutcome,
+} from './application/membership-commands.js';
+export {
   OperatorOnboarding,
   type AdminInput,
   type BootstrapOutcome,

@@ -25,6 +25,7 @@ import {
   TenantRequestContext,
 } from './adapters/in/http/tenant-request-context.js';
 import { BcryptPasswordHasher } from './adapters/out/bcrypt-password-hasher.js';
+import { DrizzleMembershipStore } from './adapters/out/persistence/drizzle-membership-store.js';
 import { DrizzleOnboardingStore } from './adapters/out/persistence/drizzle-onboarding-store.js';
 import { DrizzleLoginIncidentStore } from './adapters/out/persistence/drizzle-login-incidents.js';
 import { DrizzleSessionReader } from './adapters/out/persistence/drizzle-session-reader.js';
@@ -35,6 +36,7 @@ import { DrizzleUserDirectory } from './adapters/out/persistence/drizzle-user-di
 import { observed } from './adapters/out/persistence/session-store-error.js';
 import { AdmissionLimiter } from './application/admission-limiter.js';
 import { AuthenticationCore } from './application/authentication-core.js';
+import { MembershipCommands } from './application/membership-commands.js';
 import { OperatorOnboarding } from './application/operator-onboarding.js';
 import {
   createPasswordVerifier,
@@ -205,6 +207,7 @@ export class IdentityModule {
       exports: [
         PERMISSION_CHECKER,
         OperatorOnboarding,
+        MembershipCommands,
         ...(http ? [TENANT_REQUEST_CONTEXT] : []),
       ],
       providers: [
@@ -284,6 +287,19 @@ export class IdentityModule {
               passwords,
             ),
           inject: [DATABASE_CONNECTION, TENANT_GUARD, PasswordVerifier],
+        },
+        {
+          // Operator attach (PR6) and Admin commands for later HTTP; no route yet.
+          provide: MembershipCommands,
+          useFactory: (connection: DatabaseConnection, guard: TenantGuard) =>
+            new MembershipCommands(
+              new DrizzleMembershipStore(
+                connection.pool,
+                guard,
+                config.lockTimeoutMs,
+              ),
+            ),
+          inject: [DATABASE_CONNECTION, TENANT_GUARD],
         },
         {
           provide: SESSION_VIEW_READER,
