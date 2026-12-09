@@ -89,6 +89,20 @@ Para sumar un endpoint cuando tenga un esquema en `@agendoxa/shared`, agregá un
 
 El ejemplo exitoso del catálogo vive en [`packages/shared/fixtures/public-service-list.success.json`](packages/shared/fixtures/public-service-list.success.json), fuera de `src` y de los exports del paquete. Lo consumen el mock, que lo valida con `publicServiceListSchema` al arrancar, y la prueba de contrato [`catalog-contract.spec.ts`](apps/api/src/modules/catalog/catalog-contract.spec.ts) de `pnpm test`, que falla si deja de cumplir el esquema. Ambos lo leen con una ruta relativa a su propio archivo. Las pruebas de negocio conservan sus datos y no comparan la API con este ejemplo. Compartí otro ejemplo solo cuando la web y el backend necesiten la misma respuesta válida de un contrato de `@agendoxa/shared`; los casos de error del mock, como su 404, y los datos del seed o de cada test siguen siendo locales.
 
+#### Acceso, sesión y protección del CRM con datos de prueba (ACC-01)
+
+Con el mock levantado y `API_BASE_URL=http://127.0.0.1:3101` en `apps/web/.env.local`, Next reescribe `/api/*` hacia el mock en desarrollo (decisión G-6) para operar bajo el mismo origen (`http://localhost:3000`). Si usás además alguna bandera de demo previa (`CFG_*` / `OPE_*`), agregá `ACC_01_MOCK_SESSION=1` para mantener activa la protección del layout.
+
+Abrí [Iniciar sesión](http://localhost:3000/login) con la contraseña `correct horse battery` y cualquiera de las cuentas de prueba basadas en los fixtures compartidos:
+
+- `ana@example.com` (**2 negocios**): abre `/select-business` con **Barbería Centro** (`Admin`, muestra Operación y Configuración) y **Club Norte** (`Staff`, oculta Configuración en la navegación). Permite abrir cada negocio en una pestaña distinta y verificar el cierre de sesión o de otras sesiones (`POST /api/v1/session/revoke-others`).
+- `uno@example.com` (**1 negocio**): entra directo a `/crm/2d4c6e8a-1b3d-4f5a-9c7e-0a2b4c6d8e01` sin pasar por el selector.
+- `sin-negocio@example.com` (**0 negocios**): abre `/select-business` con el mensaje de cuenta sin negocios activos y sin datos de ningún tenant.
+- `throttled@example.com` y `unavailable@example.com`: simulan `429` con `Retry-After` y `503` temporal sin borrar la sesión.
+- Con sesión iniciada, navegar a `/crm/00000000-0000-4000-8000-000000000103` (negocio ajeno o inexistente) muestra acceso denegado sin revelar existencia y conservando la sesión; `/crm/00000000-0000-4000-8000-000000000503` simula `503` temporal en `/me` sin cerrar la sesión.
+
+Los Server Components reenvían únicamente la cookie configurada por `SESSION_COOKIE_PROFILE` (`agendoxa_session` en desarrollo HTTP por defecto; `__Host-agendoxa_session` fuera de desarrollo, sin fallback). La integración con la sesión real y permisos persistidos depende de [IAM-02 #81](https://github.com/nanonoir/Agendoxa/issues/81), [IAM-03 #82](https://github.com/nanonoir/Agendoxa/issues/82) e [IAM-04 #83](https://github.com/nanonoir/Agendoxa/issues/83).
+
 #### Landing pública con datos de prueba (WEB-01)
 
 Con el mock levantado como arriba, agregá `WEB_01_MOCK_LANDING=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
