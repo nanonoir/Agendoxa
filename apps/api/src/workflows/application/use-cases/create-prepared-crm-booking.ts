@@ -1,6 +1,5 @@
 import type {
   CrmBookingOccupancy,
-  CrmOccupancyChecks,
   PreparedNoDepositCrmBooking,
 } from '../../../modules/bookings/contracts/crm-booking-occupancy.js';
 import { BookingChangeError } from '../../../modules/bookings/contracts/booking-change-error.js';
@@ -20,7 +19,6 @@ export interface CrmBookingPreparation {
   customerRestriction: 'NONE' | 'BLOCKED' | 'FULL_PREPAYMENT';
   acknowledgeBlockedCustomer?: boolean;
   bookingLeadMinutes: number;
-  openWindows: CrmOccupancyChecks['openWindows'];
   futureBookingLimit: number | null;
 }
 
@@ -75,7 +73,6 @@ export class CreatePreparedCrmBooking {
           blockedException: blocked,
         },
         {
-          openWindows: facts.openWindows,
           futureBookings:
             facts.futureBookingLimit === null
               ? null

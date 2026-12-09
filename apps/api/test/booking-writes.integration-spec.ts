@@ -4,6 +4,9 @@ import { existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
+  availabilityCalendars,
+  availabilityExceptions,
+  availabilityRules,
   bookingEvents,
   bookings,
   createDatabase,
@@ -19,7 +22,7 @@ import {
   type DatabaseConnection,
 } from '@agendoxa/database';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
@@ -34,6 +37,7 @@ import {
   CatalogAdminService,
   CatalogItemNotFoundError,
 } from '../src/modules/catalog/application/use-cases/catalog-admin.service.js';
+import { tenantTransactionOf } from '../src/platform/transactions/drizzle-transaction-runner.js';
 import {
   TRANSACTION_RUNNER,
   type TransactionRunner,
@@ -129,7 +133,7 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     }
   });
 
-  async function fixture({ linked = true } = {}) {
+  async function fixture({ linked = true, closingTime = '17:00' } = {}) {
     const tenantId = randomUUID();
     const userId = randomUUID();
     const membershipId = randomUUID();
@@ -137,6 +141,7 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     const customerId = randomUUID();
     const serviceId = randomUUID();
     const resourceId = randomUUID();
+    const calendarId = randomUUID();
     await db.insert(tenants).values({
       id: tenantId,
       slug: tenantId,
@@ -172,6 +177,18 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
       name: 'Chair',
       kind: 'PROFESSIONAL',
     });
+    await db.insert(availabilityCalendars).values({
+      id: calendarId,
+      tenantId,
+      scope: 'TENANT',
+    });
+    await db.insert(availabilityRules).values({
+      tenantId,
+      calendarId,
+      weekday: 2, // Tuesday in Buenos Aires.
+      startTime: '12:00',
+      endTime: closingTime,
+    });
     const link = { tenantId, serviceId, resourceId };
     if (linked) await db.insert(serviceResources).values(link);
     const context = memberContext({ tenantId, userId, membershipId });
@@ -185,17 +202,43 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
       noticeSnapshot: 600,
       collectionModeSnapshot: 'ALL_PROFESSIONAL',
     };
-    return { context, booking, link };
+    return { context, booking, link, calendarId };
   }
 
   type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+  function startingAt(data: Fixture, startAt: string): Fixture {
+    const start = new Date(startAt);
+    return {
+      ...data,
+      booking: {
+        ...data.booking,
+        startAt: start,
+        endAt: new Date(start.getTime() + 30 * 60_000),
+      },
+    };
+  }
+
+  const addException = (
+    { context, calendarId }: Fixture,
+    kind: 'BLOCK' | 'OPENING',
+    startAt: Date,
+    endAt: Date,
+  ) =>
+    db.insert(availabilityExceptions).values({
+      tenantId: context.tenantId,
+      calendarId,
+      kind,
+      startAt,
+      endAt,
+      createdByMembershipId: context.actor.membershipId,
+    });
 
   const create = (
     { context, booking }: Fixture,
     transactions = runner,
     depositRequired = false,
     futureBookingLimit: number | null = null,
-    openWindows = [{ startAt: booking.startAt, endAt: booking.endAt }],
   ) =>
     new CreatePreparedCrmBooking(permissions, transactions, occupancy).execute(
       context,
@@ -206,7 +249,6 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
         bookingLeadMinutes: 0,
         futureBookingLimit,
         customerRestriction: 'NONE',
-        openWindows,
       }),
     );
 
@@ -277,7 +319,7 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     return settled;
   }
 
-  it('persists the confirmed booking, active claim and attributed event together', async () => {
+  it('books inherited hours and persists the booking, claim and event together', async () => {
     const data = await fixture();
     const id = await create(data);
     expect(await bookingState(data)).toEqual({
@@ -316,6 +358,135 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
           actorMembershipId: data.context.actor.membershipId,
         }),
       ],
+    });
+  });
+
+  it('rejects a slot starting at the end of inherited hours', async () => {
+    const data = startingAt(await fixture(), '2031-06-10T20:00:00Z');
+    await expect(create(data)).rejects.toMatchObject({
+      reason: 'outside_open_hours',
+    });
+    expect(await bookingState(data)).toEqual({
+      records: [],
+      claims: [],
+      events: [],
+    });
+  });
+
+  it('books hours supplied by an extraordinary tenant opening', async () => {
+    const data = startingAt(await fixture(), '2031-06-10T21:00:00Z');
+    await addException(
+      data,
+      'OPENING',
+      data.booking.startAt,
+      data.booking.endAt,
+    );
+
+    const id = await create(data);
+    expect((await bookingState(data)).claims).toEqual([
+      expect.objectContaining({
+        bookingId: id,
+        startAt: data.booking.startAt,
+        endAt: data.booking.endAt,
+      }),
+    ]);
+  });
+
+  it('rejects a booking that crosses a tenant block inside regular hours', async () => {
+    const data = await fixture();
+    await addException(
+      data,
+      'BLOCK',
+      new Date('2031-06-10T18:10:00Z'),
+      new Date('2031-06-10T18:20:00Z'),
+    );
+    await expect(create(data)).rejects.toMatchObject({
+      reason: 'outside_open_hours',
+    });
+    expect(await bookingState(data)).toEqual({
+      records: [],
+      claims: [],
+      events: [],
+    });
+  });
+
+  it('rejects a booking on a resource with an empty custom calendar', async () => {
+    const data = await fixture();
+    await db.insert(availabilityCalendars).values({
+      tenantId: data.context.tenantId,
+      resourceId: data.booking.resourceId,
+      scope: 'RESOURCE',
+    });
+    await expect(create(data)).rejects.toMatchObject({
+      reason: 'outside_open_hours',
+    });
+    expect(await bookingState(data)).toEqual({
+      records: [],
+      claims: [],
+      events: [],
+    });
+  });
+
+  describe('booking creation vs a schedule change', () => {
+    const moveClosingEarlier = (
+      data: Fixture,
+      transactions: TransactionRunner,
+    ) =>
+      transactions.runInTenant(data.context.tenantId, async (scope) => {
+        await tenantTransactionOf(scope, data.context.tenantId)
+          .update(availabilityRules)
+          .set({ endTime: '14:00' })
+          .where(
+            and(
+              eq(availabilityRules.tenantId, data.context.tenantId),
+              eq(availabilityRules.calendarId, data.calendarId),
+            ),
+          );
+      });
+    const changedClosingTime = async ({ calendarId }: Fixture) => {
+      const [rule] = await db
+        .select({ endTime: availabilityRules.endTime })
+        .from(availabilityRules)
+        .where(eq(availabilityRules.calendarId, calendarId));
+      return rule?.endTime;
+    };
+
+    it('reads the changed schedule when the schedule transaction holds the guard first', async () => {
+      const data = await fixture();
+      const [updated, reserved] = await compete(
+        (tx) => moveClosingEarlier(data, tx),
+        () => create(data),
+      );
+      expect(updated.status).toBe('fulfilled');
+      expect(reserved).toMatchObject({
+        status: 'rejected',
+        reason: { reason: 'outside_open_hours' },
+      });
+      expect(await changedClosingTime(data)).toBe('14:00:00');
+      expect(await bookingState(data)).toEqual({
+        records: [],
+        claims: [],
+        events: [],
+      });
+    });
+
+    it('preserves the confirmed booking when it holds the guard first', async () => {
+      const data = await fixture();
+      const [reserved, updated] = await compete(
+        (tx) => create(data, tx),
+        () => moveClosingEarlier(data, runner),
+      );
+      expect(updated.status).toBe('fulfilled');
+      if (reserved.status === 'rejected') throw reserved.reason;
+      const bookingId = reserved.value;
+      expect(await changedClosingTime(data)).toBe('14:00:00');
+      expect(await bookingState(data)).toEqual({
+        records: [
+          expect.objectContaining({ id: bookingId, status: 'CONFIRMED' }),
+        ],
+        claims: [expect.objectContaining({ bookingId, status: 'ACTIVE' })],
+        events: [expect.objectContaining({ bookingId, eventType: 'CREATED' })],
+      });
     });
   });
 
@@ -504,10 +675,7 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
   );
 
   it('accepts a booking ending at closing time and rejects an end one millisecond later', async () => {
-    const data = await fixture();
-    const openWindows = [
-      { startAt: data.booking.startAt, endAt: data.booking.endAt },
-    ];
+    const data = await fixture({ closingTime: '15:30' });
     const late = {
       ...data,
       booking: {
@@ -516,9 +684,7 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
       },
     };
 
-    await expect(
-      create(late, runner, false, null, openWindows),
-    ).rejects.toMatchObject({
+    await expect(create(late)).rejects.toMatchObject({
       reason: 'outside_open_hours',
     });
     expect(await bookingState(data)).toEqual({
@@ -527,9 +693,9 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
       events: [],
     });
 
-    const id = await create(data, runner, false, null, openWindows);
+    const id = await create(data);
     expect((await bookingState(data)).claims).toEqual([
-      expect.objectContaining({ bookingId: id, endAt: openWindows[0].endAt }),
+      expect.objectContaining({ bookingId: id, endAt: data.booking.endAt }),
     ]);
   });
 
