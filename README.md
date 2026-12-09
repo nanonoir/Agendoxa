@@ -136,6 +136,15 @@ Con el mock levantado, agregá `CFG_04_MOCK_POLICIES=1` a `apps/web/.env.local` 
 
 Los cambios se guardan en memoria hasta reiniciar el mock. Los permisos de los dos escenarios vienen de un `/me` sintético. La conexión con la API real y la confirmación del contrato de asignación dependen de [CAT-03 #90](https://github.com/nanonoir/Agendoxa/issues/90).
 
+#### Agenda con datos de prueba (OPE-01)
+
+Con el mock levantado, agregá `OPE_01_MOCK_AGENDA=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`. Sin el flag, la agenda responde 404.
+
+- El mock sirve `GET /agenda` y `GET /me` para `2d4c6e8a-1b3d-4f5a-9c7e-0a2b4c6d8e01`, con el fixture compartido [`agenda.json`](packages/shared/fixtures/agenda.json) movido al día de hoy en la zona del negocio: tres profesionales, turnos en todos los estados que muestra la agenda, un bloqueo y una apertura. Mañana no tiene turnos.
+- `/me` concede solo `schedule.view`, sin permisos de acciones. `resourceId` filtra profesionales. Un rango de más de 14 días responde `400 range_too_large`, el tenant `00000000-0000-4000-8000-000000000097` responde `403` y cualquier otro, `404`.
+
+La pantalla llega en un PR posterior de OPE-01. El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92), y la integración con el backend depende de ese issue.
+
 #### Servicios y recursos con datos de prueba (CFG-02)
 
 Con el mock levantado, agregá `CFG_02_MOCK_CATALOG=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
