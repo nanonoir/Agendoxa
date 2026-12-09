@@ -145,6 +145,18 @@ Con el mock levantado, agregá `OPE_01_MOCK_AGENDA=1` a `apps/web/.env.local` ju
 
 La pantalla llega en un PR posterior de OPE-01. El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92), y la integración con el backend depende de ese issue.
 
+#### Reservas con datos de prueba (OPE-02)
+
+Con el mock levantado, agregá `OPE_02_MOCK_BOOKINGS=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`. Sin el flag, el adaptador de reservas responde `not_found` sin llamar a la API.
+
+- El mock sirve `GET /bookings`, `GET /bookings/{bookingId}` y `GET /bookings/{bookingId}/events` para `2d4c6e8a-1b3d-4f5a-9c7e-0a2b4c6d8e01` con el fixture compartido [`bookings.examples.json`](packages/shared/fixtures/bookings.examples.json), en su día fijo (14/12/2026): las consultas del fixture devuelven sus páginas tal cual. Las reservas que el fixture lista sin detalle reciben uno derivado, con un historial que empieza en `CREATED`.
+- El listado filtra por `customerId`, `status` (repetible), `from` (inclusivo) y `to` (exclusivo), ordena por `startAt` o `-startAt` y pagina con `cursor` y `limit`. Una consulta inválida responde `400 validation`, y el tenant `00000000-0000-4000-8000-000000000098` o una reserva desconocida, `404`.
+- Sin sesión, `/me` es el de la agenda (solo `schedule.view`). Con `ACC_01_MOCK_SESSION=1` y una sesión iniciada, los permisos vienen del rol en mock-session, como en la agenda.
+- `POST /bookings` exige `Idempotency-Key` y responde `201` con el `BookingDetail` y `Location`. La misma clave con el mismo cuerpo repite la respuesta guardada; con otro cuerpo, `409 idempotency_key_reused`. Con `resourceId: null` asigna el recurso que nombra el fixture. Para ofrecer el alta hace falta `bookings.create`: iniciá sesión como Admin (`uno@example.com` o `ana@example.com` en Barbería Centro). El mock no revisa permisos en el `POST`.
+- Problemas de la demo: la clienta `ff2bd4f9-a327-4d92-92b2-6f50d4d850a4` está bloqueada y responde `422 customer_blocked_requires_acknowledgement` hasta reenviar con `acknowledgeBlockedCustomer: true` y una clave nueva. Escribir `deposit_required`, `booking_lead_not_met`, `outside_open_hours` o `slot_unavailable` como nombre del asistente devuelve ese problema; `resource_busy` falla solo el primer intento, y reintentar con la misma clave crea la reserva. Un cliente, servicio o recurso desconocido responde `404`.
+
+Las pantallas llegan en PR posteriores de OPE-02. El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92).
+
 #### Servicios y recursos con datos de prueba (CFG-02)
 
 Con el mock levantado, agregá `CFG_02_MOCK_CATALOG=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
