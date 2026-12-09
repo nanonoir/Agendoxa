@@ -5,17 +5,20 @@ import {
   type DatabaseConnection,
   type DatabaseTransaction,
 } from '@agendoxa/database';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull, ne } from 'drizzle-orm';
 import { LOCK_TIMEOUT_MS } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type {
   Account,
   Clock,
   CommitResult,
+  SelfServiceRejection,
+  SessionInsert,
   SessionLifecycleStore,
 } from '../../../application/ports.js';
 import {
   commitAllowsInitiator,
   commitAllowsIssue,
+  selfServiceRejection,
 } from '../../../application/session-lifecycle.js';
 
 /**
@@ -37,7 +40,7 @@ export class SessionStoreError extends Error {
  */
 export class DrizzleSessionWriter implements Pick<
   SessionLifecycleStore,
-  'issue' | 'revokePresented'
+  'issue' | 'revokePresented' | 'changePassword' | 'closeOthers'
 > {
   constructor(
     private readonly pool: DatabaseConnection['pool'],
@@ -56,13 +59,47 @@ export class DrizzleSessionWriter implements Pick<
     return this.write(async (transaction) => {
       const user = await lockUser(transaction, userId);
       if (!commitAllowsIssue(user, verifiedSnapshot)) return 'rejected';
-      await transaction.insert(userSessions).values({
-        tokenDigest: session.tokenDigest,
-        csrfToken: session.csrfToken,
-        userId,
-        issuedAt: session.issuedAt,
-        expiresAt: session.expiresAt,
-      });
+      await insertSession(transaction, userId, session);
+      return 'committed';
+    });
+  }
+
+  /** The credential, every revocation and the replacement commit together. */
+  changePassword(
+    input: Parameters<SessionLifecycleStore['changePassword']>[0],
+  ): Promise<CommitResult> {
+    return this.write(async (transaction) => {
+      const { at, rejection } = await judgeInitiator(transaction, input);
+      if (rejection) return 'rejected';
+      await transaction
+        .update(users)
+        .set({ credentialRef: input.replacementCredential, updatedAt: at })
+        .where(eq(users.id, input.userId));
+      await transaction
+        .update(userSessions)
+        .set({ revokedAt: at })
+        .where(liveSessionsOf(input.userId));
+      await insertSession(transaction, input.userId, input.replacement);
+      return 'committed';
+    });
+  }
+
+  /** The initiating row is not written: cookie, CSRF and expiry stay. */
+  closeOthers(
+    input: Parameters<SessionLifecycleStore['closeOthers']>[0],
+  ): Promise<'committed' | SelfServiceRejection> {
+    return this.write(async (transaction) => {
+      const { at, rejection } = await judgeInitiator(transaction, input);
+      if (rejection) return rejection;
+      await transaction
+        .update(userSessions)
+        .set({ revokedAt: at })
+        .where(
+          and(
+            liveSessionsOf(input.userId),
+            ne(userSessions.tokenDigest, input.initiatingDigest),
+          ),
+        );
       return 'committed';
     });
   }
@@ -131,6 +168,48 @@ async function lockUser(
     active: row.status === 'ACTIVE',
     credentialRef: row.credentialRef,
   };
+}
+
+/** Locks the user, then reads the initiator and the clock under that lock. */
+async function judgeInitiator(
+  transaction: DatabaseTransaction,
+  input: Parameters<SessionLifecycleStore['closeOthers']>[0],
+) {
+  const user = await lockUser(transaction, input.userId);
+  const [initiator] = await transaction
+    .select()
+    .from(userSessions)
+    .where(eq(userSessions.tokenDigest, input.initiatingDigest));
+  const at = input.clock.now();
+  const rejection = selfServiceRejection(
+    user,
+    initiator ?? null,
+    input.verifiedSnapshot,
+    at.getTime(),
+  );
+  return { at, rejection };
+}
+
+/** Earlier revocation instants are left as they were. */
+function liveSessionsOf(userId: string) {
+  return and(
+    eq(userSessions.userId, userId),
+    isNull(userSessions.revokedAt),
+  );
+}
+
+async function insertSession(
+  transaction: DatabaseTransaction,
+  userId: string,
+  session: SessionInsert,
+): Promise<void> {
+  await transaction.insert(userSessions).values({
+    tokenDigest: session.tokenDigest,
+    csrfToken: session.csrfToken,
+    userId,
+    issuedAt: session.issuedAt,
+    expiresAt: session.expiresAt,
+  });
 }
 
 /**

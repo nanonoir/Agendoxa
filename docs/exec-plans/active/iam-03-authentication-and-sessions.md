@@ -173,6 +173,7 @@ Carry forward PR #145. Require coordination across all affected businesses in th
   the local cut's numbering; PR #171 adds `0006_user-sessions` on top of
   `0005_catalog-query-indexes`, already integrated into `develop`.
 - [x] 3B issue and presented-session revocation accepted after independent revalidation; no HTTP wiring.
+- [x] 3C password change and close-others persistence accepted independently; no HTTP wiring.
 - [ ] Deliveries 3 and 4 independently reviewed and accepted with real integration.
 
 **Delivery 1 evidence:** independent initial review found four contract gaps. Fix preserved `session_required` for absent, expired or revoked sessions, declared `no-store` across all 13 session responses, aligned schema metadata, and removed non-wire public exports. Re-review passed with no blockers. Shared build, shared/API lint and typecheck, and 15 focused session/catalog tests passed. Functional scope: 435 lines including fixtures and tests; no runtime or real writes. ACC-01 confirmation of `origin_not_allowed` remains a coordination item, not a new authentication decision.
@@ -260,6 +261,8 @@ Run focused checks and independent acceptance review per unit, locally (no CI on
 **3B review evidence:** Node 24.23.0 / PostgreSQL 18.7; independent review passed 11 focused read/write integration cases, 10 lifecycle unit cases and API lint, typecheck, build and format. Separate connections observed the user lock, expiry while waiting, isolation and persistence after reopening a pool. Timeout and failed-commit scenarios preserved persisted state and returned/discarded the connection as applicable. The reviewer requested a redaction regression where the underlying error actually contains secrets. Fix added a duplicate-digest INSERT control and asserted that the writer strips SQL, digest, CSRF and cause, while preserving prior rollback coverage. Fix passed all eight write cases; no production code changed during this correction.
 
 **3B acceptance:** independent revalidation passed the eight write cases and 26 API integration cases, plus lint/typecheck, formatting and diff checks. One idle-connection warning in Fix validation did not recur during independent checks; its cause was not established. Implementation `7b2342a` on `feat/82-session-writes`, against `2c95d22`: functional `+498/-0`, no generated metadata or lockfile changes.
+
+**3C acceptance:** independent review passed 17 PostgreSQL read/write cases and 28 Identity unit cases on Node 24.23.0 / PostgreSQL 18.7, plus API lint/typecheck/build, `format:check` and `git diff --check`. Both login orders, rollback after replacement insert or commit failure, initiator preservation and other-user isolation passed. No material findings. Implementation `c9e0ccb` on `feat/82-self-session-persistence`, against `e4645e0`: functional `+375/-43` (418), no generated metadata or lockfile changes. Revoked sessions can already be expired; the future cleanup must handle `revoked_at` after `expires_at`. At 3H, validate the reported stale-session vs wrong-password status even when the user changes state before reauthentication, not just at the store's locked recheck.
 
 ## Final implementation outcome
 

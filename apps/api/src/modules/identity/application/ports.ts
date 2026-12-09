@@ -71,6 +71,9 @@ export type SessionInsert = Omit<StoredSession, 'userId' | 'revokedAt'>;
 
 export type CommitResult = 'committed' | 'rejected';
 
+/** Read under the user lock. The initiator is judged before the proof. */
+export type SelfServiceRejection = 'initiator_invalid' | 'proof_stale';
+
 /**
  * One method is one transaction under the global user-row lock.
  * Re-read and writes commit together or roll back. No bcrypt here.
@@ -95,7 +98,7 @@ export interface SessionLifecycleStore {
     verifiedSnapshot: string;
     initiatingDigest: string;
     clock: Clock;
-  }): Promise<CommitResult>;
+  }): Promise<'committed' | SelfServiceRejection>;
   /** Change the credential and revoke every session without issuing one. */
   resetCredential(input: {
     userId: string;
