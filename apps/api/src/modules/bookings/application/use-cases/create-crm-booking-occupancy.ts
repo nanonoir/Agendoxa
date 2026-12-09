@@ -1,5 +1,9 @@
 import type { TenantContext } from '../../../../platform/context/tenant-context.js';
 import type { TransactionScope } from '../../../../platform/transactions/transaction-runner.js';
+import type {
+  EffectiveResourceWindow,
+  EffectiveResourceWindowsReader,
+} from '../../../catalog/contracts/effective-resource-windows-reader.js';
 import type { ServiceResourceCompatibility } from '../../../catalog/contracts/service-resource-compatibility.js';
 import { BookingChangeError } from '../../contracts/booking-change-error.js';
 import {
@@ -13,10 +17,8 @@ import type { BookingCreationRepository } from '../ports/booking-creation-reposi
 function coversOpenHours(
   startAt: Date,
   endAt: Date,
-  windows: CrmOccupancyChecks['openWindows'],
+  windows: readonly EffectiveResourceWindow[],
 ): boolean {
-  if (!(startAt < endAt)) return false;
-
   let openUntil = startAt.getTime();
   const ordered = windows.toSorted(
     (first, second) => first.startAt.getTime() - second.startAt.getTime(),
@@ -33,6 +35,7 @@ function coversOpenHours(
 export class CreateCrmBookingOccupancy implements CrmBookingOccupancy {
   constructor(
     private readonly catalog: ServiceResourceCompatibility,
+    private readonly windows: EffectiveResourceWindowsReader,
     private readonly bookings: BookingCreationRepository,
   ) {}
 
@@ -52,10 +55,22 @@ export class CreateCrmBookingOccupancy implements CrmBookingOccupancy {
     if (compatibility !== 'compatible') {
       throw new BookingSelectionError(compatibility);
     }
-    const { openWindows, futureBookings } = checks;
-    if (!coversOpenHours(startAt, endAt, openWindows)) {
+    if (!(startAt < endAt)) {
       throw new BookingChangeError('outside_open_hours');
     }
+    const availability = await this.windows.read(scope, {
+      tenantId,
+      resourceId,
+      from: startAt,
+      to: endAt,
+    });
+    if (availability.kind === 'not_found') {
+      throw new BookingSelectionError('not_found');
+    }
+    if (!coversOpenHours(startAt, endAt, availability.windows)) {
+      throw new BookingChangeError('outside_open_hours');
+    }
+    const { futureBookings } = checks;
     if (futureBookings) {
       const count = await this.bookings.countFutureBookings(scope, {
         tenantId,
