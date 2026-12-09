@@ -154,6 +154,32 @@ export class DrizzleMessagingIntakeRepository
     };
   }
 
+  async updateTenantAiEnabled(
+    scope: TransactionScope,
+    tenantId: string,
+    enabled: boolean,
+    now: Date,
+  ): Promise<TenantAiState> {
+    const tx = tenantTransactionOf(scope, tenantId);
+    const updated = await tx
+      .update(tenants)
+      .set({
+        aiEnabled: enabled,
+        ...(enabled ? { aiDisabledUntil: null } : {}),
+        updatedAt: now,
+      })
+      .where(eq(tenants.id, tenantId))
+      .returning({
+        aiEnabled: tenants.aiEnabled,
+        aiDisabledUntil: tenants.aiDisabledUntil,
+      });
+    const row = updated[0];
+    return {
+      aiEnabled: row?.aiEnabled ?? enabled,
+      aiDisabledUntil: row?.aiDisabledUntil ?? null,
+    };
+  }
+
   async readConnectionRuntimeControl(
     scope: TransactionScope,
     tenantId: string,
