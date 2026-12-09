@@ -18,6 +18,7 @@ import type {
   ClaimDispatchResult,
   ConversationBatchRecord,
   ConversationRowState,
+  DueBatchRecoveryTarget,
   DueConversationGroupTarget,
   DueHandoffExpiryTarget,
   DueRecoveryTarget,
@@ -96,7 +97,13 @@ function mapDispatch(
     idempotencyKey: row.idempotencyKey,
     submittedAt: row.submittedAt,
     lastStatusAt: row.lastStatusAt,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
   };
+}
+
+function maxDate(a: Date | null, b: Date): Date {
+  return a && a.getTime() > b.getTime() ? a : b;
 }
 
 function mapBatch(
@@ -612,6 +619,55 @@ export class DrizzleMessagingIntakeRepository
     return rows[0] ? mapBatch(rows[0]) : null;
   }
 
+  async findNextReadyBatchForConversation(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+  ): Promise<ConversationBatchRecord | null> {
+    const tx = tenantTransactionOf(scope, tenantId);
+    const rows = await tx
+      .select()
+      .from(conversationBatches)
+      .where(
+        and(
+          eq(conversationBatches.tenantId, tenantId),
+          eq(conversationBatches.conversationId, conversationId),
+          eq(conversationBatches.status, 'READY'),
+        ),
+      )
+      .orderBy(asc(conversationBatches.inboundGeneration))
+      .limit(1);
+    return rows[0] ? mapBatch(rows[0]) : null;
+  }
+
+  async suppressUnbatchedEligibleMessages(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly conversationId?: string;
+      readonly connectionId?: string;
+    },
+  ): Promise<number> {
+    const tx = tenantTransactionOf(scope, input.tenantId);
+    const conditions = [
+      eq(messages.tenantId, input.tenantId),
+      eq(messages.eligibleForAi, true),
+      isNull(messages.batchId),
+    ];
+    if (input.conversationId) {
+      conditions.push(eq(messages.conversationId, input.conversationId));
+    }
+    if (input.connectionId) {
+      conditions.push(eq(messages.connectionId, input.connectionId));
+    }
+    const updated = await tx
+      .update(messages)
+      .set({ eligibleForAi: false })
+      .where(and(...conditions))
+      .returning({ id: messages.id });
+    return updated.length;
+  }
+
   async updateBatchStatus(
     scope: TransactionScope,
     tenantId: string,
@@ -864,6 +920,11 @@ export class DrizzleMessagingIntakeRepository
         | {
             readonly kind: 'unknown';
             readonly occurredAt: Date;
+          }
+        | {
+            readonly kind: 'failed_definitive';
+            readonly rejectionCode: string;
+            readonly occurredAt: Date;
           };
       readonly now: Date;
     },
@@ -887,43 +948,11 @@ export class DrizzleMessagingIntakeRepository
     }
 
     if (input.outcome.kind === 'accepted') {
-      // Ensure the linked message carries `providerMessageId` so incoming self-echoes correlate cleanly.
-      let messageId = dispatch.messageId;
-      if (messageId) {
-        await tx
-          .update(messages)
-          .set({ providerMessageId: input.outcome.providerMessageId })
-          .where(
-            and(
-              eq(messages.tenantId, input.tenantId),
-              eq(messages.id, messageId),
-            ),
-          );
-      } else {
-        const insertedMsg = await this.insertMessage(scope, {
-          tenantId: input.tenantId,
-          connectionId: dispatch.connectionId,
-          conversationId: dispatch.conversationId,
-          direction: 'OUTBOUND',
-          authorKind: dispatch.sourceKind === 'CRM_MANUAL' ? 'HUMAN' : 'AI',
-          technicalOrigin:
-            dispatch.sourceKind === 'CRM_MANUAL' ? 'crm_manual' : 'ai_dispatch',
-          authorshipEvidence: 'provider_confirmed_self_echo',
-          authorMembershipId: dispatch.authorMembershipId,
-          providerMessageId: input.outcome.providerMessageId,
-          contentKind: 'TEXT',
-          body: dispatch.body,
-          receivedAt: input.outcome.acceptedAt,
-          timelinessInstant: input.outcome.acceptedAt,
-          timelinessBasis: 'RECEIVED_AT',
-          occurredAt: input.outcome.acceptedAt,
-          eligibleForAi: false,
-        });
-        messageId =
-          insertedMsg.kind === 'stored'
-            ? insertedMsg.message.id
-            : insertedMsg.messageId;
-      }
+      const messageId = await this.reconcileAcceptedMessageRow(scope, {
+        dispatch,
+        providerMessageId: input.outcome.providerMessageId,
+        acceptedAt: input.outcome.acceptedAt,
+      });
 
       // Preserve any higher ack (`DELIVERED`/`READ`) that may have raced in via webhook!
       const reconciled = reconcileDeliveryTransition({
@@ -933,6 +962,10 @@ export class DrizzleMessagingIntakeRepository
         incomingState: 'ACCEPTED',
       });
 
+      const nextStatusAt = maxDate(
+        dispatch.lastStatusAt,
+        input.outcome.acceptedAt,
+      );
       const updated = await tx
         .update(outboundDispatches)
         .set({
@@ -941,15 +974,19 @@ export class DrizzleMessagingIntakeRepository
           dispatchStatus: reconciled.nextStatus,
           needsAttention: reconciled.needsAttention,
           deliveryContradiction: reconciled.deliveryContradiction,
-          lastStatusAt: input.outcome.acceptedAt,
+          lastStatusAt: nextStatusAt,
           updatedAt: input.now,
         })
         .where(eq(outboundDispatches.id, dispatch.id))
         .returning();
 
+      const acceptedIso = input.outcome.acceptedAt.toISOString();
       await tx
         .update(conversations)
-        .set({ lastMessageAt: input.outcome.acceptedAt, updatedAt: input.now })
+        .set({
+          lastMessageAt: sql`GREATEST(COALESCE(${conversations.lastMessageAt}, ${acceptedIso}::timestamptz), ${acceptedIso}::timestamptz)`,
+          updatedAt: input.now,
+        })
         .where(
           and(
             eq(conversations.tenantId, input.tenantId),
@@ -966,7 +1003,21 @@ export class DrizzleMessagingIntakeRepository
         .set({
           dispatchStatus: 'REJECTED',
           rejectionCode: input.outcome.rejectionCode,
-          lastStatusAt: input.outcome.occurredAt,
+          lastStatusAt: maxDate(dispatch.lastStatusAt, input.outcome.occurredAt),
+          updatedAt: input.now,
+        })
+        .where(eq(outboundDispatches.id, dispatch.id))
+        .returning();
+      return mapDispatch(updated[0]!);
+    }
+
+    if (input.outcome.kind === 'failed_definitive') {
+      const updated = await tx
+        .update(outboundDispatches)
+        .set({
+          dispatchStatus: 'FAILED_DEFINITIVE',
+          rejectionCode: input.outcome.rejectionCode,
+          lastStatusAt: maxDate(dispatch.lastStatusAt, input.outcome.occurredAt),
           updatedAt: input.now,
         })
         .where(eq(outboundDispatches.id, dispatch.id))
@@ -980,11 +1031,155 @@ export class DrizzleMessagingIntakeRepository
       .set({
         dispatchStatus: 'UNKNOWN',
         needsAttention: true,
-        lastStatusAt: input.outcome.occurredAt,
+        lastStatusAt: maxDate(dispatch.lastStatusAt, input.outcome.occurredAt),
         updatedAt: input.now,
       })
       .where(eq(outboundDispatches.id, dispatch.id))
       .returning();
+    return mapDispatch(updated[0]!);
+  }
+
+  /**
+   * Reconciles the persisted outbound `messages` row with `providerMessageId`
+   * safely even if a fast WAHA `api_echo` webhook already claimed the unique
+   * `(connection_id, provider_message_id)` index before TX2 committed.
+   */
+  private async reconcileAcceptedMessageRow(
+    scope: TransactionScope,
+    input: {
+      readonly dispatch: typeof outboundDispatches.$inferSelect;
+      readonly providerMessageId: string;
+      readonly acceptedAt: Date;
+    },
+  ): Promise<string> {
+    const { dispatch, providerMessageId, acceptedAt } = input;
+    const tx = tenantTransactionOf(scope, dispatch.tenantId);
+
+    // Check if an early `api_echo` webhook already inserted a row for this providerMessageId.
+    const existingByProvider = await tx
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.tenantId, dispatch.tenantId),
+          eq(messages.connectionId, dispatch.connectionId),
+          eq(messages.providerMessageId, providerMessageId),
+        ),
+      )
+      .limit(1);
+
+    const conflictingRowId = existingByProvider[0]?.id ?? null;
+
+    if (dispatch.messageId) {
+      if (conflictingRowId && conflictingRowId !== dispatch.messageId) {
+        // Premature `api_echo` row beat CRM_MANUAL TX2: remove duplicate shell so
+        // the authoritative CRM_MANUAL message row keeps HUMAN attribution.
+        await tx
+          .delete(messages)
+          .where(
+            and(
+              eq(messages.tenantId, dispatch.tenantId),
+              eq(messages.id, conflictingRowId),
+            ),
+          );
+      }
+      await tx
+        .update(messages)
+        .set({ providerMessageId })
+        .where(
+          and(
+            eq(messages.tenantId, dispatch.tenantId),
+            eq(messages.id, dispatch.messageId),
+          ),
+        );
+      return dispatch.messageId;
+    }
+
+    if (conflictingRowId) {
+      // Premature `api_echo` row beat AI_REPLY TX2: promote it in place with AI attribution.
+      await tx
+        .update(messages)
+        .set({
+          authorKind: dispatch.sourceKind === 'CRM_MANUAL' ? 'HUMAN' : 'AI',
+          technicalOrigin:
+            dispatch.sourceKind === 'CRM_MANUAL' ? 'crm_manual' : 'ai_dispatch',
+          authorshipEvidence: 'provider_confirmed_self_echo',
+          authorMembershipId: dispatch.authorMembershipId,
+          body: dispatch.body,
+          eligibleForAi: false,
+        })
+        .where(
+          and(
+            eq(messages.tenantId, dispatch.tenantId),
+            eq(messages.id, conflictingRowId),
+          ),
+        );
+      return conflictingRowId;
+    }
+
+    const insertedMsg = await this.insertMessage(scope, {
+      tenantId: dispatch.tenantId,
+      connectionId: dispatch.connectionId,
+      conversationId: dispatch.conversationId,
+      direction: 'OUTBOUND',
+      authorKind: dispatch.sourceKind === 'CRM_MANUAL' ? 'HUMAN' : 'AI',
+      technicalOrigin:
+        dispatch.sourceKind === 'CRM_MANUAL' ? 'crm_manual' : 'ai_dispatch',
+      authorshipEvidence: 'provider_confirmed_self_echo',
+      authorMembershipId: dispatch.authorMembershipId,
+      providerMessageId,
+      contentKind: 'TEXT',
+      body: dispatch.body,
+      receivedAt: acceptedAt,
+      timelinessInstant: acceptedAt,
+      timelinessBasis: 'RECEIVED_AT',
+      occurredAt: acceptedAt,
+      eligibleForAi: false,
+    });
+    return insertedMsg.kind === 'stored'
+      ? insertedMsg.message.id
+      : insertedMsg.messageId;
+  }
+
+  async touchUnknownDispatchRecoveryAttempt(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly dispatchId: string;
+      readonly now: Date;
+      readonly terminalCutoff: Date;
+    },
+  ): Promise<OutboundDispatchRecord | null> {
+    const tx = tenantTransactionOf(scope, input.tenantId);
+    const rows = await tx
+      .select()
+      .from(outboundDispatches)
+      .where(
+        and(
+          eq(outboundDispatches.tenantId, input.tenantId),
+          eq(outboundDispatches.id, input.dispatchId),
+        ),
+      )
+      .for('update')
+      .limit(1);
+
+    const dispatch = rows[0];
+    if (!dispatch || dispatch.dispatchStatus !== 'UNKNOWN') {
+      return dispatch ? mapDispatch(dispatch) : null;
+    }
+
+    const originTime = dispatch.submittedAt ?? dispatch.createdAt;
+    const isExpired = originTime.getTime() <= input.terminalCutoff.getTime();
+    const updated = await tx
+      .update(outboundDispatches)
+      .set({
+        ...(isExpired ? { dispatchStatus: 'FAILED_UNCERTAIN' as const } : {}),
+        needsAttention: true,
+        updatedAt: input.now,
+      })
+      .where(eq(outboundDispatches.id, dispatch.id))
+      .returning();
+
     return mapDispatch(updated[0]!);
   }
 
@@ -1048,17 +1243,36 @@ export class DrizzleMessagingIntakeRepository
         : {}),
     });
 
-    if (!reconciled.changed) {
+    if (!reconciled.changed && dispatch.messageId !== null) {
       return mapDispatch(dispatch);
+    }
+
+    let messageId = dispatch.messageId;
+    const effectiveProviderMessageId =
+      dispatch.providerMessageId ?? input.providerMessageId ?? null;
+    if (
+      effectiveProviderMessageId &&
+      (input.state === 'ACCEPTED' ||
+        input.state === 'DELIVERED' ||
+        input.state === 'READ') &&
+      (!dispatch.messageId || !dispatch.providerMessageId)
+    ) {
+      messageId = await this.reconcileAcceptedMessageRow(scope, {
+        dispatch,
+        providerMessageId: effectiveProviderMessageId,
+        acceptedAt: input.occurredAt,
+      });
     }
 
     const updated = await tx
       .update(outboundDispatches)
       .set({
+        messageId,
+        providerMessageId: effectiveProviderMessageId,
         dispatchStatus: reconciled.nextStatus,
         needsAttention: reconciled.needsAttention,
         deliveryContradiction: reconciled.deliveryContradiction,
-        lastStatusAt: input.occurredAt,
+        lastStatusAt: maxDate(dispatch.lastStatusAt, input.occurredAt),
         updatedAt: input.now,
       })
       .where(eq(outboundDispatches.id, dispatch.id))
@@ -1083,11 +1297,13 @@ export class DrizzleMessagingIntakeRepository
           lte(outboundDispatches.updatedAt, cutoff),
         ),
       )
+      .orderBy(asc(outboundDispatches.updatedAt))
       .limit(limit);
     return rows;
   }
 
   async listUnknownDispatchesForRecovery(
+    cooldownBefore: Date,
     limit = 50,
   ): Promise<DueRecoveryTarget[]> {
     const rows = await this.db
@@ -1096,7 +1312,35 @@ export class DrizzleMessagingIntakeRepository
         dispatchId: outboundDispatches.id,
       })
       .from(outboundDispatches)
-      .where(eq(outboundDispatches.dispatchStatus, 'UNKNOWN'))
+      .where(
+        and(
+          eq(outboundDispatches.dispatchStatus, 'UNKNOWN'),
+          lte(outboundDispatches.updatedAt, cooldownBefore),
+        ),
+      )
+      .orderBy(asc(outboundDispatches.updatedAt))
+      .limit(limit);
+    return rows;
+  }
+
+  async listStaleRunningBatches(
+    staleBefore: Date,
+    limit = 50,
+  ): Promise<DueBatchRecoveryTarget[]> {
+    const rows = await this.db
+      .select({
+        tenantId: conversationBatches.tenantId,
+        conversationId: conversationBatches.conversationId,
+        batchId: conversationBatches.id,
+      })
+      .from(conversationBatches)
+      .where(
+        and(
+          eq(conversationBatches.status, 'RUNNING'),
+          lte(conversationBatches.updatedAt, staleBefore),
+        ),
+      )
+      .orderBy(asc(conversationBatches.updatedAt))
       .limit(limit);
     return rows;
   }

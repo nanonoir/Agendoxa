@@ -475,6 +475,28 @@ function createWahaConformanceContext(options: {
       );
     }
 
+    if (method === 'PUT' && sessionMatch?.[1]) {
+      const sessionName = decodeURIComponent(sessionMatch[1]);
+      const existing = sessions.get(sessionName);
+      if (!existing) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ message: 'Session not found' }), {
+            status: 404,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ name: sessionName, status: existing.status }),
+          {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          },
+        ),
+      );
+    }
+
     if (method === 'POST' && pathname === '/api/sessions') {
       const body =
         typeof init?.body === 'string'

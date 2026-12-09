@@ -33,6 +33,9 @@ function encodeCursor(cursor: KeysetCursor): string {
   return Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
 }
 
+const MIN_CURSOR_TIMESTAMP_MS = Date.UTC(1970, 0, 1, 0, 0, 0, 0);
+const MAX_CURSOR_TIMESTAMP_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+
 function decodeCursor(raw: string): { readonly ts: Date; readonly id: string } {
   try {
     const parsed = JSON.parse(
@@ -46,7 +49,12 @@ function decodeCursor(raw: string): { readonly ts: Date; readonly id: string } {
       throw new InvalidCursorError();
     }
     const ts = new Date(parsed.ts);
-    if (Number.isNaN(ts.getTime())) {
+    const ms = ts.getTime();
+    if (
+      Number.isNaN(ms) ||
+      ms < MIN_CURSOR_TIMESTAMP_MS ||
+      ms > MAX_CURSOR_TIMESTAMP_MS
+    ) {
       throw new InvalidCursorError();
     }
     return { ts, id: parsed.id };

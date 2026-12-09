@@ -73,11 +73,19 @@ export class DrizzleCustomerIdentityAdapter implements CustomerIdentityPort {
               .update(customers)
               .set({ phone: input.verifiedPhoneE164, updatedAt: input.now })
               .where(eq(customers.id, existing[0].id));
+            return {
+              customerId: existing[0].id,
+              deletionStatus: existing[0].deletionStatus,
+            };
           }
-          return {
-            customerId: existing[0].id,
-            deletionStatus: existing[0].deletionStatus,
-          };
+          // T-2 isolation: if the existing customer already belongs to a
+          // different verified phone, do NOT merge across differing phones.
+          if (existing[0].phone === input.verifiedPhoneE164) {
+            return {
+              customerId: existing[0].id,
+              deletionStatus: existing[0].deletionStatus,
+            };
+          }
         }
       }
 
@@ -90,16 +98,44 @@ export class DrizzleCustomerIdentityAdapter implements CustomerIdentityPort {
           createdAt: input.now,
           updatedAt: input.now,
         })
+        .onConflictDoNothing()
         .returning({
           id: customers.id,
           deletionStatus: customers.deletionStatus,
         });
 
-      const created = inserted[0]!;
-      return {
-        customerId: created.id,
-        deletionStatus: created.deletionStatus,
-      };
+      const created = inserted[0];
+      if (created) {
+        return {
+          customerId: created.id,
+          deletionStatus: created.deletionStatus,
+        };
+      }
+
+      // Concurrent first-time insert won the unique constraint on (tenant_id, phone).
+      const concurrent = await tx
+        .select({
+          id: customers.id,
+          deletionStatus: customers.deletionStatus,
+        })
+        .from(customers)
+        .where(
+          and(
+            eq(customers.tenantId, input.tenantId),
+            eq(customers.phone, input.verifiedPhoneE164),
+          ),
+        )
+        .limit(1);
+
+      if (concurrent[0]) {
+        return {
+          customerId: concurrent[0].id,
+          deletionStatus: concurrent[0].deletionStatus,
+        };
+      }
+      throw new Error(
+        'Concurrent customer phone conflict could not be re-selected',
+      );
     }
 
     // 2. No verified phone (e.g. `@lid`): reuse the sender's existing customer

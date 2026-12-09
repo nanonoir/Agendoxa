@@ -35,6 +35,10 @@ import {
 import { MESSAGING_PERMISSIONS } from './channel-connections.service.js';
 import type { OutboundDispatchService } from './outbound-dispatch.service.js';
 
+function isJobsDisabledError(error: unknown): boolean {
+  return error instanceof Error && error.message.includes('JOBS_ENABLED=false');
+}
+
 function toDeliveryProjection(
   dispatch: OutboundDispatchRecord,
 ): MessageDeliveryProjection {
@@ -240,8 +244,15 @@ export class ConversationsService {
           now: timestamp,
         });
 
-        // Confirmed human reply from CRM: if not already INDEFINITE takeover,
-        // activate/extend timed handoff with the connection's current preset (ADR-0003).
+        // Confirmed human reply from CRM: suppress any unbatched AI-eligible
+        // customer messages so they are never swept after handback (ADR-0003).
+        await this.intake.suppressUnbatchedEligibleMessages(scope, {
+          tenantId: context.tenantId,
+          conversationId: conversation.id,
+        });
+
+        // If not already INDEFINITE takeover, activate/extend timed handoff
+        // with the connection's current preset (ADR-0003).
         if (conversation.handoffKind === 'INDEFINITE') {
           await this.intake.updateConversationState(
             scope,
@@ -279,9 +290,12 @@ export class ConversationsService {
             );
             aiReturnJobId =
               scheduled.kind === 'scheduled' ? scheduled.jobId : null;
-          } catch {
-            // When JOBS_ENABLED=false in isolated HTTP environments, persisted
-            // `handoffExpiresAt` remains authoritative for reconciler/return checks.
+          } catch (error) {
+            if (!isJobsDisabledError(error)) {
+              throw error;
+            }
+            // When JOBS_ENABLED=false in isolated HTTP environments, no SQL ran
+            // and persisted `handoffExpiresAt` remains authoritative.
           }
 
           await this.intake.updateConversationState(

@@ -52,6 +52,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PublicWhatsappLinkList"
+        "400":
+          description: Invalid slug or resourceId format (`application/problem+json`).
         "404":
           description: Business not found.
   /webhooks/waha/{connectionId}:
@@ -87,9 +89,14 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [ok, outcome]
                 properties:
-                  status:
-                    type: string
+                  ok:
+                    type: boolean
+                    const: true
+                  outcome:
+                    type: object
+                    additionalProperties: true
         "400":
           description: Malformed JSON or structurally invalid webhook envelope.
         "401":
@@ -137,6 +144,8 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422":
+          description: Referenced resource IDs are invalid or belong to another tenant (`invalid_resources`).
   /tenants/{tenantId}/channel-connections/{connectionId}:
     get:
       tags: [channel-connections]
@@ -180,6 +189,8 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422":
+          description: Referenced resource IDs are invalid or belong to another tenant (`invalid_resources`).
   /tenants/{tenantId}/channel-connections/{connectionId}/pause:
     post:
       tags: [channel-connections]
@@ -277,6 +288,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/RotateWebhookSecretResponse"
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /tenants/{tenantId}/conversations:
     get:
       tags: [conversations]
@@ -358,8 +370,9 @@ paths:
           required: true
           schema:
             type: string
-            minLength: 1
+            minLength: 16
             maxLength: 128
+            pattern: "^[A-Za-z0-9_-]+$"
       requestBody:
         required: true
         content:
@@ -381,8 +394,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/SendManualMessageResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "503":
+          description: Provider temporarily unavailable (`provider_unavailable`).
   /tenants/{tenantId}/settings/ai:
     get:
       tags: [ai-handoff-controls]

@@ -14,7 +14,10 @@ import {
   createScheduledAction,
   type SchedulerPort,
 } from '../../../../platform/jobs/index.js';
-import type { TransactionRunner } from '../../../../platform/transactions/transaction-runner.js';
+import type {
+  TransactionRunner,
+  TransactionScope,
+} from '../../../../platform/transactions/transaction-runner.js';
 import type {
   MessagingIntakeRepository,
   OutboundDispatchRecord,
@@ -26,6 +29,7 @@ import {
 } from '../../domain/messaging-errors.js';
 
 const RECOVERY_DELAY_MS = 10_000;
+const UNKNOWN_RECOVERY_MAX_AGE_MS = 24 * 60 * 60 * 1_000;
 
 export type DispatchExecutionResult =
   | { readonly kind: 'completed'; readonly dispatch: OutboundDispatchRecord }
@@ -46,7 +50,59 @@ export class OutboundDispatchService {
   ) {}
 
   /**
-   * Queues a new AI automatic reply dispatch inside an existing tenant transaction
+   * Queues a new AI automatic reply dispatch inside an existing caller
+   * transaction so batch completion + dispatch creation + job enqueue commit atomically.
+   */
+  async enqueueAiReplyInScope(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly connectionId: string;
+      readonly conversationId: string;
+      readonly batchId: string;
+      readonly recipientExternalId: string;
+      readonly text: string;
+      readonly authorizationRevision: string;
+      readonly now?: Date;
+    },
+  ): Promise<OutboundDispatchRecord> {
+    const now = input.now ?? this.now();
+    const dispatchId = randomUUID();
+    const attemptId = randomUUID();
+    const correlationRef = randomUUID();
+
+    const dispatch = await this.intake.createOutboundDispatch(scope, {
+      id: dispatchId,
+      tenantId: input.tenantId,
+      connectionId: input.connectionId,
+      conversationId: input.conversationId,
+      batchId: input.batchId,
+      sourceKind: 'AI_REPLY',
+      authorMembershipId: null,
+      recipientExternalId: input.recipientExternalId,
+      body: input.text,
+      attemptId,
+      correlationRef,
+      authorizationRevision: input.authorizationRevision,
+      now,
+    });
+
+    await this.scheduler.enqueue(
+      scope,
+      createScheduledAction({
+        tenantId: input.tenantId,
+        kind: 'conversation.reply-dispatch.v1',
+        targetId: dispatch.id,
+        generation: attemptId,
+        dueAt: now.toISOString(),
+      }),
+    );
+
+    return dispatch;
+  }
+
+  /**
+   * Queues a new AI automatic reply dispatch in its own tenant transaction
    * and schedules `conversation.reply-dispatch.v1` atomically.
    */
   async enqueueAiReply(input: {
@@ -58,41 +114,9 @@ export class OutboundDispatchService {
     readonly text: string;
     readonly authorizationRevision: string;
   }): Promise<OutboundDispatchRecord> {
-    const now = this.now();
-    const dispatchId = randomUUID();
-    const attemptId = randomUUID();
-    const correlationRef = randomUUID();
-
-    return this.transactions.runInTenant(input.tenantId, async (scope) => {
-      const dispatch = await this.intake.createOutboundDispatch(scope, {
-        id: dispatchId,
-        tenantId: input.tenantId,
-        connectionId: input.connectionId,
-        conversationId: input.conversationId,
-        batchId: input.batchId,
-        sourceKind: 'AI_REPLY',
-        authorMembershipId: null,
-        recipientExternalId: input.recipientExternalId,
-        body: input.text,
-        attemptId,
-        correlationRef,
-        authorizationRevision: input.authorizationRevision,
-        now,
-      });
-
-      await this.scheduler.enqueue(
-        scope,
-        createScheduledAction({
-          tenantId: input.tenantId,
-          kind: 'conversation.reply-dispatch.v1',
-          targetId: dispatch.id,
-          generation: attemptId,
-          dueAt: now.toISOString(),
-        }),
-      );
-
-      return dispatch;
-    });
+    return this.transactions.runInTenant(input.tenantId, (scope) =>
+      this.enqueueAiReplyInScope(scope, input),
+    );
   }
 
   /**
@@ -133,16 +157,27 @@ export class OutboundDispatchService {
     }
 
     if (!this.transport) {
-      // Transport not configured: record `unknown` without blind retry.
-      const unknownRecord = await this.recordUnknownAndScheduleRecovery(
+      // No external provider request was made: record FAILED_DEFINITIVE rather
+      // than UNKNOWN so recovery does not poll for a never-sent message.
+      const failedAt = this.now();
+      const failedRecord = await this.transactions.runInTenant(
         tenantId,
-        claim.dispatch.id,
-        claim.dispatch.attemptId,
+        (scope) =>
+          this.intake.recordSubmissionOutcome(scope, {
+            tenantId,
+            dispatchId: claim.dispatch.id,
+            outcome: {
+              kind: 'failed_definitive',
+              rejectionCode: 'provider_unavailable',
+              occurredAt: failedAt,
+            },
+            now: failedAt,
+          }),
       );
       if (claim.dispatch.sourceKind === 'CRM_MANUAL') {
         throw new ProviderUnavailableError('provider_unavailable');
       }
-      return { kind: 'completed', dispatch: unknownRecord };
+      return { kind: 'completed', dispatch: failedRecord };
     }
 
     // External provider I/O strictly OUTSIDE any database transaction.
@@ -265,16 +300,18 @@ export class OutboundDispatchService {
           return null;
         }
         // If crashed in SUBMITTING, first mark UNKNOWN so state reflects uncertainty.
+        let currentDispatch = dispatch;
         if (dispatch.dispatchStatus === 'SUBMITTING') {
-          await this.intake.recordSubmissionOutcome(scope, {
+          const ts = this.now();
+          currentDispatch = await this.intake.recordSubmissionOutcome(scope, {
             tenantId,
             dispatchId: dispatch.id,
-            outcome: { kind: 'unknown', occurredAt: this.now() },
-            now: this.now(),
+            outcome: { kind: 'unknown', occurredAt: ts },
+            now: ts,
           });
         }
         return {
-          dispatch,
+          dispatch: currentDispatch,
           providerInstanceKey: conn.providerInstanceKey,
         };
       },
@@ -294,17 +331,31 @@ export class OutboundDispatchService {
         : {}),
     });
 
+    const now = this.now();
     if (recovered.kind !== 'known') {
-      // Unresolved or unsupported: keep UNKNOWN with needsAttention = true; never resend.
-      return snapshot.dispatch;
+      // Unresolved or unsupported: advance `updatedAt` for fair backoff and
+      // transition to terminal `FAILED_UNCERTAIN` after max age; never resend.
+      const terminalCutoff = new Date(
+        now.getTime() - UNKNOWN_RECOVERY_MAX_AGE_MS,
+      );
+      return this.transactions.runInTenant(tenantId, (scope) =>
+        this.intake.touchUnknownDispatchRecoveryAttempt(scope, {
+          tenantId,
+          dispatchId: snapshot.dispatch.id,
+          now,
+          terminalCutoff,
+        }),
+      );
     }
 
-    const now = this.now();
     return this.transactions.runInTenant(tenantId, (scope) =>
       this.intake.applyDeliveryUpdate(scope, {
         tenantId,
         connectionId: snapshot.dispatch.connectionId,
         dispatchId: snapshot.dispatch.id,
+        ...(recovered.providerMessageId
+          ? { providerMessageId: recovered.providerMessageId }
+          : {}),
         state: recovered.state,
         ...(recovered.state === 'FAILED'
           ? { failureEvidence: recovered.failureEvidence }

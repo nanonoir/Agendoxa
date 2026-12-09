@@ -56,6 +56,17 @@ function mapSessionStatusToConnectionState(
   return status === 'WORKING' ? 'CONNECTED' : 'DISCONNECTED';
 }
 
+function buildConnectionWebhookUrl(
+  baseCallbackUrl: string,
+  connectionId: string,
+): string {
+  const trimmed = baseCallbackUrl.replace(/\/+$/, '');
+  const encodedId = encodeURIComponent(connectionId);
+  return trimmed.endsWith(`/${encodedId}`)
+    ? trimmed
+    : `${trimmed}/${encodedId}`;
+}
+
 export interface WahaSessionLifecycleAdapterOptions {
   readonly config: ValidatedWahaAdapterConfig;
   readonly httpClient: WahaHttpClient;
@@ -76,44 +87,16 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
     this.now = options.now ?? (() => new Date().toISOString());
   }
 
-  async ensureInstance(
+  private async buildSessionConfig(
     command: EnsureInstanceCommand,
-  ): Promise<EnsureInstanceResult> {
-    const session = command.providerInstanceKey.trim();
-    if (!isSafeWahaSessionName(session)) {
-      return {
-        kind: 'failed',
-        failure: { code: 'invalid_response' },
-      };
-    }
-
-    const existing = await this.httpClient.requestJson({
-      method: 'GET',
-      path: `/api/sessions/${encodeURIComponent(session)}`,
-    });
-
-    if (existing.kind === 'network_error') {
-      return { kind: 'failed', failure: existing.failure };
-    }
-
-    if (existing.status >= 200 && existing.status < 300) {
-      return {
-        kind: 'ready',
-        providerInstanceKey: session,
-        alreadyExisted: true,
-      };
-    }
-
-    if (existing.status !== 404) {
-      return {
-        kind: 'failed',
-        failure: mapWahaHttpStatusToFailure(
-          existing.status,
-          existing.retryAfterMs,
-        ),
-      };
-    }
-
+    session: string,
+  ): Promise<
+    | { readonly kind: 'ok'; readonly config: Record<string, unknown> }
+    | {
+        readonly kind: 'failed';
+        readonly failure: { readonly code: 'authentication_failed' };
+      }
+  > {
     const webhooks: Array<Record<string, unknown>> = [];
     if (this.config.webhookCallbackUrl) {
       const activeKey = this.secretResolver.resolveActiveKey
@@ -138,10 +121,103 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       }
 
       webhooks.push({
-        url: this.config.webhookCallbackUrl,
+        url: buildConnectionWebhookUrl(
+          this.config.webhookCallbackUrl,
+          command.connectionId,
+        ),
         events: ['message.any', 'message.ack', 'session.status'],
         hmac: { key: activeKey },
       });
+    }
+
+    return {
+      kind: 'ok',
+      config: {
+        engine: WAHA_PINNED_ENGINE,
+        ignore: {
+          status: true,
+          groups: true,
+          channels: true,
+        },
+        gows: {
+          storage: {
+            messages: this.config.enableMessageStorage,
+            groups: false,
+            chats: false,
+            labels: false,
+            contacts: false,
+          },
+        },
+        ...(webhooks.length > 0 ? { webhooks } : {}),
+      },
+    };
+  }
+
+  async ensureInstance(
+    command: EnsureInstanceCommand,
+  ): Promise<EnsureInstanceResult> {
+    const session = command.providerInstanceKey.trim();
+    if (!isSafeWahaSessionName(session)) {
+      return {
+        kind: 'failed',
+        failure: { code: 'invalid_response' },
+      };
+    }
+
+    const existing = await this.httpClient.requestJson({
+      method: 'GET',
+      path: `/api/sessions/${encodeURIComponent(session)}`,
+    });
+
+    if (existing.kind === 'network_error') {
+      return { kind: 'failed', failure: existing.failure };
+    }
+
+    const builtConfig = await this.buildSessionConfig(command, session);
+    if (builtConfig.kind === 'failed') {
+      return { kind: 'failed', failure: builtConfig.failure };
+    }
+
+    if (existing.status >= 200 && existing.status < 300) {
+      // Synchronize per-connection webhook URL and active HMAC secret on existing sessions
+      // (supports secret rotation and recovers from config drift).
+      if (this.config.webhookCallbackUrl) {
+        const synced = await this.httpClient.requestJson({
+          method: 'PUT',
+          path: `/api/sessions/${encodeURIComponent(session)}`,
+          body: {
+            name: session,
+            config: builtConfig.config,
+          },
+        });
+        if (synced.kind === 'network_error') {
+          return { kind: 'failed', failure: synced.failure };
+        }
+        if (synced.status < 200 || synced.status >= 300) {
+          return {
+            kind: 'failed',
+            failure: mapWahaHttpStatusToFailure(
+              synced.status,
+              synced.retryAfterMs,
+            ),
+          };
+        }
+      }
+      return {
+        kind: 'ready',
+        providerInstanceKey: session,
+        alreadyExisted: true,
+      };
+    }
+
+    if (existing.status !== 404) {
+      return {
+        kind: 'failed',
+        failure: mapWahaHttpStatusToFailure(
+          existing.status,
+          existing.retryAfterMs,
+        ),
+      };
     }
 
     const created = await this.httpClient.requestJson({
@@ -150,24 +226,7 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       body: {
         name: session,
         start: true,
-        config: {
-          engine: WAHA_PINNED_ENGINE,
-          ignore: {
-            status: true,
-            groups: true,
-            channels: true,
-          },
-          gows: {
-            storage: {
-              messages: this.config.enableMessageStorage,
-              groups: false,
-              chats: false,
-              labels: false,
-              contacts: false,
-            },
-          },
-          ...(webhooks.length > 0 ? { webhooks } : {}),
-        },
+        config: builtConfig.config,
       },
     });
 

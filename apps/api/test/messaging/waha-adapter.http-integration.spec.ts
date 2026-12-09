@@ -176,6 +176,23 @@ describe('WAHA/GOWS adapters · simulated HTTP integration (MSG-03 I4)', () => {
         return;
       }
 
+      if (req.method === 'PUT' && req.url === '/api/sessions/inst-alpha-main') {
+        const parsed = JSON.parse(bodyText) as Record<string, unknown>;
+        const existing = sessions.get('inst-alpha-main');
+        sessions.set('inst-alpha-main', {
+          status: existing?.status ?? 'SCAN_QR_CODE',
+          createdBody: parsed,
+        });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            name: 'inst-alpha-main',
+            status: existing?.status ?? 'SCAN_QR_CODE',
+          }),
+        );
+        return;
+      }
+
       if (
         req.method === 'GET' &&
         req.url === '/api/inst-alpha-main/auth/qr?format=raw'
@@ -222,7 +239,11 @@ describe('WAHA/GOWS adapters · simulated HTTP integration (MSG-03 I4)', () => {
         engine?: string;
         gows?: { storage?: Record<string, boolean> };
         ignore?: Record<string, boolean>;
-        webhooks?: Array<{ hmac?: { key?: string }; events?: string[] }>;
+        webhooks?: Array<{
+          url?: string;
+          hmac?: { key?: string };
+          events?: string[];
+        }>;
       };
     };
     expect(createdBody.config?.engine).toBe(WAHA_PINNED_ENGINE);
@@ -238,6 +259,9 @@ describe('WAHA/GOWS adapters · simulated HTTP integration (MSG-03 I4)', () => {
       groups: true,
       channels: true,
     });
+    expect(createdBody.config?.webhooks?.[0]?.url).toBe(
+      `http://host.docker.internal:3199/webhooks/waha/${primary.connectionId}`,
+    );
     expect(createdBody.config?.webhooks?.[0]?.hmac?.key).toBe(webhookSecret);
     expect(createdBody.config?.webhooks?.[0]?.events).toEqual([
       'message.any',
