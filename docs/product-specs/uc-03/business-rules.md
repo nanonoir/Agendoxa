@@ -1,6 +1,6 @@
 # UC-03 — Business Rules
 
-> **Status:** In Review — product-owner reconciliation and follow-up decisions through 2026-11-12, plus the MSG-01 channel proposal of 2026-12-07. Not collective team approval and not implemented. The [handoff](../../../agendoxa_audit_handoff.md) is historical provenance; later agreements supersede incompatible portions. Evolution/Baileys remains that provenance, not the current provider proposal.
+> **Status:** In Review — product-owner reconciliation and follow-up decisions through 2026-11-12, plus the channel decisions recorded in the [accepted MSG-01 ADRs](../../design-docs/decisions/README.md#índice). ADR acceptance does not ratify the rest of UC-03 or imply implementation. The [handoff](../../../agendoxa_audit_handoff.md) is historical provenance; later agreements supersede incompatible portions. Evolution/Baileys remains that provenance, not the current provider.
 > **Objective:** Turn the agreed product decisions into verifiable business rules: what must hold and who may do it.
 > **Scope:** Channels, tenants, role-based permissions, customers, catalog, availability, booking lifecycle, cancellation and rescheduling, deposits, charges and payments, cash register, waitlist, AI and human handoff, notifications, audit, personal data and retention.
 > **Out of scope:** Tables, enums, endpoints, DTOs and screens (DOM-01, DOM-02, CON-XX). Where each rule is guaranteed (database, transaction, job) is in [invariants.md](./invariants.md).

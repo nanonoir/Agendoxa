@@ -3,6 +3,9 @@
 // that module reads the `tenants` table (MOD-DM-02). Plain TypeScript.
 import type { TransactionScope } from './transaction-runner.js';
 
+/** Bound by `tenants`; global operations lock several tenants with it. */
+export const TENANT_GUARD = Symbol('TENANT_GUARD');
+
 export interface TenantGuard {
   /**
    * Locks the tenant row inside `scope` with a lock that still lets foreign
