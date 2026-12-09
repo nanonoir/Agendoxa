@@ -589,68 +589,241 @@ describe('AGT-02 I5 — confirmHoldWithoutDeposit & D3A recovery', () => {
 });
 
 describe('AGT-02 I6 & I7 — cancelOwnBooking & rescheduleOwnBooking', () => {
-  it('enforces ownership, no privileged args, late acceptance, and replay in cancelOwnBooking', async () => {
+  const destination = {
+    serviceId: SVC_FREE,
+    resource: { mode: 'SPECIFIC' as const, resourceId: RES_1 },
+    startAt: '2026-12-12T15:00:00Z',
+  };
+  const destinationTerms = {
+    tenantId: TENANT_A,
+    id: SVC_FREE,
+    name: 'Corte',
+    durationMinutes: 30,
+    price: '8000.00',
+    requiredDeposit: '1000.00',
+    compatibleResourceIds: [RES_1, RES_2],
+  };
+
+  it.each([
+    ['price', { price: '9500.00' }],
+    ['duration', { durationMinutes: 45 }],
+    ['deposit', { requiredDeposit: '0.00' }],
+    ['deposit increase', { requiredDeposit: '1500.00' }],
+    ['fresh unsupported deposit increase', null],
+  ] as const)(
+    'rejects a destination %s without touching the original booking',
+    async (_field, change) => {
+      const { executor, env } = setup();
+      const terms = {
+        ...destinationTerms,
+        requiredDeposit:
+          _field === 'price' || _field === 'duration'
+            ? '0.00'
+            : destinationTerms.requiredDeposit,
+      };
+      env.addService(terms);
+      const action = {
+        kind: 'RESCHEDULE' as const,
+        bookingId: BK_CONFIRMED,
+        slot: destination,
+      };
+      const prep = await executor.execute(
+        'prepareCustomerAction',
+        { action },
+        makeContext(),
+      );
+      if (prep.kind !== 'ok')
+        throw new Error('Expected reschedule preparation');
+      if (change) env.addService({ ...terms, ...change });
+      const before = structuredClone([
+        env.bookings,
+        env.occupiedSlots,
+        env.confirmations,
+        env.effectCounts,
+      ]);
+      await expect(
+        executor.execute(
+          'rescheduleOwnBooking',
+          {
+            bookingId: BK_CONFIRMED,
+            slot: destination,
+            confirmationId: prep.value.confirmationId,
+          },
+          makeContext(),
+        ),
+      ).resolves.toEqual(
+        change
+          ? refused('conflict', 'state_changed')
+          : refused('external_dependency', 'tool_unavailable'),
+      );
+      expect([
+        env.bookings,
+        env.occupiedSlots,
+        env.confirmations,
+        env.effectCounts,
+      ]).toEqual(before);
+    },
+  );
+
+  it('never calls cancellation or rescheduling facades without recovery', async () => {
     const { executor, authority, env } = setup();
-    await expect(
-      executor.execute(
-        'cancelOwnBooking',
-        { bookingId: BK_CONFIRMED, confirmationId: OP_1, adminException: true },
-        makeContext({}, OP_1),
-      ),
-    ).resolves.toEqual(refused('validation', 'invalid_arguments'));
-    expect(authority.calls).toHaveLength(0);
-
-    await expect(
-      executor.execute(
-        'cancelOwnBooking',
-        { bookingId: BK_FOREIGN, confirmationId: OP_1 },
-        makeContext({}, OP_1),
-      ),
-    ).resolves.toEqual(refused('not_found'));
-
-    env.nowMs = Date.parse('2026-12-11T08:00:00Z');
-    const prep = await executor.execute(
+    const cancel = await executor.execute(
       'prepareCustomerAction',
-      { action: { kind: 'CANCEL', bookingId: BK_CONFIRMED } },
+      {
+        action: { kind: 'CANCEL', bookingId: BK_CONFIRMED },
+      },
       makeContext(),
     );
-    expect(prep.kind).toBe('ok');
-    if (prep.kind !== 'ok' || !prep.value.lateConsequence) return;
-
-    await expect(
-      executor.execute(
-        'cancelOwnBooking',
-        { bookingId: BK_CONFIRMED, confirmationId: prep.value.confirmationId },
-        makeContext({}, OP_1),
-      ),
-    ).resolves.toEqual(
-      refused('rule_violation', 'late_change_requires_acceptance'),
-    );
-
-    const cancelArgs = {
-      bookingId: BK_CONFIRMED,
-      confirmationId: prep.value.confirmationId,
-      lateAcceptanceId: prep.value.lateConsequence.acceptanceId,
-    };
-    const expectedCancelled = {
-      kind: 'ok',
-      value: {
-        bookingId: BK_CONFIRMED,
-        status: 'CANCELLED',
-        financialHandling: 'NONE',
+    const move = await executor.execute(
+      'prepareCustomerAction',
+      {
+        action: {
+          kind: 'RESCHEDULE',
+          bookingId: BK_CONFIRMED,
+          slot: destination,
+        },
       },
-    };
+      makeContext(),
+    );
+    if (cancel.kind !== 'ok' || move.kind !== 'ok')
+      throw new Error('Expected preparations');
+    const cancelCall = vi.spyOn(env.bookingMutations, 'cancelOwnBooking');
+    const moveCall = vi.spyOn(env.bookingMutations, 'rescheduleOwnBooking');
+    const withoutRecovery = new CentralizedCustomerToolExecutor({
+      authority,
+      ports: { bookingMutations: env.bookingMutations },
+    });
+    const before = structuredClone([
+      env.bookings,
+      env.occupiedSlots,
+      env.confirmations,
+      env.effectCounts,
+    ]);
     await expect(
-      executor.execute('cancelOwnBooking', cancelArgs, makeContext({}, OP_1)),
-    ).resolves.toEqual(expectedCancelled);
-    // Replay same operationId returns recorded result without a second effect
+      withoutRecovery.execute(
+        'cancelOwnBooking',
+        {
+          bookingId: BK_CONFIRMED,
+          confirmationId: cancel.value.confirmationId,
+        },
+        makeContext(),
+      ),
+    ).resolves.toEqual(refused('external_dependency', 'tool_unavailable'));
     await expect(
-      executor.execute('cancelOwnBooking', cancelArgs, makeContext({}, OP_1)),
-    ).resolves.toEqual(expectedCancelled);
-    expect(env.effectCounts.cancelOwnBooking).toBe(1);
+      withoutRecovery.execute(
+        'rescheduleOwnBooking',
+        {
+          bookingId: BK_CONFIRMED,
+          slot: destination,
+          confirmationId: move.value.confirmationId,
+        },
+        makeContext(),
+      ),
+    ).resolves.toEqual(refused('external_dependency', 'tool_unavailable'));
+    expect(cancelCall).not.toHaveBeenCalled();
+    expect(moveCall).not.toHaveBeenCalled();
+    expect([
+      env.bookings,
+      env.occupiedSlots,
+      env.confirmations,
+      env.effectCounts,
+    ]).toEqual(before);
   });
 
-  it('checks origin/destination scopes, material change, slot conflict, limit, and preserves booking on failure in rescheduleOwnBooking', async () => {
+  it.each([
+    ['0.00', 'NONE'],
+    ['1000.00', 'PERSONNEL_REQUIRED'],
+  ])(
+    'enforces late cancellation acceptance and replays financial handling with deposit %s',
+    async (deposit, financialHandling) => {
+      const { executor, authority, env } = setup();
+      const booking = env.bookings.get(BK_CONFIRMED);
+      if (!booking) throw new Error('Missing cancellation fixture');
+      booking.requiredDeposit = deposit;
+      await expect(
+        executor.execute(
+          'cancelOwnBooking',
+          {
+            bookingId: BK_CONFIRMED,
+            confirmationId: OP_1,
+            adminException: true,
+          },
+          makeContext({}, OP_1),
+        ),
+      ).resolves.toEqual(refused('validation', 'invalid_arguments'));
+      expect(authority.calls).toHaveLength(0);
+
+      await expect(
+        executor.execute(
+          'cancelOwnBooking',
+          { bookingId: BK_FOREIGN, confirmationId: OP_1 },
+          makeContext({}, OP_1),
+        ),
+      ).resolves.toEqual(refused('not_found'));
+
+      env.nowMs = Date.parse('2026-12-11T08:00:00Z');
+      const prep = await executor.execute(
+        'prepareCustomerAction',
+        { action: { kind: 'CANCEL', bookingId: BK_CONFIRMED } },
+        makeContext(),
+      );
+      if (prep.kind !== 'ok' || !prep.value.lateConsequence)
+        throw new Error('Expected a late cancellation consequence');
+      const occupancy = env.occupiedSlots.size;
+
+      await expect(
+        executor.execute(
+          'cancelOwnBooking',
+          {
+            bookingId: BK_CONFIRMED,
+            confirmationId: prep.value.confirmationId,
+          },
+          makeContext({}, OP_1),
+        ),
+      ).resolves.toEqual(
+        refused('rule_violation', 'late_change_requires_acceptance'),
+      );
+
+      const cancelArgs = {
+        bookingId: BK_CONFIRMED,
+        confirmationId: prep.value.confirmationId,
+        lateAcceptanceId: prep.value.lateConsequence.acceptanceId,
+      };
+      await expect(
+        executor.execute(
+          'cancelOwnBooking',
+          {
+            ...cancelArgs,
+            lateAcceptanceId: OP_2,
+          },
+          makeContext({}, OP_1),
+        ),
+      ).resolves.toEqual(
+        refused('rule_violation', 'late_change_requires_acceptance'),
+      );
+      expect(env.effectCounts.cancelOwnBooking).toBe(0);
+      expect(env.occupiedSlots.size).toBe(occupancy);
+      const expectedCancelled = {
+        kind: 'ok',
+        value: {
+          bookingId: BK_CONFIRMED,
+          status: 'CANCELLED',
+          financialHandling,
+        },
+      };
+      await expect(
+        executor.execute('cancelOwnBooking', cancelArgs, makeContext({}, OP_1)),
+      ).resolves.toEqual(expectedCancelled);
+      // Replay same operationId returns recorded result without a second effect
+      await expect(
+        executor.execute('cancelOwnBooking', cancelArgs, makeContext({}, OP_1)),
+      ).resolves.toEqual(expectedCancelled);
+      expect(env.effectCounts.cancelOwnBooking).toBe(1);
+      expect(env.occupiedSlots.size).toBe(occupancy - 1);
+    },
+  );
+
+  it('checks origin/destination scopes, slot conflict, late acceptance, replay, and the reschedule limit', async () => {
     const { executor, env } = setup();
     const newSlotRes1 = {
       serviceId: SVC_FREE,
@@ -678,45 +851,6 @@ describe('AGT-02 I6 & I7 — cancelOwnBooking & rescheduleOwnBooking', () => {
         makeContext({ connectionId: CONN_RES }, OP_1),
       ),
     ).resolves.toEqual(refused('not_found'));
-    expect(env.bookings.get(BK_CONFIRMED)?.startAt).toBe(
-      '2026-12-11T14:00:00Z',
-    );
-
-    // Material condition change invalidates prepared confirmation and preserves original
-    const prep = await executor.execute(
-      'prepareCustomerAction',
-      {
-        action: {
-          kind: 'RESCHEDULE',
-          bookingId: BK_CONFIRMED,
-          slot: newSlotRes1,
-        },
-      },
-      makeContext({ connectionId: CONN_RES }),
-    );
-    expect(prep.kind).toBe('ok');
-    if (prep.kind !== 'ok') return;
-
-    env.addService({
-      tenantId: TENANT_A,
-      id: SVC_FREE,
-      name: 'Corte',
-      durationMinutes: 30,
-      price: '9500.00',
-      requiredDeposit: '0.00',
-      compatibleResourceIds: [RES_1, RES_2],
-    });
-    await expect(
-      executor.execute(
-        'rescheduleOwnBooking',
-        {
-          bookingId: BK_CONFIRMED,
-          slot: newSlotRes1,
-          confirmationId: prep.value.confirmationId,
-        },
-        makeContext({ connectionId: CONN_RES }, OP_1),
-      ),
-    ).resolves.toEqual(refused('conflict', 'state_changed'));
     expect(env.bookings.get(BK_CONFIRMED)?.startAt).toBe(
       '2026-12-11T14:00:00Z',
     );
@@ -768,8 +902,8 @@ describe('AGT-02 I6 & I7 — cancelOwnBooking & rescheduleOwnBooking', () => {
       },
       makeContext({ connectionId: CONN_RES }),
     );
-    expect(freshPrep.kind).toBe('ok');
-    if (freshPrep.kind !== 'ok') return;
+    if (freshPrep.kind !== 'ok')
+      throw new Error('Expected fresh reschedule preparation');
 
     const moveArgs = {
       bookingId: BK_CONFIRMED,
@@ -793,7 +927,7 @@ describe('AGT-02 I6 & I7 — cancelOwnBooking & rescheduleOwnBooking', () => {
           status: 'CONFIRMED',
         },
         terms: {
-          totalPrice: '9500.00',
+          totalPrice: '8000.00',
           currency: 'ARS',
           requiredDeposit: '0.00',
           cancellationPolicy: 'Aviso con 10 horas de anticipacion',
@@ -826,8 +960,8 @@ describe('AGT-02 I6 & I7 — cancelOwnBooking & rescheduleOwnBooking', () => {
       },
       makeContext({ connectionId: CONN_RES }),
     );
-    expect(latePrep.kind).toBe('ok');
-    if (latePrep.kind !== 'ok' || !latePrep.value.lateConsequence) return;
+    if (latePrep.kind !== 'ok' || !latePrep.value.lateConsequence)
+      throw new Error('Expected a late reschedule consequence');
 
     const op3 = '77777777-7777-4777-8777-777777777787';
     await expect(
@@ -843,33 +977,66 @@ describe('AGT-02 I6 & I7 — cancelOwnBooking & rescheduleOwnBooking', () => {
     ).resolves.toEqual(
       refused('rule_violation', 'late_change_requires_acceptance'),
     );
+    const lateArgs = {
+      bookingId: BK_CONFIRMED,
+      slot: lateSlot,
+      confirmationId: latePrep.value.confirmationId,
+      lateAcceptanceId: latePrep.value.lateConsequence.acceptanceId,
+    };
+    const lateContext = makeContext({ connectionId: CONN_RES }, op3);
     await expect(
       executor.execute(
         'rescheduleOwnBooking',
         {
-          bookingId: BK_CONFIRMED,
-          slot: lateSlot,
-          confirmationId: latePrep.value.confirmationId,
-          lateAcceptanceId: latePrep.value.lateConsequence.acceptanceId,
+          ...lateArgs,
+          lateAcceptanceId: OP_2,
         },
-        makeContext({ connectionId: CONN_RES }, op3),
+        lateContext,
       ),
-    ).resolves.toMatchObject({
+    ).resolves.toEqual(
+      refused('rule_violation', 'late_change_requires_acceptance'),
+    );
+    expect(env.effectCounts.rescheduleOwnBooking).toBe(1);
+    const lateResult = await executor.execute(
+      'rescheduleOwnBooking',
+      lateArgs,
+      lateContext,
+    );
+    expect(lateResult).toMatchObject({
       kind: 'ok',
       value: { booking: { startAt: '2026-12-12T17:00:00Z' } },
     });
+    await expect(
+      executor.execute('rescheduleOwnBooking', lateArgs, lateContext),
+    ).resolves.toEqual(lateResult);
+    expect(env.effectCounts.rescheduleOwnBooking).toBe(2);
 
     const op4 = '77777777-7777-4777-8777-777777777788';
+    const limitPrep = await executor.execute(
+      'prepareCustomerAction',
+      {
+        action: {
+          kind: 'RESCHEDULE',
+          bookingId: BK_CONFIRMED,
+          slot: newSlotRes1,
+        },
+      },
+      makeContext(),
+    );
+    if (limitPrep.kind !== 'ok' || !limitPrep.value.lateConsequence)
+      throw new Error('Expected a fresh preparation at the limit');
     await expect(
       executor.execute(
         'rescheduleOwnBooking',
         {
           bookingId: BK_CONFIRMED,
           slot: newSlotRes1,
-          confirmationId: latePrep.value.confirmationId,
+          confirmationId: limitPrep.value.confirmationId,
+          lateAcceptanceId: limitPrep.value.lateConsequence.acceptanceId,
         },
         makeContext({ connectionId: CONN_RES }, op4),
       ),
     ).resolves.toEqual(refused('rule_violation', 'reschedule_limit_reached'));
+    expect(env.effectCounts.rescheduleOwnBooking).toBe(2);
   });
 });

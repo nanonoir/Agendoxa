@@ -1,6 +1,6 @@
 # AGT-02 — Herramientas y contexto autorizado
 
-**Estado:** ExecPlan aprobado sobre `origin/develop` (`e83b248`). Este corte (#184) entrega hasta I5 con dobles y runtime v2. I6–I7 corresponden al siguiente corte; I8–I11 siguen bloqueados y `#119` permanece abierto. Sin operaciones comerciales reales habilitadas.
+**Estado:** ExecPlan aprobado sobre `origin/develop` (`e83b248`). Este corte (#185) cierra **I6–I7 con dobles** y consolida la validación acumulada **I1–I7** del trabajo correctivo (#182–#185). **I8–I11 siguen bloqueados**, el plan sigue activo y [#119](https://github.com/nanonoir/Agendoxa/issues/119) permanece abierto. Sin operaciones comerciales reales habilitadas.
 
 ## Objetivo
 
@@ -81,8 +81,8 @@ Concentrar contratos locales, puerto de autoridad y ejecutor en un subdirectorio
 | **I3 — Conexión acotada con AGT-01** | PR 2 | **Implementado** | Runtime v2 cerrado por defecto; validar proyección, rechazo de v1 en memoria y PG18, recuperación v2 y grafo de módulos. | I2 y D4A. |
 | **I4 — Preparación y HOLD simulados** | PR 3 | **Implementado (dobles)** | Preparación sin ocupación y HOLD sin confirmación; validar alcance, restricciones y admisión con takeover o ambigüedad. | PR 2. Sin persistencia en `agent`. |
 | **I5 — Confirmación y replay simulados** | PR 3 | **Implementado (dobles)** | Validar vigencia, condiciones y seña; probar replay, conflicto de huella, conciliación y recuperación durante takeover (D3A). | I4. |
-| **I6 — Cancelación simulada** | PR 4 | Planificado | Confirmación fresca, alcance, aceptación tardía y proyección financiera conservadora. | PR 3. |
-| **I7 — Reprogramación simulada** | PR 4 | Planificado | Alcance de ambos extremos, condiciones vigentes, aceptación tardía y preservación de la reserva ante rechazo. | I6. |
+| **I6 — Cancelación simulada** | PR 4 | **Implementado (dobles)** | Confirmación fresca, alcance, aceptación tardía, replay y `PERSONNEL_REQUIRED` ante seña positiva, sin afirmar un pago. Sin `operationRecovery` no llama a la fachada. | PR 3. |
+| **I7 — Reprogramación simulada** | PR 4 | **Implementado (dobles)** | Alcance de ambos extremos, huella de destino de I4, aceptación tardía, límite y preservación de la reserva ante rechazo. Sin `operationRecovery` no llama a la fachada. | I6. |
 | **I8 — Lecturas reales por fachada** | Post-deps | **Bloqueado** | Reemplazar dobles de lectura y autoridad de lectura en composición de integración sin habilitar tráfico productivo. Demostrar con PostgreSQL perfiles/servicios autorizados, disponibilidad acotada y reservas propias sin filtrar datos ajenos ni etiquetas internas. Divisible por grupos (I8a perfil/catálogo; I8b disponibilidad/reservas). | PR 1–PR 2 + `MSG-04` real + `IAM-05` + `CAT-01..03` contratos internos + `RES-02/03` + `CLI-01` real. Puede avanzar sin esperar PR 3–PR 4. |
 | **I9 — Comandos reales: preparación, HOLD y confirmación** | Post-deps | **Bloqueado** | Integrar contratos reales de dueños y `workflows/`. En PostgreSQL, probar carrera admisión/toma humana, pérdida de resultado post-commit y recuperación con mismo `operationId` sin segundo efecto ni envío, HOLD ≠ confirmación y rechazo si exige seña. | PR 3, I8 + `MSG-04/05/07` (`INT-Q-03`) + `RES-01/05` + `CLI-01` restricciones + `API-Q-06` + vínculo real de `confirmationId`. |
 | **I10 — Comandos reales: cancelación y reprogramación** | Post-deps | **Bloqueado** | Comprobar propiedad, alcance por ambos extremos, aceptación tardía, preservación de reserva ante fallo y recuperación por `operationId`. | PR 4, I9 + fachada/workflow real de `RES-04a`. |
@@ -117,7 +117,7 @@ Corregir primero I1 (lecturas durante takeover); propagar por merge al corte I2�
 - [x] #182 (I1): corregir y validar lecturas autorizadas durante takeover.
 - [x] #183 (I2–I3): lecturas restantes y runtime v2; compuertas de versión independientes del retiro.
 - [x] #184 (I4–I5): recuperación obligatoria para mutar, condiciones de HOLD y huella completa al preparar el destino.
-- [ ] #185 (I6–I7): cancelación, reprogramación y validación acumulada.
+- [x] #185 (I6–I7): cancelación, reprogramación, validación acumulada y revisión independiente sin bloqueantes.
 - [ ] I8–I11: resolver gates/coordinaciones pendientes, integrar y validar con dependencias reales.
 - [ ] Reconciliar documentación y registrar resultado antes de archivar el plan en `completed/`.
 
@@ -127,6 +127,35 @@ Corregir primero I1 (lecturas durante takeover); propagar por merge al corte I2�
 
 **#184 — evidencia:** RED: sin recuperación `createHold` escribió. Los cuatro casos materiales del HOLD pasaban sin cambios productivos y detectaron alteraciones temporales de la comparación y la compuerta de seña. GREEN: 114 pruebas focalizadas, typecheck, lint, formato focalizado y `git diff --check`.
 
+**#185 — evidencia:** RED observado para el incremento de seña no representable y la proyección de cancelación con seña. Las regresiones detectaron alteraciones temporales de la huella de duración/seña y de la proyección o validación tardía, ya retiradas. GREEN acumulado: 127 pruebas focalizadas en 7 suites, incluido `src/module-graph.spec.ts`; 11 de integración PG18.7 en 2 suites (runtime 10, provisionamiento 1); typecheck, lint, Prettier focalizado, `git diff --check` y builds de `shared`, `database` y API; `dist` sin dobles, specs ni fixtures.
+
+La revisión independiente técnica no encontró bloqueantes y verificó 113 pruebas focalizadas en memoria (4 suites). No sustituye la revisión en GitHub de las nuevas cabezas ni la integración real.
+
 ## Resultado final de implementación
 
-Pendiente. Al cerrar, registrar herramientas entregadas, dependencias verificadas, evidencia de aislamiento/proyección/recuperación, desviaciones y trabajo restante. Mantener el plan activo mientras falten criterios del alcance, según [las convenciones de ExecPlans](../../PLANS.md).
+Pendiente para el cierre global de AGT-02 y #119. A continuación, el **resultado del corte correctivo I1–I7 con dobles** (#182–#185); I8–I11 y la evidencia con fachadas reales quedan fuera de este registro.
+
+### Implementado (I1–I7, dobles)
+
+- Ejecutor centralizado, puerto de autoridad por invocación, allowlist y lecturas (`getBusinessInformation`, `listServices`, `findFreeSlots`, `listOwnBookings`) con aislamiento y proyección sin campos internos.
+- Runtime `ConversationState` v2 acotado a AGT-01, rechazo seguro de checkpoints v1 (memoria y PG18) y grafo de módulos sin violar C4A.
+- Mutaciones simuladas: `prepareCustomerAction`, `createHold`, `confirmHoldWithoutDeposit` (recuperación obligatoria, condiciones de HOLD, huella completa incl. destino en reprogramación), `cancelOwnBooking`, `rescheduleOwnBooking` (huella con precio/duración/seña, aceptación tardía, proyección financiera conservadora sin pagos reales).
+- Dobles bajo `apps/api/test/doubles/`, fuera del build productivo.
+
+### Límites de la simulación
+
+- La reprogramación a un destino con mayor seña requerida, aun con confirmación fresca, devuelve `external_dependency` / `tool_unavailable`: el doble no representa el suplemento ni las asignaciones de pago. No modifica la regla de dominio ni sustituye la validación de I10.
+- Proyección financiera en cancelación: **solo conservadora y positiva** en simulación; sin comprobantes, pagos ni caja reales.
+
+### Validación (corte I1–I7)
+
+- Evidencia heredada #182–#184 más #185 arriba; pila acumulada **127** pruebas unitarias focalizadas y **11** PG18.7 en integración.
+- Controles de API: lint, typecheck, formato y builds según impacto.
+- **No verificado aún:** integración real (I8–I11), recuperación transaccional durable (I9–I10), `escalateToHuman` (I11), criterios de cierre de #119 con PostgreSQL de dueños de dominio.
+
+### Seguimiento
+
+- **I8–I11:** bloqueados por dependencias de Mensajería, Reservas, `workflows/` y acuerdos `INT-Q-03` / `API-Q-06`.
+- **#119:** abierto hasta demostrar herramientas con fachadas reales y evidencia de aislamiento/recuperación acordada.
+
+Mantener el plan en `active/` según [las convenciones de ExecPlans](../../PLANS.md).

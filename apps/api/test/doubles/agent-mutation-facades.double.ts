@@ -97,6 +97,11 @@ const refuse = (
 
 const ok = <T>(value: T): ToolResult<T> => ({ kind: 'ok', value });
 
+function depositInCents(amount: Money): bigint {
+  const [whole, fraction = ''] = amount.split('.');
+  return BigInt(`${whole}${fraction.padEnd(2, '0')}`);
+}
+
 /** Deterministic in-memory booking & D3A recovery double for I4–I7. */
 export class FakeBookingMutationEnvironment {
   nowMs: number;
@@ -551,7 +556,11 @@ export class FakeBookingMutationEnvironment {
       ok({
         bookingId: booking.id,
         status: 'CANCELLED',
-        financialHandling: 'NONE',
+        // A requirement signals personnel review, not evidence of a payment.
+        financialHandling:
+          depositInCents(booking.requiredDeposit) > 0n
+            ? 'PERSONNEL_REQUIRED'
+            : 'NONE',
       }),
     );
   }
@@ -580,7 +589,11 @@ export class FakeBookingMutationEnvironment {
     const target = this.resolveTarget(ctx, svc, input.slot.resource);
     if (!target.ok) return target.res;
 
-    const targetDigest = `${svc.id.toLowerCase()}:${target.resourceId.toLowerCase()}:${input.slot.startAt}:${svc.price}`;
+    const targetDigest = this.targetDigest(
+      svc,
+      target.resourceId,
+      input.slot.startAt,
+    );
     const conf = this.verifyConfirmation(
       ctx,
       input.confirmationId,
@@ -608,6 +621,12 @@ export class FakeBookingMutationEnvironment {
     );
     if (this.occupiedSlots.has(newSlotKey))
       return refuse(ctx.requestId, 'conflict', 'slot_unavailable');
+    // This double cannot represent a supplemental deposit or valid allocations.
+    if (
+      depositInCents(svc.requiredDeposit) >
+      depositInCents(booking.requiredDeposit)
+    )
+      return refuse(ctx.requestId, 'external_dependency', 'tool_unavailable');
 
     this.effectCounts.rescheduleOwnBooking += 1;
     conf.record.used = true;
