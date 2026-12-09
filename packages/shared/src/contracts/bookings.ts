@@ -10,6 +10,7 @@ import {
 
 const nameSchema = z.string().min(1).max(120);
 const namedRefSchema = z.strictObject({ id: uuidSchema, name: z.string() });
+const depositRefundPolicySchema = z.enum(["NO_MONEY_BACK", "REFUND_POSSIBLE"]);
 
 // The CON-02 request subset supported by the no-deposit increment.
 export const createCrmBookingWithoutDepositRequestSchema = z.strictObject({
@@ -53,7 +54,7 @@ export const confirmedCrmBookingWithoutDepositSchema = z.strictObject({
   }),
   attendeePhone: phoneE164Schema.nullable(),
   noticeMinutes: z.int().nonnegative(),
-  depositRefundPolicy: z.enum(["NO_MONEY_BACK", "REFUND_POSSIBLE"]).nullable(),
+  depositRefundPolicy: depositRefundPolicySchema.nullable(),
   blockedException: z.boolean(),
   depositException: z.literal(false),
   createdByMembershipId: uuidSchema,
@@ -123,6 +124,98 @@ export const bookingSummarySchema = z.strictObject({
   holdExpiresAt: instantSchema.nullable(),
 });
 
+// Proposed by OPE-02 (#98) for RES-03 (#92), to confirm with Gonza: the
+// shapes of GET /bookings, GET /bookings/{id} and its events, as CON-02 §7.5
+// and the OpenAPI describe them.
+
+// Query of GET /bookings. `status` may repeat; `from` is inclusive and `to`
+// exclusive, both on the start instant. A cursor is valid only with the
+// filters that produced it (API-DM-05).
+export const bookingListQuerySchema = z
+  .strictObject({
+    customerId: uuidSchema.optional(),
+    status: z
+      .union([bookingStatusSchema, z.array(bookingStatusSchema).max(7)])
+      .optional()
+      .transform((value) =>
+        value === undefined ? [] : Array.isArray(value) ? value : [value],
+      ),
+    from: instantSchema.optional(),
+    to: instantSchema.optional(),
+    sort: z.enum(["startAt", "-startAt"]).default("startAt"),
+    cursor: z.string().min(1).max(512).optional(),
+    limit: z
+      .string()
+      .regex(/^[0-9]+$/, "Must contain only digits")
+      .default("25")
+      .transform(Number)
+      .pipe(z.int().min(1).max(100)),
+  })
+  .refine(
+    ({ from, to }) =>
+      from === undefined ||
+      to === undefined ||
+      Date.parse(from) < Date.parse(to),
+    { error: "Must be later than from", path: ["to"] },
+  );
+
+export const bookingPageSchema = z.strictObject({
+  items: z.array(bookingSummarySchema),
+  nextCursor: z.string().min(1).nullable(),
+});
+
+// Response of GET /bookings/{id} and of a 201 from POST /bookings.
+export const bookingDetailSchema = z.strictObject({
+  booking: bookingSummarySchema,
+  attendeePhone: phoneE164Schema.nullable(),
+  noticeMinutes: z.int().nonnegative(),
+  depositRefundPolicy: depositRefundPolicySchema.nullable(),
+  blockedException: z.boolean(),
+  depositException: z.boolean(),
+  createdByMembershipId: uuidSchema.nullable(),
+  cancelReason: z.string().nullable(),
+  createdAt: instantSchema,
+  updatedAt: instantSchema,
+});
+
+export const bookingActorKindSchema = z.enum([
+  "CUSTOMER",
+  "MEMBER",
+  "AI",
+  "SYSTEM",
+]);
+
+// One entry of the append-only history. `eventType` is free text (ERD
+// `BookingEvent`); clients show unknown values as a generic change. Only a
+// MEMBER actor names a membership, as the database check requires.
+export const bookingEventSchema = z
+  .strictObject({
+    id: uuidSchema,
+    eventType: z.string().min(1),
+    fromStatus: bookingStatusSchema.nullable(),
+    toStatus: bookingStatusSchema.nullable(),
+    actorKind: bookingActorKindSchema,
+    actorMembershipId: uuidSchema.nullable(),
+    reason: z.string().nullable(),
+    lateChangeKind: z.enum(["LATE_CANCELLATION", "LATE_RESCHEDULE"]).nullable(),
+    occurredAt: instantSchema,
+  })
+  .refine(
+    ({ actorKind, actorMembershipId }) =>
+      (actorKind === "MEMBER") === (actorMembershipId !== null),
+    {
+      error: "Only a MEMBER actor has a membership",
+      path: ["actorMembershipId"],
+    },
+  );
+
+// Response of GET /bookings/{id}/events, ordered by occurrence. CON-02 does
+// not paginate the history, and it is never empty: creating a booking always
+// writes its CREATED event, the first one, with a null fromStatus.
+export const bookingEventListSchema = z.strictObject({
+  items: z.array(bookingEventSchema).min(1),
+});
+
 // Agenda and free slots accept at most 14 local days, both ends inclusive
 // (API-DM-05). The API answers a longer range with reason `range_too_large`.
 export const AGENDA_MAX_DAYS = 14;
@@ -131,19 +224,8 @@ function localDayCount(from: string, to: string) {
   return (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1;
 }
 
-// Query of GET /agenda. `resourceId` may repeat (up to 50); omitted, the
-// agenda covers every active resource.
-export const agendaQuerySchema = z
-  .strictObject({
-    from: localDateSchema,
-    to: localDateSchema,
-    resourceId: z
-      .union([uuidSchema, z.array(uuidSchema).max(50)])
-      .optional()
-      .transform((value) =>
-        value === undefined ? [] : Array.isArray(value) ? value : [value],
-      ),
-  })
+const localDayRangeSchema = z
+  .strictObject({ from: localDateSchema, to: localDateSchema })
   .refine(({ from, to }) => from <= to, {
     error: "Must not be earlier than from",
     path: ["to"],
@@ -153,6 +235,32 @@ export const agendaQuerySchema = z
     path: ["to"],
     params: { reason: "range_too_large" },
   });
+
+// Agenda accepts repeated resource IDs. Free-slots takes one optional ID.
+export const agendaQuerySchema = localDayRangeSchema.safeExtend({
+  resourceId: z
+    .union([uuidSchema, z.array(uuidSchema).max(50)])
+    .optional()
+    .transform((value) =>
+      value === undefined ? [] : Array.isArray(value) ? value : [value],
+    ),
+});
+
+export const freeSlotsQuerySchema = localDayRangeSchema.safeExtend({
+  serviceId: uuidSchema,
+  resourceId: uuidSchema.optional(),
+});
+
+export const freeSlotSchema = z.strictObject({
+  resourceId: uuidSchema,
+  startAt: instantSchema,
+  endAt: instantSchema,
+});
+
+export const freeSlotListSchema = z.strictObject({
+  serviceId: uuidSchema,
+  items: z.array(freeSlotSchema),
+});
 
 // Proposal of OPE-01, to confirm with Gonza and Nahuel: an agenda exception
 // also names the resource whose calendar it changes, or null for the tenant
@@ -178,6 +286,15 @@ export type SupplementalDepositState = z.infer<
   typeof supplementalDepositStateSchema
 >;
 export type BookingSummary = z.infer<typeof bookingSummarySchema>;
+export type BookingListQuery = z.infer<typeof bookingListQuerySchema>;
+export type BookingPage = z.infer<typeof bookingPageSchema>;
+export type BookingDetail = z.infer<typeof bookingDetailSchema>;
+export type BookingActorKind = z.infer<typeof bookingActorKindSchema>;
+export type BookingEvent = z.infer<typeof bookingEventSchema>;
+export type BookingEventList = z.infer<typeof bookingEventListSchema>;
 export type AgendaQuery = z.infer<typeof agendaQuerySchema>;
 export type AgendaException = z.infer<typeof agendaExceptionSchema>;
 export type AgendaView = z.infer<typeof agendaViewSchema>;
+export type FreeSlotsQuery = z.infer<typeof freeSlotsQuerySchema>;
+export type FreeSlot = z.infer<typeof freeSlotSchema>;
+export type FreeSlotList = z.infer<typeof freeSlotListSchema>;
