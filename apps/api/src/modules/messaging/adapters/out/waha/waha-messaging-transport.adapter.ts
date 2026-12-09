@@ -162,6 +162,19 @@ function matchesMessageFilenameLinkage(
   return match[1] === providerMessageId.trim();
 }
 
+function isSafeWahaPathSegment(value: string): boolean {
+  if (!value || value.includes('..') || /[/?#\\]/.test(value)) {
+    return false;
+  }
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export interface WahaMessagingTransportAdapterOptions {
   readonly config: ValidatedWahaAdapterConfig;
   readonly httpClient: WahaHttpClient;
@@ -299,8 +312,8 @@ export class WahaMessagingTransportAdapter implements MessagingTransportPort {
     if (
       !isSafeWahaSessionName(session) ||
       !isSafeWahaMediaFilename(mediaRef) ||
-      !providerMessageId ||
-      !externalSenderId
+      !isSafeWahaPathSegment(providerMessageId) ||
+      !isSafeWahaPathSegment(externalSenderId)
     ) {
       return {
         kind: 'failed',
@@ -391,6 +404,15 @@ export class WahaMessagingTransportAdapter implements MessagingTransportPort {
 
     // Use deterministic chatId extracted from WAHA serialized ID, or GOWS `all`.
     const chatId = extractChatIdFromWahaMessageId(providerMessageId) ?? 'all';
+    if (
+      !isSafeWahaPathSegment(providerMessageId) ||
+      !isSafeWahaPathSegment(chatId)
+    ) {
+      return {
+        kind: 'failed',
+        failure: { code: 'invalid_response' },
+      };
+    }
     const path =
       `/api/${encodeURIComponent(session)}/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(providerMessageId)}?downloadMedia=false` as const;
 

@@ -246,6 +246,8 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
             expectedWebhook.hmac.key,
           ));
 
+      let currentStatus = extractSessionStatus(existing.body);
+
       if (needsConfigSync) {
         const synced = await this.httpClient.requestJson({
           method: 'PUT',
@@ -267,25 +269,25 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
             ),
           };
         }
-      } else {
-        const existingStatus = extractSessionStatus(existing.body);
-        if (existingStatus === 'STOPPED' || existingStatus === 'FAILED') {
-          const started = await this.httpClient.requestJson({
-            method: 'POST',
-            path: `/api/sessions/${encodeURIComponent(session)}/start`,
-          });
-          if (started.kind === 'network_error') {
-            return { kind: 'failed', failure: started.failure };
-          }
-          if (started.status < 200 || started.status >= 300) {
-            return {
-              kind: 'failed',
-              failure: mapWahaHttpStatusToFailure(
-                started.status,
-                started.retryAfterMs,
-              ),
-            };
-          }
+        currentStatus = extractSessionStatus(synced.body) ?? currentStatus;
+      }
+
+      if (currentStatus === 'STOPPED' || currentStatus === 'FAILED') {
+        const started = await this.httpClient.requestJson({
+          method: 'POST',
+          path: `/api/sessions/${encodeURIComponent(session)}/start`,
+        });
+        if (started.kind === 'network_error') {
+          return { kind: 'failed', failure: started.failure };
+        }
+        if (started.status < 200 || started.status >= 300) {
+          return {
+            kind: 'failed',
+            failure: mapWahaHttpStatusToFailure(
+              started.status,
+              started.retryAfterMs,
+            ),
+          };
         }
       }
       return {

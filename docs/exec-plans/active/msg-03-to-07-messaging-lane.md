@@ -25,7 +25,7 @@
 - `MessagingModule` **never** imports `AgentModule`, `BookingsModule`, or `workflows`.
 - Cross-module orchestration between `MessagingModule` and `AgentModule` (`conversation.batch-ready.v1` consumer, `MessagingAuthorityAdapter` implementing `CustomerAuthorityResolver`, `ArtifactProducer` persisting drafts/summaries, and `escalateToHuman` facade) lives in `apps/api/src/workflows/messaging/` (`MessagingAgentWorkflowModule`), keeping the NestJS module graph strictly acyclic with zero `forwardRef`.
 
-### 2.2 Persistence Schema (`packages/database/src/schema/messaging.ts` · Migration `0007_messaging-core.sql`)
+### 2.2 Persistence Schema (`packages/database/src/schema/messaging.ts` · Migration `0008_messaging-core.sql`)
 Designed once from MSG-04 to serve MSG-04, MSG-05, MSG-06, and MSG-07 without schema rework:
 1. **`channel_connections`**: tenant-owned, `label` (1..80 trimmed), `provider` (`WAHA`), `provider_instance_key`, `phone_number` (E.164), `scope_kind` (`GENERAL | RESOURCES`), `lifecycle` (`ACTIVE | PAUSED | RETIRED`), `connection_status` (`CONNECTED | AWAITING_QR | DISCONNECTED | FAILED`), `last_error_code`, `is_public`, `ai_enabled`, `handoff_preset_minutes` (`15 | 30 | 60`, default `30`), `ambiguity_suspension_enabled` (default `true`), `webhook_credential_ref`, timestamps.
    - Global installation-wide partial unique indexes `WHERE lifecycle IN ('ACTIVE', 'PAUSED')` on `(phone_number)` and `(provider, provider_instance_key)`. `RETIRED` frees both immediately while preserving history and retired-binding detection.

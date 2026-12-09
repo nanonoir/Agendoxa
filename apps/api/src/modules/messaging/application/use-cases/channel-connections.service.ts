@@ -490,13 +490,14 @@ export class ChannelConnectionsService {
         return {
           rotated: result,
           providerInstanceKey: existing.providerInstanceKey,
+          lifecycle: existing.lifecycle,
         };
       },
     );
 
-    // Synchronize the rotated active HMAC secret to WAHA strictly outside the DB transaction.
-    // Previous secret stays valid during the bounded overlap window while WAHA updates.
-    if (this.sessionLifecycle) {
+    // Synchronize the rotated active HMAC secret to WAHA strictly outside the DB transaction
+    // when the connection is ACTIVE (paused connections sync on resume/QR without restarting).
+    if (this.sessionLifecycle && rotated.lifecycle === 'ACTIVE') {
       await this.sessionLifecycle.ensureInstance({
         tenantId: context.tenantId,
         connectionId,

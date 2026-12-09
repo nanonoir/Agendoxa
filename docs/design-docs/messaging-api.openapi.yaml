@@ -71,7 +71,8 @@ paths:
             type: string
         - name: X-Webhook-Hmac-Algorithm
           in: header
-          required: true
+          required: false
+          description: Optional WAHA HMAC algorithm header; when present it must equal `sha512`.
           schema:
             type: string
             enum: [sha512]

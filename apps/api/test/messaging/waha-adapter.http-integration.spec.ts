@@ -921,5 +921,51 @@ describe('WAHA/GOWS adapters · simulated HTTP integration (MSG-03 I4)', () => {
       kind: 'failed',
       failure: { code: 'payload_too_large' },
     });
+
+    // Cold 404 -> rehydrate -> payload_too_large in a single call.
+    hydrated = false;
+    const coldTooLarge = await transport.readMessageMedia({
+      tenantId: primary.tenantId,
+      connectionId: primary.connectionId,
+      providerInstanceKey: primary.providerInstanceKey,
+      providerMessageId,
+      externalSenderId: chatId,
+      mediaRef,
+      maxBytes: 8,
+    });
+    expect(rehydrateCalls).toBe(2);
+    expect(coldTooLarge).toEqual({
+      kind: 'failed',
+      failure: { code: 'payload_too_large' },
+    });
+
+    // Malformed '..' segments return typed failures instead of throwing.
+    expect(
+      await transport.readMessageMedia({
+        tenantId: primary.tenantId,
+        connectionId: primary.connectionId,
+        providerInstanceKey: primary.providerInstanceKey,
+        providerMessageId: 'false_184729104829104@lid_..MEDIAEXPIRED1',
+        externalSenderId: '../escape@lid',
+        mediaRef,
+        maxBytes: 1024,
+      }),
+    ).toEqual({
+      kind: 'failed',
+      failure: { code: 'not_found' },
+    });
+
+    expect(
+      await transport.recoverStatus({
+        tenantId: primary.tenantId,
+        connectionId: primary.connectionId,
+        providerInstanceKey: primary.providerInstanceKey,
+        providerMessageId: 'true_..escape@lid_MSG1',
+        correlationRef: 'corr-bad-segment',
+      }),
+    ).toEqual({
+      kind: 'failed',
+      failure: { code: 'invalid_response' },
+    });
   });
 });

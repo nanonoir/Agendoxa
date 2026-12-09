@@ -29,7 +29,7 @@ const tenantB = randomUUID();
 const resourceA = randomUUID();
 const resourceB = randomUUID();
 
-describe('messaging core migration 0007 over existing 0000..0006 chain', () => {
+describe('messaging core migration 0008 over existing 0000..0007 chain', () => {
   const admin = new pg.Pool({ connectionString: testUrl, max: 1 });
   const pool = new pg.Pool({ connectionString: isolatedUrl.toString() });
   let created = false;
@@ -39,20 +39,20 @@ describe('messaging core migration 0007 over existing 0000..0006 chain', () => {
     await admin.query(`CREATE DATABASE "${databaseName}"`);
     created = true;
 
-    // Step 1: Apply existing 0000..0006 chain first (simulating upgrade of live DB).
+    // Step 1: Apply existing 0000..0007 chain first (simulating upgrade of live DB).
     previousFolder = await mkdtemp(join(tmpdir(), 'agendoxa-msg-chain-'));
     await cp(migrationsFolder, previousFolder, { recursive: true });
     const journalPath = join(previousFolder, 'meta', '_journal.json');
     const journal = JSON.parse(await readFile(journalPath, 'utf8')) as {
       entries: { idx: number; tag: string }[];
     };
-    journal.entries = journal.entries.filter((entry) => entry.idx <= 6);
+    journal.entries = journal.entries.filter((entry) => entry.idx <= 7);
     await writeFile(journalPath, JSON.stringify(journal, null, 2));
 
     const db = drizzle(pool);
     await migrate(db, { migrationsFolder: previousFolder });
 
-    // Seed two tenants + one resource each BEFORE applying 0007.
+    // Seed two tenants + one resource each BEFORE applying 0008.
     await pool.query(
       `INSERT INTO tenants (id, name, slug, timezone, currency)
        VALUES ($1, 'Alpha', 'alpha', 'America/Argentina/Buenos_Aires', 'ARS'),
@@ -66,7 +66,7 @@ describe('messaging core migration 0007 over existing 0000..0006 chain', () => {
       [resourceA, tenantA, resourceB, tenantB],
     );
 
-    // Step 2: Apply 0007_messaging-core on top of populated 0000..0006 DB.
+    // Step 2: Apply 0008_messaging-core on top of populated 0000..0007 DB.
     await migrate(db, { migrationsFolder });
   });
 

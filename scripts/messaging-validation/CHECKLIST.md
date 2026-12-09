@@ -29,7 +29,7 @@ El script realiza automáticamente:
 
 Estas pruebas ya pasaron con evidencia real o automatizada y **no necesitan repetirse**:
 - **MSG-03 en vivo (checkpoint previo):** **Q1** (imagen/digest `2026.11.1` + `GOWS`), **Q2** (HMAC-SHA512), **Q3** (`@lid` preservado), **Q5** (timestamps UTC, skew +186 ms), **Q6** (acks `2`/`3`), **Q7 pre-reinicio** (`recoverStatus` 200 OK), **Q8** (ack tardío `2` tras `READ` no degrada), **Q11 llamadas API** (`applied` en `@lid`).
-- **Automatizadas (775 pruebas en verde):** Conformidad MSG-02, adaptador WAHA + regresiones del normalizador (`fromMe:false + source:"app"`, `fromMe:true + to:null`), persistencia PostgreSQL 18 + migración `0007`, cifrado AES-256-GCM, aislamiento multitenant + RBAC, webhook HMAC raw-body, debouncing 5s + `pg-boss`, correlación `api_echo`, recuperación `UNKNOWN` sin reenvíos ciegos, paginación keyset, controles independientes ADR-0003, supresión definitiva, recuperación de comandos admitidos `AGT-02` y wiring completo de `MessagingAgentWorkflowModule`.
+- **Automatizadas (874+ pruebas en verde):** Conformidad MSG-02, adaptador WAHA + regresiones del normalizador (`fromMe:false + source:"app"`, `fromMe:true + to:null`), persistencia PostgreSQL 18 + migración `0008_messaging-core.sql` (sobre `0007_availability-history.sql`), cifrado AES-256-GCM, aislamiento multitenant + RBAC, webhook HMAC raw-body, debouncing 5s + `pg-boss`, correlación `api_echo`, recuperación `UNKNOWN` sin reenvíos ciegos, paginación keyset, controles independientes ADR-0003, supresión definitiva, recuperación de comandos admitidos `AGT-02` y wiring completo de `MessagingAgentWorkflowModule`.
 
 ---
 
@@ -74,10 +74,10 @@ Para cada paso, registrá el resultado en la sección **3. Captura Automatizada 
 | MSG-05 Webhook HMAC raw-body, dedupe, 5s `pg-boss`, echo, recovery | **APROBADA (Automatizada PG18+pg-boss)** | `test/messaging-durable-intake.integration-spec.ts` |
 | MSG-06 Conversaciones, historial cursor, envío manual `Idempotency-Key` | **APROBADA (Automatizada PG18)** | `test/messaging-conversations.integration-spec.ts` |
 | MSG-07 Controles IA/handoff ADR-0003, supresión, AGT-02, LangGraph wiring | **APROBADA (Automatizada PG18+pg-boss)** | `test/messaging-handoff-agent.integration-spec.ts` + `test/messaging-review-regressions.integration-spec.ts` |
-| MSG-03 **Q4** (>=20 turnos nativo vs API), **Q9** (media real), **Q11** (visual/push), **Q7/Q8/Q10** post-reinicio | **PENDIENTE DE INTERVENCIÓN HUMANA** | Pasos **M-02**, **M-03**, **M-04**, **M-08** arriba |
-| MSG-04..07 QR físico + flujo real punta a punta WhatsApp <-> API <-> Harness | **PENDIENTE DE INTERVENCIÓN HUMANA** | Pasos **M-01**, **M-05**, **M-06**, **M-07**, **M-09** arriba |
+| MSG-03 **Q4** (31 turnos alternados: 0% ambigüedad, 0% FP, 0% FN), **Q9** (2 JPEG + 1 PDF + `maxBytes`), **Q11** (visual/push sin interferencia WAHA), **Q7/Q8/Q10** post-reinicio (`14s`, `READ`, 0 dup.) | **APROBADA (En vivo 2026-12-09)** | Evidencia sanitizada `.runtime/evidence-report.md` y [waha-gows-qualification-report.md](../../docs/references/waha-gows-qualification-report.md) |
+| MSG-04..07 QR físico (`M-01`) + flujo real punta a punta WhatsApp <-> API <-> Harness (`M-05..M-09`) | **APROBADA (En vivo 2026-12-09)** | Pasos **M-01** a **M-09** (`9/9 PASS`, 38 mensajes preservados tras retiro) |
 | Integración con módulos aún no implementados en `develop` (`IAM-02`, `CLI-01`, `AUD-01`, LLM real `AGT-03`) | **BLOQUEADA POR DEPENDENCIAS EXTERNAS** | Puertos reales implementados y listos para conectar; adaptadores temporales documentados en informe final |
-| Promoción de `capabilities.nativeHumanDetection` a `'qualified'` y activación comercial | **BLOQUEADA (Gate de producto)** | Requiere resultado `PASS` en **M-02 (Q4)** + aprobación expresa del usuario |
+| Promoción de `capabilities.nativeHumanDetection` a `'qualified'` y activación comercial | **BLOQUEADA (Gate de producto)** | Q4 técnicamente `PASS` (31/31); requiere aprobación expresa del usuario para promover la capacidad |
 
 ---
 

@@ -380,9 +380,14 @@ export class WebhookIntakeService {
             conversation.lastHandbackAt !== null &&
             timelinessInstant.getTime() <=
               conversation.lastHandbackAt.getTime();
+          const isOutOfOrderBeforeLastHumanReply =
+            conversation.lastHumanReplyAt !== null &&
+            timelinessInstant.getTime() <=
+              conversation.lastHumanReplyAt.getTime();
 
-          if (isLateBeforeHandback) {
-            // Late human event from before manual handback: keep in history, never overwrite handback.
+          if (isLateBeforeHandback || isOutOfOrderBeforeLastHumanReply) {
+            // Late/out-of-order human event from before manual handback or an already-processed
+            // newer human reply: keep in history, never overwrite handback or roll back deadline.
             await this.intake.updateConversationState(
               scope,
               msg.tenantId,
@@ -407,10 +412,18 @@ export class WebhookIntakeService {
               },
             );
           } else {
-            // Activate or extend timed handoff using connection's current preset (15/30/60m).
-            const expiresAt = new Date(
+            // Activate or extend timed handoff using connection's current preset (15/30/60m),
+            // never shortening an existing active timed handoff deadline (ADR-0002 / ADR-0003).
+            const candidateExpiresAt = new Date(
               timelinessInstant.getTime() + conn.handoffPresetMinutes * 60_000,
             );
+            const expiresAt =
+              conversation.handoffKind === 'TIMED' &&
+              conversation.handoffExpiresAt !== null &&
+              conversation.handoffExpiresAt.getTime() >
+                candidateExpiresAt.getTime()
+                ? conversation.handoffExpiresAt
+                : candidateExpiresAt;
             // Delayed historical `fromMe` events whose handoff window already expired
             // stay in history without falsely entering HUMAN mode.
             if (expiresAt.getTime() <= receivedAtDate.getTime()) {
