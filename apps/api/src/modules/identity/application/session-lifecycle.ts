@@ -118,7 +118,7 @@ export function selfServiceRejection(
 /**
  * Issues, resolves, revokes and rotates sessions.
  * Admission and bcrypt stay outside the store.
- * No HTTP, Nest wiring, or database adapter in this delivery.
+ * No HTTP, Nest or database here: `IdentityModule` composes it.
  */
 export class SessionLifecycle {
   private readonly bytes: (size: number) => Buffer;

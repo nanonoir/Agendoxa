@@ -10,10 +10,8 @@ import {
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DrizzleSessionReader } from '../src/modules/identity/adapters/out/persistence/drizzle-session-reader.js';
-import {
-  DrizzleSessionWriter,
-  SessionStoreError,
-} from '../src/modules/identity/adapters/out/persistence/drizzle-session-writer.js';
+import { DrizzleSessionWriter } from '../src/modules/identity/adapters/out/persistence/drizzle-session-writer.js';
+import { SessionStoreError } from '../src/modules/identity/adapters/out/persistence/session-store-error.js';
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
 
 const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));

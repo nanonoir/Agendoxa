@@ -499,6 +499,25 @@ function expireAtTurn(env: Env, at: number) {
 }
 
 describe('current session lifecycle', () => {
+  it('resets the login count on verification even when issuance fails', async () => {
+    for (const failure of ['stale', 'storage'] as const) {
+      const env = await open();
+      const wrong = () => env.life.signIn('ada@example.com', 'wrong');
+      for (let index = 0; index < 9; index += 1) await wrong();
+      if (failure === 'storage') env.store.fault = true;
+      else env.store.drift = { userId: 'user-1', credentialRef: 'changed' };
+      // The directory still verifies the old credential.
+      expect(await env.life.signIn('ada@example.com', 'secret')).toEqual(
+        failure === 'storage' ? DOWN : { kind: 'rejected' },
+      );
+      // Ten more failures fit: neither the nine nor the issuance counted.
+      for (let index = 0; index < 10; index += 1) {
+        expect(await wrong()).toEqual(BAD);
+      }
+      expect(await wrong()).toMatchObject({ kind: 'throttled' });
+    }
+  });
+
   it('issues one digest after admission, or rolls the insert back', async () => {
     const denied = await open();
     const rows: Array<[string, string, SignInSessionResult]> = [
