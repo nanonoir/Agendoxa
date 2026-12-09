@@ -19,10 +19,10 @@ export class ScriptedModel {
     this.calls += 1;
     const script =
       this.script ??
-      (profile.profile === 'calculator'
+      (profile.profile === 'tools'
         ? {
             kind: 'proposal',
-            proposal: { name: 'demo_sum', arguments: { left: 2, right: 3 } },
+            proposal: { name: 'listServices', arguments: {} },
           }
         : { kind: 'reply' });
     if (script.kind === 'throw') {

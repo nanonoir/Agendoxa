@@ -1,6 +1,6 @@
 # @agendoxa/database
 
-Persistencia PostgreSQL/Drizzle para el servidor. El primer incremento contiene 17 entidades del núcleo; su alcance está en el [diseño de REP-02](../../docs/design-docs/rep-02-core-persistence.md). El frontend no debe importar este paquete.
+Persistencia PostgreSQL/Drizzle para el servidor. El [primer incremento REP-02](../../docs/design-docs/rep-02-core-persistence.md) incluye 17 entidades del núcleo. [IAM-03](../../docs/design-docs/iam-03-authentication.md) agrega `user_sessions` para sesiones del usuario global. El frontend no debe importar este paquete.
 
 ## Arranque local
 

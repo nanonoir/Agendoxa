@@ -63,7 +63,7 @@ Waitlist is a `bookings` subfeature, cash is a `payments` subfeature, and calend
 | Owner | ERD entities | Physical tables today ([REP-02](./rep-02-core-persistence.md)) |
 |---|---|---|
 | `tenants` | `Tenant` | `tenants` |
-| `identity` | `User`, `TenantMembership`, `Role`, `Permission`, `RolePermission` | `users`, `tenant_memberships`, `roles`, `permissions`, `role_permissions` |
+| `identity` | `User`, `TenantMembership`, `Role`, `Permission`, `RolePermission` | `users`, `tenant_memberships`, `roles`, `permissions`, `role_permissions`; `user_sessions` is IAM-03 infrastructure |
 | `customers` | `Customer`, `CustomerIncident`, `CustomerRestriction` | `customers`; the others are deferred |
 | `catalog` | `Service`, `Resource`, `ServiceResource`, `BookingPolicy`, `AvailabilityCalendar`, `AvailabilityRule`, `AvailabilityException` | `services`, `resources`, `service_resources`, `booking_policies`, `availability_calendars`, `availability_rules`, `availability_exceptions` |
 | `bookings` | `Booking`, `SlotClaim`, `BookingChangeRequest`, `BookingEvent`, `WaitlistEntry`, `ExclusiveOffer` | `bookings`, `slot_claims`, `booking_events`; change requests and waitlist are deferred |

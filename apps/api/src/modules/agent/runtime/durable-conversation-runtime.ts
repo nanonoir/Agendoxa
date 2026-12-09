@@ -16,7 +16,11 @@ import {
   deadlineClockTick,
   type GraphRuntimeOptions,
 } from './conversation-graph.js';
-import { batchFingerprint, conversationThreadKey } from './runtime-state.js';
+import {
+  CONVERSATION_STATE_VERSION,
+  batchFingerprint,
+  conversationThreadKey,
+} from './runtime-state.js';
 
 export const DURABLE_RUNTIME_OPTIONS = Symbol('DURABLE_RUNTIME_OPTIONS');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -134,7 +138,7 @@ export class DurableConversationRuntime
   ): boolean {
     const { version, deadlineMs, controlRevision, failureCode } = state;
     if (
-      version !== 1 ||
+      version !== CONVERSATION_STATE_VERSION ||
       typeof deadlineMs !== 'number' ||
       !Number.isFinite(deadlineMs) ||
       typeof controlRevision !== 'string'
@@ -204,6 +208,8 @@ export class DurableConversationRuntime
           );
           const state = stored.values;
           if (exhausted()) return failed('timeout');
+          if (stored.exists && state.version !== CONVERSATION_STATE_VERSION)
+            return failed('unavailable');
           if (
             stored.exists &&
             (!stored.batchId ||
@@ -217,7 +223,6 @@ export class DurableConversationRuntime
           if (stored.batchId === id) {
             if (stored.retired) return { kind: 'superseded' };
             if (
-              state.version !== 1 ||
               state.batchId?.toLowerCase() !== id ||
               state.fingerprint !== batchFingerprint(batch) ||
               typeof state.deadlineMs !== 'number' ||

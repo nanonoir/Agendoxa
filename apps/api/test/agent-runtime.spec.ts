@@ -15,6 +15,15 @@ import {
 } from '../src/modules/agent/runtime/conversation-graph.js';
 import { conversationThreadKey } from '../src/modules/agent/runtime/runtime-state.js';
 import { ScriptedModel } from '../src/modules/agent/runtime/scripted-model.js';
+import {
+  CentralizedCustomerToolExecutor,
+  type CustomerToolExecutor,
+} from '../src/modules/agent/tools/index.js';
+import { FakeCustomerAuthorityResolver } from './doubles/agent-authority.double.js';
+import {
+  FakeAvailabilityReadPort,
+  FakeServiceCatalogReadPort,
+} from './doubles/agent-read-facades.double.js';
 import { probeConversationBatch } from './doubles/conversation-consumer.probe.js';
 import {
   CLOCK,
@@ -28,10 +37,57 @@ import {
 
 const now = () => Date.parse(CLOCK);
 const { tenantId, conversationId } = replyBatch.context;
-const profile = (name: 'direct' | 'calculator') =>
+const SERVICE_ID = '99999999-9999-4999-8999-999999999991';
+const RESOURCE_1 = '88888888-8888-4888-8888-888888888881';
+const RESOURCE_2 = '88888888-8888-4888-8888-888888888882';
+const expectedServicesOutcome = {
+  kind: 'ok',
+  tool: 'listServices',
+  value: {
+    items: [
+      { id: SERVICE_ID, name: 'Corte', durationMinutes: 30, price: '8000.00' },
+    ],
+  },
+} as const;
+const profile = (name: 'direct' | 'tools') =>
   ({ provider: 'fake', model: 'scripted-v1', profile: name }) as const;
 const timeout = { kind: 'failed', failure: { code: 'timeout' } };
 const unavailable = { kind: 'failed', failure: { code: 'unavailable' } };
+
+function makeTools(options?: { authority?: FakeCustomerAuthorityResolver }): {
+  authority: FakeCustomerAuthorityResolver;
+  tools: CustomerToolExecutor;
+} {
+  const authority =
+    options?.authority ??
+    new FakeCustomerAuthorityResolver([
+      {
+        tenantId: replyBatch.context.tenantId,
+        connectionId: replyBatch.context.connectionId,
+        scope: { kind: 'RESTRICTED', resourceIds: [RESOURCE_1] },
+        activeRequesters: [replyBatch.context.requesterId],
+      },
+    ]);
+  const tools = new CentralizedCustomerToolExecutor({
+    authority,
+    ports: {
+      serviceCatalog: new FakeServiceCatalogReadPort([
+        {
+          tenantId: replyBatch.context.tenantId,
+          id: SERVICE_ID,
+          name: 'Corte',
+          durationMinutes: 30,
+          price: '8000.00',
+          active: true,
+          compatibleResourceIds: [RESOURCE_1],
+          staffOnlyNotes: 'RUNTIME-INTERNAL-SENTINEL',
+        },
+      ]),
+      availability: new FakeAvailabilityReadPort([]),
+    },
+  });
+  return { authority, tools };
+}
 
 function runtime(extra: Partial<GraphRuntimeOptions> = {}) {
   return new GraphConversationRuntime({
@@ -70,10 +126,11 @@ it.each(['open', 'expired'] as const)(
     const checkpointer = new MemorySaver();
     const model = new ScriptedModel();
     const prepareDraft = vi.fn(() => DRAFT_ID);
+    const { tools } = makeTools();
     const graph = compileConversationGraph(
       checkpointer,
       model,
-      profile('calculator'),
+      profile('tools'),
       now,
     );
     const config = threadRunConfig(
@@ -93,7 +150,8 @@ it.each(['open', 'expired'] as const)(
     const replay = runtime({
       checkpointer,
       model,
-      profile: profile('calculator'),
+      tools,
+      profile: profile('tools'),
       artifacts: { prepareDraft, prepareSummary: () => SUMMARY_ID },
       now: status === 'expired' ? () => deadlineMs : now,
     });
@@ -104,13 +162,16 @@ it.each(['open', 'expired'] as const)(
     await expect(checkpoint).resolves.toMatchObject({
       next: ['tool'],
       values: {
+        version: 2,
         batchId: replyBatch.batchId,
-        operands: [2, 3],
+        pendingTool: { name: 'listServices', arguments: {} },
         deadlineMs,
         toolCalls: 0,
       },
     });
-    expect(JSON.stringify(await checkpoint)).not.toContain('demo_sum');
+    expect(JSON.stringify(await checkpoint)).not.toContain(
+      'RUNTIME-INTERNAL-SENTINEL',
+    );
     await expect(replay.execute(replyBatch)).resolves.toEqual(unavailable);
     await expect(replay.execute(staleBatch)).resolves.toEqual(unavailable);
     await expect(replay.resume(staleBatch)).resolves.toEqual(unavailable);
@@ -123,9 +184,10 @@ it.each(['open', 'expired'] as const)(
       kind: 'reply_prepared',
       draftId: DRAFT_ID,
     });
-    expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(replyBatch, {
-      sum: 5,
-    });
+    expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(
+      replyBatch,
+      expectedServicesOutcome,
+    );
     expect(model.calls).toBe(1);
     await expect(replay.resume(replyBatch)).resolves.toEqual(unavailable);
     await runtime({ checkpointer }).execute({
@@ -135,24 +197,30 @@ it.each(['open', 'expired'] as const)(
     await expect(
       replay.readThread(tenantId, expiredBatch.batchId),
     ).resolves.toMatchObject({
-      values: { batchId: staleBatch.batchId, toolCalls: 0, toolSum: null },
+      values: { batchId: staleBatch.batchId, toolCalls: 0, toolOutcome: null },
     });
     await expect(
       replay.readThread(tenantId, conversationId),
     ).resolves.toMatchObject({
-      values: { batchId: replyBatch.batchId, toolCalls: 1, toolSum: 5 },
+      values: {
+        batchId: replyBatch.batchId,
+        toolCalls: 1,
+        toolOutcome: expectedServicesOutcome,
+      },
     });
+    expect(
+      JSON.stringify(await replay.readThread(tenantId, conversationId)),
+    ).not.toContain('RUNTIME-INTERNAL-SENTINEL');
   },
 );
 
 it.each([
-  { name: 'listServices', arguments: {} },
-  { name: 'demo_sum', arguments: { left: 1, right: 1 }, draftId: 'forged-id' },
+  { name: 'approvePaymentReview', arguments: {} },
+  { name: 'escalateToHuman', arguments: { reason: 'REQUESTED', summary: 'x' } },
+  { name: 'listServices', arguments: {}, draftId: 'forged-id' },
   {
-    name: 'demo_sum',
+    name: 'listServices',
     arguments: {
-      left: 1,
-      right: 1,
       role: 'role-sentinel',
       permissions: ['permission-sentinel'],
     },
@@ -176,8 +244,150 @@ it.each([
   );
   expect(stored).toContain('"toolCalls":0');
   expect(stored).not.toMatch(
-    /role-sentinel|permission-sentinel|listServices|forged-id/,
+    /role-sentinel|permission-sentinel|approvePaymentReview|escalateToHuman|forged-id/,
   );
+});
+
+it('handles authority revocation, technical failure, business refusal, and v1 checkpoint safety (I3/D4A)', async () => {
+  const { authority, tools } = makeTools();
+  const prepareDraft = vi.fn(() => DRAFT_ID);
+
+  // Business refusal (foreign specific resource) produces safe draft without leaking internals
+  const foreignRes = runtime({
+    profile: profile('tools'),
+    tools,
+    model: new ScriptedModel({
+      kind: 'proposal',
+      proposal: {
+        name: 'findFreeSlots',
+        arguments: {
+          serviceId: SERVICE_ID,
+          resource: { mode: 'SPECIFIC', resourceId: RESOURCE_2 },
+          from: '2026-12-10',
+          to: '2026-12-10',
+        },
+      },
+    }),
+    artifacts: { prepareDraft, prepareSummary: () => SUMMARY_ID },
+  });
+  await expect(foreignRes.execute(replyBatch)).resolves.toMatchObject({
+    kind: 'reply_prepared',
+    draftId: DRAFT_ID,
+  });
+  expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(replyBatch, {
+    kind: 'refused',
+    tool: 'findFreeSlots',
+    code: 'not_found',
+  });
+
+  // Connection pause, retirement, and AI disablement return superseded with no draft.
+  // Takeover alone no longer denies reads; dispatch is controlled separately.
+  for (const patch of [
+    { paused: true },
+    { paused: false, retired: true },
+    { retired: false, globalAiEnabled: false },
+  ]) {
+    prepareDraft.mockClear();
+    authority.patchConnection(
+      replyBatch.context.tenantId,
+      replyBatch.context.connectionId,
+      patch,
+    );
+    await expect(
+      runtime({
+        profile: profile('tools'),
+        tools,
+        artifacts: { prepareDraft, prepareSummary: () => SUMMARY_ID },
+      }).execute(replyBatch),
+    ).resolves.toEqual({ kind: 'superseded' });
+    expect(prepareDraft).not.toHaveBeenCalled();
+  }
+
+  // Unauthorized connection/requester fails closed as unavailable with no draft
+  authority.patchConnection(
+    replyBatch.context.tenantId,
+    replyBatch.context.connectionId,
+    { globalAiEnabled: true, activeRequesters: [] },
+  );
+  await expect(
+    runtime({
+      profile: profile('tools'),
+      tools,
+      artifacts: { prepareDraft, prepareSummary: () => SUMMARY_ID },
+    }).execute(replyBatch),
+  ).resolves.toEqual(unavailable);
+  expect(prepareDraft).not.toHaveBeenCalled();
+
+  // Authority technical failure returns failed: unavailable (distinct from business refusal)
+  authority.patchConnection(
+    replyBatch.context.tenantId,
+    replyBatch.context.connectionId,
+    { activeRequesters: [replyBatch.context.requesterId] },
+  );
+  authority.setTechnicalFailure('unavailable');
+  await expect(
+    runtime({
+      profile: profile('tools'),
+      tools,
+      artifacts: { prepareDraft, prepareSummary: () => SUMMARY_ID },
+    }).execute(replyBatch),
+  ).resolves.toEqual(unavailable);
+  expect(prepareDraft).not.toHaveBeenCalled();
+  authority.setTechnicalFailure(null);
+
+  // Legacy AGT-01 v1 checkpoint fails safely on resume without invoking model or tools
+  const legacySaver = new MemorySaver();
+  const threadId = conversationThreadKey(tenantId, conversationId);
+  const retiredMetadata = {
+    source: 'update' as const,
+    step: 1,
+    parents: {},
+    agentBatchId: replyBatch.batchId,
+    agentRetiredBatchId: replyBatch.batchId,
+  };
+  await legacySaver.put(
+    { configurable: { thread_id: threadId, checkpoint_ns: '' } },
+    {
+      v: 4,
+      id: 'legacy-v1-cp',
+      ts: CLOCK,
+      channel_values: {
+        version: 1,
+        batchId: replyBatch.batchId,
+        controlRevision: replyBatch.context.controlRevision,
+        deadlineMs: now() + 5_000,
+        route: 'tool',
+        operands: [2, 3],
+      },
+      channel_versions: {},
+      versions_seen: {},
+    },
+    retiredMetadata,
+  );
+  const legacyModel = new ScriptedModel();
+  const legacyRuntime = runtime({
+    checkpointer: legacySaver,
+    model: legacyModel,
+    tools,
+    profile: profile('tools'),
+    artifacts: { prepareDraft, prepareSummary: () => SUMMARY_ID },
+  });
+  const before = await legacyRuntime.inspectThread(tenantId, conversationId);
+  expect(before).toMatchObject({ retired: true, values: { version: 1 } });
+  const executeTool = vi.spyOn(tools, 'execute');
+  await expect(legacyRuntime.resume(replyBatch)).resolves.toEqual(unavailable);
+  await expect(
+    legacyRuntime.execute({
+      ...replyBatch,
+      batchId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa99',
+    }),
+  ).resolves.toEqual(unavailable);
+  expect(legacyModel.calls).toBe(0);
+  expect(executeTool).not.toHaveBeenCalled();
+  expect(prepareDraft).not.toHaveBeenCalled();
+  await expect(
+    legacyRuntime.inspectThread(tenantId, conversationId),
+  ).resolves.toEqual(before);
 });
 
 it('hands off a model failure without storing the error', async () => {
@@ -301,10 +511,10 @@ it('resolves ConversationRuntimeFacade through AppModule without a database conn
   }
 });
 
-it('composes the configured fake profile without external providers or artifact ids', async () => {
+it('composes the configured fake profile fail-closed without external providers or wired tools', async () => {
   vi.stubEnv('AGENT_PROVIDER', 'fake');
   vi.stubEnv('AGENT_MODEL', 'scripted-v1');
-  vi.stubEnv('AGENT_PROFILE', 'calculator');
+  vi.stubEnv('AGENT_PROFILE', 'tools');
   const model = vi.spyOn(ScriptedModel.prototype, 'interpret');
   try {
     const moduleRef = await Test.createTestingModule({
@@ -318,7 +528,7 @@ it('composes the configured fake profile without external providers or artifact 
         failureCode: 'unavailable',
       });
       expect(model).toHaveBeenCalledExactlyOnceWith(
-        profile('calculator'),
+        profile('tools'),
         expect.any(AbortSignal),
       );
       await expect(
