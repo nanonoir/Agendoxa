@@ -9,12 +9,19 @@ import {
   getAgendaPermissions,
 } from "@/lib/api/agenda";
 import { ApiHttpError } from "@/lib/api/http-client";
-import { localDate, longDate, readNow, shiftDate } from "./agenda-time";
+import {
+  localDate,
+  longDate,
+  minuteOfDay,
+  readNow,
+  shiftDate,
+} from "./agenda-time";
 import { BookingBlock } from "./booking-block";
 import AgendaLoading from "./loading";
 
 type Props = PageProps<"/crm/[tenantId]/agenda">;
 
+const PX_PER_MINUTE = 2;
 const panelClass = "rounded-xl border border-border bg-surface p-4 sm:p-6";
 const linkClass =
   "press inline-flex min-h-11 items-center rounded-md border px-3 text-sm hover:border-accent";
@@ -104,6 +111,27 @@ async function AgendaContent({ params, searchParams }: Props) {
     ({ id }) => !resourceId || id === resourceId,
   );
   const shown = new Set(resources.map(({ id }) => id));
+  const minute = (instant: string | number) =>
+    minuteOfDay(instant, date, timezone);
+  const spans = bookings.filter(({ resource }) => shown.has(resource.id));
+  const startHour = Math.min(
+    9,
+    ...spans.map((span) => Math.floor(minute(span.startAt) / 60)),
+  );
+  const endHour = Math.max(
+    19,
+    ...spans.map((span) => Math.ceil(minute(span.endAt) / 60)),
+  );
+  const y = (instant: string | number) =>
+    (minute(instant) - startHour * 60) * PX_PER_MINUTE;
+  const place = (span: { startAt: string; endAt: string }) => ({
+    top: y(span.startAt),
+    height: Math.max(y(span.endAt) - y(span.startAt), 16),
+  });
+  const body = {
+    height: (endHour - startHour) * 60 * PX_PER_MINUTE,
+    backgroundImage: `repeating-linear-gradient(to bottom, var(--color-border) 0 1px, transparent 1px ${60 * PX_PER_MINUTE}px)`,
+  };
 
   return (
     <>
@@ -180,33 +208,58 @@ async function AgendaContent({ params, searchParams }: Props) {
             {bookings.some(({ resource }) => shown.has(resource.id)) ? null : (
               <p className="text-sm text-muted">No hay turnos para este día.</p>
             )}
+            {/* The hour axis sticks to the left edge; columns snap right
+                after it (axis 4rem incl. the bleed, plus the gap). */}
             <div
               role="region"
               aria-label="Turnos por profesional"
               tabIndex={0}
-              className="-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-2 [color-scheme:light_dark] [scrollbar-color:var(--skeleton)_transparent] [scrollbar-width:thin]"
+              className="-mx-4 flex snap-x snap-mandatory scroll-pl-19 gap-3 overflow-x-auto px-4 pb-2 [color-scheme:light_dark] [scrollbar-color:var(--skeleton)_transparent] [scrollbar-width:thin]"
             >
-              {resources.map((resource) => {
-                const items = bookings.filter(
-                  (booking) => booking.resource.id === resource.id,
-                );
-                return (
-                  <div
-                    key={resource.id}
-                    className="w-4/5 shrink-0 snap-start sm:w-58 rounded-xl border border-border bg-surface p-3"
+              <div
+                aria-hidden="true"
+                className="sticky -left-4 z-20 -ml-4 w-16 shrink-0 bg-background pl-4"
+              >
+                <div className="mt-px h-12" />
+                <div className="relative" style={{ height: body.height }}>
+                  {Array.from(
+                    { length: endHour - startHour },
+                    (_, index) => startHour + index,
+                  ).map((hour) => (
+                    <span
+                      key={hour}
+                      className="absolute -translate-y-1/2 font-mono text-xs text-muted"
+                      style={{ top: (hour - startHour) * 60 * PX_PER_MINUTE }}
+                    >
+                      {String(hour).padStart(2, "0")}:00
+                    </span>
+                  ))}
+                </div>
+              </div>
+              {resources.map((resource) => (
+                <div
+                  key={resource.id}
+                  className="w-[calc((100%-3.75rem)*0.8)] shrink-0 snap-start overflow-hidden rounded-xl border border-border bg-surface sm:w-54"
+                >
+                  <h2
+                    id={`agenda-col-${resource.id}`}
+                    className="flex h-12 items-center border-b border-border px-3 font-semibold"
                   >
-                    <h2
-                      id={`agenda-col-${resource.id}`}
-                      className="mb-3 font-semibold"
-                    >
-                      {resource.name}
-                    </h2>
-                    <ol
-                      aria-labelledby={`agenda-col-${resource.id}`}
-                      className="space-y-2"
-                    >
-                      {items.map((booking) => (
-                        <li key={booking.id}>
+                    {resource.name}
+                  </h2>
+                  <ol
+                    aria-labelledby={`agenda-col-${resource.id}`}
+                    className="relative"
+                    style={body}
+                  >
+                    {bookings
+                      .filter((booking) => booking.resource.id === resource.id)
+                      .map((booking) => (
+                        <li
+                          key={booking.id}
+                          className="absolute inset-x-1"
+                          style={place(booking)}
+                        >
                           <BookingBlock
                             booking={booking}
                             timeZone={timezone}
@@ -214,13 +267,9 @@ async function AgendaContent({ params, searchParams }: Props) {
                           />
                         </li>
                       ))}
-                      {items.length === 0 ? (
-                        <li className="text-sm text-muted">Sin turnos.</li>
-                      ) : null}
-                    </ol>
-                  </div>
-                );
-              })}
+                  </ol>
+                </div>
+              ))}
             </div>
           </>
         )}
