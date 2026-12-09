@@ -446,6 +446,13 @@ The participants follow the same-transaction effects of [modules §6.2](./module
 
 *Proposed 2026-12-09 (OPE-01, to confirm with RES-03 and CON-02):* each item of `AgendaView.exceptions` is an `AgendaException`, the `AvailabilityException` fields plus `resourceId`. A resource ID places the exception directly. A null ID identifies the tenant calendar. Tenant blocks apply to all resources. To place tenant openings, CAT-02 proposes joining the agenda's resources to the same tenant's active RESOURCE calendars from `GET /calendars`. Resources absent from that set inherit. `GET /availability-exceptions` keeps returning `AvailabilityException`. [OPE-01 #97](https://github.com/nanonoir/Agendoxa/issues/97)
 
+*Proposed 2026-12-09 (OPE-02, to confirm with RES-03):* the CRM booking reads and the no-deposit creation use these shapes, published as [shared schemas](../../packages/shared/src/contracts/bookings.ts) and [fixtures](../../packages/shared/fixtures/bookings.examples.json) (T-6). [OPE-02 #98](https://github.com/nanonoir/Agendoxa/issues/98)
+
+- **`GET /bookings`.** The strict query rejects unknown fields. `status` may repeat, up to the seven values; omitted, every status is listed, including `CANCELLED` and `EXPIRED`, which the agenda omits. `from` is inclusive and `to` exclusive, both on `startAt`; when both are sent, `from` must be earlier, otherwise `400 validation`. `sort` is `startAt` (default) or `-startAt`, with the booking UUID as the tie-breaker. The `BookingPage` follows API-DM-05.
+- **`GET /bookings/{bookingId}`** and a `201` from `POST /bookings` return the same `BookingDetail`. A booking of another tenant is `404 not_found` without a `reason`, like an unknown one.
+- **`GET /bookings/{bookingId}/events`** returns a `BookingEventList`, not paginated, ordered by `occurredAt`. The first event is `CREATED` with a null `fromStatus`. `eventType` stays free text (ERD `BookingEvent`), so clients show an unknown value as a generic change. Only a `MEMBER` actor carries `actorMembershipId`, as the database check requires.
+- **No-deposit creation from the CRM.** With `resourceId: null` the response names the resource the assignment mode chose. A refusal is shown with its `code` and `reason`, without inventing a status: `422` `customer_blocked_requires_acknowledgement`, `deposit_required`, `booking_lead_not_met` or `outside_open_hours`, and `409` `slot_unavailable`, `idempotency_key_reused` or `resource_busy` (retried with the same key, API-DM-10).
+
 HOLD creation, confirmation and expiry have no HTTP endpoint: a HOLD exists only in the WhatsApp flow, through the agent (**Defined:** the CRM never creates a HOLD, BR-SEN-09), and expiry is a job (CU-22).
 
 ### API-DM-13: Seven statuses, with derived conditions as separate fields
