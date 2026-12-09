@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import { policyMockEnabled } from "@/lib/api/mock-booking-policies";
+import { staffMockEnabled } from "@/lib/api/mock-staff-access";
 import {
   getBusinessProfile,
   getBusinessProfilePermissions,
@@ -15,24 +16,35 @@ export default async function SettingsPage({
   params,
 }: PageProps<"/crm/[tenantId]/settings">) {
   const profileEnabled = isBusinessProfileMockEnabled();
-  const policiesEnabled = policyMockEnabled();
   const description = profileEnabled
     ? undefined
     : "Datos del negocio, servicios, recursos, horarios y personal. Sección en preparación.";
-  const policiesLink = policiesEnabled ? (
+  const { tenantId } = await params;
+  const links = [
+    policyMockEnabled() && {
+      href: `/crm/${tenantId}/settings/policies`,
+      label: "Políticas de reserva y asignación",
+    },
+    staffMockEnabled() && {
+      href: `/crm/${tenantId}/settings/staff`,
+      label: "Roles, permisos y membresías",
+    },
+  ].filter((link) => link !== false);
+  const settingsLinks = links.map(({ href, label }) => (
     <Link
+      key={href}
       className="self-start text-sm underline underline-offset-4"
-      href={`/crm/${(await params).tenantId}/settings/policies`}
+      href={href}
     >
-      Políticas de reserva y asignación
+      {label}
     </Link>
-  ) : null;
+  ));
 
   if (!profileEnabled) {
     return (
       <>
         <SectionHeader title="Configuración" description={description} />
-        {policiesLink}
+        {settingsLinks}
       </>
     );
   }
@@ -40,7 +52,7 @@ export default async function SettingsPage({
   return (
     <>
       <SectionHeader title="Configuración" />
-      {policiesLink}
+      {settingsLinks}
       <section
         aria-labelledby="business-profile-title"
         className="space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6"

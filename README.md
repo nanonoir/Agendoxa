@@ -89,6 +89,16 @@ Para sumar un endpoint cuando tenga un esquema en `@agendoxa/shared`, agregá un
 
 El ejemplo exitoso del catálogo vive en [`packages/shared/fixtures/public-service-list.success.json`](packages/shared/fixtures/public-service-list.success.json), fuera de `src` y de los exports del paquete. Lo consumen el mock, que lo valida con `publicServiceListSchema` al arrancar, y la prueba de contrato [`catalog-contract.spec.ts`](apps/api/src/modules/catalog/catalog-contract.spec.ts) de `pnpm test`, que falla si deja de cumplir el esquema. Ambos lo leen con una ruta relativa a su propio archivo. Las pruebas de negocio conservan sus datos y no comparan la API con este ejemplo. Compartí otro ejemplo solo cuando la web y el backend necesiten la misma respuesta válida de un contrato de `@agendoxa/shared`; los casos de error del mock, como su 404, y los datos del seed o de cada test siguen siendo locales.
 
+#### Roles, permisos y membresías con datos de prueba (CFG-05)
+
+Con el mock levantado, agregá `CFG_05_MOCK_STAFF=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
+
+- En el [escenario Admin](http://localhost:3000/crm/00000000-0000-4000-8000-000000001070/settings/staff) podés crear un rol, editar sus permisos, asignarlo a una membresía existente y desactivarla. El rol Admin de sistema aparece protegido.
+- Para comprobar la protección del último Admin, desactivá la membresía de **Leo Demo**. **Ana Demo** queda como última Admin activa y su fila muestra la protección.
+- El [escenario Staff](http://localhost:3000/crm/00000000-0000-4000-8000-000000001071/settings/staff) muestra el error de permiso al entrar.
+
+Los cambios se guardan en memoria hasta reiniciar el mock. El contexto de acceso viene de un `/me` sintético. Los contratos definitivos y la integración con la API real dependen de [IAM-04 #83](https://github.com/nanonoir/Agendoxa/issues/83).
+
 #### Políticas de reserva y asignación con datos de prueba (CFG-04)
 
 Con el mock levantado, agregá `CFG_04_MOCK_POLICIES=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
