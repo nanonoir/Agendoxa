@@ -1,15 +1,20 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import {
   bookingDetailSchema,
   bookingEventListSchema,
   bookingListQuerySchema,
   bookingPageSchema,
+  confirmedCrmBookingWithoutDepositSchema,
+  createCrmBookingWithoutDepositRequestSchema,
+  idempotencyKeySchema,
   problemSchema,
 } from "@agendoxa/shared";
 
 // OPE-02 booking mock over the shared proposal fixture, kept on its fixed
 // day (`now`) so its queries return its pages exactly. Each instance keeps
-// its own bookings in memory.
+// its own bookings and idempotency keys in memory.
 const fixture = JSON.parse(
   readFileSync(
     new URL(
@@ -19,15 +24,29 @@ const fixture = JSON.parse(
     "utf8",
   ),
 );
-const { responses, problems } = fixture;
+const { responses, createRequests, createResponses, problems } = fixture;
 const reference = responses.detail.value;
 const membershipId = reference.createdByMembershipId;
+// A creation copies the fixture's 201, including the resource it names when
+// the request leaves `resourceId` null (any resource).
+const template = createResponses.anyResource.value;
+const blockedCustomerId =
+  createRequests.blockedCustomer.value.customer.customerId;
 
 export const bookingsTenantId = fixture.tenantId;
 export const foreignTenantId = fixture.foreignTenantId;
 
 const bookingsPath =
   /^\/api\/v1\/tenants\/([^/]+)\/bookings(?:\/([^/]+)(\/events)?)?$/;
+// Create problems a demo reaches by typing their reason as the attendee name.
+// `resource_busy` fails only the first attempt of a key, like a lock timeout.
+const attendeeProblems = {
+  deposit_required: "depositRequired",
+  booking_lead_not_met: "bookingLeadNotMet",
+  outside_open_hours: "outsideOpenHours",
+  slot_unavailable: "slotUnavailable",
+};
+
 const instant = (ms) => new Date(ms).toISOString().replace(".000Z", "Z");
 const shiftId = (id, n) => `${id.slice(0, -2)}e${n}`;
 
@@ -110,12 +129,13 @@ function seed() {
   return records;
 }
 
-function send(response, status, body) {
+function send(response, status, body, headers = {}) {
   const isProblem = status >= 400;
   response.writeHead(status, {
     "Content-Type": isProblem ? "application/problem+json" : "application/json",
     "Cache-Control": "no-store",
     ...(isProblem ? { "X-Request-Id": body.requestId } : {}),
+    ...headers,
   });
   response.end(JSON.stringify(body));
   return true;
@@ -195,8 +215,127 @@ function listBookings(records, url) {
   };
 }
 
+async function readJson(request) {
+  let text = "";
+  for await (const chunk of request) text += chunk;
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function createBooking(records, tenantId, input, retried) {
+  const known = [...records.values()].map(({ detail }) => detail.booking);
+  const find = (pick, id) => known.find((booking) => pick(booking).id === id);
+  const customer =
+    "customerId" in input.customer
+      ? find((b) => b.customer, input.customer.customerId)?.customer
+      : { id: randomUUID(), fullName: input.customer.newCustomer.fullName };
+  const serviceBooking = find((b) => b.service, input.serviceId);
+  const resource = input.resourceId
+    ? find((b) => b.resource, input.resourceId)?.resource
+    : template.booking.resource;
+  if (!customer || !serviceBooking || !resource)
+    return { status: 404, body: problems.notFound.value };
+
+  const blocked = customer.id === blockedCustomerId;
+  if (blocked && !input.acknowledgeBlockedCustomer)
+    return { status: 422, body: problems.customerBlocked.value };
+  const named = attendeeProblems[input.attendeeName];
+  if (named)
+    return {
+      status: problems[named].value.status,
+      body: problems[named].value,
+    };
+  if (input.attendeeName === "resource_busy" && !retried)
+    return { status: 409, body: problems.resourceBusy.value, transient: true };
+
+  const duration =
+    Date.parse(serviceBooking.endAt) - Date.parse(serviceBooking.startAt);
+  const now = instant(Date.now());
+  const detail = confirmedCrmBookingWithoutDepositSchema.parse({
+    ...template,
+    booking: {
+      ...template.booking,
+      id: randomUUID(),
+      customer,
+      attendeeName: input.attendeeName ?? null,
+      service: serviceBooking.service,
+      resource,
+      startAt: input.startAt,
+      endAt: instant(Date.parse(input.startAt) + duration),
+      agreedPrice: serviceBooking.agreedPrice,
+    },
+    attendeePhone: input.attendeePhone ?? null,
+    blockedException: blocked,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const { id } = detail.booking;
+  records.set(id, {
+    detail,
+    events: [
+      {
+        id: randomUUID(),
+        eventType: "CREATED",
+        fromStatus: null,
+        toStatus: "CONFIRMED",
+        actorKind: "MEMBER",
+        actorMembershipId: membershipId,
+        reason: null,
+        lateChangeKind: null,
+        occurredAt: now,
+      },
+    ],
+  });
+  return {
+    status: 201,
+    body: detail,
+    headers: { Location: `/api/v1/tenants/${tenantId}/bookings/${id}` },
+  };
+}
+
+async function postBooking(state, request, tenantId) {
+  const key = idempotencyKeySchema.safeParse(
+    request.headers["idempotency-key"],
+  );
+  const body = await readJson(request);
+  if (!key.success)
+    return validation([
+      {
+        path: ["Idempotency-Key"],
+        message: "Missing or invalid Idempotency-Key",
+      },
+    ]);
+  if (!body.ok) return validation([{ path: [], message: "Invalid JSON body" }]);
+
+  // A key replays its stored answer for the same body (API-DM-10).
+  const stored = state.keys.get(key.data);
+  if (stored)
+    return isDeepStrictEqual(stored.input, body.value)
+      ? stored.result
+      : { status: 409, body: problems.idempotencyKeyReused.value };
+
+  const parsed = createCrmBookingWithoutDepositRequestSchema.safeParse(
+    body.value,
+  );
+  const result = parsed.success
+    ? createBooking(
+        state.records,
+        tenantId,
+        parsed.data,
+        state.busy.has(key.data),
+      )
+    : validation(parsed.error.issues);
+  // A transient resource_busy is not stored, so the same key may retry.
+  if (result.transient) state.busy.add(key.data);
+  else state.keys.set(key.data, { input: body.value, result });
+  return result;
+}
+
 export function createMockBookings() {
-  const state = { records: seed() };
+  const state = { records: seed(), keys: new Map(), busy: new Set() };
   return async function handleMockBookings(request, response) {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const match = bookingsPath.exec(url.pathname);
@@ -204,6 +343,14 @@ export function createMockBookings() {
 
     const [, tenantId, bookingId, events] = match;
     if (tenantId !== bookingsTenantId) return problem(response, "notFound");
+    if (!bookingId && request.method === "POST") {
+      const { status, body, headers } = await postBooking(
+        state,
+        request,
+        tenantId,
+      );
+      return send(response, status, body, headers);
+    }
     if (request.method !== "GET") return problem(response, "notFound");
     if (!bookingId) {
       const { status, body } = listBookings(state.records, url);
