@@ -61,6 +61,8 @@ oxlint configuration stays per workspace. Only the API customizes rules, so a sh
 
 The starter layout loaded Geist and Geist Mono through `next/font/google`, which downloads font files from Google during `next build`, so an unreachable Google Fonts endpoint could fail the `quality` job. The web now imports the same fonts from Vercel's official `geist` package (OFL), which serves them through `next/font/local` with the same `--font-geist-sans` and `--font-geist-mono` variables. Fonts arrive with `pnpm install`, which already depends on the package registry. The font families, CSS variables and weight range are preserved; the package's own fallback stack may differ slightly while fonts load.
 
+Since [#97](https://github.com/nanonoir/Agendoxa/issues/97) the web uses Bricolage Grotesque and DM Mono instead of Geist. The rule holds: their files come from the `@fontsource` packages (OFL) and are served through `next/font/local`.
+
 **Alternatives rejected:** copying `.woff2` files into the repository (binary assets, manual license and update tracking); switching to system fonts (changes presentation, a frontend decision outside DOC-02); accepting the risk (leaves a required `main` check exposed to an external outage).
 
 ## Consequences
