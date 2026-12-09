@@ -35,4 +35,10 @@ D1A–D4A se preservan. Siguiente corte: purga TD-08 mediante mantenimiento de p
 
 **Auditoría:** no se agrega un segundo escritor para #96, #113–#115, cambios de precio acordado o #131. Las mutaciones de roles se auditan cuando se entreguen en IAM-04. Ya están conectados Catalog (precio de lista), altas, membresías y comandos de operador.
 
+**IAM-01 operativo:** [runbook de aprovisionamiento y smoke](../../references/operator-console-runbook.md), commit `5b24266`. No se configuró ni utilizó el piloto.
+
+**IAM-03 runtime:** configuración opt-in en el arranque real, Origin y perfil coherentes, una sola instancia de Identity con Catalog. Revisión independiente: 16 unitarias y 5 pruebas PG de runtime, PASS del código; corregida la línea histórica del estado del plan. Autovalidación: 31 PG, 12 E2E, build y checks. Falta transporte web y evidencia de navegador; proxy/IP y capacidad productiva siguen con OPS-01.
+
 > Numeración D2: la deuda que este plan llama `TD-08` (retención de idempotencia) es hoy `TD-09`, porque `develop` ocupó `TD-08`. Los resultados fechados conservan el nombre original.
+
+**Convivencia con Mensajería (D2):** el runtime arranca con y sin Identity; las rutas de Mensajería conservan su contexto y su `PERMISSION_CHECKER` propios. Pendiente del dueño de Mensajería, presente ya en `develop`: Identity guarda el SHA-256 de los 32 bytes del token y Mensajería calcula el del texto de la cookie, así que sus rutas privadas responden `401 session_invalid` a una sesión emitida por el login real (sus pruebas siembran su propio formato). Tampoco se decidió adoptar la autoridad de Identity ni agregar claves `messaging.*` al catálogo. Con perfil `https`, Mensajería necesita además `SESSION_COOKIE_NAME` y `CRM_ALLOWED_ORIGIN` coherentes con la configuración de Identity.
