@@ -21,8 +21,9 @@ import {
   users,
   type DatabaseConnection,
 } from '@agendoxa/database';
+import { bookingListQuerySchema } from '@agendoxa/shared';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
@@ -32,6 +33,11 @@ import {
   type CrmBookingOccupancy,
   type PreparedNoDepositCrmBooking,
 } from '../src/modules/bookings/contracts/crm-booking-occupancy.js';
+import {
+  BOOKING_READS,
+  InvalidBookingCursorError,
+  type BookingReads,
+} from '../src/modules/bookings/contracts/booking-reads.js';
 import { DrizzleCatalogAdminRepository } from '../src/modules/catalog/adapters/out/persistence/drizzle-catalog-admin-repository.js';
 import {
   CatalogAdminService,
@@ -794,6 +800,283 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
         expect.objectContaining({ id: past, status: 'CONFIRMED' }),
         expect.objectContaining({ id: guestBooking, attendeeName: 'Guest' }),
       ]),
+    });
+  });
+
+  describe('booking owner reads', () => {
+    const bookingId = (last: string) =>
+      `00000000-0000-4000-8000-0000000000${last}`;
+    const query = (input: Record<string, unknown> = {}) =>
+      bookingListQuerySchema.parse(input);
+    const at = '2031-06-10T18:00:00.000Z';
+    const early = '2031-06-10T17:00:00.000Z';
+    const late = '2031-06-10T19:00:00.000Z';
+    const reads = () => moduleRef!.get<BookingReads>(BOOKING_READS);
+
+    async function insertBooking(
+      { context, booking }: Fixture,
+      id: string,
+      status: 'CONFIRMED' | 'CANCELLED' | 'EXPIRED' | 'COMPLETED',
+    ) {
+      await db.insert(bookings).values({
+        id,
+        tenantId: context.tenantId,
+        customerId: booking.customerId,
+        serviceId: booking.serviceId,
+        origin: 'CRM',
+        status,
+        createdByMembershipId: context.actor.membershipId,
+        agreedPrice: '7500.00',
+        noticeSnapshot: 600,
+        collectionModeSnapshot: 'ALL_PROFESSIONAL',
+      });
+    }
+
+    async function insertClaim(
+      { context, booking }: Fixture,
+      id: string,
+      start: string,
+      closedAt?: string,
+      kind: 'BOOKING' | 'PRIVATE_REMAINDER' = 'BOOKING',
+    ) {
+      await db.insert(slotClaims).values({
+        tenantId: context.tenantId,
+        bookingId: id,
+        resourceId: booking.resourceId,
+        kind,
+        startAt: sql`${start}::timestamptz`,
+        endAt: new Date(Date.parse(start) + 30 * 60_000),
+        status: closedAt ? 'CLOSED' : 'ACTIVE',
+        closedAt: closedAt ? new Date(closedAt) : null,
+      });
+    }
+
+    it('selects the current claim, or the latest closed booking claim for history', async () => {
+      const data = await fixture();
+      const foreign = await fixture();
+      const current = bookingId('01');
+      const history = bookingId('02');
+      await insertBooking(data, current, 'CONFIRMED');
+      await insertClaim(data, current, early, at);
+      await insertClaim(data, current, at);
+      await insertBooking(data, history, 'COMPLETED');
+      await insertClaim(data, history, early, at);
+      await insertClaim(data, history, late, '2031-06-10T20:00:00.000Z');
+      await insertClaim(
+        data,
+        history,
+        '2031-06-10T19:30:00.000Z',
+        undefined,
+        'PRIVATE_REMAINDER',
+      );
+
+      expect(await reads().get(data.context, current)).toMatchObject({
+        id: current,
+        customerId: data.booking.customerId,
+        startAt: new Date(at),
+      });
+      expect(await reads().get(data.context, history)).toMatchObject({
+        id: history,
+        resourceId: data.booking.resourceId,
+        startAt: new Date(late),
+      });
+      expect(await reads().get(foreign.context, current)).toBeNull();
+      expect(
+        (await reads().list(data.context, query({ to: at }))).items,
+      ).toEqual([]);
+    });
+
+    it('seeks by timestamp and UUID both ways, scopes filters and rejects mismatched cursors', async () => {
+      const data = await fixture();
+      const foreign = await fixture();
+      const ids = ['11', '12', '13'].map(bookingId);
+      await insertBooking(data, ids[0]!, 'CANCELLED');
+      await insertClaim(data, ids[0]!, at, late);
+      await insertBooking(data, ids[1]!, 'EXPIRED');
+      await insertClaim(data, ids[1]!, at, late);
+      await insertBooking(data, ids[2]!, 'CONFIRMED');
+      await insertClaim(data, ids[2]!, late);
+      const foreignId = bookingId('14');
+      await insertBooking(foreign, foreignId, 'CONFIRMED');
+      await insertClaim(foreign, foreignId, at);
+
+      for (const sort of ['startAt', '-startAt']) {
+        const filters = { sort, limit: '1' };
+        const seen: string[] = [];
+        let cursor: string | undefined;
+        for (let page = 0; page < 3; page++) {
+          const result = await reads().list(
+            data.context,
+            query({ ...filters, cursor }),
+          );
+          expect(result.items).toHaveLength(1);
+          seen.push(result.items[0]!.id);
+          if (page === 0) {
+            expect(result.nextCursor).toBeTruthy();
+            await expect(
+              reads().list(
+                foreign.context,
+                query({ ...filters, cursor: result.nextCursor }),
+              ),
+            ).rejects.toBeInstanceOf(InvalidBookingCursorError);
+            await expect(
+              reads().list(
+                data.context,
+                query({
+                  ...filters,
+                  status: 'CONFIRMED',
+                  cursor: result.nextCursor,
+                }),
+              ),
+            ).rejects.toBeInstanceOf(InvalidBookingCursorError);
+            await expect(
+              reads().list(
+                data.context,
+                query({
+                  sort: sort === 'startAt' ? '-startAt' : 'startAt',
+                  cursor: result.nextCursor,
+                }),
+              ),
+            ).rejects.toBeInstanceOf(InvalidBookingCursorError);
+          }
+          cursor = result.nextCursor ?? undefined;
+        }
+        expect(cursor).toBeUndefined();
+        expect(seen).toEqual(sort === 'startAt' ? ids : [...ids].reverse());
+      }
+
+      const filtered = await reads().list(
+        data.context,
+        query({
+          customerId: data.booking.customerId,
+          status: ['CANCELLED', 'EXPIRED'],
+          from: at,
+          to: late,
+        }),
+      );
+      expect(filtered.items.map(({ id }) => id)).toEqual(ids.slice(0, 2));
+      expect(filtered.nextCursor).toBeNull();
+      expect(
+        (
+          await reads().list(
+            data.context,
+            query({ customerId: foreign.booking.customerId }),
+          )
+        ).items,
+      ).toEqual([]);
+      await expect(
+        reads().list(data.context, query({ cursor: 'invalid!' })),
+      ).rejects.toBeInstanceOf(InvalidBookingCursorError);
+    });
+
+    it('preserves database timestamp precision when seeking after a row', async () => {
+      const data = await fixture();
+      const first = bookingId('19');
+      const second = bookingId('18');
+      await insertBooking(data, first, 'CANCELLED');
+      await insertBooking(data, second, 'EXPIRED');
+      await insertClaim(data, first, '2031-06-10T18:00:00.000001Z', late);
+      await insertClaim(data, second, '2031-06-10T18:00:00.000002Z', late);
+
+      const page = await reads().list(data.context, query({ limit: '1' }));
+      expect(page.items.map(({ id }) => id)).toEqual([first]);
+      const next = await reads().list(
+        data.context,
+        query({ limit: '1', cursor: page.nextCursor }),
+      );
+      expect(next.items.map(({ id }) => id)).toEqual([second]);
+      expect(next.nextCursor).toBeNull();
+    });
+
+    it('selects current occupying and terminal rows that overlap the agenda range', async () => {
+      const data = await fixture();
+      const other = await fixture();
+      const scheduled = bookingId('21');
+      const terminal = bookingId('22');
+      const cancelled = bookingId('23');
+      await insertBooking(data, scheduled, 'CONFIRMED');
+      await insertClaim(data, scheduled, at);
+      await insertBooking(data, terminal, 'COMPLETED');
+      await insertClaim(data, terminal, early, at);
+      await insertBooking(data, cancelled, 'CANCELLED');
+      await insertClaim(data, cancelled, early, at);
+
+      const scope = {
+        resourceIds: [data.booking.resourceId, other.booking.resourceId],
+        from: new Date('2031-06-10T17:15:00Z'),
+        to: new Date('2031-06-10T18:15:00Z'),
+      };
+      expect(
+        (await reads().listForAgenda(data.context, scope)).map(({ id }) => id),
+      ).toEqual([terminal, scheduled]);
+      expect(await reads().listForAgenda(other.context, scope)).toEqual([]);
+      expect(
+        await reads().listForAgenda(data.context, {
+          ...scope,
+          resourceIds: [],
+        }),
+      ).toEqual([]);
+      expect(
+        await reads().listForAgenda(data.context, {
+          ...scope,
+          from: new Date('2031-06-10T17:30:00Z'),
+          to: new Date(at),
+        }),
+      ).toEqual([]);
+    });
+
+    it('returns history by occurrence with membership and reason, and hides foreign parents', async () => {
+      const data = await fixture();
+      const other = await fixture();
+      const { context } = data;
+      const id = bookingId('31');
+      await insertBooking(data, id, 'CANCELLED');
+      await insertClaim(data, id, at, late);
+      const first = bookingId('33');
+      const last = bookingId('32');
+      await db.insert(bookingEvents).values([
+        {
+          id: last,
+          tenantId: context.tenantId,
+          bookingId: id,
+          eventType: 'CANCELLED',
+          actorKind: 'MEMBER',
+          actorMembershipId: context.actor.membershipId,
+          fromStatus: 'CONFIRMED',
+          toStatus: 'CANCELLED',
+          occurredAt: new Date(at),
+          reason: 'CUSTOMER_REQUEST',
+          lateChangeKind: 'LATE_CANCELLATION',
+        },
+        {
+          id: first,
+          tenantId: context.tenantId,
+          bookingId: id,
+          eventType: 'CREATED',
+          actorKind: 'SYSTEM',
+          toStatus: 'CONFIRMED',
+          occurredAt: new Date(early),
+        },
+      ]);
+
+      const result = await reads().listEvents(context, id);
+      expect(result?.map(({ id }) => id)).toEqual([first, last]);
+      expect(result?.[1]).toMatchObject({
+        actorMembershipId: context.actor.membershipId,
+        reason: 'CUSTOMER_REQUEST',
+        lateChangeKind: 'LATE_CANCELLATION',
+        occurredAt: at,
+      });
+      expect(await reads().listEvents(other.context, id)).toBeNull();
+      expect(
+        await reads().listEvents(context, other.context.tenantId),
+      ).toBeNull();
+
+      const missingHistory = bookingId('34');
+      await insertBooking(data, missingHistory, 'EXPIRED');
+      await expect(reads().listEvents(context, missingHistory)).rejects.toThrow(
+        'Booking history is empty',
+      );
     });
   });
 });
