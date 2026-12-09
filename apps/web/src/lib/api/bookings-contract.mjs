@@ -18,13 +18,17 @@ import { problemSchema } from "@agendoxa/shared";
 /**
  * A failed booking request, by what a screen can do about it. Any other 4xx
  * is a refusal shown with its code and reason, without inventing a status.
+ * `retryWithSameKey` tells a create form whether a retry may reuse its
+ * Idempotency-Key: only transient failures are not stored by the API
+ * (API-DM-10). Any other answer is stored for the key, so a changed request,
+ * such as one acknowledging a blocked customer, needs a new key.
  * @typedef {
  *   | { kind: "validation", errors: { path: string, message: string }[] }
  *   | { kind: "unauthenticated" }
  *   | { kind: "forbidden" }
  *   | { kind: "not_found" }
- *   | { kind: "refused", status: number, code: string, reason: string | null }
- *   | { kind: "unavailable" }
+ *   | { kind: "refused", status: number, code: string, reason: string | null, retryWithSameKey: boolean }
+ *   | { kind: "unavailable", retryWithSameKey: true }
  * } BookingFailure
  */
 
@@ -40,6 +44,11 @@ export function bookingListSearch(input) {
   return query.toString();
 }
 
+const transientReasons = new Set([
+  "resource_busy",
+  "idempotency_request_in_progress",
+]);
+
 /**
  * @param {number} status
  * @param {unknown} body
@@ -53,11 +62,13 @@ export function bookingFailure(status, body) {
   if (status === 401) return { kind: "unauthenticated" };
   if (status === 403) return { kind: "forbidden" };
   if (status === 404) return { kind: "not_found" };
-  if (status >= 500) return { kind: "unavailable" };
+  if (status >= 500) return { kind: "unavailable", retryWithSameKey: true };
+  const reason = problem?.reason ?? null;
   return {
     kind: "refused",
     status,
     code: problem?.code ?? "unknown",
-    reason: problem?.reason ?? null,
+    reason,
+    retryWithSameKey: reason !== null && transientReasons.has(reason),
   };
 }
