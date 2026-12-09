@@ -1,4 +1,9 @@
-import { localDateSchema, type AgendaView } from "@agendoxa/shared";
+import {
+  localDateSchema,
+  uuidSchema,
+  type AgendaException,
+  type AgendaView,
+} from "@agendoxa/shared";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
@@ -9,12 +14,20 @@ import {
   getAgendaPermissions,
 } from "@/lib/api/agenda";
 import { ApiHttpError } from "@/lib/api/http-client";
-import { localDate, longDate, readNow, shiftDate } from "./agenda-time";
+import {
+  clock,
+  localDate,
+  longDate,
+  minuteOfDay,
+  readNow,
+  shiftDate,
+} from "./agenda-time";
 import { BookingBlock } from "./booking-block";
 import AgendaLoading from "./loading";
 
 type Props = PageProps<"/crm/[tenantId]/agenda">;
 
+const PX_PER_MINUTE = 2;
 const panelClass = "rounded-xl border border-border bg-surface p-4 sm:p-6";
 const linkClass =
   "press inline-flex min-h-11 items-center rounded-md border px-3 text-sm hover:border-accent";
@@ -24,9 +37,12 @@ const first = (value: string | string[] | undefined) =>
 export default async function AgendaPage({ params, searchParams }: Props) {
   if (!agendaMockEnabled()) notFound();
   const query = await searchParams;
-  // A new day shows the skeleton again instead of the old day.
+  // A new day or filter shows the skeleton again instead of the old view.
   return (
-    <Suspense key={first(query.date)} fallback={<AgendaLoading />}>
+    <Suspense
+      key={`${first(query.date)}:${first(query.resourceId)}`}
+      fallback={<AgendaLoading />}
+    >
       <AgendaContent params={params} searchParams={searchParams} />
     </Suspense>
   );
@@ -36,6 +52,7 @@ async function AgendaContent({ params, searchParams }: Props) {
   const { tenantId } = await params;
   const query = await searchParams;
   const requested = localDateSchema.safeParse(first(query.date)).data;
+  const resourceId = uuidSchema.safeParse(first(query.resourceId)).data;
   const now = readNow();
 
   let date: string, agenda: AgendaView, canCreate: boolean;
@@ -69,6 +86,9 @@ async function AgendaContent({ params, searchParams }: Props) {
               {requested ? (
                 <input type="hidden" name="date" value={requested} />
               ) : null}
+              {resourceId ? (
+                <input type="hidden" name="resourceId" value={resourceId} />
+              ) : null}
               <button
                 type="submit"
                 className={`${linkClass} border-border font-medium`}
@@ -82,10 +102,53 @@ async function AgendaContent({ params, searchParams }: Props) {
     );
   }
 
-  const { timezone, resources, bookings } = agenda;
+  const { timezone, bookings } = agenda;
   const today = localDate(now, timezone);
   const base = `/crm/${tenantId}/agenda`;
-  const href = (day: string | null) => (day ? `${base}?date=${day}` : base);
+  const href = (day: string | null, resource: string | undefined) => {
+    const search = new URLSearchParams();
+    if (day) search.set("date", day);
+    if (resource) search.set("resourceId", resource);
+    return search.size > 0 ? `${base}?${search}` : base;
+  };
+  // The filter links need every active professional, so the page reads the
+  // whole day and narrows it here instead of with the API's resourceId.
+  const resources = agenda.resources.filter(
+    ({ id }) => !resourceId || id === resourceId,
+  );
+  const shown = new Set(resources.map(({ id }) => id));
+  const minute = (instant: string | number) =>
+    minuteOfDay(instant, date, timezone);
+  // Bands of the tenant calendar (resourceId null) cross every column.
+  const exceptions = agenda.exceptions.filter(
+    (exception) =>
+      exception.resourceId === null || shown.has(exception.resourceId),
+  );
+  const spans = [
+    ...bookings.filter(({ resource }) => shown.has(resource.id)),
+    ...exceptions,
+  ];
+  const startHour = Math.min(
+    9,
+    ...spans.map((span) => Math.floor(minute(span.startAt) / 60)),
+  );
+  const endHour = Math.max(
+    19,
+    ...spans.map((span) => Math.ceil(minute(span.endAt) / 60)),
+  );
+  const y = (instant: string | number) =>
+    (minute(instant) - startHour * 60) * PX_PER_MINUTE;
+  const place = (span: { startAt: string; endAt: string }) => ({
+    top: y(span.startAt),
+    height: Math.max(y(span.endAt) - y(span.startAt), 16),
+  });
+  const body = {
+    height: (endHour - startHour) * 60 * PX_PER_MINUTE,
+    backgroundImage: `repeating-linear-gradient(to bottom, var(--color-border) 0 1px, transparent 1px ${60 * PX_PER_MINUTE}px)`,
+  };
+  // "Now" only on today's agenda and inside the drawn hours.
+  const nowY = date === today ? y(now) : -1;
+  const showNow = nowY > 0 && nowY < body.height;
 
   return (
     <>
@@ -97,20 +160,20 @@ async function AgendaContent({ params, searchParams }: Props) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <nav aria-label="Día" className="flex flex-wrap gap-2">
             <Link
-              href={href(shiftDate(date, -1))}
+              href={href(shiftDate(date, -1), resourceId)}
               className={`${linkClass} border-border`}
             >
               Día anterior
             </Link>
             <Link
-              href={href(null)}
+              href={href(null, resourceId)}
               aria-current={date === today ? "date" : undefined}
               className={`${linkClass} ${date === today ? "border-accent font-semibold" : "border-border"}`}
             >
               Hoy
             </Link>
             <Link
-              href={href(shiftDate(date, 1))}
+              href={href(shiftDate(date, 1), resourceId)}
               className={`${linkClass} border-border`}
             >
               Día siguiente
@@ -133,60 +196,178 @@ async function AgendaContent({ params, searchParams }: Props) {
           ) : null}
         </div>
 
+        {agenda.resources.length > 1 ? (
+          <nav aria-label="Profesionales" className="flex flex-wrap gap-2">
+            {[{ id: undefined, name: "Todos" }, ...agenda.resources].map(
+              (resource) => {
+                const active = resource.id === resourceId;
+                return (
+                  <Link
+                    key={resource.id ?? "all"}
+                    href={href(requested ?? null, resource.id)}
+                    aria-current={active ? "page" : undefined}
+                    className={`${linkClass} ${active ? "border-accent font-semibold" : "border-border text-muted"}`}
+                  >
+                    {resource.name}
+                  </Link>
+                );
+              },
+            )}
+          </nav>
+        ) : null}
+
         {resources.length === 0 ? (
           <p className={`${panelClass} text-muted`}>
             No hay profesionales activos para mostrar.
           </p>
         ) : (
           <>
-            {bookings.length === 0 ? (
+            {bookings.some(({ resource }) => shown.has(resource.id)) ? null : (
               <p className="text-sm text-muted">No hay turnos para este día.</p>
-            ) : null}
+            )}
+            {/* The hour axis sticks to the left edge; columns snap right
+                after it (axis 4rem incl. the bleed, plus the gap). */}
             <div
               role="region"
               aria-label="Turnos por profesional"
               tabIndex={0}
-              className="-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-2 [color-scheme:light_dark] [scrollbar-color:var(--skeleton)_transparent] [scrollbar-width:thin]"
+              className="-mx-4 flex snap-x snap-mandatory scroll-pl-19 gap-3 overflow-x-auto px-4 pb-2 [color-scheme:light_dark] [scrollbar-color:var(--skeleton)_transparent] [scrollbar-width:thin]"
             >
-              {resources.map((resource) => {
-                const items = bookings.filter(
-                  (booking) => booking.resource.id === resource.id,
-                );
-                return (
-                  <div
-                    key={resource.id}
-                    className="w-4/5 shrink-0 snap-start sm:w-58 rounded-xl border border-border bg-surface p-3"
+              <div
+                aria-hidden="true"
+                className="sticky -left-4 z-20 -ml-4 w-16 shrink-0 bg-background pl-4"
+              >
+                <div className="mt-px h-12" />
+                <div className="relative" style={{ height: body.height }}>
+                  {Array.from(
+                    { length: endHour - startHour },
+                    (_, index) => startHour + index,
+                  ).map((hour) => (
+                    <span
+                      key={hour}
+                      className="absolute -translate-y-1/2 font-mono text-xs text-muted"
+                      style={{ top: (hour - startHour) * 60 * PX_PER_MINUTE }}
+                    >
+                      {String(hour).padStart(2, "0")}:00
+                    </span>
+                  ))}
+                  {showNow ? (
+                    <span
+                      className="absolute z-10 -translate-y-1/2 rounded-sm bg-accent px-1 font-mono text-xs font-medium text-background"
+                      style={{ top: nowY }}
+                    >
+                      {clock(now, timezone)}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              {resources.map((resource) => (
+                <div
+                  key={resource.id}
+                  className="w-[calc((100%-3.75rem)*0.8)] relative shrink-0 snap-start overflow-hidden rounded-xl border border-border bg-surface sm:w-54"
+                >
+                  <h2
+                    id={`agenda-col-${resource.id}`}
+                    className="flex h-12 items-center border-b border-border px-3 font-semibold"
                   >
-                    <h2
-                      id={`agenda-col-${resource.id}`}
-                      className="mb-3 font-semibold"
-                    >
-                      {resource.name}
-                    </h2>
-                    <ol
-                      aria-labelledby={`agenda-col-${resource.id}`}
-                      className="space-y-2"
-                    >
-                      {items.map((booking) => (
-                        <li key={booking.id}>
-                          <BookingBlock
-                            booking={booking}
-                            timeZone={timezone}
-                            now={now}
-                          />
+                    {resource.name}
+                  </h2>
+                  <ol
+                    aria-labelledby={`agenda-col-${resource.id}`}
+                    className="relative"
+                    style={body}
+                  >
+                    {[
+                      ...exceptions.filter(
+                        (item) =>
+                          item.resourceId === null ||
+                          item.resourceId === resource.id,
+                      ),
+                      ...bookings.filter(
+                        (item) => item.resource.id === resource.id,
+                      ),
+                    ]
+                      .sort((a, b) => a.startAt.localeCompare(b.startAt))
+                      .map((item) => (
+                        <li
+                          key={item.id}
+                          className={`absolute ${"kind" in item ? "inset-x-0" : "inset-x-1 z-10"}`}
+                          style={place(item)}
+                        >
+                          {"kind" in item ? (
+                            <ExceptionBand
+                              exception={item}
+                              timeZone={timezone}
+                            />
+                          ) : (
+                            <BookingBlock
+                              booking={item}
+                              timeZone={timezone}
+                              now={now}
+                            />
+                          )}
                         </li>
                       ))}
-                      {items.length === 0 ? (
-                        <li className="text-sm text-muted">Sin turnos.</li>
-                      ) : null}
-                    </ol>
-                  </div>
-                );
-              })}
+                  </ol>
+                  {showNow ? (
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-x-0 z-20 h-0.5 -translate-y-1/2 bg-accent"
+                      style={{ top: 48 + nowY }}
+                    />
+                  ) : null}
+                </div>
+              ))}
             </div>
           </>
         )}
       </div>
     </>
+  );
+}
+
+// A block (closed time, hatched) or an extra opening (dotted edge). The kind
+// is written, so neither depends on color; tenant-wide ones say so.
+function ExceptionBand({
+  exception,
+  timeZone,
+}: {
+  exception: AgendaException;
+  timeZone: string;
+}) {
+  const block = exception.kind === "BLOCK";
+  return (
+    <div
+      data-band
+      className={`h-full overflow-hidden px-2 py-1 text-xs leading-4 text-muted ${
+        block ? "" : "border-y border-dotted border-muted"
+      }`}
+      style={
+        block
+          ? {
+              backgroundImage:
+                "repeating-linear-gradient(135deg, var(--color-border) 0 2px, transparent 2px 8px)",
+            }
+          : undefined
+      }
+    >
+      <p className="truncate">
+        <span className="font-semibold text-foreground">
+          {block ? "Bloqueo" : "Apertura extra"}
+        </span>{" "}
+        <span className="font-mono">
+          {clock(exception.startAt, timeZone)}–
+          {clock(exception.endAt, timeZone)}
+        </span>
+      </p>
+      <p className="truncate">
+        {[
+          exception.resourceId === null ? "Todo el negocio" : null,
+          exception.reason,
+        ]
+          .filter(Boolean)
+          .join(": ")}
+      </p>
+    </div>
   );
 }
