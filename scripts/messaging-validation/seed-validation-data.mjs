@@ -60,8 +60,8 @@ async function ensureResource(client, { tenantId, name }) {
   if (existing.rows[0]) return existing.rows[0].id;
   const id = randomUUID();
   await client.query(
-    `INSERT INTO resources (id, tenant_id, name, is_active)
-     VALUES ($1, $2, $3, true)`,
+    `INSERT INTO resources (id, tenant_id, name, kind, is_active)
+     VALUES ($1, $2, $3, 'PHYSICAL', true)`,
     [id, tenantId, name],
   );
   return id;
