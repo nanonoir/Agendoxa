@@ -197,6 +197,28 @@ describe('CatalogAdminService', () => {
     },
   );
 
+  it.each(writes)(
+    '$method rechecks authority inside the guarded transaction and writes nothing when it was revoked',
+    async ({ execute }) => {
+      const { catalog, checker, repository, transactions } = setup([
+        'catalog.manage',
+      ]);
+      vi.spyOn(checker, 'requireInScope').mockRejectedValueOnce(
+        new PermissionDeniedError('catalog.manage'),
+      );
+      await expect(execute(catalog)).rejects.toBeInstanceOf(
+        PermissionDeniedError,
+      );
+      expect(transactions.events.map(({ type }) => type)).toEqual([
+        'lockTenant',
+        'rollback',
+      ]);
+      for (const operation of Object.values(repository)) {
+        expect(operation).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it('reports missing entities and pairs without treating an empty list as missing', async () => {
     const { catalog, repository, transactions } = setup();
     repository.getService.mockResolvedValueOnce(undefined);

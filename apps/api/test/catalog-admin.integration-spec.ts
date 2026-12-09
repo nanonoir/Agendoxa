@@ -104,6 +104,9 @@ const permissions: PermissionChecker = {
       insufficientPermissions
     ).require(context, key);
   },
+  requireInScope(_scope, context, key) {
+    return this.require(context, key);
+  },
 };
 const auth: CatalogRequestContext = {
   resolve(req, tenantId) {

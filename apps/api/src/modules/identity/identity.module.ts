@@ -4,6 +4,7 @@ import {
   DATABASE_CONNECTION,
   DatabaseModule,
 } from '../../database/database.module.js';
+import { PERMISSION_CHECKER } from '../../platform/context/tenant-context.js';
 import {
   TENANT_GUARD,
   type TenantGuard,
@@ -18,10 +19,15 @@ import {
   type SessionHttpConfig,
 } from './adapters/in/http/session-http.js';
 import { SessionController } from './adapters/in/http/session.controller.js';
+import {
+  TENANT_REQUEST_CONTEXT,
+  TenantRequestContext,
+} from './adapters/in/http/tenant-request-context.js';
 import { BcryptPasswordHasher } from './adapters/out/bcrypt-password-hasher.js';
 import { DrizzleSessionReader } from './adapters/out/persistence/drizzle-session-reader.js';
 import { DrizzleSessionViewReader } from './adapters/out/persistence/drizzle-session-view-reader.js';
 import { DrizzleSessionWriter } from './adapters/out/persistence/drizzle-session-writer.js';
+import { DrizzleTenantAuthority } from './adapters/out/persistence/drizzle-tenant-authority.js';
 import { DrizzleUserDirectory } from './adapters/out/persistence/drizzle-user-directory.js';
 import { observed } from './adapters/out/persistence/session-store-error.js';
 import { AdmissionLimiter } from './application/admission-limiter.js';
@@ -175,8 +181,30 @@ export class IdentityModule {
     return {
       module: IdentityModule,
       controllers: http ? [SessionController] : [],
+      // Consumers bind these in their composition; `identity` imports none.
+      exports: [PERMISSION_CHECKER, ...(http ? [TENANT_REQUEST_CONTEXT] : [])],
       providers: [
-        ...(http ? [{ provide: SessionHttp, useValue: http }] : []),
+        {
+          provide: DrizzleTenantAuthority,
+          useFactory: (connection: DatabaseConnection) =>
+            new DrizzleTenantAuthority(connection.db, report),
+          inject: [DATABASE_CONNECTION],
+        },
+        { provide: PERMISSION_CHECKER, useExisting: DrizzleTenantAuthority },
+        ...(http
+          ? [
+              { provide: SessionHttp, useValue: http },
+              {
+                provide: TENANT_REQUEST_CONTEXT,
+                useFactory: (
+                  sessions: SessionLifecycle,
+                  sessionHttp: SessionHttp,
+                  authority: DrizzleTenantAuthority,
+                ) => new TenantRequestContext(sessions, sessionHttp, authority),
+                inject: [SessionLifecycle, SessionHttp, DrizzleTenantAuthority],
+              },
+            ]
+          : []),
         {
           // One bounded bcrypt workload for real, decoy and new hashes.
           provide: PasswordVerifier,
