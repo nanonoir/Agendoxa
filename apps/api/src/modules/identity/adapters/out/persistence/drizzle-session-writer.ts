@@ -1,12 +1,18 @@
 import {
+  roles,
   runTransaction,
+  tenantMemberships,
   users,
   userSessions,
   type DatabaseConnection,
   type DatabaseTransaction,
 } from '@agendoxa/database';
-import { and, eq, isNull, ne } from 'drizzle-orm';
-import { LOCK_TIMEOUT_MS } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
+import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm';
+import {
+  LOCK_TIMEOUT_MS,
+  lockTenants,
+} from '../../../../../platform/transactions/drizzle-transaction-runner.js';
+import type { TenantGuard } from '../../../../../platform/transactions/tenant-guard.js';
 import type {
   Account,
   Clock,
@@ -36,18 +42,16 @@ export class SessionStoreError extends Error {
 
 /**
  * Global session writes. Each runs in one transaction that locks the user row
- * before writing sessions, never a tenant, and retries nothing.
+ * before writing sessions and retries nothing. Only `deactivate` also takes
+ * tenant guards, always before the user.
  */
-export class DrizzleSessionWriter implements Pick<
+export class DrizzleSessionWriter implements Omit<
   SessionLifecycleStore,
-  | 'issue'
-  | 'revokePresented'
-  | 'changePassword'
-  | 'closeOthers'
-  | 'resetCredential'
+  'findByDigest'
 > {
   constructor(
     private readonly pool: DatabaseConnection['pool'],
+    private readonly tenantGuard: TenantGuard,
     private readonly lockTimeoutMs: number = LOCK_TIMEOUT_MS,
   ) {
     if (!Number.isInteger(lockTimeoutMs) || lockTimeoutMs <= 0) {
@@ -133,6 +137,46 @@ export class DrizzleSessionWriter implements Pick<
     });
   }
 
+  /**
+   * Disables the user and revokes every session, keeping an active Admin in
+   * each business. The protection holds only against writers that take the
+   * tenant guard and then count an Admin as eligible only if the user is
+   * active: the SQL last-Admin trigger does not look at user status.
+   */
+  deactivate({
+    userId,
+    at,
+  }: Parameters<
+    SessionLifecycleStore['deactivate']
+  >[0]): Promise<CommitResult> {
+    return this.write(async (transaction) => {
+      // Every membership, so a reactivation cannot slip past an unheld guard.
+      const guarded = await businessesOf(transaction, userId);
+      if (!(await lockTenants(transaction, this.tenantGuard, guarded))) {
+        return 'rejected';
+      }
+      // `FOR UPDATE` also stops new memberships, through their foreign key.
+      const user = await lockUser(transaction, userId, 'update');
+      if (!user) return 'rejected';
+      const affected = await businessesOf(transaction, user.userId);
+      if (affected.some((tenantId) => !guarded.includes(tenantId))) {
+        return 'rejected';
+      }
+      if (await takesLastAdmin(transaction, user.userId, affected)) {
+        return 'rejected';
+      }
+      await transaction
+        .update(users)
+        .set({ status: 'DISABLED', updatedAt: at })
+        .where(eq(users.id, userId));
+      await transaction
+        .update(userSessions)
+        .set({ revokedAt: at })
+        .where(liveSessionsOf(userId));
+      return 'committed';
+    });
+  }
+
   revokePresented(tokenDigest: string, clock: Clock): Promise<boolean> {
     return this.write(async (transaction) => {
       const presented = eq(userSessions.tokenDigest, tokenDigest);
@@ -180,23 +224,72 @@ export class DrizzleSessionWriter implements Pick<
 async function lockUser(
   transaction: DatabaseTransaction,
   userId: string,
+  strength: 'no key update' | 'update' = 'no key update',
 ): Promise<Account | null> {
   const [row] = await transaction
     .select({
+      userId: users.id,
       email: users.email,
       status: users.status,
       credentialRef: users.credentialRef,
     })
     .from(users)
     .where(eq(users.id, userId))
-    .for('no key update');
+    .for(strength);
   if (!row) return null;
   return {
-    userId,
+    userId: row.userId,
     canonicalEmail: row.email,
     active: row.status === 'ACTIVE',
     credentialRef: row.credentialRef,
   };
+}
+
+async function businessesOf(
+  transaction: DatabaseTransaction,
+  userId: string,
+): Promise<string[]> {
+  const rows = await transaction
+    .select({ tenantId: tenantMemberships.tenantId })
+    .from(tenantMemberships)
+    .where(eq(tenantMemberships.userId, userId));
+  return rows.map((row) => row.tenantId);
+}
+
+/** Whether a business where the user is an Admin has no other active one. */
+async function takesLastAdmin(
+  transaction: DatabaseTransaction,
+  userId: string,
+  tenantIds: string[],
+): Promise<boolean> {
+  const admins = await transaction
+    .select({
+      tenantId: tenantMemberships.tenantId,
+      userId: tenantMemberships.userId,
+    })
+    .from(tenantMemberships)
+    .innerJoin(
+      roles,
+      and(
+        eq(roles.tenantId, tenantMemberships.tenantId),
+        eq(roles.id, tenantMemberships.roleId),
+      ),
+    )
+    .innerJoin(users, eq(users.id, tenantMemberships.userId))
+    .where(
+      and(
+        inArray(tenantMemberships.tenantId, tenantIds),
+        eq(tenantMemberships.status, 'ACTIVE'),
+        eq(roles.systemKey, 'ADMIN'),
+        or(eq(users.id, userId), eq(users.status, 'ACTIVE')),
+      ),
+    );
+  const covered = new Set(
+    admins.filter((row) => row.userId !== userId).map((row) => row.tenantId),
+  );
+  return admins.some(
+    (row) => row.userId === userId && !covered.has(row.tenantId),
+  );
 }
 
 /** Locks the user, then reads the initiator and the clock under that lock. */
