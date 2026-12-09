@@ -4,6 +4,8 @@ import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import { policyMockEnabled } from "@/lib/api/mock-booking-policies";
 import { staffMockEnabled } from "@/lib/api/mock-staff-access";
+import { whatsappMockEnabled } from "@/lib/api/mock-whatsapp-settings";
+import { whatsappDemoTenants } from "@/lib/api/whatsapp-contract.mjs";
 import {
   getBusinessProfile,
   getBusinessProfilePermissions,
@@ -20,6 +22,9 @@ export default async function SettingsPage({
     ? undefined
     : "Datos del negocio, servicios, recursos, horarios y personal. Sección en preparación.";
   const { tenantId } = await params;
+  const showWhatsApp =
+    whatsappMockEnabled() &&
+    Object.values(whatsappDemoTenants).some((tenant) => tenant === tenantId);
   const links = [
     policyMockEnabled() && {
       href: `/crm/${tenantId}/settings/policies`,
@@ -28,6 +33,10 @@ export default async function SettingsPage({
     staffMockEnabled() && {
       href: `/crm/${tenantId}/settings/staff`,
       label: "Roles, permisos y membresías",
+    },
+    showWhatsApp && {
+      href: `/crm/${tenantId}/settings/whatsapp`,
+      label: "Conexiones WhatsApp e IA",
     },
   ].filter((link) => link !== false);
   const settingsLinks = links.map(({ href, label }) => (
@@ -40,7 +49,7 @@ export default async function SettingsPage({
     </Link>
   ));
 
-  if (!profileEnabled) {
+  if (!profileEnabled || showWhatsApp) {
     return (
       <>
         <SectionHeader title="Configuración" description={description} />

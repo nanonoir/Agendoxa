@@ -132,6 +132,17 @@ Con el mock levantado como arriba, agregá `CFG_01_MOCK_PROFILE=1` a `apps/web/.
 
 La demo requiere `next dev` y el origen local indicado. Su endpoint `/me` devuelve permisos sintéticos para esos dos perfiles. La sesión y la integración con datos reales dependen de [IAM-05 #84](https://github.com/nanonoir/Agendoxa/issues/84).
 
+#### Conexiones WhatsApp e IA con datos de prueba (CFG-06)
+
+Con el mock levantado, agregá `CFG_06_MOCK_WHATSAPP=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
+
+- Abrí el [escenario Admin](http://localhost:3000/crm/00000000-0000-4000-8000-000000001080/settings/whatsapp). **Recepción** empieza operativa y **Tratamientos** muestra un error técnico y un alcance restringido.
+- Creá una conexión general o elegí uno o más recursos para restringirla. Usá un número de prueba como `+12025550103`. Pulsá **Obtener QR de prueba** y luego **Simular vinculación**. El código contiene texto de demostración y vence en un minuto.
+- Pausá o retirá una conexión y probá el control de **IA global**. La administración de cada conexión y la IA global se pueden cambiar por separado.
+- El [escenario Staff](http://localhost:3000/crm/00000000-0000-4000-8000-000000001081/settings/whatsapp) muestra el error de permiso.
+
+Los cambios se guardan en memoria hasta reiniciar el mock. El contrato HTTP de la demo es provisional. La vinculación y los estados reales de WAHA quedan para [MSG-04 #113](https://github.com/nanonoir/Agendoxa/issues/113) y el control real de IA para [MSG-07 #116](https://github.com/nanonoir/Agendoxa/issues/116).
+
 ### Comandos
 
 Desde la raíz del repositorio:
