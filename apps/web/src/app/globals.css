@@ -42,6 +42,9 @@
   --color-status-no-show: var(--status-no-show);
   --font-sans: var(--font-bricolage);
   --font-mono: var(--font-dm-mono);
+  /* Motion: "none" unless the reduced-motion block below sets a value. */
+  --animate-enter: var(--motion-enter, none);
+  --animate-shimmer: var(--motion-shimmer, none);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -58,6 +61,46 @@
     --status-review: #7fb2ff;
     --status-completed: #9aa0ab;
     --status-no-show: #f07167;
+  }
+}
+
+/*
+ * Motion primitives: transform and opacity only, and all of them inside this
+ * media query, so a reduced-motion preference leaves every element static.
+ * animate-enter (180 ms) shows something that just appeared; the press
+ * utility answers a click (150 ms); animate-shimmer is the Skeleton loop,
+ * slower on purpose (1.4 s) because at 150-200 ms it would flicker.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --motion-enter: enter 180ms cubic-bezier(0.2, 0, 0, 1) both;
+    --motion-shimmer: shimmer 1.4s linear infinite;
+  }
+
+  @keyframes enter {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+
+  @keyframes shimmer {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+}
+
+@utility press {
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 150ms cubic-bezier(0.2, 0, 0, 1);
+
+    &:active:not(:disabled) {
+      transform: scale(0.98);
+    }
   }
 }
 
