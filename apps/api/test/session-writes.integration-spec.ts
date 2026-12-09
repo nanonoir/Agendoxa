@@ -374,17 +374,20 @@ describe('session writes on PostgreSQL', () => {
     expect(await stored(userId)).toEqual(new Map([[digest, null]]));
   });
 
-  describe('self-service writes', () => {
+  describe('credential and bulk revocation writes', () => {
     const operations = ['changePassword', 'closeOthers'] as const;
     const next = 'synthetic-replacement-marker';
 
+    const reset = (userId: string) =>
+      writer.resetCredential({ userId, credentialRef: next, at: now });
     const run = (
-      operation: (typeof operations)[number],
+      operation: (typeof operations)[number] | 'resetCredential',
       userId: string,
       initiatingDigest: string,
       by = clock,
       replacement = newSession(),
     ) => {
+      if (operation === 'resetCredential') return reset(userId);
       const input = {
         userId,
         verifiedSnapshot: verifier,
@@ -518,7 +521,7 @@ describe('session writes on PostgreSQL', () => {
     });
 
     it('serializes with issuance in both orders', async () => {
-      for (const operation of operations) {
+      for (const operation of [...operations, 'resetCredential'] as const) {
         for (const first of ['issue', 'mutation'] as const) {
           const userId = await person();
           const initiator = await issued(userId);
@@ -539,7 +542,8 @@ describe('session writes on PostgreSQL', () => {
             },
           );
 
-          const stale = first === 'mutation' && operation === 'changePassword';
+          // A new credential makes a later login's verification stale.
+          const stale = first === 'mutation' && operation !== 'closeOthers';
           await expect(leader).resolves.toBe('committed');
           await expect(follower).resolves.toBe(
             stale ? 'rejected' : 'committed',
@@ -553,6 +557,79 @@ describe('session writes on PostgreSQL', () => {
           );
         }
       }
+    });
+
+    it('resets the credential and revokes every session without issuing one', async () => {
+      const otherId = await person();
+      const foreign = await issued(otherId);
+      const before = new Date(now.getTime() - 1_000);
+
+      for (const status of ['ACTIVE', 'DISABLED']) {
+        const userId = await person();
+        const first = await issued(userId);
+        const second = await issued(userId);
+        const earlier = await issued(userId);
+        await writer.revokePresented(earlier, { now: () => before });
+        await observer.pool.query(
+          'UPDATE users SET status = $2 WHERE id = $1',
+          [userId, status],
+        );
+
+        await expect(reset(userId)).resolves.toBe('committed');
+
+        const { rows } = await observer.pool.query(
+          'SELECT credential_ref, status, updated_at FROM users WHERE id = $1',
+          [userId],
+        );
+        expect(rows).toEqual([
+          { credential_ref: next, status, updated_at: now },
+        ]);
+        expect(await stored(userId)).toEqual(
+          new Map([
+            [first, now],
+            [second, now],
+            [earlier, before],
+          ]),
+        );
+      }
+      await expect(reset(randomUUID())).resolves.toBe('rejected');
+      expect(await credentialOf(otherId)).toBe(verifier);
+      expect(await stored(otherId)).toEqual(new Map([[foreign, null]]));
+    });
+
+    it('rolls back a reset that fails after revoking only some sessions', async () => {
+      const userId = await person();
+      const digests = [await issued(userId), await issued(userId)];
+      const row = () =>
+        observer.pool.query('SELECT * FROM users WHERE id = $1', [userId]);
+      const { rows: before } = await row();
+      // Raises PT001 only on reaching a second session, with the new
+      // credential and the first revocation already written.
+      await observer.pool.query(`
+        CREATE FUNCTION fail_partial() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF EXISTS (SELECT 1 FROM user_sessions s JOIN users u ON u.id = s.user_id
+            WHERE u.id = NEW.user_id AND u.credential_ref = '${next}'
+              AND s.revoked_at IS NOT NULL)
+          THEN RAISE EXCEPTION USING ERRCODE = 'PT001';
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER fail_partial BEFORE UPDATE ON user_sessions
+          FOR EACH ROW EXECUTE FUNCTION fail_partial()`);
+      try {
+        expectRedacted(await failureOf(reset(userId)), 'PT001', [
+          ...digests,
+          next,
+        ]);
+      } finally {
+        await observer.pool.query('DROP FUNCTION fail_partial() CASCADE');
+      }
+      expect((await row()).rows).toEqual(before);
+      expect(await stored(userId)).toEqual(
+        new Map(digests.map((digest) => [digest, null])),
+      );
+      expect(connection.pool.totalCount).toBe(connection.pool.idleCount);
     });
 
     it('rolls back partial writes and reports them without secrets', async () => {
