@@ -10,6 +10,10 @@ export const instantSchema = z.iso
   .datetime()
   .regex(/:[0-9]{2}(?:\.[0-9]{1,3})?Z$/);
 
+// Fecha calendario `YYYY-MM-DD` en la zona horaria del tenant (schema
+// `LocalDate`), para los rangos de agenda y turnos.
+export const localDateSchema = z.iso.date();
+
 export const idempotencyKeySchema = z
   .string()
   .min(16)
@@ -36,5 +40,6 @@ export const slugSchema = z
   );
 
 export type Uuid = z.infer<typeof uuidSchema>;
+export type LocalDate = z.infer<typeof localDateSchema>;
 export type Money = z.infer<typeof moneySchema>;
 export type Slug = z.infer<typeof slugSchema>;

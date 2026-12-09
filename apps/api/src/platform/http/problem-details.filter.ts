@@ -221,6 +221,9 @@ export class ProblemDetailsFilter implements ExceptionFilter {
         : undefined;
     const reason =
       (session && 'reason' in session ? session.reason : undefined) ??
+      (exception instanceof RequestValidationException
+        ? exception.reason
+        : undefined) ??
       domainReason ??
       category.reason;
     if (session?.status === 429) {

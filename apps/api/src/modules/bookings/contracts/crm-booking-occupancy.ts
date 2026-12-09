@@ -34,8 +34,6 @@ export interface PreparedNoDepositCrmBooking extends ConfirmedCrmBookingTerms {
 }
 
 export interface CrmOccupancyChecks {
-  /** Effective windows after applying calendar hours, openings and blocks. */
-  openWindows: readonly { startAt: Date; endAt: Date }[];
   futureBookings: { limit: number; now: Date } | null;
 }
 
