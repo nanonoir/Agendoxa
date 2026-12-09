@@ -25,6 +25,7 @@ import {
   type SessionHttpConfig,
 } from './adapters/in/http/session-http.js';
 import { SessionController } from './adapters/in/http/session.controller.js';
+import { StaffMembershipsController } from './adapters/in/http/staff-memberships.controller.js';
 import { StaffRolesController } from './adapters/in/http/staff-roles.controller.js';
 import { TenantContextController } from './adapters/in/http/tenant-context.controller.js';
 import {
@@ -38,6 +39,7 @@ import { DrizzleLoginIncidentStore } from './adapters/out/persistence/drizzle-lo
 import { DrizzleSessionReader } from './adapters/out/persistence/drizzle-session-reader.js';
 import { DrizzleSessionViewReader } from './adapters/out/persistence/drizzle-session-view-reader.js';
 import { DrizzleSessionWriter } from './adapters/out/persistence/drizzle-session-writer.js';
+import { DrizzleStaffMembershipReader } from './adapters/out/persistence/drizzle-staff-membership-reader.js';
 import { DrizzleStaffRoleRepository } from './adapters/out/persistence/drizzle-staff-role-repository.js';
 import { DrizzleTenantAuthority } from './adapters/out/persistence/drizzle-tenant-authority.js';
 import { DrizzleUserDirectory } from './adapters/out/persistence/drizzle-user-directory.js';
@@ -62,6 +64,7 @@ import {
   type UserDirectory,
 } from './application/ports.js';
 import { SessionLifecycle } from './application/session-lifecycle.js';
+import { StaffMemberships } from './application/staff-memberships.js';
 import { StaffRoles } from './application/staff-roles.js';
 
 /** Everything the composer must choose. Nothing here has a business default. */
@@ -214,7 +217,12 @@ export class IdentityModule {
     return {
       module: IdentityModule,
       controllers: http
-        ? [SessionController, TenantContextController, StaffRolesController]
+        ? [
+            SessionController,
+            TenantContextController,
+            StaffRolesController,
+            StaffMembershipsController,
+          ]
         : [],
       // Consumers bind these in their composition; `identity` imports none.
       exports: [
@@ -264,6 +272,26 @@ export class IdentityModule {
                   DATABASE_CONNECTION,
                   DrizzleTenantAuthority,
                   TRANSACTION_RUNNER,
+                ],
+              },
+              {
+                // Membership writes stay in MembershipCommands; this adds the
+                // Admin check and the tenant-scoped read of the answer.
+                provide: StaffMemberships,
+                useFactory: (
+                  connection: DatabaseConnection,
+                  authority: DrizzleTenantAuthority,
+                  commands: MembershipCommands,
+                ) =>
+                  new StaffMemberships(
+                    new DrizzleStaffMembershipReader(connection),
+                    authority,
+                    commands,
+                  ),
+                inject: [
+                  DATABASE_CONNECTION,
+                  DrizzleTenantAuthority,
+                  MembershipCommands,
                 ],
               },
             ]
@@ -325,7 +353,8 @@ export class IdentityModule {
           inject: [DATABASE_CONNECTION, TENANT_GUARD, PasswordVerifier],
         },
         {
-          // Operator attach (PR6) and Admin commands for later HTTP; no route yet.
+          // Operator attach (PR6) and the Admin commands that
+          // `StaffMemberships` exposes over HTTP; no route creates a membership.
           provide: MembershipCommands,
           useFactory: (connection: DatabaseConnection, guard: TenantGuard) =>
             new MembershipCommands(

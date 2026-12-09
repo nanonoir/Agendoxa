@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createDatabase } from '@agendoxa/database';
 import {
   problemSchema,
+  sessionViewSchema,
   staffRoleSchema,
   STAFF_ACCESS_CONFLICT_REASONS,
   type StaffRole,
@@ -344,6 +345,29 @@ describe('role administration over HTTP on PostgreSQL (IAM-04)', () => {
       .send({ name: 'No csrf' });
     expect(noCsrf.status).toBe(403);
     expect(await count('roles', 'name = $1', ['No csrf'])).toBe(0);
+  });
+
+  it('rejects the prior session CSRF token if the cookie changes after the session read', async () => {
+    const prior = await request(app.getHttpServer())
+      .get('/api/v1/session')
+      .set('Cookie', adminA.cookie);
+    expect(prior.status).toBe(200);
+    const key = randomUUID();
+    const name = 'Stale session role';
+    const denied = await send(
+      { ...adminB, csrf: sessionViewSchema.parse(prior.body).csrfToken },
+      'post',
+      `/${tenantB}/roles`,
+      { name },
+      key,
+    );
+    expect(denied.status).toBe(403);
+    expect(problemSchema.parse(denied.body)).toMatchObject({
+      status: 403,
+      reason: 'csrf_token_invalid',
+    });
+    expect(await count('roles', 'name = $1', [name])).toBe(0);
+    expect(await count('http_idempotency_records', 'key = $1', [key])).toBe(0);
   });
 
   it('checks Admin authority before validating mutation inputs', async () => {
