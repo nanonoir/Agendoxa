@@ -47,6 +47,7 @@ export function isLegacyUnauthenticatedDemo(): boolean {
 
   return (
     process.env.CFG_01_MOCK_PROFILE === "1" ||
+    process.env.CFG_02_MOCK_CATALOG === "1" ||
     process.env.CFG_03_MOCK_CALENDAR === "1" ||
     process.env.CFG_04_MOCK_POLICIES === "1" ||
     process.env.CFG_05_MOCK_STAFF === "1" ||
