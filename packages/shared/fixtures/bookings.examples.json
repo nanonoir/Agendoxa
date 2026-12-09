@@ -1,0 +1,704 @@
+{
+  "tenantId": "2d4c6e8a-1b3d-4f5a-9c7e-0a2b4c6d8e01",
+  "foreignTenantId": "00000000-0000-4000-8000-000000000098",
+  "timezone": "America/Argentina/Buenos_Aires",
+  "now": "2026-12-14T16:00:00Z",
+  "queries": {
+    "firstPage": {
+      "from": "2026-12-14T03:00:00Z",
+      "to": "2026-12-15T03:00:00Z",
+      "limit": "5"
+    },
+    "lastPage": {
+      "from": "2026-12-14T03:00:00Z",
+      "to": "2026-12-15T03:00:00Z",
+      "limit": "5",
+      "cursor": "eyJzdGFydEF0IjoiMjAyNi0xMi0xNFQxNzowMDowMFoifQ"
+    },
+    "byCustomer": {
+      "customerId": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d",
+      "status": ["COMPLETED", "CANCELLED"],
+      "sort": "-startAt"
+    },
+    "empty": {
+      "from": "2026-12-15T03:00:00Z",
+      "to": "2026-12-16T03:00:00Z"
+    },
+    "reversed": {
+      "from": "2026-12-15T03:00:00Z",
+      "to": "2026-12-14T03:00:00Z"
+    }
+  },
+  "responses": {
+    "firstPage": {
+      "value": {
+        "items": [
+          {
+            "id": "29fce96c-df07-4a98-8f1f-14c551946de5",
+            "status": "COMPLETED",
+            "origin": "CRM",
+            "customer": {
+              "id": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d",
+              "fullName": "Lucía Fernández"
+            },
+            "attendeeName": null,
+            "service": {
+              "id": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+              "name": "Corte"
+            },
+            "resource": {
+              "id": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+              "name": "Martín"
+            },
+            "startAt": "2026-12-14T12:30:00Z",
+            "endAt": "2026-12-14T13:00:00Z",
+            "agreedPrice": "7500.00",
+            "requiredDeposit": null,
+            "depositState": "NOT_REQUIRED",
+            "supplementalDepositState": null,
+            "pendingOperationalClose": false,
+            "holdExpiresAt": null
+          },
+          {
+            "id": "1434de9b-a660-40ab-bf27-796ee3ad5731",
+            "status": "CANCELLED",
+            "origin": "CRM",
+            "customer": {
+              "id": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d",
+              "fullName": "Lucía Fernández"
+            },
+            "attendeeName": null,
+            "service": {
+              "id": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+              "name": "Corte"
+            },
+            "resource": {
+              "id": "4ccc170b-d7de-4757-8f0a-7ca19016ef82",
+              "name": "Bruno"
+            },
+            "startAt": "2026-12-14T13:00:00Z",
+            "endAt": "2026-12-14T13:30:00Z",
+            "agreedPrice": "7500.00",
+            "requiredDeposit": null,
+            "depositState": "NOT_REQUIRED",
+            "supplementalDepositState": null,
+            "pendingOperationalClose": false,
+            "holdExpiresAt": null
+          },
+          {
+            "id": "50e18e82-4817-479a-9d2e-9003f01c314c",
+            "status": "NO_SHOW",
+            "origin": "WHATSAPP",
+            "customer": {
+              "id": "ff2bd4f9-a327-4d92-92b2-6f50d4d850a4",
+              "fullName": "Sofía Demo"
+            },
+            "attendeeName": null,
+            "service": {
+              "id": "8ad709b7-5c51-47fa-809a-9a17ed0522ef",
+              "name": "Corte y barba"
+            },
+            "resource": {
+              "id": "51520da3-df5a-4b96-8310-aaedf568be9f",
+              "name": "Lucas"
+            },
+            "startAt": "2026-12-14T13:00:00Z",
+            "endAt": "2026-12-14T13:45:00Z",
+            "agreedPrice": "10500.00",
+            "requiredDeposit": "3000.00",
+            "depositState": "MET",
+            "supplementalDepositState": null,
+            "pendingOperationalClose": false,
+            "holdExpiresAt": null
+          },
+          {
+            "id": "f137f8a3-db07-49c9-8c1f-f2ef626c782f",
+            "status": "CONFIRMED",
+            "origin": "CRM",
+            "customer": {
+              "id": "4b285553-1ecd-4fc0-90c4-d52c63a737d5",
+              "fullName": "Diego Romero"
+            },
+            "attendeeName": null,
+            "service": {
+              "id": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+              "name": "Corte"
+            },
+            "resource": {
+              "id": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+              "name": "Martín"
+            },
+            "startAt": "2026-12-14T14:00:00Z",
+            "endAt": "2026-12-14T14:30:00Z",
+            "agreedPrice": "7500.00",
+            "requiredDeposit": null,
+            "depositState": "NOT_REQUIRED",
+            "supplementalDepositState": null,
+            "pendingOperationalClose": true,
+            "holdExpiresAt": null
+          },
+          {
+            "id": "9c8e2f4a-6b1d-4e3f-a5c7-2d9b4f6e8a1c",
+            "status": "EXPIRED",
+            "origin": "WHATSAPP",
+            "customer": {
+              "id": "6be31a6d-2a4c-4f05-8ac9-2c6a2cb17c0b",
+              "fullName": "Pablo Ríos"
+            },
+            "attendeeName": null,
+            "service": {
+              "id": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+              "name": "Corte"
+            },
+            "resource": {
+              "id": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+              "name": "Martín"
+            },
+            "startAt": "2026-12-14T15:00:00Z",
+            "endAt": "2026-12-14T15:30:00Z",
+            "agreedPrice": "7500.00",
+            "requiredDeposit": "2500.00",
+            "depositState": "AWAITING_EVIDENCE",
+            "supplementalDepositState": null,
+            "pendingOperationalClose": false,
+            "holdExpiresAt": null
+          }
+        ],
+        "nextCursor": "eyJzdGFydEF0IjoiMjAyNi0xMi0xNFQxNzowMDowMFoifQ"
+      }
+    },
+    "lastPage": {
+      "value": {
+        "items": [
+          {
+            "id": "f193956a-3cca-4562-a64d-327ae4e8a47d",
+            "status": "CONFIRMED",
+            "origin": "CRM",
+            "customer": {
+              "id": "cc2fc391-e58d-403e-a82f-70dd66040258",
+              "fullName": "Carla Gómez"
+            },
+            "attendeeName": "Tomás Gómez",
+            "service": {
+              "id": "8ad709b7-5c51-47fa-809a-9a17ed0522ef",
+              "name": "Corte y barba"
+            },
+            "resource": {
+              "id": "4ccc170b-d7de-4757-8f0a-7ca19016ef82",
+              "name": "Bruno"
+            },
+            "startAt": "2026-12-14T17:00:00Z",
+            "endAt": "2026-12-14T17:45:00Z",
+            "agreedPrice": "10500.00",
+            "requiredDeposit": null,
+            "depositState": "NOT_REQUIRED",
+            "supplementalDepositState": null,
+            "pendingOperationalClose": false,
+            "holdExpiresAt": null
+          },
+          {
+            "id": "0e4ecfff-b4fc-45b0-a037-658604162203",
+            "status": "HOLD",
+            "origin": "WHATSAPP",
+            "customer": {
+              "id": "51dfc69b-a643-40ba-8a14-85287880952c",
+              "fullName": null
+            },
+            "attendeeName": null,
+            "service": {
+              "id": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+              "name": "Corte"
+            },
+            "resource": {
+              "id": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+              "name": "Martín"
+            },
+            "startAt": "2026-12-14T18:00:00Z",
+            "endAt": "2026-12-14T18:30:00Z",
+            "agreedPrice": "7500.00",
+            "requiredDeposit": "2500.00",
+            "depositState": "AWAITING_EVIDENCE",
+            "supplementalDepositState": null,
+            "pendingOperationalClose": false,
+            "holdExpiresAt": "2026-12-14T16:30:00Z"
+          },
+          {
+            "id": "baa7fd94-5147-4d0e-bf19-552795d90b46",
+            "status": "PENDING_PAYMENT_REVIEW",
+            "origin": "WHATSAPP",
+            "customer": {
+              "id": "47edb994-e612-4427-beb3-baad65ddf653",
+              "fullName": "Martina Sosa"
+            },
+            "attendeeName": null,
+            "service": {
+              "id": "6f0e115e-a97e-44c2-88db-865733b33f03",
+              "name": "Barba"
+            },
+            "resource": {
+              "id": "51520da3-df5a-4b96-8310-aaedf568be9f",
+              "name": "Lucas"
+            },
+            "startAt": "2026-12-14T19:00:00Z",
+            "endAt": "2026-12-14T19:15:00Z",
+            "agreedPrice": "4500.00",
+            "requiredDeposit": "1500.00",
+            "depositState": "UNDER_REVIEW",
+            "supplementalDepositState": null,
+            "pendingOperationalClose": false,
+            "holdExpiresAt": null
+          }
+        ],
+        "nextCursor": null
+      }
+    },
+    "byCustomer": {
+      "value": {
+        "items": [
+          {
+            "id": "1434de9b-a660-40ab-bf27-796ee3ad5731",
+            "status": "CANCELLED",
+            "origin": "CRM",
+            "customer": {
+              "id": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d",
+              "fullName": "Lucía Fernández"
+            },
+            "attendeeName": null,
+            "service": {
+              "id": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+              "name": "Corte"
+            },
+            "resource": {
+              "id": "4ccc170b-d7de-4757-8f0a-7ca19016ef82",
+              "name": "Bruno"
+            },
+            "startAt": "2026-12-14T13:00:00Z",
+            "endAt": "2026-12-14T13:30:00Z",
+            "agreedPrice": "7500.00",
+            "requiredDeposit": null,
+            "depositState": "NOT_REQUIRED",
+            "supplementalDepositState": null,
+            "pendingOperationalClose": false,
+            "holdExpiresAt": null
+          },
+          {
+            "id": "29fce96c-df07-4a98-8f1f-14c551946de5",
+            "status": "COMPLETED",
+            "origin": "CRM",
+            "customer": {
+              "id": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d",
+              "fullName": "Lucía Fernández"
+            },
+            "attendeeName": null,
+            "service": {
+              "id": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+              "name": "Corte"
+            },
+            "resource": {
+              "id": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+              "name": "Martín"
+            },
+            "startAt": "2026-12-14T12:30:00Z",
+            "endAt": "2026-12-14T13:00:00Z",
+            "agreedPrice": "7500.00",
+            "requiredDeposit": null,
+            "depositState": "NOT_REQUIRED",
+            "supplementalDepositState": null,
+            "pendingOperationalClose": false,
+            "holdExpiresAt": null
+          }
+        ],
+        "nextCursor": null
+      }
+    },
+    "empty": {
+      "value": {
+        "items": [],
+        "nextCursor": null
+      }
+    },
+    "detail": {
+      "value": {
+        "booking": {
+          "id": "29fce96c-df07-4a98-8f1f-14c551946de5",
+          "status": "COMPLETED",
+          "origin": "CRM",
+          "customer": {
+            "id": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d",
+            "fullName": "Lucía Fernández"
+          },
+          "attendeeName": null,
+          "service": {
+            "id": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+            "name": "Corte"
+          },
+          "resource": {
+            "id": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+            "name": "Martín"
+          },
+          "startAt": "2026-12-14T12:30:00Z",
+          "endAt": "2026-12-14T13:00:00Z",
+          "agreedPrice": "7500.00",
+          "requiredDeposit": null,
+          "depositState": "NOT_REQUIRED",
+          "supplementalDepositState": null,
+          "pendingOperationalClose": false,
+          "holdExpiresAt": null
+        },
+        "attendeePhone": null,
+        "noticeMinutes": 600,
+        "depositRefundPolicy": null,
+        "blockedException": false,
+        "depositException": false,
+        "createdByMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+        "cancelReason": null,
+        "createdAt": "2026-12-13T21:10:00Z",
+        "updatedAt": "2026-12-14T13:05:00Z"
+      }
+    },
+    "events": {
+      "value": {
+        "items": [
+          {
+            "id": "6a1f3c5e-7b9d-4f1a-8c3e-5a7c9e1b3d01",
+            "eventType": "CREATED",
+            "fromStatus": null,
+            "toStatus": "CONFIRMED",
+            "actorKind": "MEMBER",
+            "actorMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+            "reason": null,
+            "lateChangeKind": null,
+            "occurredAt": "2026-12-13T21:10:00Z"
+          },
+          {
+            "id": "6a1f3c5e-7b9d-4f1a-8c3e-5a7c9e1b3d02",
+            "eventType": "OUTCOME_RECORDED",
+            "fromStatus": "CONFIRMED",
+            "toStatus": "COMPLETED",
+            "actorKind": "MEMBER",
+            "actorMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+            "reason": null,
+            "lateChangeKind": null,
+            "occurredAt": "2026-12-14T13:05:00Z"
+          }
+        ]
+      }
+    },
+    "whatsappDetail": {
+      "value": {
+        "booking": {
+          "id": "50e18e82-4817-479a-9d2e-9003f01c314c",
+          "status": "NO_SHOW",
+          "origin": "WHATSAPP",
+          "customer": {
+            "id": "ff2bd4f9-a327-4d92-92b2-6f50d4d850a4",
+            "fullName": "Sofía Demo"
+          },
+          "attendeeName": null,
+          "service": {
+            "id": "8ad709b7-5c51-47fa-809a-9a17ed0522ef",
+            "name": "Corte y barba"
+          },
+          "resource": {
+            "id": "51520da3-df5a-4b96-8310-aaedf568be9f",
+            "name": "Lucas"
+          },
+          "startAt": "2026-12-14T13:00:00Z",
+          "endAt": "2026-12-14T13:45:00Z",
+          "agreedPrice": "10500.00",
+          "requiredDeposit": "3000.00",
+          "depositState": "MET",
+          "supplementalDepositState": null,
+          "pendingOperationalClose": false,
+          "holdExpiresAt": null
+        },
+        "attendeePhone": null,
+        "noticeMinutes": 1440,
+        "depositRefundPolicy": "NO_MONEY_BACK",
+        "blockedException": false,
+        "depositException": false,
+        "createdByMembershipId": null,
+        "cancelReason": null,
+        "createdAt": "2026-12-12T22:40:00Z",
+        "updatedAt": "2026-12-14T14:05:00Z"
+      }
+    },
+    "whatsappEvents": {
+      "value": {
+        "items": [
+          {
+            "id": "7b2e4d6f-8a0c-4e2b-9d4f-6b8d0f2a4c01",
+            "eventType": "CREATED",
+            "fromStatus": null,
+            "toStatus": "HOLD",
+            "actorKind": "AI",
+            "actorMembershipId": null,
+            "reason": null,
+            "lateChangeKind": null,
+            "occurredAt": "2026-12-12T22:40:00Z"
+          },
+          {
+            "id": "7b2e4d6f-8a0c-4e2b-9d4f-6b8d0f2a4c02",
+            "eventType": "DEPOSIT_MET",
+            "fromStatus": "HOLD",
+            "toStatus": "CONFIRMED",
+            "actorKind": "MEMBER",
+            "actorMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+            "reason": null,
+            "lateChangeKind": null,
+            "occurredAt": "2026-12-12T23:05:00Z"
+          },
+          {
+            "id": "7b2e4d6f-8a0c-4e2b-9d4f-6b8d0f2a4c03",
+            "eventType": "RESCHEDULED",
+            "fromStatus": "CONFIRMED",
+            "toStatus": "CONFIRMED",
+            "actorKind": "CUSTOMER",
+            "actorMembershipId": null,
+            "reason": null,
+            "lateChangeKind": "LATE_RESCHEDULE",
+            "occurredAt": "2026-12-14T02:15:00Z"
+          },
+          {
+            "id": "7b2e4d6f-8a0c-4e2b-9d4f-6b8d0f2a4c04",
+            "eventType": "OUTCOME_RECORDED",
+            "fromStatus": "CONFIRMED",
+            "toStatus": "NO_SHOW",
+            "actorKind": "MEMBER",
+            "actorMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+            "reason": null,
+            "lateChangeKind": null,
+            "occurredAt": "2026-12-14T14:05:00Z"
+          }
+        ]
+      }
+    },
+    "emptyEvents": {
+      "value": {
+        "items": []
+      }
+    }
+  },
+  "createRequests": {
+    "anyResource": {
+      "value": {
+        "customer": {
+          "customerId": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d"
+        },
+        "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "resourceId": null,
+        "startAt": "2026-12-14T16:30:00Z"
+      }
+    },
+    "specificResource": {
+      "value": {
+        "customer": {
+          "newCustomer": {
+            "fullName": "Juan Pérez",
+            "phone": null
+          }
+        },
+        "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "resourceId": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+        "startAt": "2026-12-14T16:30:00Z"
+      }
+    },
+    "blockedCustomer": {
+      "value": {
+        "customer": {
+          "customerId": "ff2bd4f9-a327-4d92-92b2-6f50d4d850a4"
+        },
+        "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "resourceId": null,
+        "startAt": "2026-12-14T16:30:00Z"
+      }
+    },
+    "blockedAcknowledged": {
+      "value": {
+        "customer": {
+          "customerId": "ff2bd4f9-a327-4d92-92b2-6f50d4d850a4"
+        },
+        "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "resourceId": null,
+        "startAt": "2026-12-14T16:30:00Z",
+        "acknowledgeBlockedCustomer": true
+      }
+    }
+  },
+  "createResponses": {
+    "anyResource": {
+      "value": {
+        "booking": {
+          "id": "3c5e7a9b-1d3f-4b5a-8c7e-9a1b3d5f7a01",
+          "status": "CONFIRMED",
+          "origin": "CRM",
+          "customer": {
+            "id": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d",
+            "fullName": "Lucía Fernández"
+          },
+          "attendeeName": null,
+          "service": {
+            "id": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+            "name": "Corte"
+          },
+          "resource": {
+            "id": "51520da3-df5a-4b96-8310-aaedf568be9f",
+            "name": "Lucas"
+          },
+          "startAt": "2026-12-14T16:30:00Z",
+          "endAt": "2026-12-14T17:00:00Z",
+          "agreedPrice": "7500.00",
+          "requiredDeposit": null,
+          "depositState": "NOT_REQUIRED",
+          "supplementalDepositState": null,
+          "pendingOperationalClose": false,
+          "holdExpiresAt": null
+        },
+        "attendeePhone": null,
+        "noticeMinutes": 600,
+        "depositRefundPolicy": null,
+        "blockedException": false,
+        "depositException": false,
+        "createdByMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+        "cancelReason": null,
+        "createdAt": "2026-12-14T16:02:10Z",
+        "updatedAt": "2026-12-14T16:02:10Z"
+      }
+    },
+    "blockedAcknowledged": {
+      "value": {
+        "booking": {
+          "id": "3c5e7a9b-1d3f-4b5a-8c7e-9a1b3d5f7a02",
+          "status": "CONFIRMED",
+          "origin": "CRM",
+          "customer": {
+            "id": "ff2bd4f9-a327-4d92-92b2-6f50d4d850a4",
+            "fullName": "Sofía Demo"
+          },
+          "attendeeName": null,
+          "service": {
+            "id": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+            "name": "Corte"
+          },
+          "resource": {
+            "id": "51520da3-df5a-4b96-8310-aaedf568be9f",
+            "name": "Lucas"
+          },
+          "startAt": "2026-12-14T16:30:00Z",
+          "endAt": "2026-12-14T17:00:00Z",
+          "agreedPrice": "7500.00",
+          "requiredDeposit": null,
+          "depositState": "NOT_REQUIRED",
+          "supplementalDepositState": null,
+          "pendingOperationalClose": false,
+          "holdExpiresAt": null
+        },
+        "attendeePhone": null,
+        "noticeMinutes": 600,
+        "depositRefundPolicy": null,
+        "blockedException": true,
+        "depositException": false,
+        "createdByMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+        "cancelReason": null,
+        "createdAt": "2026-12-14T16:03:40Z",
+        "updatedAt": "2026-12-14T16:03:40Z"
+      }
+    }
+  },
+  "problems": {
+    "validation": {
+      "value": {
+        "type": "urn:agendoxa:problem:validation",
+        "title": "The request does not match the contract",
+        "status": 400,
+        "code": "validation",
+        "errors": [
+          {
+            "path": "/to",
+            "message": "Must be later than from"
+          }
+        ],
+        "requestId": "ope-02-validation"
+      }
+    },
+    "notFound": {
+      "value": {
+        "type": "urn:agendoxa:problem:not-found",
+        "title": "Not found",
+        "status": 404,
+        "code": "not_found",
+        "requestId": "ope-02-not_found"
+      }
+    },
+    "customerBlocked": {
+      "value": {
+        "type": "urn:agendoxa:problem:rule-violation",
+        "title": "The customer is blocked; acknowledge the warning to book",
+        "status": 422,
+        "code": "rule_violation",
+        "reason": "customer_blocked_requires_acknowledgement",
+        "requestId": "ope-02-customer_blocked_requires_acknowledgement"
+      }
+    },
+    "depositRequired": {
+      "value": {
+        "type": "urn:agendoxa:problem:rule-violation",
+        "title": "A deposit is required for this booking",
+        "status": 422,
+        "code": "rule_violation",
+        "reason": "deposit_required",
+        "requestId": "ope-02-deposit_required"
+      }
+    },
+    "bookingLeadNotMet": {
+      "value": {
+        "type": "urn:agendoxa:problem:rule-violation",
+        "title": "The start is closer than the booking lead time",
+        "status": 422,
+        "code": "rule_violation",
+        "reason": "booking_lead_not_met",
+        "requestId": "ope-02-booking_lead_not_met"
+      }
+    },
+    "outsideOpenHours": {
+      "value": {
+        "type": "urn:agendoxa:problem:rule-violation",
+        "title": "The slot is outside the open hours",
+        "status": 422,
+        "code": "rule_violation",
+        "reason": "outside_open_hours",
+        "requestId": "ope-02-outside_open_hours"
+      }
+    },
+    "slotUnavailable": {
+      "value": {
+        "type": "urn:agendoxa:problem:conflict",
+        "title": "The slot is no longer available",
+        "status": 409,
+        "code": "conflict",
+        "reason": "slot_unavailable",
+        "requestId": "ope-02-slot_unavailable"
+      }
+    },
+    "idempotencyKeyReused": {
+      "value": {
+        "type": "urn:agendoxa:problem:conflict",
+        "title": "The idempotency key was used with a different request",
+        "status": 409,
+        "code": "conflict",
+        "reason": "idempotency_key_reused",
+        "requestId": "ope-02-idempotency_key_reused"
+      }
+    },
+    "resourceBusy": {
+      "value": {
+        "type": "urn:agendoxa:problem:conflict",
+        "title": "The business is busy; retry with the same key",
+        "status": 409,
+        "code": "conflict",
+        "reason": "resource_busy",
+        "requestId": "ope-02-resource_busy"
+      }
+    }
+  }
+}
