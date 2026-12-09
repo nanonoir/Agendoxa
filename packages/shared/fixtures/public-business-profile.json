@@ -31,7 +31,8 @@
     ],
     "regularHours": [
       { "weekday": "TUESDAY", "startTime": "09:00", "endTime": "13:00" },
-      { "weekday": "TUESDAY", "startTime": "16:00", "endTime": "20:00" }
+      { "weekday": "TUESDAY", "startTime": "16:00", "endTime": "20:00" },
+      { "weekday": "SATURDAY", "startTime": "18:00", "endTime": "24:00" }
     ]
   },
   "minimal": {
@@ -94,6 +95,16 @@
       "address": "Calle 1",
       "mapsUrl": "http://maps.example.test/"
     },
-    "badHours": { "weekday": "MONDAY", "startTime": "9:00", "endTime": "24:00" }
+    "badHours": {
+      "weekday": "MONDAY",
+      "startTime": "9:00",
+      "endTime": "24:00"
+    },
+    "midnightStart": {
+      "weekday": "MONDAY",
+      "startTime": "24:00",
+      "endTime": "24:00"
+    },
+    "badEnd": { "weekday": "MONDAY", "startTime": "09:00", "endTime": "24:01" }
   }
 }

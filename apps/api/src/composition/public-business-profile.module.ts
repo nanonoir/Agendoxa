@@ -15,9 +15,13 @@ import {
   slugSchema,
   type PublicBusinessProfile,
   type PublicWhatsappLink,
-  type WeeklyHours,
 } from '@agendoxa/shared';
 import { DatabaseModule } from '../database/database.module.js';
+import { CatalogModule } from '../modules/catalog/index.js';
+import {
+  PUBLIC_REGULAR_HOURS_SOURCE,
+  type PublicRegularHoursSource,
+} from '../modules/catalog/contracts/public-regular-hours.js';
 import { TenantsModule } from '../modules/tenants/index.js';
 import {
   PUBLIC_TENANT_PROFILE_READER,
@@ -25,16 +29,8 @@ import {
 } from '../modules/tenants/contracts/public-tenant-profile.js';
 import { parseRequest } from '../platform/http/request-validation.js';
 
-/**
- * Real tenant regular weekly hours (CAT-02 owner). Until a real reader exists
- * nothing may be mounted: an empty list would read as "closed all week".
- */
-export interface PublicRegularHoursSource {
-  findRegularHours(tenantId: string): Promise<WeeklyHours[]>;
-}
-export const PUBLIC_REGULAR_HOURS_SOURCE = Symbol(
-  'PUBLIC_REGULAR_HOURS_SOURCE',
-);
+// Real regular weekly hours come from the Catalog read projection.
+export { PUBLIC_REGULAR_HOURS_SOURCE };
 
 /**
  * Public, enabled and operational WhatsApp projection (MSG-01 API-DM-27 owner).
@@ -98,9 +94,10 @@ export class PublicBusinessProfileController {
 
 /**
  * `getPublicBusiness` composition. `AppModule` does not register it: it
- * needs the real regular hours and operational WhatsApp projections, so
- * `register` throws unless both sources are supplied. No source defaults to
- * an empty list, and no default route is exposed.
+ * needs the operational WhatsApp projection (MSG-04), so `register` throws
+ * unless that source is supplied. Regular hours default to the real Catalog
+ * projection (a supplied provider overrides it); no source defaults to an
+ * empty list, and no default route is exposed.
  */
 @Module({})
 export class PublicBusinessProfileModule {
@@ -113,19 +110,19 @@ export class PublicBusinessProfileModule {
         typeof p === 'object' && 'provide' in p ? p.provide : undefined,
       ),
     );
-    for (const token of [
-      PUBLIC_REGULAR_HOURS_SOURCE,
-      PUBLIC_WHATSAPP_LINKS_SOURCE,
-    ]) {
-      if (!provided.has(token)) {
-        throw new Error(
-          `PublicBusinessProfileModule needs a real ${token.description}`,
-        );
-      }
+    if (!provided.has(PUBLIC_WHATSAPP_LINKS_SOURCE)) {
+      throw new Error(
+        `PublicBusinessProfileModule needs a real ${PUBLIC_WHATSAPP_LINKS_SOURCE.description}`,
+      );
     }
     return {
       module: PublicBusinessProfileModule,
-      imports: [DatabaseModule, TenantsModule, ...(sources.imports ?? [])],
+      imports: [
+        DatabaseModule,
+        TenantsModule,
+        CatalogModule,
+        ...(sources.imports ?? []),
+      ],
       controllers: [PublicBusinessProfileController],
       providers: [...sources.providers, PublicBusinessProfileComposer],
     };

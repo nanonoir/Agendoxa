@@ -21,6 +21,7 @@ import {
 import { PublicServicesController } from './adapters/in/http/public-services.controller.js';
 import { DrizzleBookingPolicyRepository } from './adapters/out/persistence/drizzle-booking-policy-repository.js';
 import { DrizzleCatalogAdminRepository } from './adapters/out/persistence/drizzle-catalog-admin-repository.js';
+import { DrizzlePublicRegularHoursReader } from './adapters/out/persistence/drizzle-public-regular-hours-reader.js';
 import { DrizzleResourceScheduleReader } from './adapters/out/persistence/drizzle-resource-schedule-reader.js';
 import { DrizzleServiceCatalogRepository } from './adapters/out/persistence/drizzle-service-catalog-repository.js';
 import { DrizzleServiceResourceRepository } from './adapters/out/persistence/drizzle-service-resource-repository.js';
@@ -40,6 +41,7 @@ import {
   EFFECTIVE_RESOURCE_WINDOWS_READER,
   LOCAL_DATE_RESOURCE_WINDOWS_READER,
 } from './contracts/effective-resource-windows-reader.js';
+import { PUBLIC_REGULAR_HOURS_SOURCE } from './contracts/public-regular-hours.js';
 import {
   SERVICE_RESOURCE_COMPATIBILITY,
   type ServiceResourceCompatibility,
@@ -113,12 +115,19 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
         new CheckServiceResourceCompatibility(selection),
       inject: [DrizzleServiceResourceRepository],
     },
+    {
+      provide: PUBLIC_REGULAR_HOURS_SOURCE,
+      useFactory: (connection: DatabaseConnection) =>
+        new DrizzlePublicRegularHoursReader(connection.db),
+      inject: [DATABASE_CONNECTION],
+    },
   ],
   exports: [
     EFFECTIVE_BOOKING_POLICY_READER,
     SERVICE_RESOURCE_COMPATIBILITY,
     EFFECTIVE_RESOURCE_WINDOWS_READER,
     LOCAL_DATE_RESOURCE_WINDOWS_READER,
+    PUBLIC_REGULAR_HOURS_SOURCE,
   ],
 })
 export class CatalogModule {}

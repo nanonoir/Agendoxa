@@ -108,7 +108,7 @@ describe('GET /api/v1/public/businesses/:slug (composer boundary)', () => {
 });
 
 describe('public business profile exposure', () => {
-  it('refuses to mount without both real sources', () => {
+  it('refuses to mount without the real WhatsApp source', () => {
     expect(() =>
       PublicBusinessProfileModule.register({
         providers: [{ provide: PUBLIC_REGULAR_HOURS_SOURCE, useValue: {} }],
@@ -116,7 +116,7 @@ describe('public business profile exposure', () => {
     ).toThrow(/PUBLIC_WHATSAPP_LINKS_SOURCE/);
     expect(() =>
       PublicBusinessProfileModule.register({ providers: [] }),
-    ).toThrow(/PUBLIC_REGULAR_HOURS_SOURCE/);
+    ).toThrow(/PUBLIC_WHATSAPP_LINKS_SOURCE/);
   });
 
   it('is not exposed by the default application module', async () => {

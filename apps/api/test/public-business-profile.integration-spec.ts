@@ -10,7 +10,6 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  PUBLIC_REGULAR_HOURS_SOURCE,
   PUBLIC_WHATSAPP_LINKS_SOURCE,
   PublicBusinessProfileModule,
 } from '../src/composition/public-business-profile.module.js';
@@ -39,7 +38,11 @@ describe('public business base lookup on PostgreSQL (IAM-05 #84)', () => {
   const observer = createDatabase(isolatedUrl.toString());
   const tenantA = randomUUID();
   const tenantB = randomUUID();
-  const hoursCalls: string[] = [];
+  const tenantC = randomUUID();
+  const calendarA = randomUUID();
+  const calendarB = randomUUID();
+  const resourceCalendarA = randomUUID();
+  const resourceA = randomUUID();
   let created = false;
   let app: INestApplication<App>;
 
@@ -60,22 +63,46 @@ describe('public business base lookup on PostgreSQL (IAM-05 #84)', () => {
       );
     }
 
+    await observer.pool.query(
+      "INSERT INTO tenants (id, name, slug, timezone, currency) VALUES ($1, 'Negocio C', 'negocio-c', 'UTC', 'ARS')",
+      [tenantC],
+    );
+    // REAL SQL rows read by the Catalog projection. Weekday 0 is Sunday.
+    const calendars: [string, string, string, string | null][] = [
+      [tenantA, calendarA, 'TENANT', null],
+      [tenantB, calendarB, 'TENANT', null],
+      [tenantA, resourceCalendarA, 'RESOURCE', resourceA],
+    ];
+    await observer.pool.query(
+      "INSERT INTO resources (id, tenant_id, name, kind) VALUES ($1, $2, 'Recurso privado', 'PHYSICAL')",
+      [resourceA, tenantA],
+    );
+    for (const [tenant, id, scope, resource] of calendars) {
+      await observer.pool.query(
+        'INSERT INTO availability_calendars (id, tenant_id, scope, resource_id) VALUES ($1, $2, $3, $4)',
+        [id, tenant, scope, resource],
+      );
+    }
+    for (const [tenant, calendar, weekday, start, end] of [
+      [tenantA, calendarA, 1, '16:00', '24:00'],
+      [tenantA, calendarA, 1, '09:00', '13:00'],
+      [tenantA, calendarA, 0, '10:00', '14:00'],
+      [tenantA, resourceCalendarA, 2, '00:00', '23:00'],
+      [tenantB, calendarB, 5, '08:30', '12:00'],
+    ]) {
+      await observer.pool.query(
+        'INSERT INTO availability_rules (tenant_id, calendar_id, weekday, start_time, end_time) VALUES ($1, $2, $3, $4, $5)',
+        [tenant, calendar, weekday, start, end],
+      );
+    }
+
     vi.stubEnv('DATABASE_URL', isolatedUrl.toString());
-    // SYNTHETIC sources: they only prove the composer boundary, not CAT-02 or
-    // MSG-04 data. They record which tenant the base lookup selected.
+    // Regular hours use the REAL Catalog projection (default). Only the
+    // WhatsApp source is SYNTHETIC (MSG-04 has no operational reader yet).
     const module = await Test.createTestingModule({
       imports: [
         PublicBusinessProfileModule.register({
           providers: [
-            {
-              provide: PUBLIC_REGULAR_HOURS_SOURCE,
-              useValue: {
-                findRegularHours: (tenantId: string) => {
-                  hoursCalls.push(tenantId);
-                  return Promise.resolve([]);
-                },
-              },
-            },
             {
               provide: PUBLIC_WHATSAPP_LINKS_SOURCE,
               useValue: { findPublicLinks: () => Promise.resolve([]) },
@@ -134,11 +161,36 @@ describe('public business base lookup on PostgreSQL (IAM-05 #84)', () => {
     expect(a.body).toMatchObject({ name: 'Negocio A', branding: 'Marca A' });
     expect(b.body).toMatchObject({ name: 'Negocio B', branding: null });
     expect(JSON.stringify(a.body)).not.toMatch(/currency|ARS|tenantId/);
-    expect(hoursCalls).toEqual([tenantA, tenantB]);
 
     await request(app.getHttpServer())
       .get('/api/v1/public/businesses/negocio-inexistente')
       .expect(404);
-    expect(hoursCalls).toHaveLength(2);
+  });
+
+  it('serves real tenant base hours: canonical 24:00, isolated, no leaks', async () => {
+    const a = await request(app.getHttpServer())
+      .get('/api/v1/public/businesses/negocio-a')
+      .expect(200);
+    const b = await request(app.getHttpServer())
+      .get('/api/v1/public/businesses/negocio-b')
+      .expect(200);
+    const c = await request(app.getHttpServer())
+      .get('/api/v1/public/businesses/negocio-c')
+      .expect(200);
+    expect(a.body.regularHours).toEqual([
+      { weekday: 'SUNDAY', startTime: '10:00', endTime: '14:00' },
+      { weekday: 'MONDAY', startTime: '09:00', endTime: '13:00' },
+      { weekday: 'MONDAY', startTime: '16:00', endTime: '24:00' },
+    ]);
+    expect(b.body.regularHours).toEqual([
+      { weekday: 'FRIDAY', startTime: '08:30', endTime: '12:00' },
+    ]);
+    expect(c.body.regularHours).toEqual([]);
+    const text = JSON.stringify(a.body);
+    expect(text).not.toMatch(
+      new RegExp(
+        `${resourceA}|${calendarA}|${resourceCalendarA}|Recurso privado|TUESDAY|:00:00`,
+      ),
+    );
   });
 });

@@ -23,10 +23,16 @@ export const localTimeSchema = z
   .string()
   .regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/);
 
+// Cierre de dia: `24:00` es la medianoche local siguiente (semantica CAT-02);
+// nunca es un inicio valido.
+export const localEndTimeSchema = z
+  .string()
+  .regex(/^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/);
+
 export const weeklyHoursSchema = z.strictObject({
   weekday: weekdaySchema,
   startTime: localTimeSchema,
-  endTime: localTimeSchema,
+  endTime: localEndTimeSchema,
 });
 
 // Se muestra como enlace: solo https.

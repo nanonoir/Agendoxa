@@ -61,8 +61,10 @@ describe('IAM-05 public business profile contract', () => {
     expect(
       publicLocationSchema.safeParse(data.invalid.httpMapsUrl).success,
     ).toBe(false);
-    expect(weeklyHoursSchema.safeParse(data.invalid.badHours).success).toBe(
-      false,
-    );
+    for (const key of ['badHours', 'midnightStart', 'badEnd']) {
+      expect(weeklyHoursSchema.safeParse(data.invalid[key]).success, key).toBe(
+        false,
+      );
+    }
   });
 });

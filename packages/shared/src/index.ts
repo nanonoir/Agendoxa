@@ -153,6 +153,7 @@ export {
   type UpdateCustomerRequest,
 } from "./contracts/customers.js";
 export {
+  localEndTimeSchema,
   localTimeSchema,
   publicBusinessProfileSchema,
   publicLocationSchema,
