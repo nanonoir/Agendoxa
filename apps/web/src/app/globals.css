@@ -11,6 +11,11 @@
  * --status-* colors a booking by state. CANCELLED and EXPIRED have no color
  * of their own: they use --status-completed. --status-hold equals --accent,
  * so a status must not be shown by color alone (add its label or a shape).
+ *
+ * --skeleton fills loading placeholders. --border is a hairline that stays
+ * under 3:1, so the placeholder has its own color: at least 3:1 against
+ * --background and --surface in both modes (light 3.11 and 3.45, dark 3.45
+ * and 3.13).
  */
 :root {
   --background: #f6f3ec;
@@ -25,6 +30,7 @@
   --status-review: #1f4a87;
   --status-completed: #5a5f69;
   --status-no-show: #b3402a;
+  --skeleton: #8c8a84;
 }
 
 @theme inline {
@@ -40,6 +46,7 @@
   --color-status-review: var(--status-review);
   --color-status-completed: var(--status-completed);
   --color-status-no-show: var(--status-no-show);
+  --color-skeleton: var(--skeleton);
   --font-sans: var(--font-bricolage);
   --font-mono: var(--font-dm-mono);
   /* Motion: "none" unless the reduced-motion block below sets a value. */
@@ -61,6 +68,7 @@
     --status-review: #7fb2ff;
     --status-completed: #9aa0ab;
     --status-no-show: #f07167;
+    --skeleton: #646972;
   }
 }
 
