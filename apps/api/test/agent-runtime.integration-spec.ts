@@ -632,92 +632,113 @@ it('holds the same thread during connection loss and recovers after PostgreSQL r
   }
 }, 15_000);
 
-it('rejects legacy v1 checkpoints in PostgreSQL without invoking model, tools, or drafts', async () => {
-  const legacy = freshBatch();
-  const threadId = conversationThreadKey(
-    legacy.context.tenantId,
-    legacy.context.conversationId,
-  );
-  const saver = PostgresSaver.fromConnString(fixture.runtime, {
-    schema: 'agent_checkpoints',
-  });
-  try {
-    const config = {
-      configurable: { thread_id: threadId, checkpoint_ns: '' },
-    };
-    const newVersions = {
-      version: 1,
-      batchId: 1,
-      controlRevision: 1,
-      deadlineMs: 1,
-      route: 1,
-      operands: 1,
-      'branch:to:tool': 1,
-    };
-    const saved = await saver.put(
-      config,
-      {
-        v: 4,
-        id: '1ef00000-0000-4000-8000-000000000001',
-        ts: new Date().toISOString(),
-        channel_values: {
-          version: 1,
-          batchId: legacy.batchId,
-          controlRevision: legacy.context.controlRevision,
-          deadlineMs: Date.now() + 60_000,
-          route: 'tool',
-          operands: [2, 3],
-        },
-        channel_versions: newVersions,
-        versions_seen: {},
-      },
-      {
-        source: 'loop',
-        step: 1,
-        parents: {},
-        agentBatchId: legacy.batchId,
-      } as Parameters<PostgresSaver['put']>[2],
-      newVersions,
+it.each([false, true])(
+  'rejects legacy v1 checkpoints in PostgreSQL (retired: %s)',
+  async (retired) => {
+    const legacy = freshBatch();
+    const threadId = conversationThreadKey(
+      legacy.context.tenantId,
+      legacy.context.conversationId,
     );
-    await saver.putWrites(saved, [['route', 'tool']], 'legacy-v1-task');
-  } finally {
-    await saver.end();
-  }
-
-  const model = new ScriptedModel();
-  const newer = freshBatch();
-  newer.context = {
-    ...legacy.context,
-    sourceMessageIds: newer.messageIds,
-  };
-  const runtime = await openRuntime(
-    model,
-    () => true,
-    (scope) =>
-      scope.tenantId === legacy.context.tenantId &&
-      scope.conversationId === legacy.context.conversationId,
-    ({ batchId }) => (batchId === legacy.batchId ? legacy : undefined),
-    [legacy, newer],
-  );
-  const executeTool = vi.spyOn(runtime.tools, 'execute');
-  runtime.ids.set(legacy.batchId, randomUUID());
-  runtime.ids.set(newer.batchId, randomUUID());
-  try {
-    await expect(runtime.durable.resume(legacy)).resolves.toEqual(unavailable);
-    await expect(runtime.run.runBatch(legacy)).resolves.toEqual(unavailable);
-    await expect(runtime.run.runBatch(newer)).resolves.toEqual(unavailable);
-    expect(model.calls).toBe(0);
-    expect(executeTool).not.toHaveBeenCalled();
-    expect(runtime.prepareDraft).not.toHaveBeenCalled();
-    await runtime.durable.purge(legacy.context);
-    await expect(runtime.run.runBatch(newer)).resolves.toMatchObject({
-      kind: 'reply_prepared',
-      draftId: runtime.ids.get(newer.batchId),
-      sourceMessageIds: newer.messageIds,
+    const saver = PostgresSaver.fromConnString(fixture.runtime, {
+      schema: 'agent_checkpoints',
     });
-    expect(model.calls).toBe(1);
-    expect(executeTool).toHaveBeenCalledTimes(1);
-  } finally {
-    await runtime.close();
-  }
-}, 15_000);
+    try {
+      const config = {
+        configurable: { thread_id: threadId, checkpoint_ns: '' },
+      };
+      const newVersions = {
+        version: 1,
+        batchId: 1,
+        controlRevision: 1,
+        deadlineMs: 1,
+        route: 1,
+        operands: 1,
+        'branch:to:tool': 1,
+      };
+      const saved = await saver.put(
+        config,
+        {
+          v: 4,
+          id: '1ef00000-0000-4000-8000-000000000001',
+          ts: new Date().toISOString(),
+          channel_values: {
+            version: 1,
+            batchId: legacy.batchId,
+            controlRevision: legacy.context.controlRevision,
+            deadlineMs: Date.now() + 60_000,
+            route: 'tool',
+            operands: [2, 3],
+          },
+          channel_versions: newVersions,
+          versions_seen: {},
+        },
+        {
+          source: retired ? 'update' : 'loop',
+          step: 1,
+          parents: {},
+          agentBatchId: legacy.batchId,
+          ...(retired ? { agentRetiredBatchId: legacy.batchId } : {}),
+        } as Parameters<PostgresSaver['put']>[2],
+        newVersions,
+      );
+      if (!retired)
+        await saver.putWrites(saved, [['route', 'tool']], 'legacy-v1-task');
+    } finally {
+      await saver.end();
+    }
+
+    const model = new ScriptedModel();
+    const newer = freshBatch();
+    newer.context = {
+      ...legacy.context,
+      sourceMessageIds: newer.messageIds,
+    };
+    const runtime = await openRuntime(
+      model,
+      () => true,
+      (scope) =>
+        scope.tenantId === legacy.context.tenantId &&
+        scope.conversationId === legacy.context.conversationId,
+      ({ batchId }) => (batchId === legacy.batchId ? legacy : undefined),
+      [legacy, newer],
+    );
+    const executeTool = vi.spyOn(runtime.tools, 'execute');
+    runtime.ids.set(legacy.batchId, randomUUID());
+    runtime.ids.set(newer.batchId, randomUUID());
+    const inspect = PostgresSaver.fromConnString(fixture.runtime, {
+      schema: 'agent_checkpoints',
+    });
+    const config = { configurable: { thread_id: threadId, checkpoint_ns: '' } };
+    try {
+      const before = await inspect.getTuple(config);
+      expect(before?.checkpoint.channel_values.version).toBe(1);
+      if (retired)
+        expect(before?.metadata).toMatchObject({
+          source: 'update',
+          agentBatchId: legacy.batchId,
+          agentRetiredBatchId: legacy.batchId,
+        });
+      await expect(runtime.durable.resume(legacy)).resolves.toEqual(
+        unavailable,
+      );
+      await expect(runtime.run.runBatch(legacy)).resolves.toEqual(unavailable);
+      await expect(runtime.run.runBatch(newer)).resolves.toEqual(unavailable);
+      expect(model.calls).toBe(0);
+      expect(executeTool).not.toHaveBeenCalled();
+      expect(runtime.prepareDraft).not.toHaveBeenCalled();
+      await expect(inspect.getTuple(config)).resolves.toEqual(before);
+      await runtime.durable.purge(legacy.context);
+      await expect(runtime.run.runBatch(newer)).resolves.toMatchObject({
+        kind: 'reply_prepared',
+        draftId: runtime.ids.get(newer.batchId),
+        sourceMessageIds: newer.messageIds,
+      });
+      expect(model.calls).toBe(1);
+      expect(executeTool).toHaveBeenCalledTimes(1);
+    } finally {
+      await Promise.all([inspect.end(), runtime.close()]);
+    }
+  },
+  15_000,
+);

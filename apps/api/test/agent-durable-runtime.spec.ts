@@ -1,6 +1,7 @@
 import { emptyCheckpoint, MemorySaver } from '@langchain/langgraph';
 import { ExecutionCheckpointSaver } from '../src/modules/agent/infrastructure/checkpoints/execution-checkpoint-saver.js';
 import { DurableConversationRuntime } from '../src/modules/agent/runtime/durable-conversation-runtime.js';
+import { conversationThreadKey } from '../src/modules/agent/runtime/runtime-state.js';
 import { ScriptedModel } from '../src/modules/agent/runtime/scripted-model.js';
 import { CentralizedCustomerToolExecutor } from '../src/modules/agent/tools/index.js';
 import { FakeCustomerAuthorityResolver } from './doubles/agent-authority.double.js';
@@ -285,13 +286,16 @@ function cutRuntime(
     budgetMs: 1_000,
     now: () => clock.now,
     control: ({ controlRevision }) => controlRevision !== clock.revoked,
+    authorizePurge: ({ tenantId, conversationId }) =>
+      tenantId === replyBatch.context.tenantId &&
+      conversationId === replyBatch.context.conversationId,
     resolvePendingBatch: ({ batchId }) =>
       pending?.batchId === batchId ? pending : undefined,
     artifacts: { prepareDraft, prepareSummary: () => null },
   });
   const { tenantId, conversationId } = replyBatch.context;
   const read = () => runtime.readThread(tenantId, conversationId);
-  return { saver, model, prepareDraft, clock, runtime, read };
+  return { saver, model, prepareDraft, clock, runtime, read, tools };
 }
 
 const newer = {
@@ -299,6 +303,55 @@ const newer = {
   batchId: '00000000-0000-4000-8000-0000000000aa',
 };
 const prepared = { kind: 'reply_prepared', draftId: DRAFT_ID };
+
+it.each([1, 2])(
+  'admits a replacement of a retired v%s checkpoint only when compatible',
+  async (version) => {
+    const { runtime, saver, model, tools, prepareDraft } = cutRuntime();
+    const { tenantId, conversationId } = replyBatch.context;
+    const config = {
+      configurable: {
+        thread_id: conversationThreadKey(tenantId, conversationId),
+        checkpoint_ns: '',
+      },
+    };
+    const seed = emptyCheckpoint();
+    const retiredMetadata = {
+      source: 'update' as const,
+      step: 0,
+      parents: {},
+      agentBatchId: replyBatch.batchId,
+      agentRetiredBatchId: replyBatch.batchId,
+    };
+    await saver.put(
+      config,
+      {
+        ...seed,
+        channel_values: { version },
+        channel_versions: { version: 1 },
+      },
+      retiredMetadata,
+    );
+    const before = await saver.getTuple(config);
+    const execute = vi.spyOn(tools, 'execute');
+    try {
+      if (version === 1) {
+        await expect(runtime.execute(newer)).resolves.toEqual(failed);
+        expect(model.calls).toBe(0);
+        expect(execute).not.toHaveBeenCalled();
+        expect(prepareDraft).not.toHaveBeenCalled();
+        await expect(saver.getTuple(config)).resolves.toEqual(before);
+        await runtime.purge(replyBatch.context);
+      }
+      await expect(runtime.execute(newer)).resolves.toMatchObject(prepared);
+      expect(model.calls).toBe(1);
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(prepareDraft).toHaveBeenCalledTimes(1);
+    } finally {
+      await runtime.shutdown();
+    }
+  },
+);
 
 it.each([false, true])(
   'retries a new batch after input-only retirement and a failed write (prior completed batch: %s)',

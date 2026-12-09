@@ -126,6 +126,39 @@ function setup() {
 }
 
 describe('AGT-02 I1 — CentralizedCustomerToolExecutor (profile & catalog)', () => {
+  it('keeps authorized profile and scoped catalog reads available during takeover', async () => {
+    const { executor, authority } = setup();
+    authority.patchConnection(TENANT_A, CONN_RESTRICTED, {
+      takeoverActive: true,
+    });
+    const ctx = makeContext({ connectionId: CONN_RESTRICTED });
+    const profile = await executor.execute('getBusinessInformation', {}, ctx);
+    const services = await executor.execute('listServices', {}, ctx);
+    expect(profile).toMatchObject({
+      kind: 'ok',
+      value: { name: 'Barberia Centro' },
+    });
+    expect(services).toEqual({
+      kind: 'ok',
+      value: {
+        items: [
+          {
+            id: SERVICE_1,
+            name: 'Corte',
+            durationMinutes: 30,
+            price: '8000.00',
+          },
+        ],
+      },
+    });
+    await expect(
+      authority.resolve(ctx.customer, { tool: 'listServices', kind: 'read' }),
+    ).resolves.toMatchObject({
+      kind: 'authorized',
+      canAdmitNewMutations: false,
+    });
+  });
+
   it('projects allowlisted business info and strips internal fields', async () => {
     const { executor, authority, businessInformation } = setup();
     const result = await executor.execute(
