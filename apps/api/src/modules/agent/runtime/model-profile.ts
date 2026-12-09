@@ -3,7 +3,7 @@ import { z } from 'zod';
 const profileSchema = z.strictObject({
   provider: z.literal('fake'),
   model: z.literal('scripted-v1'),
-  profile: z.enum(['direct', 'calculator']),
+  profile: z.enum(['direct', 'tools']),
 });
 
 export type ResolvedProfile = z.infer<typeof profileSchema>;

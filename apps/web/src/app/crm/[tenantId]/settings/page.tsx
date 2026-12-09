@@ -1,6 +1,11 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
+import { policyMockEnabled } from "@/lib/api/mock-booking-policies";
+import { staffMockEnabled } from "@/lib/api/mock-staff-access";
+import { whatsappMockEnabled } from "@/lib/api/mock-whatsapp-settings";
+import { whatsappDemoTenants } from "@/lib/api/whatsapp-contract.mjs";
 import {
   getBusinessProfile,
   getBusinessProfilePermissions,
@@ -9,21 +14,54 @@ import {
 import { BusinessProfileForm } from "./business-profile-form";
 import { saveBusinessProfile } from "./save-business-profile";
 
-export default function SettingsPage({
+export default async function SettingsPage({
   params,
 }: PageProps<"/crm/[tenantId]/settings">) {
-  if (!isBusinessProfileMockEnabled()) {
+  const profileEnabled = isBusinessProfileMockEnabled();
+  const description = profileEnabled
+    ? undefined
+    : "Datos del negocio, servicios, recursos, horarios y personal. Sección en preparación.";
+  const { tenantId } = await params;
+  const showWhatsApp =
+    whatsappMockEnabled() &&
+    Object.values(whatsappDemoTenants).some((tenant) => tenant === tenantId);
+  const links = [
+    policyMockEnabled() && {
+      href: `/crm/${tenantId}/settings/policies`,
+      label: "Políticas de reserva y asignación",
+    },
+    staffMockEnabled() && {
+      href: `/crm/${tenantId}/settings/staff`,
+      label: "Roles, permisos y membresías",
+    },
+    showWhatsApp && {
+      href: `/crm/${tenantId}/settings/whatsapp`,
+      label: "Conexiones WhatsApp e IA",
+    },
+  ].filter((link) => link !== false);
+  const settingsLinks = links.map(({ href, label }) => (
+    <Link
+      key={href}
+      className="self-start text-sm underline underline-offset-4"
+      href={href}
+    >
+      {label}
+    </Link>
+  ));
+
+  if (!profileEnabled || showWhatsApp) {
     return (
-      <SectionHeader
-        title="Configuración"
-        description="Datos del negocio, servicios, recursos, horarios y personal. Sección en preparación."
-      />
+      <>
+        <SectionHeader title="Configuración" description={description} />
+        {settingsLinks}
+      </>
     );
   }
 
   return (
     <>
       <SectionHeader title="Configuración" />
+      {settingsLinks}
       <section
         aria-labelledby="business-profile-title"
         className="space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6"

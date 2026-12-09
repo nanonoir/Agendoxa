@@ -33,6 +33,8 @@ const allowedImports: Readonly<Record<string, readonly string[]>> = {
   CatalogModule: ['TenantsModule'],
   AgentModule: [],
   DurableAgentModule: [],
+  IdentityModule: ['TenantsModule'],
+  BookingsModule: ['CatalogModule'],
 };
 
 interface Edge {
