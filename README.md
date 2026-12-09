@@ -89,6 +89,17 @@ Para sumar un endpoint cuando tenga un esquema en `@agendoxa/shared`, agregá un
 
 El ejemplo exitoso del catálogo vive en [`packages/shared/fixtures/public-service-list.success.json`](packages/shared/fixtures/public-service-list.success.json), fuera de `src` y de los exports del paquete. Lo consumen el mock, que lo valida con `publicServiceListSchema` al arrancar, y la prueba de contrato [`catalog-contract.spec.ts`](apps/api/src/modules/catalog/catalog-contract.spec.ts) de `pnpm test`, que falla si deja de cumplir el esquema. Ambos lo leen con una ruta relativa a su propio archivo. Las pruebas de negocio conservan sus datos y no comparan la API con este ejemplo. Compartí otro ejemplo solo cuando la web y el backend necesiten la misma respuesta válida de un contrato de `@agendoxa/shared`; los casos de error del mock, como su 404, y los datos del seed o de cada test siguen siendo locales.
 
+#### Horarios y calendarios con datos de prueba (CFG-03)
+
+Con el mock levantado, agregá `CFG_03_MOCK_CALENDAR=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
+
+- Abrí el [calendario editable](http://localhost:3000/crm/00000000-0000-4000-8000-000000000105/settings/calendars) para editar las franjas del negocio. Probá guardar dos franjas superpuestas del mismo día para ver el error.
+- Elegí **Sillón Norte** para ver la herencia del horario base, crear su calendario propio o volver al horario base. En **Sillón Sur**, la apertura con reserva de prueba permite ver los conflictos al quitar la apertura o intentar volver al horario base.
+- Agregá y quitá bloqueos o aperturas desde la sección de excepciones. Las fechas y horas corresponden a la zona del negocio. El filtro inicial cubre los próximos 30 días.
+- Abrí el [calendario de solo lectura](http://localhost:3000/crm/00000000-0000-4000-8000-000000000106/settings/calendars) para verificar el escenario sin permiso de edición.
+
+Los cambios se guardan en memoria hasta reiniciar el mock. La integración con el backend depende de [CAT-02 #89](https://github.com/nanonoir/Agendoxa/issues/89).
+
 #### Perfil del negocio con datos de prueba (CFG-01)
 
 Con el mock levantado como arriba, agregá `CFG_01_MOCK_PROFILE=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
