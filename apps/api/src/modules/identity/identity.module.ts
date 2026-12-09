@@ -13,6 +13,11 @@ import {
   type TenantDirectory,
 } from '../tenants/contracts/tenant-directory.js';
 import { TenantsModule } from '../tenants/index.js';
+import {
+  SessionHttp,
+  type SessionHttpConfig,
+} from './adapters/in/http/session-http.js';
+import { SessionController } from './adapters/in/http/session.controller.js';
 import { BcryptPasswordHasher } from './adapters/out/bcrypt-password-hasher.js';
 import { DrizzleSessionReader } from './adapters/out/persistence/drizzle-session-reader.js';
 import { DrizzleSessionViewReader } from './adapters/out/persistence/drizzle-session-view-reader.js';
@@ -47,9 +52,12 @@ export interface IdentityConfig {
   admission: { maxKeys: number; maxInflight: number; maxWaitMs: number };
   lockTimeoutMs?: number;
   clock?: Clock;
+  /** Without it the module has no routes. */
+  http?: SessionHttpConfig;
 }
 
 const logger = new Logger('Identity');
+const systemClock: Clock = { now: () => new Date() };
 
 function report(operation: string, sqlState: string | null): void {
   if (sqlState === '55P03') {
@@ -95,7 +103,7 @@ function lifecycle(
   passwords: PasswordVerifier,
   admission: AdmissionLimiter,
 ): SessionLifecycle {
-  const clock = config.clock ?? { now: () => new Date() };
+  const clock = config.clock ?? systemClock;
   const directory = new DrizzleUserDirectory(connection.db);
   const reader = new DrizzleSessionReader(connection.db);
   const writer = new DrizzleSessionWriter(
@@ -154,16 +162,21 @@ function lifecycle(
 }
 
 /**
- * Composition root of `identity`. No controller yet, and `AppModule` does not
- * register it: that needs the canonicalization rule and deployment settings.
+ * Composition root of `identity`. `AppModule` does not register it: that needs
+ * the canonicalization rule and confirmed deployment settings.
  */
 @Module({ imports: [DatabaseModule, TenantsModule] })
 export class IdentityModule {
   static register(config: IdentityConfig): DynamicModule {
     assertLimits(config);
+    // Built here so that a wrong origin or profile fails at composition.
+    const http =
+      config.http && new SessionHttp(config.http, config.clock ?? systemClock);
     return {
       module: IdentityModule,
+      controllers: http ? [SessionController] : [],
       providers: [
+        ...(http ? [{ provide: SessionHttp, useValue: http }] : []),
         {
           // One bounded bcrypt workload for real, decoy and new hashes.
           provide: PasswordVerifier,
@@ -179,8 +192,12 @@ export class IdentityModule {
           provide: AdmissionLimiter,
           useFactory: () => {
             const { maxKeys, maxInflight, maxWaitMs } = config.admission;
-            const clock = config.clock ?? { now: () => new Date() };
-            return new AdmissionLimiter(clock, maxKeys, maxInflight, maxWaitMs);
+            return new AdmissionLimiter(
+              config.clock ?? systemClock,
+              maxKeys,
+              maxInflight,
+              maxWaitMs,
+            );
           },
         },
         {

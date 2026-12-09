@@ -118,6 +118,10 @@ export class SessionHttp {
     return found.length === 1 ? found[0].slice(prefix.length) : null;
   }
 
+  isExpired(expiresAt: Date): boolean {
+    return expiresAt.getTime() <= this.clock.now().getTime();
+  }
+
   /** Whole seconds left, from zero to the absolute lifetime. */
   maxAgeUntil(expiresAt: Date): number {
     const left = expiresAt.getTime() - this.clock.now().getTime();
