@@ -137,12 +137,14 @@ Run focused checks from the repository root. Build shared and database before fi
 
 Plan review verified the required sections, local paths and heading links, command names against package scripts, valid UTF-8 and `git diff --cached --check`. Implementation typecheck, lint, build and tests await the corresponding code.
 
+PR 1 passed shared lint, typecheck and build, plus API lint, typecheck and all 506 unit tests with two workers. Zod and the dereferenced OpenAPI contract validated all 18 payload fixtures. Ajv checked 21 operation examples and five additional schema boundaries. Redocly reported zero errors and the existing `info-license` warning. CFG-03's existing mock test passed. The payload comparison confirmed that the mock accepts standard weekly times and rejects the newly supported `24:00` end. The real controller, database behavior and booking integration are covered by the later cuts.
+
 ## Progress
 
 - [x] Read #89 and its owning sources. Merge current develop and check the RES-01 integration seam, the agenda contract and the migration tip.
 - [x] Draft the ExecPlan for review.
 - [x] Record the December 9, 2026 decisions on inheritance, midnight, DST policy and logical deletion.
-- [ ] Publish shared schemas, OpenAPI, fixtures and the scoped reader double.
+- [x] Prepare shared schemas, OpenAPI, fixtures and the scoped reader double for review in PR 1.
 - [ ] Confirm the two team decisions before the affected implementation cuts.
 - [ ] Deliver scoped windows, calendar commands, booking integration and guarded exception deletion.
 - [ ] Integrate IAM-02 and PLT-01, run acceptance validation and record the outcome.
