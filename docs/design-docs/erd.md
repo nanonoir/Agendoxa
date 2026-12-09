@@ -1040,7 +1040,7 @@ The same entities serve both verticals; differences are configuration values, wi
 
 The items needing validation are in the [technical register](#technical-review-register) (T-01 to T-05) and marked in §6. Product and legal questions are in [UC-03 §16](../product-specs/uc-03/business-rules.md#16-pending-decisions). None adds an entity to this proposal so far.
 
-The team's tenant-isolation review left two questions that do not block this proposal: who may disable a global `User` without leaving a tenant with no Admin, and how technical-operator actions are attributed in `AuditEvent`, which depends on the open question in CU-20. DOM-02 tracks them as `TEN-Q1` and `TEN-Q2`.
+The tenant-isolation review raised two operator questions, resolved for the Identity increment in [DOM-02](./tenancy.md#10-open-questions): global user deactivation (`TEN-Q1`) and operator audit attribution (`TEN-Q2`).
 
 ## 8. DOM-01 completion checklist
 
