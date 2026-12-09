@@ -58,7 +58,12 @@ export function isLegacyUnauthenticatedDemo(): boolean {
   );
 }
 
-async function readSingleSessionCookie(): Promise<{
+/**
+ * The one SSR cookie selection (G-6): server adapters of any lane (staff,
+ * profile, ...) must take the token from here and pass it to
+ * `requestAuthenticatedJson`; none may read cookies on its own.
+ */
+export async function readSingleSessionCookie(): Promise<{
   present: boolean;
   token: string | null;
 }> {

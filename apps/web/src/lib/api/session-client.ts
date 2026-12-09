@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  idempotencyKeySchema,
   problemSchema,
   revokeOtherSessionsRequestSchema,
   SESSION_FORBIDDEN_REASONS,
@@ -39,7 +40,113 @@ export type RevokeOthersResult =
   | { kind: "rate_limited"; retryAfterSeconds: number | null }
   | { kind: "uncertain" };
 
-function parseRetryAfterSeconds(header: string | null): number | null {
+export type SameOriginMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+export type SameOriginRequest = {
+  method: SameOriginMethod;
+  /** Same-origin API path; never an absolute URL. */
+  path: `/api/v1/${string}`;
+  /** Live session CSRF token; required for PUT, PATCH and DELETE. */
+  csrfToken?: string;
+  /** JSON body; not allowed on GET. */
+  json?: unknown;
+  /** Optional `Idempotency-Key` (`idempotencyKeySchema`); not allowed on GET. */
+  idempotencyKey?: string;
+  signal?: AbortSignal;
+};
+
+const CSRF_REQUIRED_METHODS: ReadonlySet<SameOriginMethod> = new Set([
+  "PUT",
+  "PATCH",
+  "DELETE",
+]);
+
+export function newIdempotencyKey(): string {
+  return crypto.randomUUID();
+}
+
+function assertSameOriginApiPath(path: string): URL {
+  const origin = globalThis.location.origin;
+  const url = new URL(path, origin);
+  const pathname = path.split(/[?#]/, 1)[0]!;
+
+  // Literal, unreserved segments keep ingress from decoding the path differently.
+  if (
+    url.origin !== origin ||
+    !url.pathname.startsWith("/api/v1/") ||
+    url.pathname !== pathname ||
+    pathname.includes("//") ||
+    /[^A-Za-z0-9._~/-]/.test(pathname)
+  ) {
+    throw new TypeError("Invalid same-origin API path");
+  }
+  return url;
+}
+
+/**
+ * The single browser HTTP primitive for same-origin API calls (G-6): session
+ * cookie via `credentials: "same-origin"`, `no-store`, redirects never
+ * followed, CSRF and `Idempotency-Key` headers from explicit arguments.
+ * Returns the `Response`, or `null` on network failure or any redirect, so
+ * callers can only report a safe, uncertain outcome. Never retries. Misuse
+ * (bad path, missing CSRF on PUT/PATCH/DELETE, body on GET, invalid key) throws.
+ */
+export async function sameOriginRequest(
+  request: SameOriginRequest,
+): Promise<Response | null> {
+  const url = assertSameOriginApiPath(request.path);
+  const isGet = request.method === "GET";
+  if (
+    CSRF_REQUIRED_METHODS.has(request.method) &&
+    (typeof request.csrfToken !== "string" || request.csrfToken === "")
+  ) {
+    throw new TypeError(`${request.method} requires a CSRF token`);
+  }
+  if (isGet && (request.json !== undefined || request.idempotencyKey)) {
+    throw new TypeError("GET cannot carry a body or Idempotency-Key");
+  }
+  if (
+    request.idempotencyKey !== undefined &&
+    !idempotencyKeySchema.safeParse(request.idempotencyKey).success
+  ) {
+    throw new TypeError("Invalid Idempotency-Key");
+  }
+
+  const headers: Record<string, string> = {};
+  if (request.csrfToken) headers["X-CSRF-Token"] = request.csrfToken;
+  if (request.idempotencyKey) {
+    headers["Idempotency-Key"] = request.idempotencyKey;
+  }
+  if (request.json !== undefined) headers["Content-Type"] = "application/json";
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: request.method,
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "manual",
+      headers,
+      ...(request.json !== undefined
+        ? { body: JSON.stringify(request.json) }
+        : {}),
+      ...(request.signal ? { signal: request.signal } : {}),
+    });
+  } catch {
+    return null;
+  }
+
+  if (
+    response.type === "opaqueredirect" ||
+    response.redirected ||
+    (response.status >= 300 && response.status < 400)
+  ) {
+    return null;
+  }
+  return response;
+}
+
+export function parseRetryAfterSeconds(header: string | null): number | null {
   if (!header) return null;
   const trimmed = header.trim();
   if (!/^\d+$/.test(trimmed)) return null;
@@ -47,7 +154,9 @@ function parseRetryAfterSeconds(header: string | null): number | null {
   return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : null;
 }
 
-async function parseProblem(response: Response): Promise<Problem | null> {
+export async function parseProblem(
+  response: Response,
+): Promise<Problem | null> {
   const json: unknown = await response.json().catch(() => undefined);
   const parsed = problemSchema.safeParse(json);
   return parsed.success ? parsed.data : null;
@@ -80,16 +189,11 @@ export async function fetchCurrentSession(): Promise<
   | { kind: "unauthenticated" }
   | { kind: "unavailable" }
 > {
-  let response: Response;
-  try {
-    response = await fetch("/api/v1/session", {
-      method: "GET",
-      credentials: "same-origin",
-      cache: "no-store",
-    });
-  } catch {
-    return { kind: "unavailable" };
-  }
+  const response = await sameOriginRequest({
+    method: "GET",
+    path: "/api/v1/session",
+  });
+  if (!response) return { kind: "unavailable" };
 
   if (response.status === 200) {
     const body: unknown = await response.json().catch(() => undefined);
@@ -135,18 +239,13 @@ export async function signInBrowser(
     return { kind: "validation", fieldErrors };
   }
 
-  let response: Response;
-  try {
-    response = await fetch("/api/v1/session", {
-      method: "POST",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    });
-  } catch {
-    return reconcileUncertainSignIn();
-  }
+  // Exactly one POST per submit: nothing below ever resends credentials.
+  const response = await sameOriginRequest({
+    method: "POST",
+    path: "/api/v1/session",
+    json: { email, password },
+  });
+  if (!response) return reconcileUncertainSignIn();
 
   if (response.status === 200) {
     const body: unknown = await response.json().catch(() => undefined);
@@ -212,17 +311,12 @@ async function reconcileUncertainSignIn(): Promise<SignInResult> {
 export async function signOutBrowser(
   csrfToken: string,
 ): Promise<SignOutResult> {
-  let response: Response;
-  try {
-    response = await fetch("/api/v1/session", {
-      method: "DELETE",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { "X-CSRF-Token": csrfToken },
-    });
-  } catch {
-    return { kind: "unavailable" };
-  }
+  const response = await sameOriginRequest({
+    method: "DELETE",
+    path: "/api/v1/session",
+    csrfToken,
+  });
+  if (!response) return { kind: "unavailable" };
 
   if (response.status === 204) {
     return { kind: "signed_out" };
@@ -260,21 +354,13 @@ export async function revokeOtherSessionsBrowser(
     };
   }
 
-  let response: Response;
-  try {
-    response = await fetch("/api/v1/session/revoke-others", {
-      method: "POST",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: {
-        "Content-Type": "application/json",
-        "X-CSRF-Token": csrfToken,
-      },
-      body: JSON.stringify({ password }),
-    });
-  } catch {
-    return { kind: "uncertain" };
-  }
+  const response = await sameOriginRequest({
+    method: "POST",
+    path: "/api/v1/session/revoke-others",
+    csrfToken,
+    json: { password },
+  });
+  if (!response) return { kind: "uncertain" };
 
   if (response.status === 204) {
     return { kind: "revoked" };

@@ -9,6 +9,7 @@ import {
   type SignInResult,
 } from "@/lib/api/session-client";
 import { formatRetryAfter, sessionDestination } from "./format-retry-after";
+import { useSessionRecheckOnFocus } from "./use-session-recheck";
 
 const inputClassName =
   "min-h-11 w-full rounded-md border border-border bg-background px-3 py-2 text-foreground outline-focus disabled:opacity-60";
@@ -66,6 +67,14 @@ export function LoginForm({
     null,
   );
   const [signOutMessage, setSignOutMessage] = useState<string | null>(null);
+
+  // A session opened in another tab: re-render on the server, which redirects
+  // exactly as on first load. Never presented as the result of this attempt.
+  useSessionRecheckOnFocus(
+    "unauthenticated",
+    () => router.refresh(),
+    !pending && !uncertainSession,
+  );
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
