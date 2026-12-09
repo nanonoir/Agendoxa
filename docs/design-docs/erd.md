@@ -982,7 +982,7 @@ Deferred provider delivery record, not used by MVP CRM notices or employed as a 
 | reason | Text | N | |
 | occurred_at | Instant | Y | |
 
-`AuditEvent` is tenant-owned. Global operator actions use a separate instance audit record, not an absent or synthetic tenant on this entity.
+`AuditEvent` is tenant-owned. Global operator actions use a separate instance audit record, not an absent or synthetic tenant on this entity. The AUD-01 persistence cut keeps structured attribution only: it does not persist the proposed free-text `reason` or accept arbitrary metadata. Login security incidents are a [separate best-effort record](./iam-03-authentication.md), not an administrative audit action.
 
 ## 7. Compatibility checks
 

@@ -4,3 +4,4 @@ export * from './catalog.js';
 export * from './availability.js';
 export * from './bookings.js';
 export * from './platform.js';
+export * from './audit.js';

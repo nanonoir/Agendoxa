@@ -8,6 +8,8 @@ import {
   type DatabaseTransaction,
 } from '@agendoxa/database';
 import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm';
+import type { OperatorCommandAudit } from '../../../../../platform/audit/audit-event.js';
+import { DrizzleInstanceAuditTrail } from '../../../../../platform/audit/drizzle-audit-trail.js';
 import {
   LOCK_TIMEOUT_MS,
   lockTenants,
@@ -41,6 +43,7 @@ export class DrizzleSessionWriter implements Omit<
     private readonly pool: DatabaseConnection['pool'],
     private readonly tenantGuard: TenantGuard,
     private readonly lockTimeoutMs: number = LOCK_TIMEOUT_MS,
+    private readonly instanceAudit = new DrizzleInstanceAuditTrail(),
   ) {
     if (!Number.isInteger(lockTimeoutMs) || lockTimeoutMs <= 0) {
       throw new Error('lockTimeoutMs must be a positive integer');
@@ -108,6 +111,7 @@ export class DrizzleSessionWriter implements Omit<
     userId,
     credentialRef,
     at,
+    audit,
   }: Parameters<
     SessionLifecycleStore['resetCredential']
   >[0]): Promise<CommitResult> {
@@ -121,7 +125,22 @@ export class DrizzleSessionWriter implements Omit<
         .update(userSessions)
         .set({ revokedAt: at })
         .where(liveSessionsOf(userId));
+      await this.audited(transaction, userId, audit);
       return 'committed';
+    });
+  }
+
+  /** The target is the command's own user; a failed append rolls everything back. */
+  private async audited(
+    transaction: DatabaseTransaction,
+    userId: string,
+    audit: OperatorCommandAudit | undefined,
+  ): Promise<void> {
+    if (!audit) return;
+    await this.instanceAudit.append(transaction, {
+      action: audit.action,
+      operator: audit.operator,
+      target: { type: 'USER', id: userId },
     });
   }
 
@@ -134,6 +153,7 @@ export class DrizzleSessionWriter implements Omit<
   deactivate({
     userId,
     at,
+    audit,
   }: Parameters<
     SessionLifecycleStore['deactivate']
   >[0]): Promise<CommitResult> {
@@ -161,6 +181,7 @@ export class DrizzleSessionWriter implements Omit<
         .update(userSessions)
         .set({ revokedAt: at })
         .where(liveSessionsOf(userId));
+      await this.audited(transaction, userId, audit);
       return 'committed';
     });
   }
@@ -302,10 +323,7 @@ async function judgeInitiator(
 
 /** Earlier revocation instants are left as they were. */
 function liveSessionsOf(userId: string) {
-  return and(
-    eq(userSessions.userId, userId),
-    isNull(userSessions.revokedAt),
-  );
+  return and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt));
 }
 
 async function insertSession(

@@ -185,11 +185,18 @@ describe('versioned core persistence', () => {
     }
   });
 
-  it('creates the 17 core tables, sessions and HTTP replay records from an empty database', async () => {
-    const result = await pool.query<{ count: number }>(
-      "SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
+  it('creates 22 tables including audit_events, instance_audit_events and login_security_incidents from an empty database', async () => {
+    const result = await pool.query<{ table_name: string }>(
+      "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
-    expect(result.rows[0].count).toBe(19);
+    expect(result.rows).toHaveLength(22);
+    expect(result.rows.map((row) => row.table_name)).toEqual(
+      expect.arrayContaining([
+        'audit_events',
+        'instance_audit_events',
+        'login_security_incidents',
+      ]),
+    );
   });
 
   it('can apply the same migration chain twice without changing the schema', async () => {
@@ -197,7 +204,7 @@ describe('versioned core persistence', () => {
     const result = await pool.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
-    expect(result.rows[0].count).toBe(19);
+    expect(result.rows[0].count).toBe(22);
   });
 
   it('provides a typed Drizzle connection and releases its pool', async () => {

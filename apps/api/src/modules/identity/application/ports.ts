@@ -1,4 +1,5 @@
 import type { SessionView } from '@agendoxa/shared';
+import type { OperatorCommandAudit } from '../../../platform/audit/audit-event.js';
 import type { TenantContext } from '../../../platform/context/tenant-context.js';
 
 /** Replaceable password hash. The pilot uses native bcrypt. */
@@ -116,6 +117,8 @@ export interface SessionLifecycleStore {
     userId: string;
     credentialRef: string;
     at: Date;
+    /** Operator command: the instance record commits with the reset. */
+    audit?: OperatorCommandAudit;
   }): Promise<CommitResult>;
   /**
    * In one transaction, acquire shared tenant guards in stable order for every
@@ -126,7 +129,12 @@ export interface SessionLifecycleStore {
    * Re-read eligible Admins under those guards and reject without changing the
    * user or sessions if any business would lose its last active Admin.
    */
-  deactivate(input: { userId: string; at: Date }): Promise<CommitResult>;
+  deactivate(input: {
+    userId: string;
+    at: Date;
+    /** Operator command: the instance record commits with the change. */
+    audit?: OperatorCommandAudit;
+  }): Promise<CommitResult>;
   findByDigest(tokenDigest: string): Promise<StoredSession | null>;
   /** Check presence, revocation and expiry using the clock under the user lock. */
   revokePresented(tokenDigest: string, clock: Clock): Promise<boolean>;

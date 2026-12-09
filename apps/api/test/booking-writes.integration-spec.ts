@@ -29,6 +29,7 @@ import {
   type CrmBookingOccupancy,
   type PreparedNoDepositCrmBooking,
 } from '../src/modules/bookings/contracts/crm-booking-occupancy.js';
+import { DrizzleTenantAuditTrail } from '../src/platform/audit/drizzle-audit-trail.js';
 import { DrizzleCatalogAdminRepository } from '../src/modules/catalog/adapters/out/persistence/drizzle-catalog-admin-repository.js';
 import {
   CatalogAdminService,
@@ -211,7 +212,12 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     );
 
   const catalogAdmin = (transactions = runner) =>
-    new CatalogAdminService(catalogRepository, permissions, transactions);
+    new CatalogAdminService(
+      catalogRepository,
+      permissions,
+      transactions,
+      new DrizzleTenantAuditTrail(),
+    );
 
   async function bookingState({ context: { tenantId } }: Fixture) {
     const [records, claims, events] = await Promise.all([

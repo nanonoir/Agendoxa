@@ -24,6 +24,7 @@ import {
   TenantRequestContext,
 } from './adapters/in/http/tenant-request-context.js';
 import { BcryptPasswordHasher } from './adapters/out/bcrypt-password-hasher.js';
+import { DrizzleLoginIncidentStore } from './adapters/out/persistence/drizzle-login-incidents.js';
 import { DrizzleSessionReader } from './adapters/out/persistence/drizzle-session-reader.js';
 import { DrizzleSessionViewReader } from './adapters/out/persistence/drizzle-session-view-reader.js';
 import { DrizzleSessionWriter } from './adapters/out/persistence/drizzle-session-writer.js';
@@ -58,6 +59,12 @@ export interface IdentityConfig {
   admission: { maxKeys: number; maxInflight: number; maxWaitMs: number };
   lockTimeoutMs?: number;
   clock?: Clock;
+  /**
+   * Persists login security incidents (BR-IAM-12) off the response path.
+   * `maxPending` bounds queued and running writes; `timeoutMs` bounds each
+   * statement. Without it no incident is stored.
+   */
+  incidents?: { maxPending: number; timeoutMs?: number };
   /** Without it the module has no routes. */
   http?: SessionHttpConfig;
 }
@@ -80,6 +87,7 @@ function assertLimits({
   bcrypt,
   admission,
   lockTimeoutMs,
+  incidents,
 }: IdentityConfig): void {
   const timer = 2 ** 31 - 1;
   const limits: [string, number, number, number?][] = [
@@ -94,6 +102,12 @@ function assertLimits({
   if (lockTimeoutMs !== undefined) {
     // PostgreSQL stores lock_timeout in signed 32-bit milliseconds.
     limits.push(['lockTimeoutMs', lockTimeoutMs, 1, 2 ** 31 - 1]);
+  }
+  if (incidents) {
+    limits.push(['incidents.maxPending', incidents.maxPending, 1]);
+    if (incidents.timeoutMs !== undefined) {
+      limits.push(['incidents.timeoutMs', incidents.timeoutMs, 1, timer]);
+    }
   }
   for (const [name, value, min, max = Number.MAX_SAFE_INTEGER] of limits) {
     if (!Number.isSafeInteger(value) || value < min || value > max) {
@@ -155,10 +169,15 @@ function lifecycle(
     passwords,
     admission,
     canonicalEmail: config.canonicalEmail,
-    // Incident persistence is not built (AUD-01). With no capacity the core
-    // reports every signal as not recorded and never calls a sink.
-    maxIncidents: 0,
-    incidents: { record: () => Promise.reject(new Error('not recorded')) },
+    // Without `incidents` there is no capacity: the core reports every signal
+    // as not recorded and never calls the sink.
+    maxIncidents: config.incidents?.maxPending ?? 0,
+    incidents: config.incidents
+      ? new DrizzleLoginIncidentStore(
+          connection.pool,
+          config.incidents.timeoutMs,
+        )
+      : { record: () => Promise.reject(new Error('not recorded')) },
     log: {
       securityIncidentFailed: () =>
         logger.warn('Login security incident was not recorded'),
