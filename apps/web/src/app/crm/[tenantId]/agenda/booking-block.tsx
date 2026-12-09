@@ -47,10 +47,10 @@ export function BookingBlock({
       }`}
     >
       {minutes < 30 ? (
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {time}
           <h3 className="min-w-0 flex-1 truncate font-semibold">{name}</h3>
-          <StatusChip status={booking.status} />
+          <StatusChip status={booking.status} compact />
         </div>
       ) : (
         <>
