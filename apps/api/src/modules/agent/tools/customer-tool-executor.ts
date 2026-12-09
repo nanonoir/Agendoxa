@@ -35,6 +35,8 @@ const FALLBACK_REQUEST_ID = '00000000-0000-4000-8000-000000000000';
 const MUTATING_TOOLS = new Set<MutatingToolName>([
   'createHold',
   'confirmHoldWithoutDeposit',
+  'cancelOwnBooking',
+  'rescheduleOwnBooking',
 ]);
 
 const RECOVERY_ELIGIBLE_DENIALS = new Set<AuthorityDenialReason>([
@@ -475,6 +477,38 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
           rawResult = await mutations.confirmHoldWithoutDeposit(
             authorized,
             input as ToolInputs['confirmHoldWithoutDeposit'],
+            identity,
+            signal,
+          );
+          break;
+        }
+        case 'cancelOwnBooking': {
+          if (!mutations?.cancelOwnBooking) {
+            return refused(
+              'external_dependency',
+              'tool_unavailable',
+              requestId,
+            );
+          }
+          rawResult = await mutations.cancelOwnBooking(
+            authorized,
+            input as ToolInputs['cancelOwnBooking'],
+            identity,
+            signal,
+          );
+          break;
+        }
+        case 'rescheduleOwnBooking': {
+          if (!mutations?.rescheduleOwnBooking) {
+            return refused(
+              'external_dependency',
+              'tool_unavailable',
+              requestId,
+            );
+          }
+          rawResult = await mutations.rescheduleOwnBooking(
+            authorized,
+            input as ToolInputs['rescheduleOwnBooking'],
             identity,
             signal,
           );

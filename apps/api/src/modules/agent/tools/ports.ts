@@ -2,6 +2,8 @@ import type {
   AcquiredHold,
   AuthorizedToolContext,
   BusinessInformationOutput,
+  CancelOwnBookingInput,
+  CancelOwnBookingOutput,
   ConfirmHoldWithoutDepositInput,
   ConfirmHoldWithoutDepositOutput,
   CreateHoldInput,
@@ -14,6 +16,8 @@ import type {
   OperationContext,
   PrepareCustomerActionInput,
   PrepareCustomerActionOutput,
+  RescheduleOwnBookingInput,
+  RescheduleOwnBookingOutput,
   ToolResult,
   Uuid,
 } from './contracts.js';
@@ -86,6 +90,18 @@ export interface BookingMutationsPort {
     identity: OperationAdmissionIdentity,
     signal?: AbortSignal,
   ): Promise<ToolResult<ConfirmHoldWithoutDepositOutput>>;
+  cancelOwnBooking?(
+    context: AuthorizedToolContext,
+    input: CancelOwnBookingInput,
+    identity: OperationAdmissionIdentity,
+    signal?: AbortSignal,
+  ): Promise<ToolResult<CancelOwnBookingOutput>>;
+  rescheduleOwnBooking?(
+    context: AuthorizedToolContext,
+    input: RescheduleOwnBookingInput,
+    identity: OperationAdmissionIdentity,
+    signal?: AbortSignal,
+  ): Promise<ToolResult<RescheduleOwnBookingOutput>>;
 }
 
 export type OperationLookupResult =

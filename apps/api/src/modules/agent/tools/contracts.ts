@@ -166,6 +166,31 @@ export interface ConfirmHoldWithoutDepositOutput {
   readonly status: 'CONFIRMED';
 }
 
+export interface CancelOwnBookingInput {
+  readonly bookingId: Uuid;
+  readonly confirmationId: Uuid;
+  readonly lateAcceptanceId?: Uuid;
+}
+
+export interface CancelOwnBookingOutput {
+  readonly bookingId: Uuid;
+  readonly status: 'CANCELLED';
+  readonly financialHandling: 'NONE' | 'PERSONNEL_REQUIRED';
+}
+
+export interface RescheduleOwnBookingInput {
+  readonly bookingId: Uuid;
+  readonly slot: SlotSelection;
+  readonly confirmationId: Uuid;
+  readonly lateAcceptanceId?: Uuid;
+}
+
+export interface RescheduleOwnBookingOutput {
+  readonly booking: CustomerBooking;
+  readonly terms: BookingTerms;
+  readonly supplementalDeposit: null;
+}
+
 export interface OperationAdmissionIdentity {
   readonly operationId: Uuid;
   readonly inputFingerprint: string;
@@ -179,6 +204,8 @@ export interface ToolInputs {
   readonly prepareCustomerAction: PrepareCustomerActionInput;
   readonly createHold: CreateHoldInput;
   readonly confirmHoldWithoutDeposit: ConfirmHoldWithoutDepositInput;
+  readonly cancelOwnBooking: CancelOwnBookingInput;
+  readonly rescheduleOwnBooking: RescheduleOwnBookingInput;
 }
 
 export interface ToolOutputs {
@@ -189,9 +216,15 @@ export interface ToolOutputs {
   readonly prepareCustomerAction: PrepareCustomerActionOutput;
   readonly createHold: AcquiredHold;
   readonly confirmHoldWithoutDeposit: ConfirmHoldWithoutDepositOutput;
+  readonly cancelOwnBooking: CancelOwnBookingOutput;
+  readonly rescheduleOwnBooking: RescheduleOwnBookingOutput;
 }
 
-export type MutatingToolName = 'createHold' | 'confirmHoldWithoutDeposit';
+export type MutatingToolName =
+  | 'createHold'
+  | 'confirmHoldWithoutDeposit'
+  | 'cancelOwnBooking'
+  | 'rescheduleOwnBooking';
 
 export type EnabledToolName = keyof ToolInputs;
 
