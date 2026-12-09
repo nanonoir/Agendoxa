@@ -12,8 +12,8 @@ Deliver the nine calendar operations in CON-02 §7.4 and one catalog reader for 
 
 ## Context
 
-- The plan branches from `origin/develop` at `c2aaad3`. CAT-01 already serializes catalog mutations through `runInTenant`. Shared `instantSchema` accepts UTC `Z` with up to three fractional digits, and `idempotencyKeySchema` defines the common header shape. Reuse both. [Roadmap](../../references/roadmap.md) · [CAT-01 ExecPlan](cat-01-services-resources-compatibility.md) · [PR #165](https://github.com/nanonoir/Agendoxa/pull/165) · [PR #166](https://github.com/nanonoir/Agendoxa/pull/166)
-- RES-01 PR #164 is under review. The trusted `prepare(scope, context)` callback currently supplies `CrmBookingPreparation.openWindows`, passed through as `CrmOccupancyChecks.openWindows`. The coordinator computes the final end after preparation. The integration must read the schedule for that exact interval within the reservation's existing scope. [RES-01 ExecPlan at PR #164](https://github.com/nanonoir/Agendoxa/blob/4c61b4f99c641ad4b3a1f25b92063019892c2e71/docs/exec-plans/active/res-31-atomic-booking-writes.md)
+- The branch started at `c2aaad3` and merged `origin/develop` at `1a738e0`. CAT-01 serializes catalog mutations through `runInTenant`. Reuse the shared millisecond `instantSchema` and `idempotencyKeySchema`. The base includes `0006_user-sessions` and the OPE-01 agenda contract. [Roadmap](../../references/roadmap.md) · [CAT-01 ExecPlan](cat-01-services-resources-compatibility.md) · [PR #189](https://github.com/nanonoir/Agendoxa/pull/189)
+- RES-01 PR #164 is merged. The trusted `prepare(scope, context)` callback supplies `CrmBookingPreparation.openWindows`, passed through as `CrmOccupancyChecks.openWindows`. The coordinator computes the end after preparation. The integration reads the schedule for that exact interval within the reservation's existing scope. [RES-01 ExecPlan](res-31-atomic-booking-writes.md) · [PR #164](https://github.com/nanonoir/Agendoxa/pull/164)
 - REP-02 supplies the calendar, rule and exception tables. Catalog owns them. Tenants owns the timezone. Bookings owns claim checks, booking history and any release intent. [UC-03 BR-DISP](../../product-specs/uc-03/business-rules.md#6-availability-disp) · [UC-03 availability invariants](../../product-specs/uc-03/invariants.md#3-availability-and-concurrency) · [ERD calendar structures](../../design-docs/erd.md#availabilitycalendar) · [Drizzle schema](../../../packages/database/src/schema/availability.ts) · [MOD-DM-05](../../design-docs/modules.md#mod-dm-05-catalog-supplies-windows-bookings-finds-free-slots) · [Backend module reference](../../references/backend-module-reference.md)
 
 ## Scope and dependencies
@@ -25,7 +25,7 @@ Implement catalog configuration, preview and the reservation read contract. Sche
 | CAT-01 #88 / INF-01 #74 | CAT-01's tenant-guard pattern and INF-01's runner composition and problem mappings are in the base. Reuse them for real writes and verify the INF-01 gate with the owner before enabling writes. #74 is still open even though PRs #136–138 are in develop. |
 | IAM-02 #81 | Build and test against the BEF-04 context and permission ports now. Register live tenant routes once the real session and active-membership resolution and per-operation permission checks are available. Re-run two-tenant HTTP tests with real identities, including revoked membership and permission on the next request. |
 | PLT-01 #85 | Publish and validate the POST header and replay contract now. Enable the exception POST only with the platform replay implementation and real actor scope. Verify concurrent same-key replay, changed-body conflict, missing key, cross-actor/tenant isolation and retry of a transient `resource_busy`. PUT and DELETE are idempotent by effect and take no key. |
-| RES-01 #31 / PR #164 | Publish the catalog reader independently. Land the wiring after #164 or on a stack coordinated with its owner. Recheck current windows in the booking transaction and active occupancy in the opening deletion transaction. |
+| RES-01 #31 | The write core is in develop. Publish the reader contract and double in PR 1. PR 4 depends on the real reader from PR 2. Recheck windows in the booking transaction and active occupancy in the opening deletion transaction. |
 
 Mocks live in tests or the web mock server. A review can happen with doubles. Closing #89 requires the integrated behavior and evidence under the [roadmap DoD](../../references/roadmap.md#8-definición-de-terminado-del-incremento) and [CONTRIBUTING](../../../CONTRIBUTING.md#definition-of-done). [INF-01 #74](https://github.com/nanonoir/Agendoxa/issues/74) · [IAM-02 #81](https://github.com/nanonoir/Agendoxa/issues/81) · [PLT-01 #85](https://github.com/nanonoir/Agendoxa/issues/85)
 
@@ -55,6 +55,11 @@ Publish a plain `EffectiveResourceWindowsReader` interface and injection token i
 - The catalog adapter and the tenants timezone adapter use `transactionOf(scope)` for all scoped reads. The reader opens no transaction, takes no additional guard and does not use the pool, HTTP or caller-supplied timezone. Its contract exposes neither Drizzle nor the CRM permission model. HTTP preview and advisory RES-02 searches can reuse the same calculation via an ordinary tenant-scoped read path. Read rules and exceptions as one coherent catalog snapshot for those queries. Booking commands re-read everything under the guard before any claim is written. [MOD-DM-08](../../design-docs/modules.md#mod-dm-08-the-initiating-use-case-owns-the-transaction) · [Runner contract](../../../apps/api/src/platform/transactions/transaction-runner.ts)
 - In RES-01, remove the caller-supplied windows from `CrmBookingPreparation` and `CrmOccupancyChecks`. The coordinator derives the end from the prepared duration. `CreateCrmBookingOccupancy` checks compatibility first and invokes the reader for the actual `[startAt, endAt)` on the existing scope. Preserve `outside_open_hours` for failed coverage and `23P01` → `409 slot_unavailable` for the exclusion. Persist booking, claim and event together. Test that the reader sees writes before commit on the same scope and that rollback hides them from other connections.
 - RES-02 owns subtracting active claims, checking policies and service duration, filtering compatible resources and choosing a resource. Advisory searches create no claims and do not advance rotation. Availability checks in an actual assignment or booking use the scoped reader for the candidate resource inside the caller's transaction. Both channels use the same window contract. [RES-02 #91](https://github.com/nanonoir/Agendoxa/issues/91)
+- RES-02 can adapt AGT-02's `AvailabilityReadPort` by resolving `FindFreeSlotsInput` local dates in the tenant timezone and expanding the requested resource selection to eligible concrete IDs. It combines effective UTC windows with service duration, policy and occupancy, then projects slots back to the agent's instant-string output. PR 1 publishes a scoped catalog double before the real reader. [AGT-02 ExecPlan](agt-02-authorized-agent-tools.md)
+
+### Agenda handoff to OPE-01
+
+`agendaExceptionSchema` extends the existing catalog `availabilityExceptionSchema` with `resourceId`. A resource ID places the exception on that resource. A null ID identifies the tenant calendar. Coordinate with OPE-01 #97 to fetch `GET /calendars` for the same tenant under `schedule.view` and join its active RESOURCE calendars to the agenda's resource IDs. Resources absent from that set inherit. Then show tenant blocks for all listed resources and tenant openings only on inheriting ones. If calendar lookup fails, leave tenant-opening placement unresolved rather than assuming inheritance. This reuses CFG-03's source and keeps the agenda payload unchanged. A future per-resource indicator could give the agenda both facts in one response if two reads prove insufficient. [OPE-01 #97](https://github.com/nanonoir/Agendoxa/issues/97) · [Agenda contract proposal](https://github.com/nanonoir/Agendoxa/commit/5c83e95)
 
 ### Mutations and exception deletion
 
@@ -74,9 +79,9 @@ Publish a plain `EffectiveResourceWindowsReader` interface and injection token i
 
 ## Execution plan
 
-### PR 1 — Publish T-6 contracts and fixtures
+### PR 1 — Publish T-6 contracts, fixtures and scoped reader interface
 
-Extend `packages/shared/src/contracts/catalog.ts`, export through `packages/shared/src/index.ts` and update the existing [OpenAPI contract](../../design-docs/api-contracts.openapi.yaml). Publish `packages/shared/fixtures/catalog-calendars.examples.json` and align CFG-03's mock, empty-calendar warning and overnight editor with the shared contract. Give OPE-01 the schedule and exception fixtures. Browser wiring to the real API follows backend integration.
+Extend `packages/shared/src/contracts/catalog.ts`, reuse the existing `availabilityExceptionSchema`, export through `packages/shared/src/index.ts` and update [OpenAPI](../../design-docs/api-contracts.openapi.yaml). Publish `packages/shared/fixtures/catalog-calendars.examples.json` for CFG-03 and OPE-01, plus `EffectiveResourceWindowsReader` and a scoped RES-02 test double. Use the existing CFG-03 wire shape and document differences with its completed mock in the PR body for Nuria. The mock and browser integration stay with CFG-03. Neither pending team decision blocks this cut. [CFG-03 completed plan](../completed/cfg-03-calendar-settings.md)
 
 All paths below are relative to `/api/v1/tenants/{tenantId}`. Reads require `schedule.view` and mutations require `availability.manage`. Publish shared problem details for validation (400), invalid session (401), missing permission or CSRF failures (403), missing tenant membership or foreign/missing records (404), and operation-specific conflicts. Use CRM session, origin/CSRF and cache conventions. Include the guarded-write `409 resource_busy` response where applicable.
 
@@ -103,13 +108,15 @@ Add catalog use cases and adapters for ensure/archive calendar, full-rule replac
 
 ### PR 4 — Booking integration and safe exception deletion
 
-Wire RES-01 to the catalog reader. Add attributed logical removal and the cross-owner active-occupancy check for opening deletion. Record the block-removal intent deferral after confirmation with Nahuel. Run both lock orders for schedule edits and booking writes, plus rollback cases. Share the reader and fixtures with RES-02/03 and coordinate the cross-owner workflow with #164.
+PR 4 depends only on PR 2. Wire the RES-01 core already in develop to the real catalog reader. Add attributed logical removal and the cross-owner active-occupancy check for opening deletion. Record the block-removal intent deferral after confirmation with Nahuel. Run both lock orders for schedule edits and booking writes, plus rollback cases. Share the reader and fixtures with RES-02/03.
 
 ### PR 5 — Live HTTP integration
 
 Bind the tested endpoints to real tenant membership, permissions and session protection. Enable the exception POST with PLT-01 replay. Verify real authorization, attribution, isolation, conflicts and retries, and run the CFG-03 contract smoke flow. Record actual results and outcome before moving this file to `docs/exec-plans/completed/` in the delivering PR, following [PLANS.md](../../PLANS.md).
 
 ## Open questions for review
+
+Both questions have been raised with Nahuel. PR 1 can proceed with the published wire shapes and the scoped reader double.
 
 1. **Block-removal intent.** Confirm with Nahuel that the bookings-owned intent follows the deferred waitlist under G-4. Record the agreed deviation in CON-02 §7.4 and API-DM-24 and link the follow-up.
 2. **Timezone implementation.** Confirm with the team whether to use the recommended server-side Temporal polyfill or PostgreSQL with explicit transition handling. Both use the same gap and fold policy and acceptance cases.
@@ -132,10 +139,11 @@ Plan review verified the required sections, local paths and heading links, comma
 
 ## Progress
 
-- [x] Read #89 and its owning sources. Check the branch base, the integration seam in RES-01's open PR and the migration tip.
+- [x] Read #89 and its owning sources. Merge current develop and check the RES-01 integration seam, the agenda contract and the migration tip.
 - [x] Draft the ExecPlan for review.
 - [x] Record the December 9, 2026 decisions on inheritance, midnight, DST policy and logical deletion.
-- [ ] Confirm the two team decisions and publish shared schemas, OpenAPI and fixtures.
+- [ ] Publish shared schemas, OpenAPI, fixtures and the scoped reader double.
+- [ ] Confirm the two team decisions before the affected implementation cuts.
 - [ ] Deliver scoped windows, calendar commands, booking integration and guarded exception deletion.
 - [ ] Integrate IAM-02 and PLT-01, run acceptance validation and record the outcome.
 
