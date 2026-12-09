@@ -56,3 +56,18 @@ Sin merge, push, issue/Project ni activación productiva con este cierre de alca
 - CTA y lector real MSG-04 para perfil/horario público; ingress de producción OPS y mapeo de operador en entorno productivo (la validación local no los certifica).
 - Confirmar con Messaging el orden del journal antes de publicar; si Messaging integra primero, reconciliar solo copias locales no publicadas contra el journal remoto fusionado.
 - Cierre de tickets/issues solo cuando el alcance total de cada ticket esté entregado y aceptado en remoto; este plan cierra únicamente el alcance D1 de reconciliación local.
+
+### Base final y referencias locales
+
+Último fetch validado: `origin/develop` `b613260` (#204). Se copiaron los cortes otra vez sin alterar referencias previas. El runtime en `61a7f62` solo difiere de la punta validada de `86bf10d` por los contratos/fixtures de #204; Drizzle y los fuentes de API/web son idénticos. Comprobación sobre `b613260`: Node `24.23.0`, build shared, **24 pruebas de contrato** (free slots, staff y perfiles), typecheck web, `db:check` y diff limpio. Los resultados de navegador y PostgreSQL de `86bf10d` aplican a los fuentes y el esquema que no cambiaron.
+
+| Corte de reemplazo | Rama local | Punta |
+|---|---|---|
+| IAM-02 | `feat/81-tenant-authorization-d1` | `3f6b102` |
+| PLT-01 | `feat/85-http-idempotency-d1` | `d3d646a` |
+| AUD-01 | `feat/87-administrative-audit-d1` | `2e799f2` |
+| IAM-01 alta | `feat/30-operator-onboarding-d1` | `06c35cd` |
+| IAM-01 membresías | `feat/30-protected-memberships-d1` | `fbc0a36` |
+| IAM-01 CLI | `feat/30-operator-cli-d1` | `37c4b3f` |
+
+Los cortes posteriores se conservan en ramas `*-d1`, hasta `feat/84-live-business-profile-crm-d1`. Los seis publicados #193–#198 conservan sus puntas originales. La numeración `0008`–`0012` describe esta copia, no una reserva en remoto ni autorización de publicación.
