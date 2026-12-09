@@ -147,6 +147,119 @@ function setup() {
   return { authority, env, executor };
 }
 
+it('fails closed for HOLD and confirmation without operation recovery', async () => {
+  const { authority, env, executor } = setup();
+  const slot = {
+    serviceId: SVC_FREE,
+    resource: { mode: 'SPECIFIC' as const, resourceId: RES_1 },
+    startAt: '2026-12-12T12:00:00Z',
+  };
+  const hold = await executor.execute('createHold', { slot }, makeContext());
+  if (hold.kind !== 'ok') throw new Error('Expected a valid HOLD');
+  const createHold = vi.spyOn(env.bookingMutations, 'createHold');
+  const confirm = vi.spyOn(env.bookingMutations, 'confirmHoldWithoutDeposit');
+  const withoutRecovery = new CentralizedCustomerToolExecutor({
+    authority,
+    ports: { bookingMutations: env.bookingMutations },
+  });
+  const before = structuredClone([
+    env.bookings,
+    env.occupiedSlots,
+    env.confirmations,
+    env.effectCounts,
+  ]);
+  await expect(
+    withoutRecovery.execute(
+      'createHold',
+      {
+        slot: { ...slot, startAt: '2026-12-12T13:00:00Z' },
+      },
+      makeContext({}, OP_2),
+    ),
+  ).resolves.toEqual(refused('external_dependency', 'tool_unavailable'));
+  await expect(
+    withoutRecovery.execute(
+      'confirmHoldWithoutDeposit',
+      {
+        bookingId: hold.value.booking.id,
+        confirmationId: hold.value.confirmationId,
+      },
+      makeContext({}, OP_2),
+    ),
+  ).resolves.toEqual(refused('external_dependency', 'tool_unavailable'));
+  expect(createHold).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
+  expect([
+    env.bookings,
+    env.occupiedSlots,
+    env.confirmations,
+    env.effectCounts,
+  ]).toEqual(before);
+});
+
+it.each([
+  ['price', { price: '9000.00' }, 'conflict', 'state_changed'],
+  ['resource', { resourceId: RES_2 }, 'conflict', 'state_changed'],
+  ['start', { startAt: '2026-12-12T13:00:00Z' }, 'conflict', 'state_changed'],
+  [
+    'deposit',
+    { requiredDeposit: '1000.00' },
+    'rule_violation',
+    'deposit_required',
+  ],
+] as const)(
+  'preserves an unconfirmed HOLD when its %s changes after preparation',
+  async (_field, change, code, reason) => {
+    const { executor, env } = setup();
+    const hold = await executor.execute(
+      'createHold',
+      {
+        slot: {
+          serviceId: SVC_FREE,
+          resource: { mode: 'SPECIFIC', resourceId: RES_1 },
+          startAt: '2026-12-12T12:00:00Z',
+        },
+      },
+      makeContext(),
+    );
+    if (hold.kind !== 'ok') throw new Error('Expected a valid HOLD');
+    const bookingId = hold.value.booking.id;
+    const prep = await executor.execute(
+      'prepareCustomerAction',
+      {
+        action: { kind: 'CONFIRM_HOLD', bookingId },
+      },
+      makeContext(),
+    );
+    if (prep.kind !== 'ok') throw new Error('Expected HOLD preparation');
+    const booking = env.bookings.get(bookingId);
+    if (!booking) throw new Error('Missing HOLD fixture');
+    Object.assign(booking, change);
+    const before = structuredClone([
+      env.bookings,
+      env.occupiedSlots,
+      env.confirmations,
+      env.effectCounts,
+    ]);
+    await expect(
+      executor.execute(
+        'confirmHoldWithoutDeposit',
+        {
+          bookingId,
+          confirmationId: prep.value.confirmationId,
+        },
+        makeContext({}, OP_2),
+      ),
+    ).resolves.toEqual(refused(code, reason));
+    expect([
+      env.bookings,
+      env.occupiedSlots,
+      env.confirmations,
+      env.effectCounts,
+    ]).toEqual(before);
+  },
+);
+
 describe('AGT-02 I4 — prepareCustomerAction & createHold (doubles)', () => {
   it.each([
     {
