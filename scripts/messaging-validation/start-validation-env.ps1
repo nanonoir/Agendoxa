@@ -127,7 +127,7 @@ if (Test-Path $existingApiPidFile) {
 }
 $apiLogOut = Join-Path $runtimeDir 'api-stdout.log'
 $apiLogErr = Join-Path $runtimeDir 'api-stderr.log'
-$apiProc = Start-Process -FilePath 'node' -ArgumentList 'apps/api/dist/src/main.js' -WorkingDirectory $RepoRoot -RedirectStandardOutput $apiLogOut -RedirectStandardError $apiLogErr -PassThru
+$apiProc = Start-Process -FilePath 'node' -ArgumentList 'apps/api/dist/main.js' -WorkingDirectory $RepoRoot -RedirectStandardOutput $apiLogOut -RedirectStandardError $apiLogErr -PassThru
 $apiProc.Id | Set-Content $existingApiPidFile
 
 $apiReady = $false

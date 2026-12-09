@@ -4,9 +4,14 @@
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import pg from "pg";
+
+const requireFromDatabase = createRequire(
+  new URL("../../packages/database/package.json", import.meta.url),
+);
+const pg = requireFromDatabase("pg");
 
 if (process.env.NODE_ENV === "production") {
   console.error("REFUSED: seed-validation-data.mjs never runs in production.");
