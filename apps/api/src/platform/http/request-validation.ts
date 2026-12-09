@@ -12,14 +12,21 @@ interface ContractSchema<T> {
     | {
         success: false;
         error: {
-          issues: readonly { path: readonly PropertyKey[]; message: string }[];
+          issues: readonly {
+            path: readonly PropertyKey[];
+            message: string;
+            params?: Readonly<Record<string, unknown>>;
+          }[];
         };
       };
 }
 
 /** A request that does not match its shared contract (API-DM-09 `validation`). */
 export class RequestValidationException extends BadRequestException {
-  constructor(readonly issues: ValidationIssue[]) {
+  constructor(
+    readonly issues: ValidationIssue[],
+    readonly reason?: 'range_too_large',
+  ) {
     super('The request does not match the contract');
   }
 }
@@ -41,5 +48,10 @@ export function parseRequest<T>(
       path: [pointer, ...issue.path.map(String)].join('/'),
       message: issue.message,
     })),
+    result.error.issues.some(
+      ({ params }) => params?.reason === 'range_too_large',
+    )
+      ? 'range_too_large'
+      : undefined,
   );
 }
