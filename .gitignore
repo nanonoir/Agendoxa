@@ -27,3 +27,6 @@ next-env.d.ts
 
 # Configuración personal de Claude Code (permisos locales)
 .claude/settings.local.json
+
+# Artefactos locales de la sesión manual de validación de mensajería (sesión y evidencias)
+scripts/messaging-validation/.runtime/
