@@ -6,10 +6,15 @@ import {
   DatabaseModule,
 } from '../../database/database.module.js';
 import { PERMISSION_CHECKER } from '../../platform/context/tenant-context.js';
+import { httpIdempotencyProvider } from '../../platform/http/idempotency/index.js';
 import {
   TENANT_GUARD,
   type TenantGuard,
 } from '../../platform/transactions/tenant-guard.js';
+import {
+  TRANSACTION_RUNNER,
+  type TransactionRunner,
+} from '../../platform/transactions/transaction-runner.js';
 import {
   TENANT_DIRECTORY,
   type TenantDirectory,
@@ -20,6 +25,7 @@ import {
   type SessionHttpConfig,
 } from './adapters/in/http/session-http.js';
 import { SessionController } from './adapters/in/http/session.controller.js';
+import { StaffRolesController } from './adapters/in/http/staff-roles.controller.js';
 import { TenantContextController } from './adapters/in/http/tenant-context.controller.js';
 import {
   TENANT_REQUEST_CONTEXT,
@@ -32,6 +38,7 @@ import { DrizzleLoginIncidentStore } from './adapters/out/persistence/drizzle-lo
 import { DrizzleSessionReader } from './adapters/out/persistence/drizzle-session-reader.js';
 import { DrizzleSessionViewReader } from './adapters/out/persistence/drizzle-session-view-reader.js';
 import { DrizzleSessionWriter } from './adapters/out/persistence/drizzle-session-writer.js';
+import { DrizzleStaffRoleRepository } from './adapters/out/persistence/drizzle-staff-role-repository.js';
 import { DrizzleTenantAuthority } from './adapters/out/persistence/drizzle-tenant-authority.js';
 import { DrizzleUserDirectory } from './adapters/out/persistence/drizzle-user-directory.js';
 import { observed } from './adapters/out/persistence/session-store-error.js';
@@ -55,6 +62,7 @@ import {
   type UserDirectory,
 } from './application/ports.js';
 import { SessionLifecycle } from './application/session-lifecycle.js';
+import { StaffRoles } from './application/staff-roles.js';
 
 /** Everything the composer must choose. Nothing here has a business default. */
 export interface IdentityConfig {
@@ -205,7 +213,9 @@ export class IdentityModule {
       config.http && new SessionHttp(config.http, config.clock ?? systemClock);
     return {
       module: IdentityModule,
-      controllers: http ? [SessionController, TenantContextController] : [],
+      controllers: http
+        ? [SessionController, TenantContextController, StaffRolesController]
+        : [],
       // Consumers bind these in their composition; `identity` imports none.
       exports: [
         PERMISSION_CHECKER,
@@ -234,6 +244,27 @@ export class IdentityModule {
                   authority: DrizzleTenantAuthority,
                 ) => new TenantRequestContext(sessions, sessionHttp, authority),
                 inject: [SessionLifecycle, SessionHttp, DrizzleTenantAuthority],
+              },
+              // Role administration reuses this module's authority, the
+              // tenants module's guarded runner and the platform's replay.
+              httpIdempotencyProvider,
+              {
+                provide: StaffRoles,
+                useFactory: (
+                  connection: DatabaseConnection,
+                  authority: DrizzleTenantAuthority,
+                  transactions: TransactionRunner,
+                ) =>
+                  new StaffRoles(
+                    new DrizzleStaffRoleRepository(connection),
+                    authority,
+                    transactions,
+                  ),
+                inject: [
+                  DATABASE_CONNECTION,
+                  DrizzleTenantAuthority,
+                  TRANSACTION_RUNNER,
+                ],
               },
             ]
           : []),

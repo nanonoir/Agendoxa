@@ -13,6 +13,7 @@ import {
   MembershipNotActiveError,
   PermissionDeniedError,
 } from '../context/tenant-context.js';
+import { ConflictReasonError } from '../errors/conflict-reason.js';
 import { DependencyUnavailableError } from '../errors/dependency-unavailable.js';
 import { TenantNotFoundError } from '../transactions/transaction-runner.js';
 import { DomainProblemException } from './domain-problem.js';
@@ -163,6 +164,12 @@ function logDetail(exception: unknown): string | undefined {
 
 function platformMapping(exception: unknown): PlatformMapping | undefined {
   if (exception instanceof TenantNotFoundError) return tenantNotFound;
+  if (exception instanceof ConflictReasonError) {
+    return {
+      status: 409,
+      category: { ...categories[409], reason: exception.reason },
+    };
+  }
   if (exception instanceof DependencyUnavailableError) return unavailable;
   if (exception instanceof AdminOnlyError) return adminOnly;
   if (exception instanceof PermissionDeniedError) return permissionDenied;
