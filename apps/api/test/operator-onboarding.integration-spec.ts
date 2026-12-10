@@ -516,9 +516,9 @@ describe('operator onboarding on PostgreSQL', () => {
     ]);
   });
 
-  it('stops migration 0010 on existing collisions without naming or rewriting anything', async () => {
+  it('stops the email migration on existing collisions without naming or rewriting anything', async () => {
     const sql = readFileSync(
-      `${migrationsFolder}/0010_users-email-case-insensitive.sql`,
+      `${migrationsFolder}/0013_users-email-case-insensitive.sql`,
       'utf8',
     )
       .split('--> statement-breakpoint')

@@ -13,8 +13,10 @@ import { TRANSACTION_RUNNER } from '../../platform/transactions/transaction-runn
 import { DrizzleTenantDirectory } from './adapters/out/persistence/drizzle-tenant-directory.js';
 import { DrizzlePublicTenantLookup } from './adapters/out/persistence/drizzle-public-tenant-lookup.js';
 import { DrizzleTenantGuard } from './adapters/out/persistence/drizzle-tenant-guard.js';
+import { DrizzleTenantTimezoneReader } from './adapters/out/persistence/drizzle-tenant-timezone-reader.js';
 import { PUBLIC_TENANT_LOOKUP } from './contracts/public-tenant-lookup.js';
 import { TENANT_DIRECTORY } from './contracts/tenant-directory.js';
+import { TENANT_TIMEZONE_READER } from './contracts/tenant-timezone-reader.js';
 
 // `tenants` composes the transaction runner because the tenant-first guard of
 // MOD-DM-08 runs on its table. Modules that start transactions import
@@ -36,6 +38,7 @@ import { TENANT_DIRECTORY } from './contracts/tenant-directory.js';
       inject: [DATABASE_CONNECTION],
     },
     { provide: TENANT_GUARD, useFactory: () => new DrizzleTenantGuard() },
+    { provide: TENANT_TIMEZONE_READER, useClass: DrizzleTenantTimezoneReader },
     {
       provide: TRANSACTION_RUNNER,
       useFactory: (connection: DatabaseConnection, guard: TenantGuard) =>
@@ -47,6 +50,7 @@ import { TENANT_DIRECTORY } from './contracts/tenant-directory.js';
     PUBLIC_TENANT_LOOKUP,
     TENANT_DIRECTORY,
     TENANT_GUARD,
+    TENANT_TIMEZONE_READER,
     TRANSACTION_RUNNER,
   ],
 })

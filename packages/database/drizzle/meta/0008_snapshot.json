@@ -1,6 +1,6 @@
 {
-  "id": "3a1361df-b390-4bf1-95fa-079eb44a62df",
-  "prevId": "f5cffa28-5eaa-4c2a-8ada-82168bfdbce5",
+  "id": "8ec26167-9460-455e-a979-fcb335a4c5ec",
+  "prevId": "a64f6f58-145b-4864-a717-e3b9fd76b323",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1258,6 +1258,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -1307,7 +1313,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"availability_calendars\".\"scope\" = 'RESOURCE'",
+          "where": "\"availability_calendars\".\"scope\" = 'RESOURCE' AND \"availability_calendars\".\"archived_at\" IS NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1359,6 +1365,10 @@
         "availability_calendars_scope_target": {
           "name": "availability_calendars_scope_target",
           "value": "(\"availability_calendars\".\"scope\" = 'TENANT' AND \"availability_calendars\".\"resource_id\" IS NULL) OR (\"availability_calendars\".\"scope\" = 'RESOURCE' AND \"availability_calendars\".\"resource_id\" IS NOT NULL)"
+        },
+        "availability_calendars_archive_resource_only": {
+          "name": "availability_calendars_archive_resource_only",
+          "value": "\"availability_calendars\".\"scope\" = 'RESOURCE' OR \"availability_calendars\".\"archived_at\" IS NULL"
         }
       },
       "isRLSEnabled": false
@@ -1416,6 +1426,18 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
+        },
+        "removed_at": {
+          "name": "removed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "removed_by_membership_id": {
+          "name": "removed_by_membership_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -1476,6 +1498,21 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
+        },
+        "availability_exceptions_remover_same_tenant_fk": {
+          "name": "availability_exceptions_remover_same_tenant_fk",
+          "tableFrom": "availability_exceptions",
+          "tableTo": "tenant_memberships",
+          "columnsFrom": [
+            "tenant_id",
+            "removed_by_membership_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1494,6 +1531,10 @@
         "availability_exceptions_interval": {
           "name": "availability_exceptions_interval",
           "value": "isfinite(\"availability_exceptions\".\"start_at\") AND isfinite(\"availability_exceptions\".\"end_at\") AND \"availability_exceptions\".\"start_at\" < \"availability_exceptions\".\"end_at\""
+        },
+        "availability_exceptions_removal_attribution": {
+          "name": "availability_exceptions_removal_attribution",
+          "value": "(\"availability_exceptions\".\"removed_at\" IS NULL) = (\"availability_exceptions\".\"removed_by_membership_id\" IS NULL)"
         }
       },
       "isRLSEnabled": false
@@ -1840,11 +1881,11 @@
         },
         "booking_policies_nonnegative_values": {
           "name": "booking_policies_nonnegative_values",
-          "value": "(\"booking_policies\".\"notice\" IS NULL OR \"booking_policies\".\"notice\" >= 0) AND (\"booking_policies\".\"booking_lead\" IS NULL OR \"booking_policies\".\"booking_lead\" >= 0) AND (\"booking_policies\".\"reminder_lead\" IS NULL OR \"booking_policies\".\"reminder_lead\" >= 0) AND (\"booking_policies\".\"reschedule_limit\" IS NULL OR \"booking_policies\".\"reschedule_limit\" >= 0) AND (\"booking_policies\".\"future_booking_limit\" IS NULL OR \"booking_policies\".\"future_booking_limit\" > 0) AND (\"booking_policies\".\"deposit_value\" IS NULL OR \"booking_policies\".\"deposit_value\" >= 0)"
+          "value": "(\"booking_policies\".\"notice\" IS NULL OR \"booking_policies\".\"notice\" >= 0) AND (\"booking_policies\".\"booking_lead\" IS NULL OR \"booking_policies\".\"booking_lead\" >= 0) AND (\"booking_policies\".\"reminder_lead\" IS NULL OR \"booking_policies\".\"reminder_lead\" >= 0) AND (\"booking_policies\".\"reschedule_limit\" IS NULL OR \"booking_policies\".\"reschedule_limit\" >= 0) AND (\"booking_policies\".\"future_booking_limit\" IS NULL OR \"booking_policies\".\"future_booking_limit\" > 0)"
         },
-        "booking_policies_percentage_range": {
-          "name": "booking_policies_percentage_range",
-          "value": "\"booking_policies\".\"deposit_mode\" IS DISTINCT FROM 'PERCENTAGE' OR \"booking_policies\".\"deposit_value\" IS NULL OR \"booking_policies\".\"deposit_value\" <= 100"
+        "booking_policies_deposit_rule": {
+          "name": "booking_policies_deposit_rule",
+          "value": "CASE \"booking_policies\".\"deposit_mode\"\n        WHEN 'DISABLED' THEN \"booking_policies\".\"deposit_value\" IS NULL\n        WHEN 'FIXED' THEN \"booking_policies\".\"deposit_value\" IS NOT NULL AND \"booking_policies\".\"deposit_value\" > 0 AND \"booking_policies\".\"deposit_value\" < 'Infinity'::numeric\n        WHEN 'PERCENTAGE' THEN \"booking_policies\".\"deposit_value\" IS NOT NULL AND \"booking_policies\".\"deposit_value\" > 0 AND \"booking_policies\".\"deposit_value\" <= 100\n        ELSE \"booking_policies\".\"deposit_mode\" IS NULL AND \"booking_policies\".\"deposit_value\" IS NULL\n      END"
         },
         "booking_policies_deposit_finite": {
           "name": "booking_policies_deposit_finite",
@@ -2414,140 +2455,6 @@
         "slot_claims_closure_consistent": {
           "name": "slot_claims_closure_consistent",
           "value": "(\"slot_claims\".\"status\" = 'ACTIVE' AND \"slot_claims\".\"closed_at\" IS NULL AND \"slot_claims\".\"close_reason\" IS NULL) OR (\"slot_claims\".\"status\" = 'CLOSED' AND \"slot_claims\".\"closed_at\" IS NOT NULL)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.http_idempotency_records": {
-      "name": "http_idempotency_records",
-      "schema": "",
-      "columns": {
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "operation": {
-          "name": "operation",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "key": {
-          "name": "key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "fingerprint": {
-          "name": "fingerprint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "response_status": {
-          "name": "response_status",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "response_body": {
-          "name": "response_body",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "http_idempotency_records_expires_at_idx": {
-          "name": "http_idempotency_records_expires_at_idx",
-          "columns": [
-            {
-              "expression": "expires_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "http_idempotency_records_tenant_id_tenants_id_fk": {
-          "name": "http_idempotency_records_tenant_id_tenants_id_fk",
-          "tableFrom": "http_idempotency_records",
-          "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "http_idempotency_records_user_id_users_id_fk": {
-          "name": "http_idempotency_records_user_id_users_id_fk",
-          "tableFrom": "http_idempotency_records",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "http_idempotency_records_pkey": {
-          "name": "http_idempotency_records_pkey",
-          "columns": [
-            "tenant_id",
-            "user_id",
-            "operation",
-            "key"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "http_idempotency_records_key_format": {
-          "name": "http_idempotency_records_key_format",
-          "value": "\"http_idempotency_records\".\"key\" ~ '^[A-Za-z0-9_-]{16,128}$'"
-        },
-        "http_idempotency_records_fingerprint_format": {
-          "name": "http_idempotency_records_fingerprint_format",
-          "value": "\"http_idempotency_records\".\"fingerprint\" ~ '^[0-9a-f]{64}$'"
-        },
-        "http_idempotency_records_status_final": {
-          "name": "http_idempotency_records_status_final",
-          "value": "\"http_idempotency_records\".\"response_status\" BETWEEN 200 AND 499 AND \"http_idempotency_records\".\"response_status\" <> 408"
         }
       },
       "isRLSEnabled": false
