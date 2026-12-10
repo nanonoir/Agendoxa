@@ -1,0 +1,235 @@
+// NestJS composition root for the `messaging` business module (MSG-04..MSG-07).
+// Imports ONLY platform modules (`DatabaseModule`, `JobsModule`) and `TenantsModule`
+// (`MOD-DM-07`: messaging never imports `AgentModule`, `BookingsModule`, or `workflows`).
+
+import { Module } from '@nestjs/common';
+import type { DatabaseConnection } from '@agendoxa/database';
+import {
+  DATABASE_CONNECTION,
+  DatabaseModule,
+} from '../../database/database.module.js';
+import {
+  PERMISSION_CHECKER,
+  type PermissionChecker,
+} from '../../platform/context/tenant-context.js';
+import { JobsModule } from '../../platform/jobs/jobs.module.js';
+import {
+  TRANSACTION_RUNNER,
+  type TransactionRunner,
+} from '../../platform/transactions/transaction-runner.js';
+import { TenantsModule } from '../tenants/index.js';
+import { ChannelConnectionsController } from './adapters/in/http/channel-connections.controller.js';
+import {
+  DrizzleMessagingPermissionChecker,
+  DrizzleSessionMessagingRequestContext,
+  MESSAGING_REQUEST_CONTEXT,
+} from './adapters/in/http/messaging-request-context.js';
+import { PublicWhatsappLinksController } from './adapters/in/http/public-whatsapp-links.controller.js';
+import { DrizzleChannelConnectionRepository } from './adapters/out/persistence/drizzle-channel-connection.repository.js';
+import { DrizzleCustomerIdentityAdapter } from './adapters/out/persistence/drizzle-customer-identity.adapter.js';
+import { DrizzleWebhookSecretResolver } from './adapters/out/persistence/drizzle-webhook-secret-resolver.js';
+import {
+  AesGcmCredentialCipher,
+  CREDENTIAL_CIPHER,
+  type CredentialCipher,
+} from './adapters/out/security/credential-cipher.js';
+import {
+  validateWahaAdapterConfig,
+  type WebhookSecretResolver,
+} from './adapters/out/waha/waha-config.js';
+import { WahaHttpClient } from './adapters/out/waha/waha-http.client.js';
+import { WahaMessagingTransportAdapter } from './adapters/out/waha/waha-messaging-transport.adapter.js';
+import { WahaPresenceAdapter } from './adapters/out/waha/waha-presence.adapter.js';
+import { WahaSessionLifecycleAdapter } from './adapters/out/waha/waha-session-lifecycle.adapter.js';
+import {
+  CHANNEL_CONNECTION_REPOSITORY,
+  type ChannelConnectionRepository,
+} from './application/ports/channel-connection.repository.js';
+import { CUSTOMER_IDENTITY_PORT } from './application/ports/customer-identity.port.js';
+import {
+  MESSAGING_AUDIT_WRITER,
+  NoopMessagingAuditWriter,
+  type MessagingAuditWriter,
+} from './application/ports/messaging-audit.port.js';
+import {
+  MESSAGING_PRESENCE_PORT,
+  MESSAGING_SESSION_LIFECYCLE_PORT,
+  MESSAGING_TRANSPORT_PORT,
+  type MessagingPresencePort,
+  type MessagingSessionLifecyclePort,
+  type MessagingTransportPort,
+} from './application/ports/index.js';
+import { ChannelConnectionsService } from './application/use-cases/channel-connections.service.js';
+
+const DEV_ONLY_FALLBACK_CREDENTIALS_KEY =
+  '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff';
+
+export const WAHA_WEBHOOK_SECRET_RESOLVER = Symbol(
+  'WAHA_WEBHOOK_SECRET_RESOLVER',
+);
+
+interface WahaRuntimeBundle {
+  readonly transport: MessagingTransportPort;
+  readonly sessionLifecycle: MessagingSessionLifecyclePort;
+  readonly presence: MessagingPresencePort;
+}
+
+const WAHA_RUNTIME_BUNDLE = Symbol('WAHA_RUNTIME_BUNDLE');
+
+function resolveCredentialCipher(): CredentialCipher {
+  const configured = process.env.MESSAGING_CREDENTIALS_KEY?.trim();
+  if (configured) {
+    return new AesGcmCredentialCipher(configured);
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'MESSAGING_CREDENTIALS_KEY is required in production to encrypt webhook credentials',
+    );
+  }
+  return new AesGcmCredentialCipher(DEV_ONLY_FALLBACK_CREDENTIALS_KEY);
+}
+
+function buildOptionalWahaBundle(
+  secretResolver: WebhookSecretResolver,
+): WahaRuntimeBundle | null {
+  const baseUrl = process.env.WAHA_BASE_URL?.trim();
+  const apiKey = process.env.WAHA_API_KEY?.trim();
+  if (!baseUrl || !apiKey) {
+    return null;
+  }
+  const config = validateWahaAdapterConfig({
+    baseUrl,
+    apiKey,
+    ...(process.env.WAHA_WEBHOOK_CALLBACK_URL?.trim()
+      ? { webhookCallbackUrl: process.env.WAHA_WEBHOOK_CALLBACK_URL.trim() }
+      : {}),
+    enableMessageStorage: process.env.WAHA_ENABLE_MESSAGE_STORAGE !== 'false',
+  });
+  const httpClient = new WahaHttpClient({ config });
+  return {
+    transport: new WahaMessagingTransportAdapter({
+      config,
+      httpClient,
+      secretResolver,
+    }),
+    sessionLifecycle: new WahaSessionLifecycleAdapter({
+      config,
+      httpClient,
+      secretResolver,
+    }),
+    presence: new WahaPresenceAdapter({ config, httpClient }),
+  };
+}
+
+@Module({
+  imports: [DatabaseModule, JobsModule, TenantsModule],
+  controllers: [ChannelConnectionsController, PublicWhatsappLinksController],
+  providers: [
+    {
+      provide: CREDENTIAL_CIPHER,
+      useFactory: () => resolveCredentialCipher(),
+    },
+    {
+      provide: CHANNEL_CONNECTION_REPOSITORY,
+      inject: [DATABASE_CONNECTION],
+      useFactory: (connection: DatabaseConnection) =>
+        new DrizzleChannelConnectionRepository(connection.db),
+    },
+    {
+      provide: CUSTOMER_IDENTITY_PORT,
+      useFactory: () => new DrizzleCustomerIdentityAdapter(),
+    },
+    {
+      provide: MESSAGING_AUDIT_WRITER,
+      useFactory: () => new NoopMessagingAuditWriter(),
+    },
+    {
+      provide: WAHA_WEBHOOK_SECRET_RESOLVER,
+      inject: [DATABASE_CONNECTION, CREDENTIAL_CIPHER],
+      useFactory: (connection: DatabaseConnection, cipher: CredentialCipher) =>
+        new DrizzleWebhookSecretResolver(connection.db, cipher),
+    },
+    {
+      provide: WAHA_RUNTIME_BUNDLE,
+      inject: [WAHA_WEBHOOK_SECRET_RESOLVER],
+      useFactory: (secretResolver: WebhookSecretResolver) =>
+        buildOptionalWahaBundle(secretResolver),
+    },
+    {
+      provide: MESSAGING_TRANSPORT_PORT,
+      inject: [WAHA_RUNTIME_BUNDLE],
+      useFactory: (bundle: WahaRuntimeBundle | null) =>
+        bundle?.transport ?? null,
+    },
+    {
+      provide: MESSAGING_SESSION_LIFECYCLE_PORT,
+      inject: [WAHA_RUNTIME_BUNDLE],
+      useFactory: (bundle: WahaRuntimeBundle | null) =>
+        bundle?.sessionLifecycle ?? null,
+    },
+    {
+      provide: MESSAGING_PRESENCE_PORT,
+      inject: [WAHA_RUNTIME_BUNDLE],
+      useFactory: (bundle: WahaRuntimeBundle | null) =>
+        bundle?.presence ?? null,
+    },
+    {
+      provide: PERMISSION_CHECKER,
+      inject: [DATABASE_CONNECTION],
+      useFactory: (connection: DatabaseConnection) =>
+        new DrizzleMessagingPermissionChecker(connection.db),
+    },
+    {
+      provide: MESSAGING_REQUEST_CONTEXT,
+      inject: [DATABASE_CONNECTION],
+      useFactory: (connection: DatabaseConnection) =>
+        new DrizzleSessionMessagingRequestContext(connection.db, {
+          ...(process.env.SESSION_COOKIE_NAME?.trim()
+            ? { cookieName: process.env.SESSION_COOKIE_NAME.trim() }
+            : {}),
+          ...(process.env.CRM_ALLOWED_ORIGIN?.trim()
+            ? { allowedOrigin: process.env.CRM_ALLOWED_ORIGIN.trim() }
+            : {}),
+        }),
+    },
+    {
+      provide: ChannelConnectionsService,
+      inject: [
+        TRANSACTION_RUNNER,
+        PERMISSION_CHECKER,
+        CHANNEL_CONNECTION_REPOSITORY,
+        CREDENTIAL_CIPHER,
+        MESSAGING_AUDIT_WRITER,
+        MESSAGING_SESSION_LIFECYCLE_PORT,
+      ],
+      useFactory: (
+        transactions: TransactionRunner,
+        permissions: PermissionChecker,
+        repository: ChannelConnectionRepository,
+        cipher: CredentialCipher,
+        audit: MessagingAuditWriter,
+        sessionLifecycle: MessagingSessionLifecyclePort | null,
+      ) =>
+        new ChannelConnectionsService(
+          transactions,
+          permissions,
+          repository,
+          cipher,
+          audit,
+          sessionLifecycle,
+        ),
+    },
+  ],
+  exports: [
+    ChannelConnectionsService,
+    CHANNEL_CONNECTION_REPOSITORY,
+    CUSTOMER_IDENTITY_PORT,
+    CREDENTIAL_CIPHER,
+    MESSAGING_AUDIT_WRITER,
+    MESSAGING_TRANSPORT_PORT,
+    MESSAGING_SESSION_LIFECYCLE_PORT,
+    MESSAGING_PRESENCE_PORT,
+    WAHA_WEBHOOK_SECRET_RESOLVER,
+  ],
+})
+export class MessagingModule {}

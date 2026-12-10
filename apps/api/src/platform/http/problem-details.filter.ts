@@ -11,6 +11,7 @@ import type { Request, Response } from 'express';
 import { PermissionDeniedError } from '../context/tenant-context.js';
 import { DependencyUnavailableError } from '../errors/dependency-unavailable.js';
 import { TenantNotFoundError } from '../transactions/transaction-runner.js';
+import { DomainProblemException } from './domain-problem.js';
 import { RequestValidationException } from './request-validation.js';
 import { SessionProblemException } from './session-problem.js';
 
@@ -214,12 +215,17 @@ export class ProblemDetailsFilter implements ExceptionFilter {
       exception instanceof SessionProblemException
         ? exception.problem
         : undefined;
+    const domainReason =
+      exception instanceof DomainProblemException
+        ? exception.reason
+        : undefined;
     const reason =
-      session && 'reason' in session
-        ? session.reason
-        : exception instanceof RequestValidationException
-          ? exception.reason
-          : category.reason;
+      (session && 'reason' in session ? session.reason : undefined) ??
+      (exception instanceof RequestValidationException
+        ? exception.reason
+        : undefined) ??
+      domainReason ??
+      category.reason;
     if (session?.status === 429) {
       response.setHeader('Retry-After', session.retryAfterSeconds);
     }
