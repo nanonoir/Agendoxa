@@ -50,7 +50,12 @@ const runtimeEnv = {
   IDENTITY_COOKIE_PROFILE: 'http',
   IDENTITY_PUBLIC_ORIGIN: origin,
 };
-const CATALOG = ['bookings.create', 'catalog.manage', 'schedule.view'];
+const CATALOG = [
+  'bookings.create',
+  'catalog.manage',
+  'schedule.view',
+  'tenant.manage',
+];
 
 type Person = { id: string; email: string; membershipId: string };
 

@@ -1,15 +1,25 @@
-import { Module } from '@nestjs/common';
+import { Module, type FactoryProvider } from '@nestjs/common';
 import type { DatabaseConnection } from '@agendoxa/database';
 import {
   DATABASE_CONNECTION,
   DatabaseModule,
 } from '../../database/database.module.js';
+import { DrizzleTenantAuditTrail } from '../../platform/audit/drizzle-audit-trail.js';
+import {
+  PERMISSION_CHECKER,
+  type PermissionChecker,
+} from '../../platform/context/tenant-context.js';
 import { DrizzleTransactionRunner } from '../../platform/transactions/drizzle-transaction-runner.js';
 import {
   TENANT_GUARD,
   type TenantGuard,
 } from '../../platform/transactions/tenant-guard.js';
-import { TRANSACTION_RUNNER } from '../../platform/transactions/transaction-runner.js';
+import {
+  TRANSACTION_RUNNER,
+  type TransactionRunner,
+} from '../../platform/transactions/transaction-runner.js';
+import { DrizzleTenantProfileRepository } from './adapters/out/persistence/drizzle-tenant-profile-repository.js';
+import { TenantProfiles } from './application/tenant-profiles.js';
 import { DrizzleTenantDirectory } from './adapters/out/persistence/drizzle-tenant-directory.js';
 import { DrizzlePublicTenantLookup } from './adapters/out/persistence/drizzle-public-tenant-lookup.js';
 import { DrizzleTenantResourceAssignment } from './adapters/out/persistence/drizzle-tenant-resource-assignment.js';
@@ -19,6 +29,25 @@ import { PUBLIC_TENANT_LOOKUP } from './contracts/public-tenant-lookup.js';
 import { TENANT_DIRECTORY } from './contracts/tenant-directory.js';
 import { TENANT_RESOURCE_ASSIGNMENT } from './contracts/tenant-resource-assignment.js';
 import { TENANT_TIMEZONE_READER } from './contracts/tenant-timezone-reader.js';
+
+// Not registered here: the private profile needs a permission checker and a
+// session-based request context that only a composition above `identity`
+// provides (IAM-05). `tenants` imports neither.
+export const tenantProfilesProvider: FactoryProvider<TenantProfiles> = {
+  provide: TenantProfiles,
+  useFactory: (
+    connection: DatabaseConnection,
+    permissions: PermissionChecker,
+    transactions: TransactionRunner,
+  ) =>
+    new TenantProfiles(
+      new DrizzleTenantProfileRepository(connection),
+      permissions,
+      transactions,
+      new DrizzleTenantAuditTrail(),
+    ),
+  inject: [DATABASE_CONNECTION, PERMISSION_CHECKER, TRANSACTION_RUNNER],
+};
 
 // `tenants` composes the transaction runner because the tenant-first guard of
 // MOD-DM-08 runs on its table. Modules that start transactions import

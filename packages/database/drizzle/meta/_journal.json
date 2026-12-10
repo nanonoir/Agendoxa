@@ -99,6 +99,13 @@
       "when": 1796879375480,
       "tag": "0013_users-email-case-insensitive",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796880488536,
+      "tag": "0014_tenant-manage-permission",
+      "breakpoints": true
     }
   ]
 }
