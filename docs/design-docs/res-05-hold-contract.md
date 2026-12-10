@@ -1,0 +1,50 @@
+# RES-05 — Internal conversational HOLD contract
+
+[RES-05 #95](https://github.com/nanonoir/Agendoxa/issues/95) publishes the in-process [workflow contract](../../apps/api/src/workflows/contracts/conversational-hold.ts) for [AGT-02](../../apps/api/src/modules/agent/tools/ports.ts) and [AGT-03a #120](https://github.com/nanonoir/Agendoxa/issues/120). This cut supplies TypeScript contracts and deterministic test examples. Live booking and queue writes belong to the next cuts. CON-02 §7.5 keeps the HOLD lifecycle internal. [CON-02](api-contracts.md#75-bookings-free-slots-agenda-and-lifecycle-commands) · [CON-03](integration-contracts.md#6-typed-tools-available-to-the-agent)
+
+## Adapter boundary
+
+| AGT-02 port | Workflow call and result |
+| --- | --- |
+| `BookingMutationsPort.createHold` | Forward authorized context, slot selection, optional attendee name, admission identity and abort signal. Return the acquired booking, backend terms, immutable deadline, confirmation reference and `payment.kind = NOT_REQUIRED`. This result is assignable to `AcquiredHold`. |
+| `BookingMutationsPort.confirmHoldWithoutDeposit` | Forward authorized context, `{ bookingId, confirmationId }`, admission identity and abort signal. Return `{ bookingId, status: 'CONFIRMED' }` after commit, or the existing typed refusal. The input and output match AGT-02. |
+| `OperationRecoveryPort.lookup` and `reconcile` | Route these two command names to the workflow. Forward the trusted operation context, command, ID, signal and fingerprint for reconciliation. The same result variants cross the adapter. Route other command names to their owners when those integrations are available. |
+
+Authority travels separately from the tool arguments. The context carries the authenticated tenant, connection, conversation, requester, source message IDs, control revision, correlation ID and authorized resource scope for commands. The workflow revalidates the applicable owner state. A scope or proof copied from a tool argument cannot authorize a mutation. The admission identity carries the backend-issued `operationId` and `inputFingerprint` as provided by AGT-02.
+
+On a new acquisition, the booking and its active claim occupy the selected slot for the no-deposit flow. End time and terms come from the booking participants. The deadline is acquisition time plus ten minutes. The rotation cursor advances only for a committed automatic rotation claim. The booking stores the agreed price and service-charge creation follows the deferred payments flow. Map `FULL_PREPAYMENT` and a deposit-required selection to `rule_violation / deposit_required`. Return `rule_violation / requester_not_eligible` for a blocked requester and preserve the RES-02 slot-policy reasons and `conflict / slot_unavailable`.
+
+## Confirmation matrix
+
+Check trusted requester and scope and lock the booking and claim. Sample server time after the locks. Verify an authentic recorded customer reply bound to the same requester, conversation, booking, confirmation action, acquired terms and reference expiry. Recover an already admitted operation by its identity before treating the request as a new execution.
+
+| Condition for a new confirmation | Result and effects |
+| --- | --- |
+| Unknown, foreign or out-of-scope booking | `not_found`. |
+| Status changed, deadline reached (`now >= holdExpiresAt`), or appointment started (`now >= startAt`) | `conflict / state_changed`. Any still-active HOLD follows its original expiry schedule. The processing margin affects release only. |
+| Active HOLD with missing, mismatched or previously consumed proof for a distinct operation | `conflict / confirmation_invalid`. |
+| Active HOLD with otherwise matching but expired confirmation reference | `conflict / confirmation_expired`. |
+| Applicable deposit policy now requires payment, or restriction requires full prepayment | `rule_violation / deposit_required`. Leave the original claim, deadline and expiry job intact. |
+| Requester is blocked under the current restriction | `rule_violation / requester_not_eligible`. |
+| Valid current proof, eligible requester, active claim and no deposit due | Transition to `CONFIRMED`, retain the claim, and commit proof binding, history, result and the NOT-01 fact together. |
+| New command during confirmed takeover | `conflict / takeover_active` at admission. An already admitted command can finish or recover under its original identity. |
+
+Refusals create no confirmation history or notice fact. Confirmation and expiry serialize under the same tenant/booking lock order. An eligible HOLD releases after the fixed due time, even if the appointment has already started. The due time is the deadline plus the deployment-configured processing margin, default 15 seconds.
+
+## Operation recovery matrix
+
+Use tenant, requester, command and stable `operationId` as the logical key. Serialize same-key mutations and commit the effect and scoped result together. A conclusive business refusal may be stored without changing a booking. The lookup is authorized and returns only customer-safe results. A current booking condition can be read separately before presenting a recovered HOLD.
+
+| Evidence on retry | Contract outcome |
+| --- | --- |
+| Fresh admission is provable | `lookup` returns `none`. Admission and current-state checks still apply. |
+| Recorded outcome with matching fingerprint | `lookup` returns `recorded` with the original outcome. Replay produces zero new claims, history, cursor writes, jobs or confirmation facts. |
+| Existing identity with another fingerprint | Refuse `conflict / operation_id_conflict` without executing. |
+| Commit is uncertain with matching fingerprint | `lookup` returns `uncertain`. `reconcile` may return `resolved` with the original result when supported by authoritative evidence, including during takeover. |
+| Outcome remains unknown, or retention has elapsed | Return `unresolved` or `retention_expired` as applicable. The executor reports `conflict / reconciliation_required`. A missing row or checkpoint alone cannot establish rollback. |
+
+The owner of real confirmation proof and admission remains open (INT-Q-03) before live integration. The durable result store and retention remain open (API-Q-06) before HOLD persistence. The [boundary tests](../../apps/api/test/conversational-hold-contract.spec.ts) exercise the real AGT-02 executor with scripted authority and workflow results. They show how the cases map across the boundary. The lifecycle and PostgreSQL evidence belongs to later cuts.
+
+## NOT-01 confirmation fact
+
+`HoldConfirmationFact` is a committed `CREATE` fact with `version: '1.0'`, `tenantId`, the confirmation command's `operationId`, `bookingId` and `confirmedAt`. Its shape matches [NOT-01 #208](https://github.com/nanonoir/Agendoxa/pull/208). Acquisition, expiry, refused commands and manual creation yield zero such facts. After commit, NOT-01 can deduplicate and recover the internal CRM notice by tenant and operation ID. Suppression, provider outage or projection failure leaves the confirmation committed. [CON-03 §4.4](integration-contracts.md#44-internal-crm-operation-notices)
