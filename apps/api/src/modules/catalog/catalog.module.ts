@@ -48,7 +48,9 @@ import {
 } from './contracts/service-resource-compatibility.js';
 
 // Not registered here: the explicit composition binds `PERMISSION_CHECKER` and
-// `CATALOG_REQUEST_CONTEXT` from `identity` (IAM-02) and picks the routes.
+// `CATALOG_REQUEST_CONTEXT` from `identity` (IAM-02), adds the opt-in
+// `httpIdempotencyProvider` (PLT-01) that the creation POSTs need, and picks the
+// routes.
 export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
   {
     provide: CatalogAdminService,

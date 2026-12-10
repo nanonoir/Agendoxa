@@ -55,10 +55,26 @@ export class CatalogAdminService {
     );
   }
 
-  async createService(context: TenantContext, input: CreateServiceRequest) {
-    return this.write(context, (scope) =>
-      this.repository.createService(scope, context.tenantId, input),
-    );
+  /** Checked before and again inside the transaction of an initiating command. */
+  requireManage(context: TenantContext): Promise<void> {
+    return this.permissions.require(context, 'catalog.manage');
+  }
+
+  requireManageInScope(
+    scope: TransactionScope,
+    context: TenantContext,
+  ): Promise<void> {
+    return this.permissions.requireInScope(scope, context, 'catalog.manage');
+  }
+
+  // Creation joins the transaction of its initiator (the idempotent HTTP
+  // command, PLT-01): it opens none and assumes `requireManage*` already ran.
+  createServiceInScope(
+    scope: TransactionScope,
+    context: TenantContext,
+    input: CreateServiceRequest,
+  ) {
+    return this.repository.createService(scope, context.tenantId, input);
   }
 
   async updateService(
@@ -98,10 +114,12 @@ export class CatalogAdminService {
     );
   }
 
-  async createResource(context: TenantContext, input: CreateResourceRequest) {
-    return this.write(context, (scope) =>
-      this.repository.createResource(scope, context.tenantId, input),
-    );
+  createResourceInScope(
+    scope: TransactionScope,
+    context: TenantContext,
+    input: CreateResourceRequest,
+  ) {
+    return this.repository.createResource(scope, context.tenantId, input);
   }
 
   async updateResource(
@@ -169,10 +187,10 @@ export class CatalogAdminService {
     context: TenantContext,
     work: (scope: TransactionScope) => Promise<T>,
   ): Promise<T> {
-    await this.permissions.require(context, 'catalog.manage');
+    await this.requireManage(context);
     return this.transactions.runInTenant(context.tenantId, async (scope) => {
       // Authority can change while the guard is awaited: read it again here.
-      await this.permissions.requireInScope(scope, context, 'catalog.manage');
+      await this.requireManageInScope(scope, context);
       return work(scope);
     });
   }

@@ -10,6 +10,7 @@ import {
   serviceResources,
   slotClaims,
   tenants,
+  users,
 } from '@agendoxa/database';
 import type {
   CreateResourceRequest,
@@ -44,6 +45,7 @@ import {
   type PermissionChecker,
 } from '../src/platform/context/tenant-context.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
+import { httpIdempotencyProvider } from '../src/platform/http/idempotency/index.js';
 import {
   FakePermissionChecker,
   memberContext,
@@ -157,6 +159,7 @@ describe('administrative catalog through NestJS and PostgreSQL', () => {
       controllers: [CatalogAdminController],
       providers: [
         catalogAdminServiceProvider,
+        httpIdempotencyProvider,
         { provide: PERMISSION_CHECKER, useValue: permissions },
         { provide: CATALOG_REQUEST_CONTEXT, useValue: auth },
       ],
@@ -165,6 +168,8 @@ describe('administrative catalog through NestJS and PostgreSQL', () => {
     configureHttp(app);
     await app.init();
     connection = app.get<DatabaseConnection>(DATABASE_CONNECTION);
+    // Replay records reference the acting user, as real sessions provide.
+    await seedUsers(tenantA, tenantB);
     await connection.db.insert(tenants).values([
       {
         id: tenantA.tenantId,
@@ -200,6 +205,19 @@ describe('administrative catalog through NestJS and PostgreSQL', () => {
   });
 
   const api = () => request(app.getHttpServer());
+
+  const seedUsers = (...contexts: (typeof tenantA)[]) =>
+    connection.db
+      .insert(users)
+      .values(
+        contexts.map(({ actor }) => ({
+          id: actor.userId,
+          email: `${actor.userId}@example.test`,
+          fullName: 'Catalog test actor',
+        })),
+      )
+      // The context double reuses one user for every actor by default.
+      .onConflictDoNothing();
 
   async function createService(
     overrides: Partial<CreateServiceRequest> = {},
@@ -322,6 +340,7 @@ describe('administrative catalog through NestJS and PostgreSQL', () => {
     const context = memberContext({ tenantId, membershipId: randomUUID() });
     actors.set(actor, context);
     permissionsByMembership.set(context.actor.membershipId, managerPermissions);
+    await seedUsers(context);
     await connection.db.insert(tenants).values({
       id: tenantId,
       name: 'Catalog lock test',

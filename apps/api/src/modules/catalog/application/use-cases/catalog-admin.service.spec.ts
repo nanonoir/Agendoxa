@@ -39,22 +39,10 @@ const resourcePatch = { preferenceOrder: null, isActive: false };
 
 const writes = [
   {
-    method: 'createService',
-    execute: (catalog: CatalogAdminService) =>
-      catalog.createService(context, serviceInput),
-    args: [serviceInput],
-  },
-  {
     method: 'updateService',
     execute: (catalog: CatalogAdminService) =>
       catalog.updateService(context, service.id, servicePatch),
     args: [service.id, servicePatch],
-  },
-  {
-    method: 'createResource',
-    execute: (catalog: CatalogAdminService) =>
-      catalog.createResource(context, resourceInput),
-    args: [resourceInput],
   },
   {
     method: 'updateResource',
@@ -196,6 +184,31 @@ describe('CatalogAdminService', () => {
       );
     },
   );
+
+  it('creates inside the transaction of its initiator without opening another', async () => {
+    const { catalog, repository, transactions } = setup(['catalog.manage']);
+    await transactions.runInTenant(context.tenantId, async (scope) => {
+      await catalog.createServiceInScope(scope, context, serviceInput);
+      await catalog.createResourceInScope(scope, context, resourceInput);
+    });
+    const scope = transactions.events[0]?.scope;
+    expect(transactions.events).toEqual([
+      { type: 'lockTenant', tenantId: context.tenantId, scope },
+      { type: 'use', scope, label: 'createService' },
+      { type: 'use', scope, label: 'createResource' },
+      { type: 'commit', scope },
+    ]);
+    expect(repository.createService).toHaveBeenCalledExactlyOnceWith(
+      scope,
+      context.tenantId,
+      serviceInput,
+    );
+    expect(repository.createResource).toHaveBeenCalledExactlyOnceWith(
+      scope,
+      context.tenantId,
+      resourceInput,
+    );
+  });
 
   it.each(writes)(
     '$method rechecks authority inside the guarded transaction and writes nothing when it was revoked',

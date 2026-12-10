@@ -14,6 +14,17 @@ export interface TransactionScope {
   readonly [TRANSACTION_SCOPE]: true;
 }
 
+export interface RunInTenantOptions {
+  /**
+   * Runs on the transaction's own connection before the tenant guard, so a
+   * platform feature can claim an operation without waiting. It must take no
+   * lock that waits (for example a `try` lock) and touches no business row:
+   * the tenant guard stays the first lock among business locks. Rejecting rolls
+   * the transaction back.
+   */
+  readonly admit?: (scope: TransactionScope) => Promise<void>;
+}
+
 /**
  * Runs the work of one initiating use case in one transaction. Only the
  * initiator (an owner's command or a `workflows` coordinator) calls it.
@@ -31,6 +42,7 @@ export interface TransactionRunner {
   runInTenant<T>(
     tenantId: string,
     work: (scope: TransactionScope) => Promise<T>,
+    options?: RunInTenantOptions,
   ): Promise<T>;
 }
 

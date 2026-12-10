@@ -16,6 +16,7 @@ import {
 import { DependencyUnavailableError } from '../errors/dependency-unavailable.js';
 import { TenantNotFoundError } from '../transactions/transaction-runner.js';
 import { DomainProblemException } from './domain-problem.js';
+import { IdempotencyConflictException } from './idempotency/idempotency-conflict.js';
 import { RequestValidationException } from './request-validation.js';
 import { SessionProblemException } from './session-problem.js';
 
@@ -242,7 +243,8 @@ export class ProblemDetailsFilter implements ExceptionFilter {
         : undefined;
     const reason =
       (session && 'reason' in session ? session.reason : undefined) ??
-      (exception instanceof RequestValidationException
+      (exception instanceof RequestValidationException ||
+      exception instanceof IdempotencyConflictException
         ? exception.reason
         : undefined) ??
       domainReason ??

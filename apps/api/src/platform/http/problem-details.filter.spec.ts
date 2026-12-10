@@ -19,6 +19,8 @@ import {
 } from '../context/tenant-context.js';
 import { DependencyUnavailableError } from '../errors/dependency-unavailable.js';
 import { TenantNotFoundError } from '../transactions/transaction-runner.js';
+import { DomainProblemException } from './domain-problem.js';
+import { IdempotencyConflictException } from './idempotency/idempotency-conflict.js';
 import { ProblemDetailsFilter } from './problem-details.filter.js';
 import { RequestValidationException } from './request-validation.js';
 import {
@@ -118,6 +120,45 @@ describe('ProblemDetailsFilter', () => {
     expect(problem.errors).toEqual([{ path: '/slug', message: 'Invalid' }]);
   });
 
+  // Every source of `reason` shares one expression in the filter: each module
+  // that raises one keeps it.
+  it.each([
+    [
+      'a Catalog range limit',
+      new RequestValidationException([], 'range_too_large'),
+      400,
+      'range_too_large',
+    ],
+    [
+      'a Messaging session refusal',
+      new DomainProblemException(401, 'session_invalid'),
+      401,
+      'session_invalid',
+    ],
+    [
+      'a Messaging domain conflict',
+      new DomainProblemException(409, 'number_in_use'),
+      409,
+      'number_in_use',
+    ],
+    [
+      'a reused idempotency key',
+      new IdempotencyConflictException('idempotency_key_reused'),
+      409,
+      'idempotency_key_reused',
+    ],
+    [
+      'an idempotent request still running',
+      new IdempotencyConflictException('idempotency_request_in_progress'),
+      409,
+      'idempotency_request_in_progress',
+    ],
+  ])('publishes the reason of %s', (_source, exception, status, reason) => {
+    const { captured, problem } = run(exception);
+
+    expect(captured.status).toBe(status);
+    expect(problem.reason).toBe(reason);
+  });
   it('maps 413 to validation/payload_too_large and keeps the status', () => {
     const { captured, problem } = run(new HttpException('big', 413));
 
