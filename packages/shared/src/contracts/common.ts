@@ -3,6 +3,16 @@ import { z } from "zod";
 // Representaciones comunes de CON-02 (API-DM-04). Se agregan a medida que un
 // endpoint implementado las necesita.
 
+export function boundedText(min: number, max: number) {
+  return z.string().refine(
+    (value) => {
+      const length = Array.from(value).length;
+      return length >= min && length <= max;
+    },
+    { error: "Must contain between " + min + " and " + max + " characters" },
+  );
+}
+
 export const uuidSchema = z.uuid();
 
 // Instante UTC RFC 3339 con precisión de hasta milisegundos (schema `Instant`).
@@ -38,16 +48,6 @@ export const slugSchema = z
     /^[a-z0-9]+(-[a-z0-9]+)*$/,
     "Must be lowercase letters and digits separated by single hyphens",
   );
-
-export function boundedText(min: number, max: number) {
-  return z.string().refine(
-    (value) => {
-      const length = Array.from(value).length;
-      return length >= min && length <= max;
-    },
-    { error: "Must contain between " + min + " and " + max + " characters" },
-  );
-}
 
 export type Uuid = z.infer<typeof uuidSchema>;
 export type LocalDate = z.infer<typeof localDateSchema>;

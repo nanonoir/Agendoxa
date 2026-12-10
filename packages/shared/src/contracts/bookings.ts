@@ -9,7 +9,9 @@ import {
   uuidSchema,
 } from "./common.js";
 
-const nameSchema = z.string().min(1).max(120);
+import { createCustomerRequestSchema } from "./customers.js";
+
+const nameSchema = boundedText(1, 120);
 const namedRefSchema = z.strictObject({ id: uuidSchema, name: z.string() });
 const depositRefundPolicySchema = z.enum(["NO_MONEY_BACK", "REFUND_POSSIBLE"]);
 
@@ -17,12 +19,7 @@ const depositRefundPolicySchema = z.enum(["NO_MONEY_BACK", "REFUND_POSSIBLE"]);
 export const createCrmBookingWithoutDepositRequestSchema = z.strictObject({
   customer: z.union([
     z.strictObject({ customerId: uuidSchema }),
-    z.strictObject({
-      newCustomer: z.strictObject({
-        fullName: nameSchema,
-        phone: phoneE164Schema.nullable().optional(),
-      }),
-    }),
+    z.strictObject({ newCustomer: createCustomerRequestSchema }),
   ]),
   attendeeName: nameSchema.nullable().optional(),
   attendeePhone: phoneE164Schema.nullable().optional(),
@@ -31,6 +28,80 @@ export const createCrmBookingWithoutDepositRequestSchema = z.strictObject({
   startAt: instantSchema,
   acknowledgeBlockedCustomer: z.boolean().optional(),
 });
+
+const outcomeSchema = z.enum(["COMPLETED", "NO_SHOW"]);
+
+export const recordOutcomeRequestSchema = z.strictObject({
+  outcome: outcomeSchema,
+});
+
+export const correctOutcomeRequestSchema = recordOutcomeRequestSchema.extend({
+  reason: boundedText(1, 500),
+});
+
+const depositAllocationSchema = z.strictObject({
+  paymentId: uuidSchema,
+  amount: moneySchema.refine((value) => value !== "0.00", {
+    error: "Amount must be positive",
+  }),
+});
+
+const depositEvidenceSchema = z.union([
+  z.strictObject({ uploadId: uuidSchema }),
+  z.strictObject({ text: boundedText(1, 2000) }),
+]);
+
+const depositInputSchema = z
+  .strictObject({
+    allocations: z.array(depositAllocationSchema).min(1).max(10).optional(),
+    evidence: depositEvidenceSchema.optional(),
+    declaredAmount: moneySchema.nullable().optional(),
+  })
+  .refine(
+    ({ allocations, evidence }) =>
+      allocations !== undefined || evidence !== undefined,
+    {
+      error: "Deposit needs evidence or allocations",
+    },
+  )
+  .refine(
+    ({ declaredAmount, evidence }) =>
+      declaredAmount === undefined || evidence !== undefined,
+    {
+      path: ["declaredAmount"],
+      error: "Declared amount needs evidence",
+    },
+  );
+
+export const remainderWalkInRequestSchema =
+  createCrmBookingWithoutDepositRequestSchema
+    .pick({
+      customer: true,
+      attendeeName: true,
+      serviceId: true,
+      startAt: true,
+      acknowledgeBlockedCustomer: true,
+    })
+    .extend({
+      depositException: z
+        .strictObject({ reason: boundedText(0, 500).nullable().optional() })
+        .optional(),
+      deposit: depositInputSchema.optional(),
+    })
+    .refine(
+      ({ deposit, depositException }) =>
+        deposit === undefined || depositException === undefined,
+      {
+        path: ["depositException"],
+        error: "Deposit and deposit exception are mutually exclusive",
+      },
+    );
+
+export type RecordOutcomeRequest = z.infer<typeof recordOutcomeRequestSchema>;
+export type CorrectOutcomeRequest = z.infer<typeof correctOutcomeRequestSchema>;
+export type RemainderWalkInRequest = z.infer<
+  typeof remainderWalkInRequestSchema
+>;
 
 export const confirmedCrmBookingWithoutDepositSchema = z.strictObject({
   booking: z.strictObject({
