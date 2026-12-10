@@ -20,11 +20,13 @@ export type CrmNavSession = {
 export function CrmNav({
   base,
   showAgenda = false,
+  showCustomers = false,
   showSettings = true,
   session,
 }: {
   base: string;
   showAgenda?: boolean;
+  showCustomers?: boolean;
   showSettings?: boolean;
   session?: CrmNavSession;
 }) {
@@ -72,6 +74,16 @@ export function CrmNav({
             <li>
               <NavLink href={`${base}/agenda`} active={segment === "agenda"}>
                 Agenda
+              </NavLink>
+            </li>
+          ) : null}
+          {showCustomers ? (
+            <li>
+              <NavLink
+                href={`${base}/customers`}
+                active={segment === "customers"}
+              >
+                Clientes
               </NavLink>
             </li>
           ) : null}

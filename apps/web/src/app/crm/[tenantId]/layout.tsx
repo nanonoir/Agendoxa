@@ -6,6 +6,7 @@ import {
   CrmTenantForbidden,
 } from "@/features/access/crm-access-gate";
 import { agendaMockEnabled } from "@/lib/api/agenda";
+import { customersMockEnabled } from "@/lib/api/customers";
 import {
   getCurrentSession,
   getTenantAccess,
@@ -36,6 +37,11 @@ function canShowAgendaNav(context: TenantContextView | null): boolean {
   return context === null || context.permissions.includes("schedule.view");
 }
 
+function canShowCustomersNav(context: TenantContextView | null): boolean {
+  if (!customersMockEnabled()) return false;
+  return context === null || context.permissions.includes("schedule.view");
+}
+
 // The CRM's single private layout, shared by both lanes (FEF-01 §7.1):
 // Operation at /crm/[tenantId] and Configuration under /crm/[tenantId]/settings.
 // Protects access with `GET /session` and `GET /tenants/{tenantId}/me` without
@@ -52,7 +58,11 @@ export default async function CrmLayout({
   if (isLegacyUnauthenticatedDemo()) {
     return (
       <div className="flex flex-1 flex-col">
-        <CrmNav base={base} showAgenda={canShowAgendaNav(null)} />
+        <CrmNav
+          base={base}
+          showAgenda={canShowAgendaNav(null)}
+          showCustomers={canShowCustomersNav(null)}
+        />
         <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-8">
           {children}
         </main>
@@ -94,6 +104,7 @@ export default async function CrmLayout({
       <CrmNav
         base={base}
         showAgenda={canShowAgendaNav(context)}
+        showCustomers={canShowCustomersNav(context)}
         showSettings={canShowSettingsNav(context)}
         session={{
           userFullName: session.user.fullName,
