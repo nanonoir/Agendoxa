@@ -19,6 +19,10 @@ The cancel workflow uses the result-store admission method to atomically read or
 
 Only the reservation owner may finalize the pending row. Commit the result and notice fact together with the booking, claim and event. A read-only lookup after `state_changed` returns any already committed outcome for the same fingerprint, including its notice, without writing the rejection over it. A lookup never acquires a reservation. The binding and physical store remain open in #95.
 
+### Reschedule execution
+
+The reschedule workflow uses the same reservation, committed replay and rollback rules as cancellation. Its confirmation check binds the source claim and the concrete destination, including the resource selected by `ANY`, the interval and terms. Provider replies and notice projection happen outside the transaction. The no-payment slice returns `supplementalDeposit: null`. A destination that requires a deposit returns `deposit_required`. The exact same source slot and service return the current booking without a history event or RESCHEDULE fact.
+
 ## Internal notices
 
 An eligible committed automatic cancellation or reschedule exposes `BookingChangeNoticeFact` with `version: '1.0'`, `tenantId`, `operationId`, `bookingId`, `operation` and `confirmedAt`. The two operation values are `CANCEL` and `RESCHEDULE`. Adopt `InternalOperationNotice` when [NOT-01 #208](https://github.com/nanonoir/Agendoxa/pull/208) lands. Project after commit and recover by tenant and operation ID. Reply suppression, WAHA availability and projection failure do not affect the booking. Manual operations, failures and no-op moves yield zero eligible notice facts.

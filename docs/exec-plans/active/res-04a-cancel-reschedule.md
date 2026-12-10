@@ -104,7 +104,7 @@ Track INT-Q-03 and API-Q-06 in [#95](https://github.com/nanonoir/Agendoxa/issues
 - [x] 2026-12-10 — Recorded the owner's approvals for HOLD withdrawal, source policy, CRM preconditions, history and the no-payment slice. The cross-cutting #95 decisions remain open.
 - [x] PR 1 — Published CRM contracts and OPE-03 fixtures, the I10 facade and AGT-03b doubles, and the NOT-01 fact. Ready for draft review.
 - [x] PR 2 — Implemented guarded cancellation, the late-change reader for CLI-01, and the isolated CRM controller. The #95 confirmation/result and RES-05 competitor boundaries use doubles.
-- [ ] PR 3 — Atomic reschedule and availability handoff.
+- [x] PR 3 — Atomic reschedule, RES-02 destination handoff and isolated CRM controller.
 - [ ] PR 4 — Real authorization, identity, recovery and notices.
 
 ## Validation
@@ -129,6 +129,16 @@ PR 2 passed shared/API lint, typecheck and build, 717 API unit tests, 37 HTTP E2
 The #242 review update merged develop at db3814a, including #241. The cancellation contract and test store now reserve an operation ID through commit or rollback, recover a recorded outcome after state_changed, and preserve the original notice during replay. Admin and operational reasons share the same Unicode length and nonblank validation.
 
 Review verification passed shared/API lint, typecheck and build, 737 unit tests, 41 HTTP E2E tests and all 180 API PostgreSQL integration tests with one worker. Zod and OpenAPI agreed on 37 fixtures. Redocly found only the existing info-license warning and Prettier passed. The initial parallel integration run hit timeouts in pg-boss and agent subprocess tests. Both runs were logged under the isolated agendoxa-review242 Compose project on port 55494.
+
+### PR 3 evidence
+
+Branch `feat/93-atomic-reschedule` starts at `f27d084` with RES-02 claim preparation and RES-04a cancellation already integrated. The CRM reschedule controller is available in test composition. `RescheduleBooking` and its AGT-02 adapter share the cancellation operation reservation and recovery protocol. The production composition of identity, presentation, confirmation and recovery follows the existing integration gates.
+
+The workflow locks the booking and its source `BOOKING` claim. Catalog resolves the original pair's policy by IDs, including an inactive or unlinked pair. The destination uses RES-02 preparation on the same scope. Preparation excludes the exact source claim from overlap checks and the same booking from the requester cap. After validation the transaction closes the source, updates the booking terms, acquires the destination and writes history. A constraint conflict rolls back the move, including any changes to occupancy and rotation. A no-op returns the current detail without adding a history or notice fact.
+
+PostgreSQL Compose project `agendoxa-res04a-pr3` listens on loopback port `55495`. Fixtures use migrated child databases. This cut adds no migrations. The `bookings.reschedule` permission is checked through the platform port and the permission catalog entry follows the identity integrations.
+
+Validation passed lint and builds for shared/database/API, shared and database typecheck, 824 API unit tests, 51 HTTP E2E tests, 124 database integration tests on the isolated retry and 90 booking-write PostgreSQL tests on the final branch. Prettier and diff checks passed. The full API integration run had 325 passing tests and one Identity/Messaging route failure (expected 201, received 401), reproduced on an exported f27d084 baseline. API typecheck reports only the existing canonicalEmail fixture mismatch in Messaging, also reproduced on f27d084. Full logs and retries were retained outside the repository.
 
 ## Final implementation outcome
 

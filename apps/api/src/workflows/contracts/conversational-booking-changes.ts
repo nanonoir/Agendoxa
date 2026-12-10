@@ -1,4 +1,4 @@
-interface BookingChangeOperationContext {
+export interface BookingChangeOperationContext {
   readonly customer: {
     readonly tenantId: string;
     readonly requesterId: string;
@@ -16,7 +16,7 @@ interface BookingChangeContext extends BookingChangeOperationContext {
     | { readonly kind: 'RESTRICTED'; readonly resourceIds: readonly string[] };
 }
 
-interface BookingChangeIdentity {
+export interface BookingChangeIdentity {
   readonly operationId: string;
   readonly inputFingerprint: string;
 }
@@ -78,7 +78,7 @@ interface RescheduledBooking {
   readonly supplementalDeposit: null;
 }
 
-interface BookingChangeRefusal {
+export interface BookingChangeRefusal {
   readonly code:
     | 'validation'
     | 'unauthorized'
@@ -92,7 +92,7 @@ interface BookingChangeRefusal {
   readonly requestId: string;
 }
 
-type BookingChangeResult<T> =
+export type BookingChangeResult<T> =
   | { readonly kind: 'ok'; readonly value: T }
   | { readonly kind: 'refused'; readonly error: BookingChangeRefusal };
 

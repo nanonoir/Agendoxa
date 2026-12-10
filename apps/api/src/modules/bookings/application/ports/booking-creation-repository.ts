@@ -4,7 +4,12 @@ import type { ConfirmedCrmBookingTerms } from '../../contracts/crm-booking-occup
 export interface BookingCreationRepository {
   countFutureBookings(
     scope: TransactionScope,
-    request: { tenantId: string; customerId: string; now: Date },
+    request: {
+      tenantId: string;
+      customerId: string;
+      now: Date;
+      excludeBookingId?: string;
+    },
   ): Promise<number>;
   insertConfirmedCrmBooking(
     scope: TransactionScope,

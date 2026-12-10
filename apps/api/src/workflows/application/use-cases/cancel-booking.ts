@@ -1,3 +1,9 @@
+import {
+  BookingMutationRefused as CancellationRefused,
+  recordBookingChange,
+  type BookingChangeOperationStore,
+} from './recorded-booking-change.js';
+export { BookingMutationRefused as CancellationRefused } from './recorded-booking-change.js';
 import type { CancelBookingRequest, LateChangeNotice } from '@agendoxa/shared';
 import type {
   BookingCancellation,
@@ -28,17 +34,6 @@ type OwnResult = Awaited<
 >;
 type CancelledBooking = Extract<OwnResult, { kind: 'ok' }>['value'];
 
-export class CancellationRefused extends Error {
-  constructor(
-    readonly code:
-      'not_found' | 'conflict' | 'rule_violation' | 'forbidden' | 'validation',
-    readonly reason?: string,
-    readonly lateChange?: LateChangeNotice,
-  ) {
-    super(reason ?? code);
-  }
-}
-
 export interface CancellationSuccess {
   readonly result: CancelledBooking;
   readonly notice: BookingChangeNoticeFact | HoldAbandonedOutcome | null;
@@ -49,44 +44,11 @@ type RecordedCancellation = {
   readonly notice: CancellationSuccess['notice'];
 };
 
-type RecordedCancellationObservation = {
-  kind: 'recorded';
-  inputFingerprint: string;
-  outcome: RecordedCancellation;
-};
-
-type CancellationObservation =
-  RecordedCancellationObservation | { kind: 'uncertain' | 'retention_expired' };
-
-function recoverCancellation(
-  previous: CancellationObservation,
-  context: OwnContext,
-  identity: OperationIdentity,
-): RecordedCancellation {
-  if (
-    previous.kind === 'recorded' &&
-    previous.inputFingerprint === identity.inputFingerprint
-  ) {
-    return previous.outcome;
-  }
-  return {
-    result: {
-      kind: 'refused',
-      error: {
-        code: 'conflict',
-        reason:
-          previous.kind === 'recorded'
-            ? 'operation_id_conflict'
-            : 'reconciliation_required',
-        requestId: context.requestId,
-      },
-    },
-    notice: null,
-  };
-}
-
 /** Temporary boundary exercised with doubles until INT-Q-03 and API-Q-06 are resolved. */
-export interface ConversationalCancellation {
+export interface ConversationalCancellation extends BookingChangeOperationStore<
+  OwnContext,
+  RecordedCancellation
+> {
   verifyConfirmation(
     scope: TransactionScope,
     context: OwnContext,
@@ -100,30 +62,6 @@ export interface ConversationalCancellation {
   ): Promise<
     { kind: 'verified'; lateAccepted: boolean } | { kind: 'invalid' | 'stale' }
   >;
-  /**
-   * Atomically reads or reserves the scoped ID. A concurrent caller waits for
-   * settlement. Only the transaction that receives reserved can execute.
-   */
-  reserve(
-    scope: TransactionScope,
-    context: OwnContext,
-    identity: OperationIdentity,
-  ): Promise<CancellationObservation | { kind: 'reserved' }>;
-
-  /** Reads a committed result without acquiring a reservation. */
-  lookup(
-    scope: TransactionScope,
-    context: OwnContext,
-    operationId: string,
-  ): Promise<RecordedCancellationObservation | { kind: 'none' }>;
-
-  /** Finalizes this scope's pending reservation once. Rollback discards both. */
-  record(
-    scope: TransactionScope,
-    context: OwnContext,
-    identity: OperationIdentity,
-    outcome: RecordedCancellation,
-  ): Promise<void>;
 }
 
 type CancelActor =
@@ -178,54 +116,30 @@ export class CancelBooking {
     support: ConversationalCancellation,
   ): Promise<RecordedCancellation> {
     const { tenantId } = context.customer;
-    return this.transactions.runInTenant(tenantId, async (scope) => {
-      const previous = await support.reserve(scope, context, identity);
-      if (previous.kind !== 'reserved') {
-        return recoverCancellation(previous, context, identity);
-      }
-
-      let outcome: RecordedCancellation;
-      try {
-        const { result, notice } = await this.cancel(
-          scope,
-          tenantId,
-          input.bookingId,
-          {
-            kind: 'customer',
-            context,
-            input,
-            identity,
-            support,
-          },
-        );
-        outcome = { result: { kind: 'ok', value: result }, notice };
-      } catch (error) {
-        if (!(error instanceof CancellationRefused)) throw error;
-        if (error.reason === 'state_changed') {
-          const committed = await support.lookup(
+    return this.transactions.runInTenant(tenantId, (scope) =>
+      recordBookingChange(
+        scope,
+        context,
+        identity,
+        support,
+        async () => {
+          const { result, notice } = await this.cancel(
             scope,
-            context,
-            identity.operationId,
-          );
-          if (committed.kind !== 'none') {
-            return recoverCancellation(committed, context, identity);
-          }
-        }
-        outcome = {
-          result: {
-            kind: 'refused',
-            error: {
-              code: error.code,
-              ...(error.reason ? { reason: error.reason } : {}),
-              requestId: context.requestId,
+            tenantId,
+            input.bookingId,
+            {
+              kind: 'customer',
+              context,
+              input,
+              identity,
+              support,
             },
-          },
-          notice: null,
-        };
-      }
-      await support.record(scope, context, identity, outcome);
-      return outcome;
-    });
+          );
+          return { result: { kind: 'ok', value: result }, notice };
+        },
+        (error) => ({ result: { kind: 'refused', error }, notice: null }),
+      ),
+    );
   }
 
   private async cancel(

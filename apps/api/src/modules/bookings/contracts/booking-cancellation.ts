@@ -4,6 +4,9 @@ import type { TransactionScope } from '../../../platform/transactions/transactio
 export interface CancellationTarget {
   readonly id: string;
   readonly customerId: string;
+  readonly serviceId: string;
+  readonly agreedPrice: string;
+  readonly depositException: boolean;
   readonly status: BookingStatus;
   readonly holdExpiresAt: Date | null;
   readonly requiredDeposit: string | null;
@@ -13,6 +16,7 @@ export interface CancellationTarget {
     readonly id: string;
     readonly resourceId: string;
     readonly startAt: Date;
+    readonly endAt: Date;
     readonly status: 'ACTIVE' | 'CLOSED';
   } | null;
 }

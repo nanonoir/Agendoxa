@@ -39,7 +39,10 @@ import { ReadEffectiveBookingPolicy } from './application/use-cases/read-effecti
 import { ReadEffectiveResourceWindows } from './application/use-cases/read-effective-resource-windows.js';
 import { BOOKING_CATALOG_NAMES_READER } from './contracts/booking-catalog-names-reader.js';
 import { CATALOG_AVAILABILITY_READER } from './contracts/catalog-availability-reader.js';
-import { EFFECTIVE_BOOKING_POLICY_READER } from './contracts/effective-booking-policy-reader.js';
+import {
+  BOOKED_PAIR_POLICY_READER,
+  EFFECTIVE_BOOKING_POLICY_READER,
+} from './contracts/effective-booking-policy-reader.js';
 import {
   EFFECTIVE_RESOURCE_WINDOWS_READER,
   LOCAL_DATE_RESOURCE_WINDOWS_READER,
@@ -77,6 +80,10 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
   imports: [DatabaseModule, TenantsModule],
   controllers: [PublicServicesController],
   providers: [
+    {
+      provide: BOOKED_PAIR_POLICY_READER,
+      useExisting: EFFECTIVE_BOOKING_POLICY_READER,
+    },
     {
       provide: BOOKING_CATALOG_NAMES_READER,
       useClass: DrizzleBookingCatalogNamesReader,
@@ -134,6 +141,7 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
     },
   ],
   exports: [
+    BOOKED_PAIR_POLICY_READER,
     BOOKING_CATALOG_NAMES_READER,
     CATALOG_AVAILABILITY_READER,
     EFFECTIVE_BOOKING_POLICY_READER,

@@ -26,6 +26,17 @@ import { bookingListQuerySchema, type BookingStatus } from '@agendoxa/shared';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { DrizzleBookingRescheduleRepository } from '../src/modules/bookings/adapters/out/persistence/drizzle-booking-reschedule-repository.js';
+import type {
+  BookingReschedule,
+  RescheduleBookingDetail,
+} from '../src/modules/bookings/contracts/booking-reschedule.js';
+import {
+  RescheduleBooking,
+  type ConversationalReschedule,
+} from '../src/workflows/application/use-cases/reschedule-booking.js';
+import type { BookingChangeOperationStore } from '../src/workflows/application/use-cases/recorded-booking-change.js';
+import type { BookingChangeOperationContext } from '../src/workflows/contracts/conversational-booking-changes.js';
 import { AppModule } from '../src/app.module.js';
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
 import {
@@ -56,6 +67,8 @@ import {
   CatalogItemNotFoundError,
 } from '../src/modules/catalog/application/use-cases/catalog-admin.service.js';
 import {
+  BOOKED_PAIR_POLICY_READER,
+  type BookedPairPolicyReader,
   EFFECTIVE_BOOKING_POLICY_READER,
   type EffectiveBookingPolicyReader,
 } from '../src/modules/catalog/contracts/effective-booking-policy-reader.js';
@@ -103,6 +116,7 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
   let occupancy: CrmBookingOccupancy;
   let claims: BookingClaimPreparer;
   let policyReader: EffectiveBookingPolicyReader;
+  let bookedPairPolicy: BookedPairPolicyReader;
   let catalogRepository: DrizzleCatalogAdminRepository;
   let bookingRepository: DrizzleBookingCreationRepository;
   const permissions = new FakePermissionChecker([
@@ -135,6 +149,9 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     claims = moduleRef.get<BookingClaimPreparer>(BOOKING_CLAIM_PREPARER);
     policyReader = moduleRef.get<EffectiveBookingPolicyReader>(
       EFFECTIVE_BOOKING_POLICY_READER,
+    );
+    bookedPairPolicy = moduleRef.get<BookedPairPolicyReader>(
+      BOOKED_PAIR_POLICY_READER,
     );
     catalogRepository = new DrizzleCatalogAdminRepository(
       moduleRef.get<DatabaseConnection>(DATABASE_CONNECTION),
@@ -1425,6 +1442,85 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     });
   });
 
+  beforeAll(async () => {
+    await observer.pool.query(`
+      CREATE TABLE test_booking_change_results (
+        tenant_id uuid NOT NULL,
+        requester_id uuid NOT NULL,
+        operation_id uuid NOT NULL,
+        fingerprint text NOT NULL,
+        command text NOT NULL,
+        outcome jsonb,
+        PRIMARY KEY (tenant_id, requester_id, command, operation_id)
+      )
+    `);
+  });
+
+  function operationStore<Outcome>(command: 'cancel' | 'reschedule') {
+    type Store = BookingChangeOperationStore<
+      BookingChangeOperationContext,
+      Outcome
+    >;
+    const lookup = vi.fn<Store['lookup']>(
+      async (scope, { customer: { tenantId, requesterId } }, operationId) => {
+        const {
+          rows: [row],
+        } = await tenantTransactionOf(scope, tenantId).execute<{
+          fingerprint: string;
+          outcome: Outcome | null;
+        }>(sql`
+          SELECT fingerprint, outcome FROM test_booking_change_results
+          WHERE tenant_id = ${tenantId} AND requester_id = ${requesterId}
+            AND command = ${command} AND operation_id = ${operationId}
+        `);
+        return row?.outcome
+          ? {
+              kind: 'recorded',
+              inputFingerprint: row.fingerprint,
+              outcome: row.outcome,
+            }
+          : { kind: 'none' };
+      },
+    );
+    return {
+      lookup,
+      reserve: vi.fn<Store['reserve']>(
+        async (scope, context, { operationId, inputFingerprint }) => {
+          const { tenantId, requesterId } = context.customer;
+          const inserted = await tenantTransactionOf(scope, tenantId)
+            .execute(sql`
+            INSERT INTO test_booking_change_results
+              (tenant_id, requester_id, command, operation_id, fingerprint)
+            VALUES (${tenantId}, ${requesterId}, ${command}, ${operationId}, ${inputFingerprint})
+            ON CONFLICT (tenant_id, requester_id, command, operation_id) DO NOTHING
+            RETURNING operation_id
+          `);
+          if (inserted.rows.length === 1) return { kind: 'reserved' };
+          const previous = await lookup(scope, context, operationId);
+          return previous.kind === 'none' ? { kind: 'uncertain' } : previous;
+        },
+      ),
+      record: vi.fn<Store['record']>(
+        async (
+          scope,
+          { customer: { tenantId, requesterId } },
+          identity,
+          outcome,
+        ) => {
+          const result = await tenantTransactionOf(scope, tenantId).execute(sql`
+            UPDATE test_booking_change_results SET outcome = ${JSON.stringify(outcome)}::jsonb
+            WHERE tenant_id = ${tenantId} AND requester_id = ${requesterId}
+              AND command = ${command} AND operation_id = ${identity.operationId}
+              AND fingerprint = ${identity.inputFingerprint} AND outcome IS NULL
+            RETURNING operation_id
+          `);
+          if (result.rows.length !== 1)
+            throw new Error('Missing pending booking change reservation');
+        },
+      ),
+    } satisfies Store;
+  }
+
   describe('RES-04a cancellation', () => {
     const repository = new DrizzleBookingCancellationRepository(observer);
     const early = '2031-06-10T08:00:00Z';
@@ -1501,85 +1597,17 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
       };
     }
 
-    beforeAll(async () => {
-      await observer.pool.query(`
-        CREATE TABLE test_cancellation_results (
-          tenant_id uuid NOT NULL,
-          requester_id uuid NOT NULL,
-          operation_id uuid NOT NULL,
-          fingerprint text NOT NULL,
-          outcome jsonb,
-          PRIMARY KEY (tenant_id, requester_id, operation_id)
-        )
-      `);
-    });
-
     function conversation(expectedStatus: BookingStatus, lateAccepted = false) {
-      type Outcome = Parameters<ConversationalCancellation['record']>[3];
-      const lookup = vi.fn<ConversationalCancellation['lookup']>(
-        async (scope, { customer: { tenantId, requesterId } }, operationId) => {
-          const {
-            rows: [row],
-          } = await tenantTransactionOf(scope, tenantId).execute<{
-            fingerprint: string;
-            outcome: Outcome | null;
-          }>(sql`
-            SELECT fingerprint, outcome FROM test_cancellation_results
-            WHERE tenant_id = ${tenantId} AND requester_id = ${requesterId}
-              AND operation_id = ${operationId}
-          `);
-          return row?.outcome
-            ? {
-                kind: 'recorded',
-                inputFingerprint: row.fingerprint,
-                outcome: row.outcome,
-              }
-            : { kind: 'none' };
-        },
-      );
       return {
+        ...operationStore<Parameters<ConversationalCancellation['record']>[3]>(
+          'cancel',
+        ),
         verifyConfirmation: vi.fn<
           ConversationalCancellation['verifyConfirmation']
         >(async (_scope, _context, _input, _identity, source) =>
           source.status === expectedStatus
             ? { kind: 'verified', lateAccepted }
             : { kind: 'stale' },
-        ),
-        lookup,
-        reserve: vi.fn<ConversationalCancellation['reserve']>(
-          async (scope, context, { operationId, inputFingerprint }) => {
-            const { tenantId, requesterId } = context.customer;
-            const inserted = await tenantTransactionOf(scope, tenantId)
-              .execute(sql`
-              INSERT INTO test_cancellation_results
-                (tenant_id, requester_id, operation_id, fingerprint)
-              VALUES (${tenantId}, ${requesterId}, ${operationId}, ${inputFingerprint})
-              ON CONFLICT (tenant_id, requester_id, operation_id) DO NOTHING
-              RETURNING operation_id
-            `);
-            if (inserted.rows.length === 1) return { kind: 'reserved' };
-            const previous = await lookup(scope, context, operationId);
-            return previous.kind === 'none' ? { kind: 'uncertain' } : previous;
-          },
-        ),
-        record: vi.fn<ConversationalCancellation['record']>(
-          async (
-            scope,
-            { customer: { tenantId, requesterId } },
-            identity,
-            outcome,
-          ) => {
-            const result = await tenantTransactionOf(scope, tenantId)
-              .execute(sql`
-              UPDATE test_cancellation_results SET outcome = ${JSON.stringify(outcome)}::jsonb
-              WHERE tenant_id = ${tenantId} AND requester_id = ${requesterId}
-                AND operation_id = ${identity.operationId}
-                AND fingerprint = ${identity.inputFingerprint} AND outcome IS NULL
-              RETURNING operation_id
-            `);
-            if (result.rows.length !== 1)
-              throw new Error('Missing pending cancellation reservation');
-          },
         ),
       } satisfies ConversationalCancellation;
     }
@@ -2114,6 +2142,647 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
         ).toEqual([]);
       },
     );
+  });
+
+  describe('RES-04a rescheduling', () => {
+    const repository = new DrizzleBookingRescheduleRepository(
+      new DrizzleBookingCancellationRepository(observer),
+    );
+    const origin = '2031-06-10T18:00:00Z';
+    const early = '2031-06-10T08:00:00Z';
+    const late = '2031-06-10T17:00:00Z';
+    const next = '2031-06-10T19:00:00Z';
+    const nextAgain = '2031-06-10T19:30:00Z';
+    const canChange = new FakePermissionChecker([
+      'bookings.reschedule',
+      'bookings.cancel',
+    ]);
+
+    const detail: RescheduleBookingDetail = {
+      async read(scope, tenantId, bookingId) {
+        const tx = tenantTransactionOf(scope, tenantId);
+        const [row] = await tx
+          .select({
+            booking: bookings,
+            claim: slotClaims,
+            service: services.name,
+            resource: resources.name,
+            customer: customers.fullName,
+            currency: tenants.currency,
+          })
+          .from(bookings)
+          .innerJoin(
+            slotClaims,
+            and(
+              eq(slotClaims.bookingId, bookings.id),
+              eq(slotClaims.tenantId, tenantId),
+              eq(slotClaims.status, 'ACTIVE'),
+              eq(slotClaims.kind, 'BOOKING'),
+            ),
+          )
+          .innerJoin(
+            services,
+            and(
+              eq(services.id, bookings.serviceId),
+              eq(services.tenantId, tenantId),
+            ),
+          )
+          .innerJoin(
+            resources,
+            and(
+              eq(resources.id, slotClaims.resourceId),
+              eq(resources.tenantId, tenantId),
+            ),
+          )
+          .innerJoin(
+            customers,
+            and(
+              eq(customers.id, bookings.customerId),
+              eq(customers.tenantId, tenantId),
+            ),
+          )
+          .innerJoin(tenants, eq(tenants.id, tenantId))
+          .where(
+            and(eq(bookings.id, bookingId), eq(bookings.tenantId, tenantId)),
+          );
+        return {
+          currency: row.currency,
+          booking: {
+            booking: {
+              id: bookingId,
+              status: row.booking.status,
+              origin: row.booking.origin,
+              customer: { id: row.booking.customerId, fullName: row.customer },
+              attendeeName: row.booking.attendeeName,
+              service: { id: row.booking.serviceId, name: row.service },
+              resource: { id: row.claim.resourceId, name: row.resource },
+              startAt: row.claim.startAt.toISOString(),
+              endAt: row.claim.endAt.toISOString(),
+              agreedPrice: row.booking.agreedPrice,
+              requiredDeposit: row.booking.requiredDeposit,
+              depositState: 'NOT_REQUIRED',
+              supplementalDepositState: null,
+              pendingOperationalClose: false,
+              holdExpiresAt: row.booking.holdExpiresAt?.toISOString() ?? null,
+            },
+            attendeePhone: row.booking.attendeePhone,
+            noticeMinutes: row.booking.noticeSnapshot,
+            depositRefundPolicy: row.booking.depositRefundPolicySnapshot,
+            blockedException: row.booking.blockedException,
+            depositException: row.booking.depositException,
+            createdByMembershipId: row.booking.createdByMembershipId,
+            cancelReason: row.booking.cancelReason,
+            createdAt: row.booking.createdAt.toISOString(),
+            updatedAt: row.booking.updatedAt.toISOString(),
+          },
+        };
+      },
+    };
+
+    function workflow(
+      options: {
+        transactions?: TransactionRunner;
+        now?: string;
+        admin?: boolean;
+        preparer?: BookingClaimPreparer;
+        writes?: BookingReschedule;
+      } = {},
+    ) {
+      return new RescheduleBooking(
+        canChange,
+        options.transactions ?? runner,
+        options.writes ?? repository,
+        options.preparer ?? claims,
+        bookedPairPolicy,
+        detail,
+        async () => options.admin ?? false,
+        () => new Date(options.now ?? early),
+      );
+    }
+
+    const request = (data: Fixture, startAt = next) => ({
+      cause: 'CUSTOMER_REQUEST' as const,
+      startAt,
+      expectedSourceSlot: {
+        resourceId: data.booking.resourceId,
+        startAt: origin,
+      },
+    });
+
+    async function current(data: Fixture, id: string) {
+      const { records, claims, events } = await bookingState(data);
+      return {
+        booking: records.find((row) => row.id === id),
+        claims: claims.filter((row) => row.bookingId === id),
+        events: events.filter((row) => row.bookingId === id),
+      };
+    }
+
+    it('moves within its own interval and excludes the same booking from a future cap', async () => {
+      const data = await fixture();
+      await db.insert(bookingPolicies).values({
+        tenantId: data.context.tenantId,
+        scope: 'TENANT',
+        futureBookingLimit: 1,
+      });
+      const id = await create(data);
+      const overlapping = '2031-06-10T18:15:00Z';
+      const result = await workflow().executeCrm(
+        data.context,
+        id,
+        request(data, overlapping),
+      );
+      expect(result).toMatchObject({
+        booking: {
+          booking: {
+            id,
+            status: 'CONFIRMED',
+            startAt: new Date(overlapping).toISOString(),
+          },
+        },
+        previousSlot: {
+          resourceId: data.booking.resourceId,
+          startAt: new Date(origin).toISOString(),
+        },
+        lateChange: false,
+        supplementalDeposit: null,
+      });
+      const stored = await current(data, id);
+      expect(stored.claims).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            status: 'CLOSED',
+            startAt: new Date(origin),
+          }),
+          expect.objectContaining({
+            status: 'ACTIVE',
+            startAt: new Date(overlapping),
+          }),
+        ]),
+      );
+      expect(
+        stored.events.filter((event) => event.eventType === 'RESCHEDULED'),
+      ).toHaveLength(1);
+    });
+
+    it('rejects an occupied destination without altering either booking', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      await create(startingAt(data, next));
+      const before = await bookingState(data);
+      await expect(
+        workflow().executeCrm(data.context, id, request(data)),
+      ).rejects.toMatchObject({ code: 'conflict', reason: 'slot_unavailable' });
+      expect(await bookingState(data)).toEqual(before);
+    });
+
+    it('rolls back the source closure and booking update on the PostgreSQL exclusion constraint', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      const { booking } = await current(data, id);
+      if (!booking) throw new Error('Missing fixture booking');
+      const competitor = randomUUID();
+      await db.insert(bookings).values({ ...booking, id: competitor });
+      const preparer: BookingClaimPreparer = {
+        async prepare(scope, authority, requester, selection, options) {
+          const prepared = await claims.prepare(
+            scope,
+            authority,
+            requester,
+            selection,
+            options,
+          );
+          if (prepared.kind !== 'prepared') throw new Error(prepared.reason);
+          return {
+            ...prepared,
+            async acquire(writeScope, bookingId) {
+              // Simulate a writer bypassing the tenant guard after the availability check.
+              await db.insert(slotClaims).values({
+                tenantId: data.context.tenantId,
+                bookingId: competitor,
+                resourceId: prepared.resourceId,
+                startAt: prepared.startAt,
+                endAt: prepared.endAt,
+              });
+              await prepared.acquire(writeScope, bookingId);
+            },
+          };
+        },
+      };
+      const before = await current(data, id);
+      await expect(
+        workflow({ preparer }).executeCrm(data.context, id, request(data)),
+      ).rejects.toMatchObject({ code: 'conflict', reason: 'slot_unavailable' });
+      expect(await current(data, id)).toEqual(before);
+      expect((await current(data, competitor)).claims).toHaveLength(1);
+    });
+
+    it('serializes two moves with the same expected source', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      const [first, second] = await compete(
+        (transactions) =>
+          workflow({ transactions }).executeCrm(
+            data.context,
+            id,
+            request(data),
+          ),
+        () => workflow().executeCrm(data.context, id, request(data, nextAgain)),
+      );
+      expect(first.status).toBe('fulfilled');
+      expect(second).toMatchObject({
+        status: 'rejected',
+        reason: { reason: 'state_changed' },
+      });
+      expect(
+        (await current(data, id)).claims.filter(
+          (row) => row.status === 'ACTIVE',
+        ),
+      ).toMatchObject([{ startAt: new Date(next) }]);
+    });
+
+    it.each([true, false])(
+      'serializes a move and a cancellation (move first: %s)',
+      async (moveFirst) => {
+        const data = await fixture();
+        const id = await create(data);
+        const move = (transactions = runner) =>
+          workflow({ transactions }).executeCrm(
+            data.context,
+            id,
+            request(data),
+          );
+        const cancel = (transactions = runner) =>
+          new CancelBooking(
+            canChange,
+            transactions,
+            new DrizzleBookingCancellationRepository(observer),
+            async () => false,
+            () => new Date(early),
+          ).executeCrm(data.context, id, {
+            cause: 'CUSTOMER_REQUEST',
+            expectedSourceSlot: request(data).expectedSourceSlot,
+          });
+        const [winner, loser] = moveFirst
+          ? await compete(move, cancel)
+          : await compete(cancel, move);
+        expect(winner.status).toBe('fulfilled');
+        expect(loser).toMatchObject({
+          status: 'rejected',
+          reason: { reason: 'state_changed' },
+        });
+        const state = await current(data, id);
+        expect(state.booking?.status).toBe(
+          moveFirst ? 'CONFIRMED' : 'CANCELLED',
+        );
+        expect(state.events).toHaveLength(2);
+        expect(
+          state.claims.filter((row) => row.status === 'ACTIVE'),
+        ).toHaveLength(moveFirst ? 1 : 0);
+      },
+    );
+
+    it('rejects an outdated source or a customer request at appointment start', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      await expect(
+        workflow().executeCrm(data.context, id, {
+          ...request(data),
+          expectedSourceSlot: {
+            ...request(data).expectedSourceSlot,
+            startAt: late,
+          },
+        }),
+      ).rejects.toMatchObject({ reason: 'state_changed' });
+      await expect(
+        workflow({ now: origin }).executeCrm(data.context, id, request(data)),
+      ).rejects.toMatchObject({ reason: 'state_changed' });
+      expect((await current(data, id)).events).toHaveLength(1);
+    });
+
+    it.each([
+      'HOLD',
+      'PENDING_PAYMENT_REVIEW',
+      'COMPLETED',
+      'NO_SHOW',
+      'CANCELLED',
+      'EXPIRED',
+    ] as const)('returns state_changed for %s', async (status) => {
+      const data = await fixture();
+      const id = await create(data);
+      if (status === 'CANCELLED' || status === 'EXPIRED') {
+        await db
+          .update(slotClaims)
+          .set({ status: 'CLOSED', closedAt: new Date(origin) })
+          .where(
+            and(
+              eq(slotClaims.tenantId, data.context.tenantId),
+              eq(slotClaims.bookingId, id),
+            ),
+          );
+      }
+      await db
+        .update(bookings)
+        .set({
+          status,
+          origin: 'WHATSAPP',
+          createdByMembershipId: null,
+          holdExpiresAt: status === 'HOLD' ? data.booking.startAt : null,
+        })
+        .where(eq(bookings.id, id));
+      await expect(
+        workflow().executeCrm(data.context, id, request(data)),
+      ).rejects.toMatchObject({ code: 'conflict', reason: 'state_changed' });
+    });
+
+    it('returns the current booking for the same service and slot even at the limit', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      await db.insert(bookingPolicies).values({
+        tenantId: data.context.tenantId,
+        scope: 'TENANT',
+        rescheduleLimit: 0,
+      });
+      const before = await current(data, id);
+      const result = await workflow({ now: late }).executeCrm(
+        data.context,
+        id,
+        request(data, origin),
+      );
+      expect(result.booking.booking.startAt).toBe(result.previousSlot.startAt);
+      expect(result.lateChange).toBe(false);
+      expect(await current(data, id)).toEqual(before);
+    });
+
+    it('enforces the limit on the inactive origin and counts successful Admin overrides', async () => {
+      const { data, ids } = await withResources('PREFERENCE_ORDER', [0, 1]);
+      const other = ids.find((id) => id !== data.booking.resourceId)!;
+      const id = await create(data);
+      const { tenantId } = data.context;
+      await db.insert(bookingPolicies).values({
+        tenantId,
+        scope: 'RESOURCE',
+        resourceId: data.booking.resourceId,
+        rescheduleLimit: 0,
+      });
+      await db
+        .update(resources)
+        .set({ isActive: false })
+        .where(eq(resources.id, data.booking.resourceId));
+      const input = { ...request(data), resourceId: other };
+      await expect(
+        workflow().executeCrm(data.context, id, input),
+      ).rejects.toMatchObject({ reason: 'reschedule_limit_reached' });
+      const override = {
+        ...input,
+        adminException: { reason: 'Approved override' },
+      };
+      await expect(
+        workflow().executeCrm(data.context, id, override),
+      ).rejects.toMatchObject({ reason: 'admin_only' });
+      await workflow({ admin: true }).executeCrm(data.context, id, override);
+      await db.insert(bookingPolicies).values({
+        tenantId,
+        scope: 'RESOURCE',
+        resourceId: other,
+        rescheduleLimit: 1,
+      });
+      await expect(
+        workflow().executeCrm(data.context, id, {
+          ...input,
+          startAt: nextAgain,
+          expectedSourceSlot: { resourceId: other, startAt: next },
+        }),
+      ).rejects.toMatchObject({ reason: 'reschedule_limit_reached' });
+      expect(
+        (await current(data, id)).events.map((event) => event.eventType),
+      ).toEqual(
+        expect.arrayContaining([
+          'RESCHEDULED',
+          'RESCHEDULE_LIMIT_ADMIN_EXCEPTION',
+        ]),
+      );
+    });
+
+    it.each(['accepted', 'admin'] as const)(
+      'uses the original notice and records one late move (%s)',
+      async (mode) => {
+        const data = await fixture();
+        const id = await create(data);
+        const { tenantId } = data.context;
+        await db
+          .update(bookings)
+          .set({ depositRefundPolicySnapshot: 'NO_MONEY_BACK' })
+          .where(eq(bookings.id, id));
+        await db
+          .insert(bookingPolicies)
+          .values({ tenantId, scope: 'TENANT', notice: 0 });
+        await expect(
+          workflow({ now: late }).executeCrm(data.context, id, request(data)),
+        ).rejects.toMatchObject({
+          reason: 'late_change_requires_acceptance',
+          lateChange: {
+            noticeMinutes: 600,
+            depositRefundPolicy: 'NO_MONEY_BACK',
+          },
+        });
+        const accepted =
+          mode === 'accepted'
+            ? { acceptLateConsequence: true }
+            : { adminException: { reason: 'Waived' } };
+        const result = await workflow({ now: late, admin: true }).executeCrm(
+          data.context,
+          id,
+          { ...request(data), ...accepted },
+        );
+        expect(result.lateChange).toBe(true);
+        expect(result.booking.noticeMinutes).toBe(0);
+        const lateFacts = await new DrizzleBookingCancellationRepository(
+          observer,
+        ).listLateChanges(tenantId, data.booking.customerId);
+        expect(lateFacts).toMatchObject([
+          { kind: 'LATE_RESCHEDULE', bookingId: id },
+        ]);
+        const events = (await current(data, id)).events;
+        expect(
+          events.filter(
+            (row) => row.eventType === 'LATE_CHANGE_ADMIN_EXCEPTION',
+          ),
+        ).toHaveLength(mode === 'admin' ? 1 : 0);
+      },
+    );
+
+    it('moves ANY in rotation and returns the original notice on concurrent replay', async () => {
+      const {
+        data,
+        ids: [first, second],
+      } = await withResources('ROTATION', [0, 1]);
+      const id = await create(data, runner, first);
+      await db
+        .update(tenants)
+        .set({ resourceRotationCursor: first })
+        .where(eq(tenants.id, data.context.tenantId));
+      const context = {
+        customer: {
+          tenantId: data.context.tenantId,
+          requesterId: data.booking.customerId,
+          connectionId: randomUUID(),
+          conversationId: randomUUID(),
+          sourceMessageIds: [randomUUID()],
+          controlRevision: '1',
+        },
+        scope: { kind: 'RESTRICTED', resourceIds: [first, second] } as const,
+        requestId: randomUUID(),
+      };
+      const input = {
+        bookingId: id,
+        confirmationId: randomUUID(),
+        slot: {
+          startAt: next,
+          serviceId: data.booking.serviceId,
+          resource: { mode: 'ANY' as const },
+        },
+      };
+      const operation = {
+        operationId: randomUUID(),
+        inputFingerprint: 'move-any',
+      };
+      const support = {
+        ...operationStore<Parameters<ConversationalReschedule['record']>[3]>(
+          'reschedule',
+        ),
+        verifyConfirmation: vi.fn<
+          ConversationalReschedule['verifyConfirmation']
+        >(async () => ({ kind: 'verified', lateAccepted: false })),
+      } satisfies ConversationalReschedule;
+      const move = (transactions = runner) =>
+        workflow({ transactions }).executeOwn(
+          context,
+          input,
+          operation,
+          support,
+        );
+      const [winner, replay] = await compete(move, move);
+      expect(winner).toMatchObject({
+        status: 'fulfilled',
+        value: {
+          result: {
+            kind: 'ok',
+            value: { booking: { id, startAt: new Date(next).toISOString() } },
+          },
+          notice: {
+            operation: 'RESCHEDULE',
+            operationId: operation.operationId,
+          },
+        },
+      });
+      expect(replay).toEqual(winner);
+      if (winner.status !== 'fulfilled') throw winner.reason;
+      await expect(
+        workflow()
+          .forAgent(support)
+          .rescheduleOwnBooking(context, input, operation),
+      ).resolves.toEqual(winner.value.result);
+      expect(support.verifyConfirmation).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        context,
+        input,
+        operation,
+        expect.objectContaining({
+          destination: expect.objectContaining({ resourceId: second }),
+        }),
+      );
+      expect(support.record).toHaveBeenCalledTimes(1);
+      expect(await cursor(data)).toBe(second);
+      expect(
+        (await current(data, id)).claims.find(
+          (claim) => claim.status === 'ACTIVE',
+        )?.resourceId,
+      ).toBe(second);
+    });
+
+    it('rolls source, destination and rotation back after a history write failure', async () => {
+      const {
+        data,
+        ids: [first, second],
+      } = await withResources('ROTATION', [0, 1]);
+      const id = await create(data, runner, first);
+      await db
+        .update(tenants)
+        .set({ resourceRotationCursor: first })
+        .where(eq(tenants.id, data.context.tenantId));
+      const snapshot = await current(data, id);
+      const context = {
+        customer: {
+          tenantId: data.context.tenantId,
+          requesterId: data.booking.customerId,
+          connectionId: randomUUID(),
+          conversationId: randomUUID(),
+          sourceMessageIds: [],
+          controlRevision: '1',
+        },
+        scope: { kind: 'GENERAL' } as const,
+        requestId: randomUUID(),
+      };
+      const input = {
+        bookingId: id,
+        confirmationId: randomUUID(),
+        slot: {
+          startAt: next,
+          serviceId: data.booking.serviceId,
+          resource: { mode: 'ANY' as const },
+        },
+      };
+      const operation = {
+        operationId: randomUUID(),
+        inputFingerprint: 'move-retry',
+      };
+      const support = {
+        ...operationStore<Parameters<ConversationalReschedule['record']>[3]>(
+          'reschedule',
+        ),
+        verifyConfirmation: async () => ({
+          kind: 'verified' as const,
+          lateAccepted: false,
+        }),
+      };
+      const writes: BookingReschedule = {
+        lock: repository.lock.bind(repository),
+        countMoves: repository.countMoves.bind(repository),
+        stageMove: repository.stageMove.bind(repository),
+        async appendMove(scope, event) {
+          await repository.appendMove(scope, event);
+          throw new Error('history write failed');
+        },
+      };
+      await expect(
+        workflow({ writes }).executeOwn(context, input, operation, support),
+      ).rejects.toThrow('history write failed');
+      expect(await current(data, id)).toEqual(snapshot);
+      expect(await cursor(data)).toBe(first);
+      await expect(
+        workflow().executeOwn(context, input, operation, support),
+      ).resolves.toMatchObject({
+        result: { kind: 'ok' },
+      });
+      expect(await cursor(data)).toBe(second);
+    });
+
+    it('refuses a destination that requires a deposit', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      await db.insert(bookingPolicies).values({
+        tenantId: data.context.tenantId,
+        scope: 'TENANT',
+        depositMode: 'FIXED',
+        depositValue: '1500.00',
+      });
+      const before = await current(data, id);
+      await expect(
+        workflow().executeCrm(data.context, id, request(data)),
+      ).rejects.toMatchObject({ reason: 'deposit_required' });
+      expect(await current(data, id)).toEqual(before);
+    });
   });
 
   describe('booking owner reads', () => {
