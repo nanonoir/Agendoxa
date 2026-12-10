@@ -3,8 +3,8 @@
 // so outbound adapters never import `authenticated-webhook-ingress.factory.js`.
 //
 // Invariants:
-// - `capabilities.nativeHumanDetection` stays `'unqualified'` until live
-//   INT-Q-05 evidence is explicitly approved (D5-A).
+// - `capabilities.nativeHumanDetection` is `'qualified'` after live INT-Q-05 Q4
+//   qualification (31/31 turns, 0% ambiguity/FP/FN) and explicit approval (2026-12-09).
 // - Zero automatic retries, zero rerouting across connections/providers, and
 //   zero reply suppression inside transport.
 // - Conservative `rejected` vs `unknown` classification on `sendText`: never
@@ -162,6 +162,19 @@ function matchesMessageFilenameLinkage(
   return match[1] === providerMessageId.trim();
 }
 
+function isSafeWahaPathSegment(value: string): boolean {
+  if (!value || value.includes('..') || /[/?#\\]/.test(value)) {
+    return false;
+  }
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export interface WahaMessagingTransportAdapterOptions {
   readonly config: ValidatedWahaAdapterConfig;
   readonly httpClient: WahaHttpClient;
@@ -192,8 +205,9 @@ export class WahaMessagingTransportAdapter implements MessagingTransportPort {
       sessionLifecycle: 'qr_managed',
       inboundMediaDownload: options.config.inboundMediaDownload,
       statusRecovery: options.config.statusRecovery,
-      // Mandatory D5-A / ADR-0002 gate: never 'qualified' without approved live INT-Q-05.
-      nativeHumanDetection: 'unqualified',
+      // Promoted to 'qualified' after live INT-Q-05 Q4 PASS (31/31 turns, 0% ambiguity/FP/FN)
+      // and explicit product approval (2026-12-09, see docs/references/waha-gows-qualification-report.md).
+      nativeHumanDetection: 'qualified',
       webhookAuthenticationKind: 'cryptographic_signature',
       supportedMediaMimeTypes: SUPPORTED_MEDIA_MIMES,
     });
@@ -299,8 +313,8 @@ export class WahaMessagingTransportAdapter implements MessagingTransportPort {
     if (
       !isSafeWahaSessionName(session) ||
       !isSafeWahaMediaFilename(mediaRef) ||
-      !providerMessageId ||
-      !externalSenderId
+      !isSafeWahaPathSegment(providerMessageId) ||
+      !isSafeWahaPathSegment(externalSenderId)
     ) {
       return {
         kind: 'failed',
@@ -332,10 +346,30 @@ export class WahaMessagingTransportAdapter implements MessagingTransportPort {
     const path =
       `/api/files/${encodeURIComponent(session)}/${encodeURIComponent(mediaRef)}` as const;
 
-    const download = await this.httpClient.getBinary({
+    let download = await this.httpClient.getBinary({
       path,
       maxBytes: effectiveMaxBytes,
     });
+
+    // WAHA expires cached media files after WHATSAPP_FILES_LIFETIME (default 180s).
+    // On 404, re-hydrate on demand once from the exact message record and retry
+    // the bounded binary download without ever changing the validated mediaRef.
+    if (download.kind === 'failed' && download.failure.code === 'not_found') {
+      const rehydrate = await this.httpClient.requestJson({
+        method: 'GET',
+        path: `/api/${encodeURIComponent(session)}/chats/${encodeURIComponent(externalSenderId)}/messages/${encodeURIComponent(providerMessageId)}?downloadMedia=true`,
+      });
+      if (
+        rehydrate.kind === 'http' &&
+        rehydrate.status >= 200 &&
+        rehydrate.status < 300
+      ) {
+        download = await this.httpClient.getBinary({
+          path,
+          maxBytes: effectiveMaxBytes,
+        });
+      }
+    }
 
     if (download.kind === 'failed') {
       return download;
@@ -371,6 +405,15 @@ export class WahaMessagingTransportAdapter implements MessagingTransportPort {
 
     // Use deterministic chatId extracted from WAHA serialized ID, or GOWS `all`.
     const chatId = extractChatIdFromWahaMessageId(providerMessageId) ?? 'all';
+    if (
+      !isSafeWahaPathSegment(providerMessageId) ||
+      !isSafeWahaPathSegment(chatId)
+    ) {
+      return {
+        kind: 'failed',
+        failure: { code: 'invalid_response' },
+      };
+    }
     const path =
       `/api/${encodeURIComponent(session)}/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(providerMessageId)}?downloadMedia=false` as const;
 

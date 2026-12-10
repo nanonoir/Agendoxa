@@ -539,6 +539,35 @@ describe('MSG-07 human intervention, independent AI controls, LangGraph orchestr
       (baseSec + 20) * 1000 + 60 * 60_000,
     );
 
+    // 4b. Out-of-order OLDER confirmed native human reply MUST NOT shorten active deadline
+    // or roll back `lastHumanReplyAt` (ADR-0002 / ADR-0003).
+    await postWebhook({
+      event: 'message.any',
+      session: 'inst-msg07-1',
+      me: { id: '5491170000001@c.us', lid: '111100001111@lid' },
+      payload: {
+        id: `true_${senderLid}_NATIVE_OUT_OF_ORDER`,
+        timestamp: baseSec + 10,
+        from: senderLid,
+        to: null,
+        fromMe: true,
+        source: 'app',
+        body: 'Mensaje nativo retrasado fuera de orden',
+      },
+    }).expect(200);
+    const afterOutOfOrder = (
+      await dbConn.db
+        .select()
+        .from(conversations)
+        .where(eq(conversations.id, convId))
+    )[0]!;
+    expect(afterOutOfOrder.handoffExpiresAt!.getTime()).toBe(
+      afterNative2.handoffExpiresAt!.getTime(),
+    );
+    expect(afterOutOfOrder.lastHumanReplyAt!.getTime()).toBe(
+      afterNative2.lastHumanReplyAt!.getTime(),
+    );
+
     // 5. Ambiguous outbound event sets `ambiguitySuspended` WITHOUT changing handoff deadline!
     await postWebhook({
       event: 'message.any',

@@ -65,7 +65,7 @@ Designed once from MSG-04 to serve MSG-04, MSG-05, MSG-06, and MSG-07 without sc
 | Step | Local Branch | Ticket | Scope |
 |---|---|---|---|
 | 1 | `feat/112-waha-gows-adapter` | MSG-02/03 | Unified ExecPlan, normalizer fixes #1 & #2 + sanitized live-evidence regression tests, MSG-03 checkpoint doc update |
-| 2 | `feat/113a-messaging-schema-contracts` | MSG-04 | `packages/database` 8-table messaging schema + migration `0009`, PostgreSQL integration tests, `@agendoxa/shared` messaging contracts + fixtures |
+| 2 | `feat/113a-messaging-schema-contracts` | MSG-04 | `packages/database` 8-table messaging schema + migration `0009_messaging-core.sql` (reconciled on top of `origin/develop`'s `0008_booking-policy-deposit-rule.sql`), PostgreSQL integration tests, `@agendoxa/shared` messaging contracts + fixtures |
 | 3 | `feat/113b-messaging-connections-core` | MSG-04 | Domain errors, AES-256-GCM credential cipher, Drizzle connection/identity/webhook-secret repositories |
 | 4 | `feat/113c-messaging-connections-api` | MSG-04 | `ChannelConnectionsService`, HTTP controllers (`CFG-06`, `WEB-01`), `MessagingModule`, `AppModule` & module-graph wiring, PostgreSQL integration suite |
 | 5 | `feat/114a-messaging-intake-persistence` | MSG-05 | `JOB-01` external-send job kinds, raw-body capture, monotonic delivery-state engine, Drizzle intake/dispatch repository |
@@ -74,10 +74,12 @@ Designed once from MSG-04 to serve MSG-04, MSG-05, MSG-06, and MSG-07 without sc
 | 8 | `feat/115-messaging-conversations-api` | MSG-06 | Keyset cursor conversations inbox & message history, manual CRM send with `Idempotency-Key` & originating-connection enforcement, PostgreSQL integration suite |
 | 9 | `feat/116a-messaging-handoff-controls` | MSG-07 | `HandoffControlsService` & `HandoffControlsController` (global AI, per-connection controls, timed/indefinite takeover, handback, ambiguity clearance, `escalateToHuman`) |
 | 10 | `feat/116b-messaging-agent-orchestration` | MSG-07 | `MessagingAgentWorkflowModule`, `MessagingAuthorityAdapter` (`AGT-02`), `ConversationOrchestrationService`, real PostgreSQL + `pg-boss` + `CentralizedCustomerToolExecutor` integration suite, OpenAPI (`messaging-api.openapi.yaml`) |
-| 11 | `chore/116-messaging-validation-kit` | Validation Kit | Reproducible local validation bootstrap script, local test harness UI/CLI, sanitized evidence capture, unified manual validation checklist (grouping Q4, Q9, Q11 + remaining Q7/Q8/Q10 + E2E CRM/handoff checks) & safe teardown instructions |
+| 11 | `fix/116-messaging-review-remediation` | MSG-03..07 | Independent review remediation (all 3 blockers, 5 majors, 7 minors fixed) + PG18/`pg-boss` regression suite (`messaging-review-regressions.integration-spec.ts`) |
+| 12 | `chore/116-messaging-validation-kit` | Validation Kit + Live Fixes | Reproducible local validation bootstrap script, local test harness UI, sanitized evidence capture, unified manual validation checklist (`M-01..M-09` all PASS live), and live WAHA QR/media fixes (`382f0d9`, `cfc9b00`) with regression tests |
 
-## 4. Verification & Independent Review Plan
+## 4. Verification & Independent Review Status
 
-- After each branch: focused lint, typecheck, build, unit tests, PostgreSQL 18 + `pg-boss` integration tests, module-graph check, `pnpm db:check`, and `pnpm format:check`.
-- After MSG-07: full automated verification across all workspaces + independent `reviewer` subagent pass over all changes; fix all valid findings and re-verify before generating the final report and manual validation kit.
+- **Reconciliation with `origin/develop` (`1392549`):** Clean forward-merges propagated across all 12 chained branches without rewriting history; messaging migration rechained as `0009_messaging-core.sql` over develop's `0008_booking-policy-deposit-rule` (`1392549`; journal `idx` 9, snapshot `prevId` and `when` regenerated with drizzle-kit, `pnpm db:check` passes; upgrade test starts from the populated 0000..0008 chain); `problem-details.filter.ts` preserves both `RequestValidationException` and `DomainProblemException`.
+- **First independent review:** 15 findings (3 blockers, 5 majors, 7 minors) remediated in `fix/116-messaging-review-remediation` with dedicated PostgreSQL 18 + `pg-boss` regression tests.
+- **Unified live manual validation (`M-01`..`M-09`, 2026-12-09):** All 9 steps **PASS** with zero-PII sanitized evidence (`M-01` QR/WEB-01, `M-02/Q4` 31 real turns with 0% ambiguity / 0% FP / 0% FN, `M-03/Q9` 2 JPEG + 1 PDF + `maxBytes`, `M-04/Q11` visual + push, `M-05` 5s batch + 1 AI reply, `M-06` 15m takeover + permanent suppression after handback, `M-07` indefinite takeover + global AI independence + paused connection hiding WEB-01, `M-08/Q7/Q8/Q10` post-restart reconnect in 14s without QR + `recoverStatus: READ` + 0 duplicates + post-restart AI reply, `M-09` retire preserving history & freeing number). `capabilities.nativeHumanDetection` promoted to `'qualified'` upon explicit user approval (2026-12-09).
 - OpenAPI contract for `CFG-06`, `WEB-01`, and `OPE-05`: [messaging-api.openapi.yaml](../../design-docs/messaging-api.openapi.yaml).

@@ -689,4 +689,283 @@ describe('WAHA/GOWS adapters · simulated HTTP integration (MSG-03 I4)', () => {
       }
     }
   });
+
+  it('skips PUT restart when existing SCAN_QR_CODE webhook config already matches, starts STOPPED sessions, and PUTs only on drift/rotation', async () => {
+    const primary = identityAndAttributionFixtures.activePrimary;
+    let currentSecret = 'initial-hmac-secret-for-qr-regression-test';
+    let sessionStatus = 'SCAN_QR_CODE';
+    let storedWebhookKey = currentSecret;
+    let putCount = 0;
+    let startCount = 0;
+
+    const mock = await startMockWahaServer((req, res, bodyText) => {
+      if (
+        req.method === 'GET' &&
+        req.url === `/api/sessions/${primary.providerInstanceKey}`
+      ) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            name: primary.providerInstanceKey,
+            status: sessionStatus,
+            config: {
+              webhooks: [
+                {
+                  url: `http://127.0.0.1:3001/api/v1/webhooks/waha/${encodeURIComponent(primary.connectionId)}`,
+                  events: ['message.any', 'message.ack', 'session.status'],
+                  hmac: { key: storedWebhookKey },
+                },
+              ],
+            },
+          }),
+        );
+        return;
+      }
+
+      if (
+        req.method === 'PUT' &&
+        req.url === `/api/sessions/${primary.providerInstanceKey}`
+      ) {
+        putCount += 1;
+        const parsed = JSON.parse(bodyText) as {
+          config?: { webhooks?: Array<{ hmac?: { key?: string } }> };
+        };
+        storedWebhookKey = parsed.config?.webhooks?.[0]?.hmac?.key ?? '';
+        // Simulate real WAHA/GOWS behavior: PUT restarts the session into STARTING.
+        sessionStatus = 'STARTING';
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            name: primary.providerInstanceKey,
+            status: sessionStatus,
+          }),
+        );
+        return;
+      }
+
+      if (
+        req.method === 'POST' &&
+        req.url === `/api/sessions/${primary.providerInstanceKey}/start`
+      ) {
+        startCount += 1;
+        sessionStatus = 'SCAN_QR_CODE';
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            name: primary.providerInstanceKey,
+            status: sessionStatus,
+          }),
+        );
+        return;
+      }
+
+      if (
+        req.method === 'GET' &&
+        req.url === `/api/${primary.providerInstanceKey}/auth/qr?format=raw`
+      ) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ value: '2@live-qr-without-restart-loop' }));
+        return;
+      }
+
+      res.writeHead(404).end();
+    });
+    openServers.push(mock.server);
+
+    const config = validateWahaAdapterConfig({
+      baseUrl: mock.baseUrl,
+      apiKey: 'waha-test-api-key-1234567890',
+      webhookCallbackUrl: 'http://127.0.0.1:3001/api/v1/webhooks/waha',
+    });
+    const httpClient = new WahaHttpClient({ config });
+    const lifecycle = new WahaSessionLifecycleAdapter({
+      config,
+      httpClient,
+      secretResolver: {
+        resolveVerificationKeys: () => Promise.resolve([currentSecret]),
+        resolveActiveKey: () => Promise.resolve(currentSecret),
+      },
+      now: () => FIXTURE_TIMESTAMPS.receivedAt,
+    });
+
+    // 1. Existing SCAN_QR_CODE session with matching webhook config MUST NOT call PUT.
+    const ensuredQr = await lifecycle.ensureInstance({
+      tenantId: primary.tenantId,
+      connectionId: primary.connectionId,
+      providerInstanceKey: primary.providerInstanceKey,
+      webhookCredentialRef: webhookAuthenticationFixtures.primaryCredential,
+    });
+    expect(ensuredQr).toEqual({
+      kind: 'ready',
+      providerInstanceKey: primary.providerInstanceKey,
+      alreadyExisted: true,
+    });
+    expect(putCount).toBe(0);
+    expect(startCount).toBe(0);
+
+    // readQr immediately succeeds because session was NOT restarted into STARTING.
+    const qr = await lifecycle.readQr({
+      tenantId: primary.tenantId,
+      connectionId: primary.connectionId,
+      providerInstanceKey: primary.providerInstanceKey,
+    });
+    expect(qr.kind).toBe('challenge');
+    if (qr.kind === 'challenge') {
+      expect(qr.challenge.qrData).toBe('2@live-qr-without-restart-loop');
+    }
+
+    // 2. STOPPED session with matching config starts cleanly via POST /start without PUT.
+    sessionStatus = 'STOPPED';
+    const ensuredStopped = await lifecycle.ensureInstance({
+      tenantId: primary.tenantId,
+      connectionId: primary.connectionId,
+      providerInstanceKey: primary.providerInstanceKey,
+      webhookCredentialRef: webhookAuthenticationFixtures.primaryCredential,
+    });
+    expect(ensuredStopped.kind).toBe('ready');
+    expect(startCount).toBe(1);
+    expect(putCount).toBe(0);
+
+    // 3. After HMAC secret rotation, ensureInstance MUST call PUT to sync the new active key.
+    currentSecret = 'rotated-hmac-secret-for-qr-regression-test';
+    const ensuredRotated = await lifecycle.ensureInstance({
+      tenantId: primary.tenantId,
+      connectionId: primary.connectionId,
+      providerInstanceKey: primary.providerInstanceKey,
+      webhookCredentialRef: webhookAuthenticationFixtures.primaryCredential,
+    });
+    expect(ensuredRotated.kind).toBe('ready');
+    expect(putCount).toBe(1);
+    expect(storedWebhookKey).toBe(currentSecret);
+  });
+
+  it('re-hydrates expired WAHA media files on 404 via downloadMedia=true and enforces maxBytes', async () => {
+    const primary = identityAndAttributionFixtures.activePrimary;
+    const chatId = '184729104829104@lid';
+    const providerMessageId = `false_${chatId}_MEDIAEXPIRED1`;
+    const mediaRef = 'MEDIAEXPIRED1.pdf';
+    const pdfPayload = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF');
+    let hydrated = false;
+    let rehydrateCalls = 0;
+
+    const mock = await startMockWahaServer((req, res) => {
+      if (
+        req.method === 'GET' &&
+        req.url === `/api/files/${primary.providerInstanceKey}/${mediaRef}`
+      ) {
+        if (!hydrated) {
+          res.writeHead(404, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ message: 'File expired' }));
+          return;
+        }
+        res.writeHead(200, {
+          'content-type': 'application/pdf',
+          'content-length': String(pdfPayload.length),
+        });
+        res.end(pdfPayload);
+        return;
+      }
+
+      if (
+        req.method === 'GET' &&
+        req.url ===
+          `/api/${primary.providerInstanceKey}/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(providerMessageId)}?downloadMedia=true`
+      ) {
+        rehydrateCalls += 1;
+        hydrated = true;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            id: providerMessageId,
+            media: {
+              url: `http://127.0.0.1:3100/api/files/${primary.providerInstanceKey}/${mediaRef}`,
+              mimetype: 'application/pdf',
+            },
+          }),
+        );
+        return;
+      }
+
+      res.writeHead(404).end();
+    });
+    openServers.push(mock.server);
+
+    const { transport } = createHarness(mock.baseUrl);
+
+    const downloaded = await transport.readMessageMedia({
+      tenantId: primary.tenantId,
+      connectionId: primary.connectionId,
+      providerInstanceKey: primary.providerInstanceKey,
+      providerMessageId,
+      externalSenderId: chatId,
+      mediaRef,
+      maxBytes: 1024,
+    });
+    expect(rehydrateCalls).toBe(1);
+    expect(downloaded.kind).toBe('bytes');
+    if (downloaded.kind === 'bytes') {
+      expect(downloaded.declaredMimeType).toBe('application/pdf');
+      expect(Buffer.from(downloaded.bytes).equals(pdfPayload)).toBe(true);
+    }
+
+    const tooLarge = await transport.readMessageMedia({
+      tenantId: primary.tenantId,
+      connectionId: primary.connectionId,
+      providerInstanceKey: primary.providerInstanceKey,
+      providerMessageId,
+      externalSenderId: chatId,
+      mediaRef,
+      maxBytes: 8,
+    });
+    expect(tooLarge).toEqual({
+      kind: 'failed',
+      failure: { code: 'payload_too_large' },
+    });
+
+    // Cold 404 -> rehydrate -> payload_too_large in a single call.
+    hydrated = false;
+    const coldTooLarge = await transport.readMessageMedia({
+      tenantId: primary.tenantId,
+      connectionId: primary.connectionId,
+      providerInstanceKey: primary.providerInstanceKey,
+      providerMessageId,
+      externalSenderId: chatId,
+      mediaRef,
+      maxBytes: 8,
+    });
+    expect(rehydrateCalls).toBe(2);
+    expect(coldTooLarge).toEqual({
+      kind: 'failed',
+      failure: { code: 'payload_too_large' },
+    });
+
+    // Malformed '..' segments return typed failures instead of throwing.
+    expect(
+      await transport.readMessageMedia({
+        tenantId: primary.tenantId,
+        connectionId: primary.connectionId,
+        providerInstanceKey: primary.providerInstanceKey,
+        providerMessageId: 'false_184729104829104@lid_..MEDIAEXPIRED1',
+        externalSenderId: '../escape@lid',
+        mediaRef,
+        maxBytes: 1024,
+      }),
+    ).toEqual({
+      kind: 'failed',
+      failure: { code: 'not_found' },
+    });
+
+    expect(
+      await transport.recoverStatus({
+        tenantId: primary.tenantId,
+        connectionId: primary.connectionId,
+        providerInstanceKey: primary.providerInstanceKey,
+        providerMessageId: 'true_..escape@lid_MSG1',
+        correlationRef: 'corr-bad-segment',
+      }),
+    ).toEqual({
+      kind: 'failed',
+      failure: { code: 'invalid_response' },
+    });
+  });
 });

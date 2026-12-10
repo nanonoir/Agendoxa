@@ -9,6 +9,7 @@
 // - Resolves active webhook HMAC keys strictly via `WebhookSecretResolver`
 //   and never logs or returns raw secret material.
 
+import { timingSafeEqual } from 'node:crypto';
 import type {
   ConnectionState,
   EnsureInstanceCommand,
@@ -54,6 +55,51 @@ function mapSessionStatusToConnectionState(
   status: string | undefined,
 ): ConnectionState {
   return status === 'WORKING' ? 'CONNECTED' : 'DISCONNECTED';
+}
+
+function secretsMatch(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
+
+const REQUIRED_WEBHOOK_EVENTS = [
+  'message.any',
+  'message.ack',
+  'session.status',
+] as const;
+
+function hasMatchingWebhookConfig(
+  existingBody: unknown,
+  expectedUrl: string,
+  expectedKey: string,
+): boolean {
+  if (!isPlainRecord(existingBody) || !isPlainRecord(existingBody.config)) {
+    return false;
+  }
+  const webhooks = existingBody.config.webhooks;
+  if (!Array.isArray(webhooks)) {
+    return false;
+  }
+  return webhooks.some((entry) => {
+    if (!isPlainRecord(entry)) {
+      return false;
+    }
+    if (entry.url !== expectedUrl) {
+      return false;
+    }
+    const events = Array.isArray(entry.events) ? entry.events : [];
+    const hasAllEvents = REQUIRED_WEBHOOK_EVENTS.every((ev) =>
+      events.includes(ev),
+    );
+    if (!hasAllEvents) {
+      return false;
+    }
+    if (!isPlainRecord(entry.hmac) || typeof entry.hmac.key !== 'string') {
+      return false;
+    }
+    return secretsMatch(entry.hmac.key, expectedKey);
+  });
 }
 
 function buildConnectionWebhookUrl(
@@ -179,9 +225,30 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
     }
 
     if (existing.status >= 200 && existing.status < 300) {
-      // Synchronize per-connection webhook URL and active HMAC secret on existing sessions
-      // (supports secret rotation and recovers from config drift).
-      if (this.config.webhookCallbackUrl) {
+      // Only call `PUT /api/sessions/:session` when webhook config actually drifted
+      // (e.g. secret rotation or URL change): in WAHA/GOWS, `PUT` stops and restarts
+      // the session, which would drop an active `SCAN_QR_CODE` or `WORKING` session
+      // back into `STARTING`.
+      const desiredWebhooks = Array.isArray(builtConfig.config.webhooks)
+        ? (builtConfig.config.webhooks as Array<{
+            url?: string;
+            hmac?: { key?: string };
+          }>)
+        : [];
+      const expectedWebhook = desiredWebhooks[0];
+      const needsConfigSync =
+        Boolean(this.config.webhookCallbackUrl) &&
+        (!expectedWebhook?.url ||
+          !expectedWebhook.hmac?.key ||
+          !hasMatchingWebhookConfig(
+            existing.body,
+            expectedWebhook.url,
+            expectedWebhook.hmac.key,
+          ));
+
+      let currentStatus = extractSessionStatus(existing.body);
+
+      if (needsConfigSync) {
         const synced = await this.httpClient.requestJson({
           method: 'PUT',
           path: `/api/sessions/${encodeURIComponent(session)}`,
@@ -199,6 +266,26 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
             failure: mapWahaHttpStatusToFailure(
               synced.status,
               synced.retryAfterMs,
+            ),
+          };
+        }
+        currentStatus = extractSessionStatus(synced.body) ?? currentStatus;
+      }
+
+      if (currentStatus === 'STOPPED' || currentStatus === 'FAILED') {
+        const started = await this.httpClient.requestJson({
+          method: 'POST',
+          path: `/api/sessions/${encodeURIComponent(session)}/start`,
+        });
+        if (started.kind === 'network_error') {
+          return { kind: 'failed', failure: started.failure };
+        }
+        if (started.status < 200 || started.status >= 300) {
+          return {
+            kind: 'failed',
+            failure: mapWahaHttpStatusToFailure(
+              started.status,
+              started.retryAfterMs,
             ),
           };
         }
