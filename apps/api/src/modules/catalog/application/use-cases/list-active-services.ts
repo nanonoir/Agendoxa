@@ -6,6 +6,8 @@ import type {
 export interface ListActiveServicesQuery {
   /** Already resolved by the entry point (TEN-DM-07); never chosen by a client. */
   tenantId: string;
+  /** Absent for general scope; empty restricted scope yields no services. */
+  resourceIds?: readonly string[];
 }
 
 /** Thrown when a caller forgets the tenant context: a defect, not a client error. */
@@ -26,6 +28,6 @@ export class ListActiveServices {
 
   async execute(query: ListActiveServicesQuery): Promise<ActiveService[]> {
     if (!query.tenantId.trim()) throw new MissingTenantContextError();
-    return this.services.listActiveServices(query.tenantId);
+    return this.services.listActiveServices(query.tenantId, query.resourceIds);
   }
 }

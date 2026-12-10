@@ -412,7 +412,6 @@ describe('MSG-06 conversations inbox, message history, cursor pagination & CRM m
       imports: [
         AppModule,
         IdentityModule.register({
-          canonicalEmail: (email) => email.toLowerCase(),
           bcrypt: { concurrency: 1, queueSize: 4, waitMs: 1_000 },
           bcryptCost: 4,
           admission: { maxKeys: 8, maxInflight: 4, maxWaitMs: 1_000 },

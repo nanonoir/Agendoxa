@@ -3,6 +3,7 @@
 //
 // Composes a live `ConversationRuntimePort` backed by:
 // - `MessagingAuthorityAdapter` -> `CentralizedCustomerToolExecutor` (AGT-02)
+// - the four owner-backed read ports (I8); mutation ports stay unwired
 // - `MessagingArtifactStore` (`ArtifactProducer` + `DraftTextResolver`)
 // - `DurableConversationRuntime` when `AGENT_CHECKPOINT_DATABASE_URL` is configured,
 //   or `GraphConversationRuntime` with `MemorySaver` in local dev/test.
@@ -20,7 +21,26 @@ import {
   CUSTOMER_AUTHORITY_RESOLVER,
   type CustomerAuthorityResolver,
 } from '../../modules/agent/tools/authority.port.js';
+import type { CustomerToolExecutor } from '../../modules/agent/tools/contracts.js';
 import { CentralizedCustomerToolExecutor } from '../../modules/agent/tools/customer-tool-executor.js';
+import {
+  AVAILABILITY_READER,
+  type AvailabilityReader,
+} from '../../modules/bookings/contracts/availability-reader.js';
+import {
+  OWN_BOOKINGS_READER,
+  type OwnBookingsReader,
+} from '../../modules/bookings/contracts/own-bookings.js';
+import { BookingsModule } from '../../modules/bookings/index.js';
+import {
+  ACTIVE_SERVICES_READER,
+  type ActiveServicesReader,
+} from '../../modules/catalog/contracts/active-services-reader.js';
+import {
+  PUBLIC_REGULAR_HOURS_SOURCE,
+  type PublicRegularHoursSource,
+} from '../../modules/catalog/contracts/public-regular-hours.js';
+import { CatalogModule } from '../../modules/catalog/index.js';
 import {
   HandoffControlsService,
   MESSAGING_INTAKE_REPOSITORY,
@@ -28,6 +48,14 @@ import {
   OutboundDispatchService,
   type MessagingIntakeRepository,
 } from '../../modules/messaging/index.js';
+import {
+  PUBLIC_TENANT_PROFILE_READER,
+  type PublicTenantProfileReader,
+} from '../../modules/tenants/contracts/public-tenant-profile.js';
+import {
+  TENANT_DIRECTORY,
+  type TenantDirectory,
+} from '../../modules/tenants/contracts/tenant-directory.js';
 import { TenantsModule } from '../../modules/tenants/index.js';
 import {
   SCHEDULER_PORT,
@@ -40,6 +68,10 @@ import {
   type TransactionRunner,
 } from '../../platform/transactions/transaction-runner.js';
 import {
+  createAgentLiveReadPorts,
+  type AgentLiveReadPorts,
+} from './agent-live-reads.adapter.js';
+import {
   ConversationOrchestrationService,
   DRAFT_TEXT_RESOLVER,
   MessagingArtifactStore,
@@ -48,6 +80,8 @@ import {
 import { MessagingAuthorityAdapter } from './messaging-authority.adapter.js';
 
 export const CONVERSATION_RUNTIME_PORT = Symbol('CONVERSATION_RUNTIME_PORT');
+export const CUSTOMER_TOOL_EXECUTOR = Symbol('CUSTOMER_TOOL_EXECUTOR');
+const AGENT_LIVE_READ_PORTS = Symbol('AGENT_LIVE_READ_PORTS');
 const MESSAGING_ARTIFACT_STORE = Symbol('MESSAGING_ARTIFACT_STORE');
 const MESSAGING_DURABLE_RUNTIME_HANDLE = Symbol(
   'MESSAGING_DURABLE_RUNTIME_HANDLE',
@@ -58,7 +92,7 @@ interface RuntimeHandle extends OnModuleDestroy {
 }
 
 function buildWiredRuntimeHandle(
-  authority: CustomerAuthorityResolver,
+  tools: CustomerToolExecutor,
   artifacts: MessagingArtifactStore,
 ): RuntimeHandle {
   const profile = {
@@ -66,7 +100,6 @@ function buildWiredRuntimeHandle(
     model: process.env.AGENT_MODEL ?? 'scripted-v1',
     profile: process.env.AGENT_PROFILE ?? 'direct',
   };
-  const tools = new CentralizedCustomerToolExecutor({ authority, ports: {} });
   const checkpointUrl = process.env.AGENT_CHECKPOINT_DATABASE_URL?.trim();
 
   if (checkpointUrl) {
@@ -100,8 +133,50 @@ function buildWiredRuntimeHandle(
 }
 
 @Module({
-  imports: [JobsModule, TenantsModule, MessagingModule, AgentModule],
+  imports: [
+    JobsModule,
+    TenantsModule,
+    CatalogModule,
+    BookingsModule,
+    MessagingModule,
+    AgentModule,
+  ],
   providers: [
+    {
+      provide: AGENT_LIVE_READ_PORTS,
+      inject: [
+        TENANT_DIRECTORY,
+        PUBLIC_TENANT_PROFILE_READER,
+        PUBLIC_REGULAR_HOURS_SOURCE,
+        AVAILABILITY_READER,
+        OWN_BOOKINGS_READER,
+        ACTIVE_SERVICES_READER,
+      ],
+      useFactory: (
+        directory: TenantDirectory,
+        profiles: PublicTenantProfileReader,
+        regularHours: PublicRegularHoursSource,
+        availability: AvailabilityReader,
+        ownBookings: OwnBookingsReader,
+        activeServices: ActiveServicesReader,
+      ) =>
+        createAgentLiveReadPorts({
+          directory,
+          profiles,
+          regularHours,
+          availability,
+          ownBookings,
+          activeServices,
+        }),
+    },
+    {
+      provide: CUSTOMER_TOOL_EXECUTOR,
+      inject: [CUSTOMER_AUTHORITY_RESOLVER, AGENT_LIVE_READ_PORTS],
+      useFactory: (
+        authority: CustomerAuthorityResolver,
+        ports: AgentLiveReadPorts,
+      ) => new CentralizedCustomerToolExecutor({ authority, ports }),
+    },
     {
       provide: MESSAGING_ARTIFACT_STORE,
       useFactory: () => new MessagingArtifactStore(),
@@ -118,11 +193,11 @@ function buildWiredRuntimeHandle(
     },
     {
       provide: MESSAGING_DURABLE_RUNTIME_HANDLE,
-      inject: [CUSTOMER_AUTHORITY_RESOLVER, MESSAGING_ARTIFACT_STORE],
+      inject: [CUSTOMER_TOOL_EXECUTOR, MESSAGING_ARTIFACT_STORE],
       useFactory: (
-        authority: CustomerAuthorityResolver,
+        tools: CustomerToolExecutor,
         artifacts: MessagingArtifactStore,
-      ) => buildWiredRuntimeHandle(authority, artifacts),
+      ) => buildWiredRuntimeHandle(tools, artifacts),
     },
     {
       provide: CONVERSATION_RUNTIME_PORT,
@@ -165,6 +240,7 @@ function buildWiredRuntimeHandle(
   ],
   exports: [
     CUSTOMER_AUTHORITY_RESOLVER,
+    CUSTOMER_TOOL_EXECUTOR,
     CONVERSATION_RUNTIME_PORT,
     ConversationOrchestrationService,
   ],
