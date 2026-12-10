@@ -440,6 +440,8 @@ For block removal, the target workflow records a range/resource reevaluation int
 | `POST /bookings/{bookingId}/outcome-correction` | `correctBookingOutcome` | `bookings.correct_outcome` | Below; `bookings` owner command |
 | `POST /bookings/{bookingId}/remainder-walk-ins` | `createRemainderWalkIn` | `bookings.create` | Below; `workflows`, same participants as `POST /bookings` |
 
+Cancel and reschedule accept optional `expectedSourceSlot: { startAt, resourceId }` from CRM clients (RES-04a #93). If provided, both values must match the source claim inside the command transaction. A mismatch returns `409 state_changed` and the caller reloads the booking. OPE-03 sends the source slot shown to the operator.
+
 The participants follow the same-transaction effects of [modules §6.2](./modules.md#62-transactions): a booking creation includes the applied deposit snapshot, the service charge (created from the agreed price whether or not a deposit applies), any payment instruction and its notices; a cancellation its notice suppression and release intent; a reschedule its charge correction and notices. Whether a participant has work to do depends on the request (for example, no deposit instruction without a deposit; the charge exists either way, so the financial state still shows the amount owed); the coordinator is the same.
 
 *Proposed 2026-12-07 (MSG-01, [API-DM-27](#api-dm-27-channel-scope-handoff-and-internal-notices-stay-outside-new-http-routes)):* `notifications` on these booking commands is not a separate WhatsApp confirmation and not the professional internal notice. The HTTP result is the visual confirmation of a personnel command. Reminder suppression stays a deferred constraint and does not activate a WhatsApp send. The internal notice for a successful automatic create, cancel or reschedule is projected after the commit and cannot roll the command back.
@@ -512,7 +514,7 @@ CRM access requires an active tenant membership and `schedule.view`. A missing/f
 
 **`POST /bookings/{id}/cancel` — CU-08.**
 
-- **Input:** `cause` (`CUSTOMER_REQUEST` or `BUSINESS_OPERATIONAL`); `reason`, required for a business cause (`400` otherwise, BR-CAN-06); `acceptLateConsequence`; optional `adminException`.
+- **Input:** `cause` (`CUSTOMER_REQUEST` or `BUSINESS_OPERATIONAL`); `reason`, required for a business cause and must contain at least one non-whitespace character (`400` otherwise, BR-CAN-06); `acceptLateConsequence`; optional `adminException`.
 - **Allowed from** `HOLD`, `PENDING_PAYMENT_REVIEW` and `CONFIRMED`, including partial-deposit waiting; any other status returns `409 state_changed`. Cancelling a `HOLD` from the CRM follows the proposal in [INV §2.1](../product-specs/uc-03/invariants.md#21-allowed-transitions).
 - **Late changes:** a customer-requested cancellation inside the notice window needs `acceptLateConsequence: true` or an Admin exception; otherwise `422 late_change_requires_acceptance` with the `lateChange` details. The executed change records one late cancellation (BR-CLI-12). A business-caused cancellation never counts as a late change.
 - **Effects:** releases the slot at once and suppresses reminders, while any review or refund continues separately (BR-CAN-04); never moves money. The response is the cancelled `BookingDetail`, composed after the commit because its deposit fields need `payments` facts ([API-DM-25](#api-dm-25-a-response-carries-another-owners-facts-only-if-it-is-composed-above-the-owners)).
