@@ -71,3 +71,5 @@ Sin merge, push, issue/Project ni activación productiva con este cierre de alca
 | IAM-01 CLI | `feat/30-operator-cli-d1` | `37c4b3f` |
 
 Los cortes posteriores se conservan en ramas `*-d1`, hasta `feat/84-live-business-profile-crm-d1`. Los seis publicados #193–#198 conservan sus puntas originales. La numeración `0008`–`0012` describe esta copia, no una reserva en remoto ni autorización de publicación.
+
+> Numeración D2 (2026-12-10): al integrar `develop` `488b539`, la cadena propia se regeneró con el mismo SQL como `0010_permission-catalog`, `0011_http-idempotency`, `0012_administrative-audit`, `0013_users-email-case-insensitive` y `0014_tenant-manage-permission`. Los números, SHA y ramas de arriba son la evidencia fechada de D1A.
