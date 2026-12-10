@@ -12,7 +12,12 @@ import {
   PERMISSION_CHECKER,
   type PermissionChecker,
 } from '../../platform/context/tenant-context.js';
-import { JobsModule } from '../../platform/jobs/jobs.module.js';
+import { JobsModule, PG_BOSS_WORKER } from '../../platform/jobs/jobs.module.js';
+import {
+  SCHEDULER_PORT,
+  type SchedulerPort,
+} from '../../platform/jobs/index.js';
+import type { PgBossWorkerService } from '../../platform/jobs/pg-boss-worker.service.js';
 import {
   TRANSACTION_RUNNER,
   type TransactionRunner,
@@ -25,8 +30,10 @@ import {
   MESSAGING_REQUEST_CONTEXT,
 } from './adapters/in/http/messaging-request-context.js';
 import { PublicWhatsappLinksController } from './adapters/in/http/public-whatsapp-links.controller.js';
+import { WahaWebhookController } from './adapters/in/http/waha-webhook.controller.js';
 import { DrizzleChannelConnectionRepository } from './adapters/out/persistence/drizzle-channel-connection.repository.js';
 import { DrizzleCustomerIdentityAdapter } from './adapters/out/persistence/drizzle-customer-identity.adapter.js';
+import { DrizzleMessagingIntakeRepository } from './adapters/out/persistence/drizzle-messaging-intake.repository.js';
 import { DrizzleWebhookSecretResolver } from './adapters/out/persistence/drizzle-webhook-secret-resolver.js';
 import {
   AesGcmCredentialCipher,
@@ -45,12 +52,19 @@ import {
   CHANNEL_CONNECTION_REPOSITORY,
   type ChannelConnectionRepository,
 } from './application/ports/channel-connection.repository.js';
-import { CUSTOMER_IDENTITY_PORT } from './application/ports/customer-identity.port.js';
+import {
+  CUSTOMER_IDENTITY_PORT,
+  type CustomerIdentityPort,
+} from './application/ports/customer-identity.port.js';
 import {
   MESSAGING_AUDIT_WRITER,
   NoopMessagingAuditWriter,
   type MessagingAuditWriter,
 } from './application/ports/messaging-audit.port.js';
+import {
+  MESSAGING_INTAKE_REPOSITORY,
+  type MessagingIntakeRepository,
+} from './application/ports/messaging-intake.repository.js';
 import {
   MESSAGING_PRESENCE_PORT,
   MESSAGING_SESSION_LIFECYCLE_PORT,
@@ -60,6 +74,9 @@ import {
   type MessagingTransportPort,
 } from './application/ports/index.js';
 import { ChannelConnectionsService } from './application/use-cases/channel-connections.service.js';
+import { MessagingWorkerService } from './application/use-cases/messaging-worker.service.js';
+import { OutboundDispatchService } from './application/use-cases/outbound-dispatch.service.js';
+import { WebhookIntakeService } from './application/use-cases/webhook-intake.service.js';
 
 const DEV_ONLY_FALLBACK_CREDENTIALS_KEY =
   '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff';
@@ -82,9 +99,12 @@ function resolveCredentialCipher(): CredentialCipher {
     return new AesGcmCredentialCipher(configured);
   }
   if (process.env.NODE_ENV === 'production') {
-    throw new Error(
-      'MESSAGING_CREDENTIALS_KEY is required in production to encrypt webhook credentials',
-    );
+    const missing = (): never => {
+      throw new Error(
+        'MESSAGING_CREDENTIALS_KEY is required in production to encrypt webhook credentials',
+      );
+    };
+    return { encrypt: missing, decrypt: missing };
   }
   return new AesGcmCredentialCipher(DEV_ONLY_FALLBACK_CREDENTIALS_KEY);
 }
@@ -123,7 +143,11 @@ function buildOptionalWahaBundle(
 
 @Module({
   imports: [DatabaseModule, JobsModule, TenantsModule],
-  controllers: [ChannelConnectionsController, PublicWhatsappLinksController],
+  controllers: [
+    ChannelConnectionsController,
+    PublicWhatsappLinksController,
+    WahaWebhookController,
+  ],
   providers: [
     {
       provide: CREDENTIAL_CIPHER,
@@ -134,6 +158,12 @@ function buildOptionalWahaBundle(
       inject: [DATABASE_CONNECTION],
       useFactory: (connection: DatabaseConnection) =>
         new DrizzleChannelConnectionRepository(connection.db),
+    },
+    {
+      provide: MESSAGING_INTAKE_REPOSITORY,
+      inject: [DATABASE_CONNECTION],
+      useFactory: (connection: DatabaseConnection) =>
+        new DrizzleMessagingIntakeRepository(connection.db),
     },
     {
       provide: CUSTOMER_IDENTITY_PORT,
@@ -219,10 +249,84 @@ function buildOptionalWahaBundle(
           sessionLifecycle,
         ),
     },
+    {
+      provide: WebhookIntakeService,
+      inject: [
+        TRANSACTION_RUNNER,
+        CHANNEL_CONNECTION_REPOSITORY,
+        MESSAGING_INTAKE_REPOSITORY,
+        CUSTOMER_IDENTITY_PORT,
+        SCHEDULER_PORT,
+        MESSAGING_TRANSPORT_PORT,
+      ],
+      useFactory: (
+        transactions: TransactionRunner,
+        connections: ChannelConnectionRepository,
+        intake: MessagingIntakeRepository,
+        customerIdentity: CustomerIdentityPort,
+        scheduler: SchedulerPort,
+        transport: MessagingTransportPort | null,
+      ) =>
+        new WebhookIntakeService(
+          transactions,
+          connections,
+          intake,
+          customerIdentity,
+          scheduler,
+          transport,
+        ),
+    },
+    {
+      provide: OutboundDispatchService,
+      inject: [
+        TRANSACTION_RUNNER,
+        MESSAGING_INTAKE_REPOSITORY,
+        SCHEDULER_PORT,
+        MESSAGING_TRANSPORT_PORT,
+      ],
+      useFactory: (
+        transactions: TransactionRunner,
+        intake: MessagingIntakeRepository,
+        scheduler: SchedulerPort,
+        transport: MessagingTransportPort | null,
+      ) =>
+        new OutboundDispatchService(transactions, intake, scheduler, transport),
+    },
+    {
+      provide: MessagingWorkerService,
+      inject: [
+        PG_BOSS_WORKER,
+        TRANSACTION_RUNNER,
+        MESSAGING_INTAKE_REPOSITORY,
+        SCHEDULER_PORT,
+        OutboundDispatchService,
+        MESSAGING_AUDIT_WRITER,
+      ],
+      useFactory: (
+        worker: PgBossWorkerService | null,
+        transactions: TransactionRunner,
+        intake: MessagingIntakeRepository,
+        scheduler: SchedulerPort,
+        outbound: OutboundDispatchService,
+        audit: MessagingAuditWriter,
+      ) =>
+        new MessagingWorkerService(
+          worker,
+          transactions,
+          intake,
+          scheduler,
+          outbound,
+          audit,
+        ),
+    },
   ],
   exports: [
     ChannelConnectionsService,
+    WebhookIntakeService,
+    OutboundDispatchService,
+    MessagingWorkerService,
     CHANNEL_CONNECTION_REPOSITORY,
+    MESSAGING_INTAKE_REPOSITORY,
     CUSTOMER_IDENTITY_PORT,
     CREDENTIAL_CIPHER,
     MESSAGING_AUDIT_WRITER,
