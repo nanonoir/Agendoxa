@@ -4,6 +4,7 @@ export {
   MESSAGING_PERMISSIONS,
   toChannelConnectionDto,
 } from './application/use-cases/channel-connections.service.js';
+export { ConversationsService } from './application/use-cases/conversations.service.js';
 export {
   CONVERSATION_DEBOUNCE_WINDOW_MS,
   WebhookIntakeService,
@@ -16,6 +17,7 @@ export {
 export { MessagingWorkerService } from './application/use-cases/messaging-worker.service.js';
 export * from './application/ports/index.js';
 export * from './application/ports/channel-connection.repository.js';
+export * from './application/ports/conversations-query.repository.js';
 export * from './application/ports/customer-identity.port.js';
 export * from './application/ports/messaging-audit.port.js';
 export * from './application/ports/messaging-intake.repository.js';

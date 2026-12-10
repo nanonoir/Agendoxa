@@ -24,6 +24,7 @@ import {
 } from '../../platform/transactions/transaction-runner.js';
 import { TenantsModule } from '../tenants/index.js';
 import { ChannelConnectionsController } from './adapters/in/http/channel-connections.controller.js';
+import { ConversationsController } from './adapters/in/http/conversations.controller.js';
 import {
   DrizzleMessagingPermissionChecker,
   DrizzleSessionMessagingRequestContext,
@@ -32,6 +33,7 @@ import {
 import { PublicWhatsappLinksController } from './adapters/in/http/public-whatsapp-links.controller.js';
 import { WahaWebhookController } from './adapters/in/http/waha-webhook.controller.js';
 import { DrizzleChannelConnectionRepository } from './adapters/out/persistence/drizzle-channel-connection.repository.js';
+import { DrizzleConversationsQueryRepository } from './adapters/out/persistence/drizzle-conversations-query.repository.js';
 import { DrizzleCustomerIdentityAdapter } from './adapters/out/persistence/drizzle-customer-identity.adapter.js';
 import { DrizzleMessagingIntakeRepository } from './adapters/out/persistence/drizzle-messaging-intake.repository.js';
 import { DrizzleWebhookSecretResolver } from './adapters/out/persistence/drizzle-webhook-secret-resolver.js';
@@ -52,6 +54,10 @@ import {
   CHANNEL_CONNECTION_REPOSITORY,
   type ChannelConnectionRepository,
 } from './application/ports/channel-connection.repository.js';
+import {
+  CONVERSATIONS_QUERY_REPOSITORY,
+  type ConversationsQueryRepository,
+} from './application/ports/conversations-query.repository.js';
 import {
   CUSTOMER_IDENTITY_PORT,
   type CustomerIdentityPort,
@@ -74,6 +80,7 @@ import {
   type MessagingTransportPort,
 } from './application/ports/index.js';
 import { ChannelConnectionsService } from './application/use-cases/channel-connections.service.js';
+import { ConversationsService } from './application/use-cases/conversations.service.js';
 import { MessagingWorkerService } from './application/use-cases/messaging-worker.service.js';
 import { OutboundDispatchService } from './application/use-cases/outbound-dispatch.service.js';
 import { WebhookIntakeService } from './application/use-cases/webhook-intake.service.js';
@@ -145,6 +152,7 @@ function buildOptionalWahaBundle(
   imports: [DatabaseModule, JobsModule, TenantsModule],
   controllers: [
     ChannelConnectionsController,
+    ConversationsController,
     PublicWhatsappLinksController,
     WahaWebhookController,
   ],
@@ -158,6 +166,10 @@ function buildOptionalWahaBundle(
       inject: [DATABASE_CONNECTION],
       useFactory: (connection: DatabaseConnection) =>
         new DrizzleChannelConnectionRepository(connection.db),
+    },
+    {
+      provide: CONVERSATIONS_QUERY_REPOSITORY,
+      useFactory: () => new DrizzleConversationsQueryRepository(),
     },
     {
       provide: MESSAGING_INTAKE_REPOSITORY,
@@ -293,6 +305,33 @@ function buildOptionalWahaBundle(
         new OutboundDispatchService(transactions, intake, scheduler, transport),
     },
     {
+      provide: ConversationsService,
+      inject: [
+        TRANSACTION_RUNNER,
+        PERMISSION_CHECKER,
+        CONVERSATIONS_QUERY_REPOSITORY,
+        MESSAGING_INTAKE_REPOSITORY,
+        OutboundDispatchService,
+        SCHEDULER_PORT,
+      ],
+      useFactory: (
+        transactions: TransactionRunner,
+        permissions: PermissionChecker,
+        queries: ConversationsQueryRepository,
+        intake: MessagingIntakeRepository,
+        outbound: OutboundDispatchService,
+        scheduler: SchedulerPort,
+      ) =>
+        new ConversationsService(
+          transactions,
+          permissions,
+          queries,
+          intake,
+          outbound,
+          scheduler,
+        ),
+    },
+    {
       provide: MessagingWorkerService,
       inject: [
         PG_BOSS_WORKER,
@@ -322,10 +361,12 @@ function buildOptionalWahaBundle(
   ],
   exports: [
     ChannelConnectionsService,
+    ConversationsService,
     WebhookIntakeService,
     OutboundDispatchService,
     MessagingWorkerService,
     CHANNEL_CONNECTION_REPOSITORY,
+    CONVERSATIONS_QUERY_REPOSITORY,
     MESSAGING_INTAKE_REPOSITORY,
     CUSTOMER_IDENTITY_PORT,
     CREDENTIAL_CIPHER,
