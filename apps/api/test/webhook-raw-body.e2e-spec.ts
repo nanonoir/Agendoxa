@@ -77,10 +77,12 @@ describe('Webhook raw-body ceiling over HTTP', () => {
       .ok(() => true);
 
     expect(response.status).toBe(413);
-    expect(response.headers['x-request-id']).not.toBe('not valid!');
-    expect(response.headers['x-request-id']).toBe(
-      JSON.parse(response.text).requestId,
+    const problem = problemSchema.parse(JSON.parse(response.text));
+    expect(problem.requestId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
     );
+    expect(problem.requestId).not.toBe('00000000-0000-4000-8000-000000000000');
+    expect(response.headers['x-request-id']).toBe(problem.requestId);
   });
 
   it('accepts a body under the ceiling', async () => {
