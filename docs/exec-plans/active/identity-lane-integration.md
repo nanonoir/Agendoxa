@@ -12,23 +12,23 @@ Agotar el trabajo local verificable de IAM-01/02/03/04/05, PLT-01 y AUD-01, sin 
 - Revalidación habitual antes de merge: Node `24.23.0`, PostgreSQL 18, instalación frozen, builds, checks y suites proporcionales al corte; `db:check` y `git diff --check` cuando haya esquema.
 - No modificar issues, Project ni despliegues desde este carril salvo instrucción explícita. Objetivo ~1.500, máximo 2.000 líneas manuales (código/pruebas/SQL) por PR; docs, metadata y lockfiles aparte.
 
-### Propuesta de publicación D2 (no autorizada)
+### Publicación D2 (autorizada y abierta, sin merge)
 
 Stack encadenado: cada PR con base = cabeza del anterior; el primero parte de la rama de #198 (`feat/30-operator-cli-publish`). Conteos manuales = código, pruebas y SQL.
 
 | Id | Rama | Cabeza | ~Líneas | Ticket / nota |
 |---|---|---|---|---|
-| A | `docs/30-operator-pilot-runbook-d2` | `420ef65` | 746 | #81 / #85 / #30 — adopción Catalog, purga, runbook |
-| B | `feat/82-identity-runtime-d2` | `f3e01bc` | 582 | #82 |
-| C | `feat/83-staff-contracts-and-context-d2` | `0a32ce3` | 1053 | #83 |
-| D | `feat/83-audited-role-admin-d2` | `3d96cf8` | 1652 | #83 |
-| E | `feat/83-membership-http-d2` | `8842e58` | 910 | #83 |
-| F | `feat/83-staff-crm-d2` | `31aee30` | 1334 | #82 / #83 web |
-| G | `feat/84-tenant-profile-d2` | `34a40bd` | 1035 | #84 — migración `0014` |
-| H | `feat/84-public-regular-hours-d2` | `8e6763c` | 1048 | #84 |
-| I | `feat/84-public-profile-cta-d2` | punta de rama tras [cierre D2](../completed/identity-d2-reconciliation.md); código en `8305173` | 779 manual (código/pruebas/SQL, sin docs) | #84 — CTA y landing |
+| A · [#230](https://github.com/nanonoir/Agendoxa/pull/230) | `docs/30-operator-pilot-runbook-d2` | `420ef65` | 746 | #81 / #85 / #30 — adopción Catalog, purga, runbook |
+| B · [#231](https://github.com/nanonoir/Agendoxa/pull/231) | `feat/82-identity-runtime-d2` | `f3e01bc` | 582 | #82 |
+| C · [#232](https://github.com/nanonoir/Agendoxa/pull/232) | `feat/83-staff-contracts-and-context-d2` | `0a32ce3` | 1053 | #83 |
+| D · [#233](https://github.com/nanonoir/Agendoxa/pull/233) | `feat/83-audited-role-admin-d2` | `3d96cf8` | 1652 | #83 |
+| E · [#234](https://github.com/nanonoir/Agendoxa/pull/234) | `feat/83-membership-http-d2` | `8842e58` | 910 | #83 |
+| F · [#235](https://github.com/nanonoir/Agendoxa/pull/235) | `feat/83-staff-crm-d2` | `31aee30` | 1334 | #82 / #83 web |
+| G · [#236](https://github.com/nanonoir/Agendoxa/pull/236) | `feat/84-tenant-profile-d2` | `34a40bd` | 1035 | #84 — migración `0014` |
+| H · [#237](https://github.com/nanonoir/Agendoxa/pull/237) | `feat/84-public-regular-hours-d2` | `8e6763c` | 1048 | #84 |
+| I · [#238](https://github.com/nanonoir/Agendoxa/pull/238) | `feat/84-public-profile-cta-d2` | punta de rama tras [cierre D2](../completed/identity-d2-reconciliation.md); código en `8305173` | 779 manual (código/pruebas/SQL, sin docs) | #84 — CTA y landing |
 
-Rama independiente recomendada **antes** del stack (base `develop`, no encadenada): `fix/115-messaging-session-digest` `bb9f8f0` (~84 líneas) — digest de sesión alineado con Identity; defecto preexistente en `develop`; re-revisión focal **PASS**; requiere revisión del carril Mensajería.
+PR independiente [#229](https://github.com/nanonoir/Agendoxa/pull/229), recomendado **antes** del stack (base `develop`, no encadenada): `fix/115-messaging-session-digest` `bb9f8f0` (~84 líneas) — digest de sesión alineado con Identity; defecto preexistente en `develop`; re-revisión focal **PASS**; requiere revisión del carril Mensajería.
 
 La evidencia D1A en [identity-d1-reconciliation.md](../completed/identity-d1-reconciliation.md) no se modifica (numeración `0008`–`0012` y ramas `*-d1` / `*-ready`).
 
@@ -50,7 +50,7 @@ Por corte: Implementer, Reviewer independiente, corrección y revalidación cuan
 
 Primer corte local (historial pre-D2): `feat/81-catalog-authority-adoption`, parte de `3a31bfe`. Reviewer **PASS** en Node `24.23.0` y PG `18.7`: 29 integraciones y 9 pruebas de grafo. La sonda de Nest comprobó una única instancia de Identity al compartir el mismo objeto de `IdentityModule.register()`, y rechazo de la composición si falta HTTP.
 
-Cadena D2 local validada hasta IAM-05 CTA: autovalidación en `f18e2a8` (739 unit, 29 E2E, 124 DB, 264 API integration, 62 web; upgrade `0009`→`0014`) y revisión independiente con navegador real **PASS** tras remedación (`8305173` en `feat/84-public-profile-cta-d2`). La propuesta de publicación A–I arriba **no está autorizada** hasta aprobación explícita.
+Cadena D2 local validada hasta IAM-05 CTA: autovalidación en `f18e2a8` (739 unit, 29 E2E, 124 DB, 264 API integration, 62 web; upgrade `0009`→`0014`) y revisión independiente con navegador real **PASS** tras remedación (`8305173` en `feat/84-public-profile-cta-d2`). La publicación A–I (#230–#238) y #229 está autorizada y abierta; integrar requiere aprobación y autorización de merge.
 
 D1A–D4A se preservan. Siguiente corte: purga TD-08 mediante mantenimiento de plataforma, por lotes con límite temporal y de filas, sin borrar replay vigente ni introducir un scheduler paralelo; proveer la invocación para planificación operativa externa, sin instalarla en un entorno real.
 
