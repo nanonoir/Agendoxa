@@ -70,8 +70,9 @@ const databasePackage = fileURLToPath(
 );
 
 function makeSessionCredentials() {
-  const token = randomBytes(32).toString('base64url');
-  const tokenDigest = createHash('sha256').update(token, 'utf8').digest('hex');
+  const rawToken = randomBytes(32);
+  const token = rawToken.toString('base64url');
+  const tokenDigest = createHash('sha256').update(rawToken).digest('hex');
   const csrfToken = randomBytes(32).toString('base64url');
   return { token, tokenDigest, csrfToken };
 }

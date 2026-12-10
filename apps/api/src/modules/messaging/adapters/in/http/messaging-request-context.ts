@@ -51,15 +51,16 @@ function parseCookieHeader(
     }
     const name = trimmed.slice(0, eqIndex).trim();
     if (name === cookieName) {
-      const value = trimmed.slice(eqIndex + 1).trim();
-      return value.length > 0 ? value : undefined;
+      return trimmed.slice(eqIndex + 1).trim();
     }
   }
   return undefined;
 }
 
-function sha256Hex(value: string): string {
-  return createHash('sha256').update(value, 'utf8').digest('hex');
+function sessionTokenDigest(token: string): string | null {
+  const raw = Buffer.from(token, 'base64url');
+  if (raw.length !== 32 || raw.toString('base64url') !== token) return null;
+  return createHash('sha256').update(raw).digest('hex');
 }
 
 function timingSafeEqualsUtf8(a: string, b: string): boolean {
@@ -105,11 +106,14 @@ export class DrizzleSessionMessagingRequestContext implements MessagingRequestCo
     }
 
     const token = parseCookieHeader(request.header('cookie'), this.cookieName);
-    if (!token) {
+    if (token === undefined) {
       throw new DomainProblemException(401, 'session_missing');
     }
 
-    const tokenDigest = sha256Hex(token);
+    const tokenDigest = sessionTokenDigest(token);
+    if (!tokenDigest) {
+      throw new DomainProblemException(401, 'session_invalid');
+    }
     const now = this.now();
     const sessionRows = await this.db
       .select({
