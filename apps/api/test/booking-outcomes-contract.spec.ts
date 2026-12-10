@@ -78,6 +78,8 @@ describe('RES-04b booking outcome contracts', () => {
     for (const value of [
       outcome,
       { ...outcome, reason: '' },
+      { ...outcome, reason: ' \t ' },
+      { ...outcome, reason: 'Reason\u0000' },
       { ...outcome, reason: null },
       { ...outcome, reason: reason + 'a' },
       { ...outcome, reason: 'Updated', expectedOutcome: 'NO_SHOW' },
