@@ -1,5 +1,5 @@
 {
-  "id": "f5cffa28-5eaa-4c2a-8ada-82168bfdbce5",
+  "id": "a64f6f58-145b-4864-a717-e3b9fd76b323",
   "prevId": "58904e33-99b2-4a0d-870b-d9f530974436",
   "version": "7",
   "dialect": "postgresql",
@@ -47,10 +47,10 @@
       "uniqueConstraints": {
         "permissions_key_unique": {
           "name": "permissions_key_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "key"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -92,43 +92,43 @@
         "role_permissions_tenant_id_tenants_id_fk": {
           "name": "role_permissions_tenant_id_tenants_id_fk",
           "tableFrom": "role_permissions",
+          "tableTo": "tenants",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "tenants",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "role_permissions_permission_id_permissions_id_fk": {
           "name": "role_permissions_permission_id_permissions_id_fk",
           "tableFrom": "role_permissions",
+          "tableTo": "permissions",
           "columnsFrom": [
             "permission_id"
           ],
-          "tableTo": "permissions",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "role_permissions_role_same_tenant_fk": {
           "name": "role_permissions_role_same_tenant_fk",
           "tableFrom": "role_permissions",
+          "tableTo": "roles",
           "columnsFrom": [
             "tenant_id",
             "role_id"
           ],
-          "tableTo": "roles",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -222,44 +222,44 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"roles\".\"system_key\" IS NOT NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "roles_tenant_id_tenants_id_fk": {
           "name": "roles_tenant_id_tenants_id_fk",
           "tableFrom": "roles",
+          "tableTo": "tenants",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "tenants",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "roles_tenant_id_id_key": {
           "name": "roles_tenant_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "roles_tenant_name_key": {
           "name": "roles_tenant_name_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "name"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -338,62 +338,62 @@
         "tenant_memberships_tenant_id_tenants_id_fk": {
           "name": "tenant_memberships_tenant_id_tenants_id_fk",
           "tableFrom": "tenant_memberships",
+          "tableTo": "tenants",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "tenants",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "tenant_memberships_user_id_users_id_fk": {
           "name": "tenant_memberships_user_id_users_id_fk",
           "tableFrom": "tenant_memberships",
+          "tableTo": "users",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "tenant_memberships_role_same_tenant_fk": {
           "name": "tenant_memberships_role_same_tenant_fk",
           "tableFrom": "tenant_memberships",
+          "tableTo": "roles",
           "columnsFrom": [
             "tenant_id",
             "role_id"
           ],
-          "tableTo": "roles",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "tenant_memberships_tenant_id_id_key": {
           "name": "tenant_memberships_tenant_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "tenant_memberships_tenant_user_key": {
           "name": "tenant_memberships_tenant_user_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "user_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -516,27 +516,27 @@
         "tenants_resource_cursor_same_tenant_fk": {
           "name": "tenants_resource_cursor_same_tenant_fk",
           "tableFrom": "tenants",
+          "tableTo": "resources",
           "columnsFrom": [
             "id",
             "resource_rotation_cursor"
           ],
-          "tableTo": "resources",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "tenants_slug_unique": {
           "name": "tenants_slug_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "slug"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -605,24 +605,24 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "user_sessions_user_id_users_id_fk": {
           "name": "user_sessions_user_id_users_id_fk",
           "tableFrom": "user_sessions",
+          "tableTo": "users",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -702,10 +702,10 @@
       "uniqueConstraints": {
         "users_email_unique": {
           "name": "users_email_unique",
+          "nullsNotDistinct": false,
           "columns": [
             "email"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -816,36 +816,36 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"customers\".\"phone\" IS NOT NULL",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "customers_tenant_id_tenants_id_fk": {
           "name": "customers_tenant_id_tenants_id_fk",
           "tableFrom": "customers",
+          "tableTo": "tenants",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "tenants",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "customers_tenant_id_id_key": {
           "name": "customers_tenant_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -947,35 +947,35 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "resources_tenant_id_tenants_id_fk": {
           "name": "resources_tenant_id_tenants_id_fk",
           "tableFrom": "resources",
+          "tableTo": "tenants",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "tenants",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "resources_tenant_id_id_key": {
           "name": "resources_tenant_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1035,54 +1035,54 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "service_resources_tenant_id_tenants_id_fk": {
           "name": "service_resources_tenant_id_tenants_id_fk",
           "tableFrom": "service_resources",
+          "tableTo": "tenants",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "tenants",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "service_resources_service_same_tenant_fk": {
           "name": "service_resources_service_same_tenant_fk",
           "tableFrom": "service_resources",
+          "tableTo": "services",
           "columnsFrom": [
             "tenant_id",
             "service_id"
           ],
-          "tableTo": "services",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "service_resources_resource_same_tenant_fk": {
           "name": "service_resources_resource_same_tenant_fk",
           "tableFrom": "service_resources",
+          "tableTo": "resources",
           "columnsFrom": [
             "tenant_id",
             "resource_id"
           ],
-          "tableTo": "resources",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1180,35 +1180,35 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "services_tenant_id_tenants_id_fk": {
           "name": "services_tenant_id_tenants_id_fk",
           "tableFrom": "services",
+          "tableTo": "tenants",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "tenants",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "services_tenant_id_id_key": {
           "name": "services_tenant_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1258,6 +1258,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -1285,10 +1291,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"availability_calendars\".\"scope\" = 'TENANT'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "availability_calendars_resource_scope_key": {
           "name": "availability_calendars_resource_scope_key",
@@ -1307,51 +1313,51 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "where": "\"availability_calendars\".\"scope\" = 'RESOURCE' AND \"availability_calendars\".\"archived_at\" IS NULL",
+          "concurrently": false,
           "method": "btree",
-          "where": "\"availability_calendars\".\"scope\" = 'RESOURCE'",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "availability_calendars_tenant_id_tenants_id_fk": {
           "name": "availability_calendars_tenant_id_tenants_id_fk",
           "tableFrom": "availability_calendars",
+          "tableTo": "tenants",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "tenants",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "availability_calendars_resource_same_tenant_fk": {
           "name": "availability_calendars_resource_same_tenant_fk",
           "tableFrom": "availability_calendars",
+          "tableTo": "resources",
           "columnsFrom": [
             "tenant_id",
             "resource_id"
           ],
-          "tableTo": "resources",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "availability_calendars_tenant_id_id_key": {
           "name": "availability_calendars_tenant_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1359,6 +1365,10 @@
         "availability_calendars_scope_target": {
           "name": "availability_calendars_scope_target",
           "value": "(\"availability_calendars\".\"scope\" = 'TENANT' AND \"availability_calendars\".\"resource_id\" IS NULL) OR (\"availability_calendars\".\"scope\" = 'RESOURCE' AND \"availability_calendars\".\"resource_id\" IS NOT NULL)"
+        },
+        "availability_calendars_archive_resource_only": {
+          "name": "availability_calendars_archive_resource_only",
+          "value": "\"availability_calendars\".\"scope\" = 'RESOURCE' OR \"availability_calendars\".\"archived_at\" IS NULL"
         }
       },
       "isRLSEnabled": false
@@ -1417,6 +1427,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "removed_at": {
+          "name": "removed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "removed_by_membership_id": {
+          "name": "removed_by_membership_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -1437,56 +1459,71 @@
         "availability_exceptions_tenant_id_tenants_id_fk": {
           "name": "availability_exceptions_tenant_id_tenants_id_fk",
           "tableFrom": "availability_exceptions",
+          "tableTo": "tenants",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "tenants",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "availability_exceptions_calendar_same_tenant_fk": {
           "name": "availability_exceptions_calendar_same_tenant_fk",
           "tableFrom": "availability_exceptions",
+          "tableTo": "availability_calendars",
           "columnsFrom": [
             "tenant_id",
             "calendar_id"
           ],
-          "tableTo": "availability_calendars",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "availability_exceptions_author_same_tenant_fk": {
           "name": "availability_exceptions_author_same_tenant_fk",
           "tableFrom": "availability_exceptions",
+          "tableTo": "tenant_memberships",
           "columnsFrom": [
             "tenant_id",
             "created_by_membership_id"
           ],
-          "tableTo": "tenant_memberships",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "availability_exceptions_remover_same_tenant_fk": {
+          "name": "availability_exceptions_remover_same_tenant_fk",
+          "tableFrom": "availability_exceptions",
+          "tableTo": "tenant_memberships",
+          "columnsFrom": [
+            "tenant_id",
+            "removed_by_membership_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "availability_exceptions_tenant_id_id_key": {
           "name": "availability_exceptions_tenant_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1494,6 +1531,10 @@
         "availability_exceptions_interval": {
           "name": "availability_exceptions_interval",
           "value": "isfinite(\"availability_exceptions\".\"start_at\") AND isfinite(\"availability_exceptions\".\"end_at\") AND \"availability_exceptions\".\"start_at\" < \"availability_exceptions\".\"end_at\""
+        },
+        "availability_exceptions_removal_attribution": {
+          "name": "availability_exceptions_removal_attribution",
+          "value": "(\"availability_exceptions\".\"removed_at\" IS NULL) = (\"availability_exceptions\".\"removed_by_membership_id\" IS NULL)"
         }
       },
       "isRLSEnabled": false
@@ -1559,41 +1600,41 @@
         "availability_rules_tenant_id_tenants_id_fk": {
           "name": "availability_rules_tenant_id_tenants_id_fk",
           "tableFrom": "availability_rules",
+          "tableTo": "tenants",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "tenants",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "availability_rules_calendar_same_tenant_fk": {
           "name": "availability_rules_calendar_same_tenant_fk",
           "tableFrom": "availability_rules",
+          "tableTo": "availability_calendars",
           "columnsFrom": [
             "tenant_id",
             "calendar_id"
           ],
-          "tableTo": "availability_calendars",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "availability_rules_tenant_id_id_key": {
           "name": "availability_rules_tenant_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1722,10 +1763,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"booking_policies\".\"scope\" = 'TENANT'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "booking_policies_service_scope_key": {
           "name": "booking_policies_service_scope_key",
@@ -1744,10 +1785,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"booking_policies\".\"scope\" = 'SERVICE'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "booking_policies_resource_scope_key": {
           "name": "booking_policies_resource_scope_key",
@@ -1766,66 +1807,66 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"booking_policies\".\"scope\" = 'RESOURCE'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "booking_policies_tenant_id_tenants_id_fk": {
           "name": "booking_policies_tenant_id_tenants_id_fk",
           "tableFrom": "booking_policies",
+          "tableTo": "tenants",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "tenants",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "booking_policies_service_same_tenant_fk": {
           "name": "booking_policies_service_same_tenant_fk",
           "tableFrom": "booking_policies",
+          "tableTo": "services",
           "columnsFrom": [
             "tenant_id",
             "service_id"
           ],
-          "tableTo": "services",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "booking_policies_resource_same_tenant_fk": {
           "name": "booking_policies_resource_same_tenant_fk",
           "tableFrom": "booking_policies",
+          "tableTo": "resources",
           "columnsFrom": [
             "tenant_id",
             "resource_id"
           ],
-          "tableTo": "resources",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "booking_policies_tenant_id_id_key": {
           "name": "booking_policies_tenant_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1942,56 +1983,56 @@
         "booking_events_tenant_id_tenants_id_fk": {
           "name": "booking_events_tenant_id_tenants_id_fk",
           "tableFrom": "booking_events",
+          "tableTo": "tenants",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "tenants",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "booking_events_booking_same_tenant_fk": {
           "name": "booking_events_booking_same_tenant_fk",
           "tableFrom": "booking_events",
+          "tableTo": "bookings",
           "columnsFrom": [
             "tenant_id",
             "booking_id"
           ],
-          "tableTo": "bookings",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "booking_events_actor_same_tenant_fk": {
           "name": "booking_events_actor_same_tenant_fk",
           "tableFrom": "booking_events",
+          "tableTo": "tenant_memberships",
           "columnsFrom": [
             "tenant_id",
             "actor_membership_id"
           ],
-          "tableTo": "tenant_memberships",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "booking_events_tenant_id_id_key": {
           "name": "booking_events_tenant_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2148,71 +2189,71 @@
         "bookings_tenant_id_tenants_id_fk": {
           "name": "bookings_tenant_id_tenants_id_fk",
           "tableFrom": "bookings",
+          "tableTo": "tenants",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "tenants",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "bookings_customer_same_tenant_fk": {
           "name": "bookings_customer_same_tenant_fk",
           "tableFrom": "bookings",
+          "tableTo": "customers",
           "columnsFrom": [
             "tenant_id",
             "customer_id"
           ],
-          "tableTo": "customers",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "bookings_service_same_tenant_fk": {
           "name": "bookings_service_same_tenant_fk",
           "tableFrom": "bookings",
+          "tableTo": "services",
           "columnsFrom": [
             "tenant_id",
             "service_id"
           ],
-          "tableTo": "services",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "bookings_author_same_tenant_fk": {
           "name": "bookings_author_same_tenant_fk",
           "tableFrom": "bookings",
+          "tableTo": "tenant_memberships",
           "columnsFrom": [
             "tenant_id",
             "created_by_membership_id"
           ],
-          "tableTo": "tenant_memberships",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "bookings_tenant_id_id_key": {
           "name": "bookings_tenant_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2343,66 +2384,66 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"slot_claims\".\"status\" = 'ACTIVE' AND \"slot_claims\".\"kind\" = 'BOOKING'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "slot_claims_tenant_id_tenants_id_fk": {
           "name": "slot_claims_tenant_id_tenants_id_fk",
           "tableFrom": "slot_claims",
+          "tableTo": "tenants",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "tenants",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "slot_claims_resource_same_tenant_fk": {
           "name": "slot_claims_resource_same_tenant_fk",
           "tableFrom": "slot_claims",
+          "tableTo": "resources",
           "columnsFrom": [
             "tenant_id",
             "resource_id"
           ],
-          "tableTo": "resources",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "slot_claims_booking_same_tenant_fk": {
           "name": "slot_claims_booking_same_tenant_fk",
           "tableFrom": "slot_claims",
+          "tableTo": "bookings",
           "columnsFrom": [
             "tenant_id",
             "booking_id"
           ],
-          "tableTo": "bookings",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "slot_claims_tenant_id_id_key": {
           "name": "slot_claims_tenant_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2594,10 +2635,10 @@
     }
   },
   "schemas": {},
-  "views": {},
   "sequences": {},
   "roles": {},
   "policies": {},
+  "views": {},
   "_meta": {
     "columns": {},
     "schemas": {},

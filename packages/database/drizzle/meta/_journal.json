@@ -54,22 +54,43 @@
     {
       "idx": 7,
       "version": "7",
-      "when": 1796802064866,
-      "tag": "0007_permission-catalog",
+      "when": 1796824554920,
+      "tag": "0007_availability-history",
       "breakpoints": true
     },
     {
       "idx": 8,
       "version": "7",
-      "when": 1796803559270,
-      "tag": "0008_http-idempotency",
+      "when": 1796838864431,
+      "tag": "0008_booking-policy-deposit-rule",
       "breakpoints": true
     },
     {
       "idx": 9,
       "version": "7",
-      "when": 1796806468466,
-      "tag": "0009_administrative-audit",
+      "when": 1796872190193,
+      "tag": "0009_messaging-core",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796878869180,
+      "tag": "0010_permission-catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796879129201,
+      "tag": "0011_http-idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796879258031,
+      "tag": "0012_administrative-audit",
       "breakpoints": true
     }
   ]

@@ -89,6 +89,27 @@ export interface MessagingTransportConformanceContext {
 
 export interface MessagingTransportConformanceHarness {
   readonly suiteName: string;
+  /**
+   * How a `qr_managed` provider delivers QR pairing payloads:
+   * - `'webhook_push'` (default): provider pushes `qrData` inside a webhook
+   *   event normalized by `normalizeEvent()`.
+   * - `'pull_only'`: provider emits a non-QR status webhook (e.g. WAHA
+   *   `session.status: SCAN_QR_CODE`) and exposes `qrData` strictly through
+   *   `MessagingSessionLifecyclePort.readQr()`. The suite asserts both that
+   *   the status webhook normalizes to `connection: DISCONNECTED` without
+   *   fabricating `qrData` AND that `readQr()` returns a valid `QrChallenge`.
+   */
+  readonly qrDeliveryMode?: 'webhook_push' | 'pull_only';
+  /**
+   * Whether the provider documents verifiable terminal failure codes that allow
+   * classifying post-acceptance `FAILED` updates as `failureEvidence: 'definitive'`.
+   * - `true` (default): suite verifies both `'definitive'` and conservative
+   *   `'uncertain'` classifications.
+   * - `false` (e.g. WAHA/GOWS `ack: -1` / `ERROR`): suite positively asserts
+   *   that failure webhooks and `recoverStatus()` never promote insufficient
+   *   provider signals to `'definitive'` and always classify as `'uncertain'`.
+   */
+  readonly supportsDefinitiveDeliveryFailure?: boolean;
   /** Creates the adapter under test with its real/declared capabilities. */
   createContext(): MessagingTransportConformanceContext;
   /**
@@ -499,26 +520,79 @@ export function runMessagingTransportConformanceSuite(
         });
 
         if (ctx.port.capabilities.sessionLifecycle === 'qr_managed') {
-          const challenge = expectNormalizedQr(
-            ctx.port.normalizeEvent(
-              await authenticateScenario(ctx, {
-                kind: 'qr_challenge',
-                qrData: 'synthetic-qr-data-v1',
-                observedAt: FIXTURE_TIMESTAMPS.receivedAt,
-                expiresAt: FIXTURE_TIMESTAMPS.qrExpiresAt,
-              }),
-            ),
-          );
-          expect(challenge).toEqual({
-            tenantId: identityAndAttributionFixtures.activePrimary.tenantId,
-            connectionId:
-              identityAndAttributionFixtures.activePrimary.connectionId,
-            providerInstanceKey:
-              identityAndAttributionFixtures.activePrimary.providerInstanceKey,
-            qrData: 'synthetic-qr-data-v1',
-            observedAt: FIXTURE_TIMESTAMPS.receivedAt,
-            expiresAt: FIXTURE_TIMESTAMPS.qrExpiresAt,
-          });
+          const qrDeliveryMode = harness.qrDeliveryMode ?? 'webhook_push';
+
+          if (qrDeliveryMode === 'pull_only') {
+            // Pull-only QR providers (e.g. WAHA/GOWS `session.status: SCAN_QR_CODE`)
+            // never fabricate a `qr` webhook event; they normalize the status
+            // webhook to `connection: DISCONNECTED` and serve QR content via `readQr()`.
+            const qrStatusObservation = expectNormalizedConnection(
+              ctx.port.normalizeEvent(
+                await authenticateScenario(ctx, {
+                  kind: 'qr_challenge',
+                  qrData: 'synthetic-qr-data-v1',
+                  observedAt: FIXTURE_TIMESTAMPS.receivedAt,
+                  expiresAt: FIXTURE_TIMESTAMPS.qrExpiresAt,
+                }),
+              ),
+            );
+            expect(qrStatusObservation).toEqual({
+              tenantId: identityAndAttributionFixtures.activePrimary.tenantId,
+              connectionId:
+                identityAndAttributionFixtures.activePrimary.connectionId,
+              providerInstanceKey:
+                identityAndAttributionFixtures.activePrimary
+                  .providerInstanceKey,
+              state: 'DISCONNECTED',
+              observedAt: FIXTURE_TIMESTAMPS.receivedAt,
+            });
+
+            expect(ctx.sessionLifecycle).toBeDefined();
+            const pulledQr = await ctx.sessionLifecycle?.readQr({
+              tenantId: identityAndAttributionFixtures.activePrimary.tenantId,
+              connectionId:
+                identityAndAttributionFixtures.activePrimary.connectionId,
+              providerInstanceKey:
+                identityAndAttributionFixtures.activePrimary
+                  .providerInstanceKey,
+            });
+            expect(pulledQr?.kind).toBe('challenge');
+            if (pulledQr?.kind === 'challenge') {
+              expect(pulledQr.challenge).toMatchObject({
+                tenantId: identityAndAttributionFixtures.activePrimary.tenantId,
+                connectionId:
+                  identityAndAttributionFixtures.activePrimary.connectionId,
+                providerInstanceKey:
+                  identityAndAttributionFixtures.activePrimary
+                    .providerInstanceKey,
+              });
+              expect(pulledQr.challenge.qrData.trim().length).toBeGreaterThan(
+                0,
+              );
+            }
+          } else {
+            const challenge = expectNormalizedQr(
+              ctx.port.normalizeEvent(
+                await authenticateScenario(ctx, {
+                  kind: 'qr_challenge',
+                  qrData: 'synthetic-qr-data-v1',
+                  observedAt: FIXTURE_TIMESTAMPS.receivedAt,
+                  expiresAt: FIXTURE_TIMESTAMPS.qrExpiresAt,
+                }),
+              ),
+            );
+            expect(challenge).toEqual({
+              tenantId: identityAndAttributionFixtures.activePrimary.tenantId,
+              connectionId:
+                identityAndAttributionFixtures.activePrimary.connectionId,
+              providerInstanceKey:
+                identityAndAttributionFixtures.activePrimary
+                  .providerInstanceKey,
+              qrData: 'synthetic-qr-data-v1',
+              observedAt: FIXTURE_TIMESTAMPS.receivedAt,
+              expiresAt: FIXTURE_TIMESTAMPS.qrExpiresAt,
+            });
+          }
         }
       });
 
@@ -781,26 +855,50 @@ export function runMessagingTransportConformanceSuite(
             }),
           ),
         );
-        const contradictoryFailed = expectNormalizedDelivery(
-          ctx.port.normalizeEvent(
-            await authenticateScenario(ctx, {
-              kind: 'delivery_update',
-              providerMessageId: 'wamid-out-1',
-              state: 'FAILED',
-              occurredAt: FIXTURE_TIMESTAMPS.failedOccurredAt,
-              failureEvidence: 'uncertain',
-              failureCode: 'late_ack_error',
-            }),
-          ),
-        );
+        const supportsDefinitiveFailure =
+          harness.supportsDefinitiveDeliveryFailure ?? true;
 
-        expect(readFirst.state).toBe('READ');
-        expect(deliveredLater.state).toBe('DELIVERED');
-        expect(contradictoryFailed).toMatchObject({
-          state: 'FAILED',
-          failureEvidence: 'uncertain',
-          failureCode: 'late_ack_error',
-        });
+        if (supportsDefinitiveFailure) {
+          const contradictoryFailed = expectNormalizedDelivery(
+            ctx.port.normalizeEvent(
+              await authenticateScenario(ctx, {
+                kind: 'delivery_update',
+                providerMessageId: 'wamid-out-1',
+                state: 'FAILED',
+                occurredAt: FIXTURE_TIMESTAMPS.failedOccurredAt,
+                failureEvidence: 'uncertain',
+                failureCode: 'late_ack_error',
+              }),
+            ),
+          );
+
+          expect(readFirst.state).toBe('READ');
+          expect(deliveredLater.state).toBe('DELIVERED');
+          expect(contradictoryFailed).toMatchObject({
+            state: 'FAILED',
+            failureEvidence: 'uncertain',
+            failureCode: 'late_ack_error',
+          });
+        } else {
+          const contradictoryFailed = expectNormalizedDelivery(
+            ctx.port.normalizeEvent(
+              await authenticateScenario(ctx, {
+                kind: 'delivery_update',
+                providerMessageId: 'wamid-out-1',
+                state: 'FAILED',
+                occurredAt: FIXTURE_TIMESTAMPS.failedOccurredAt,
+                failureEvidence: 'uncertain',
+              }),
+            ),
+          );
+
+          expect(readFirst.state).toBe('READ');
+          expect(deliveredLater.state).toBe('DELIVERED');
+          expect(contradictoryFailed).toMatchObject({
+            state: 'FAILED',
+            failureEvidence: 'uncertain',
+          });
+        }
       });
     });
 
@@ -978,23 +1076,47 @@ export function runMessagingTransportConformanceSuite(
         const ctx = harness.createContext();
         const primary = identityAndAttributionFixtures.activePrimary;
 
-        const definitiveWebhook = expectNormalizedDelivery(
-          ctx.port.normalizeEvent(
-            await authenticateScenario(ctx, {
-              kind: 'delivery_update',
-              providerMessageId: 'wamid-fail-def',
-              state: 'FAILED',
-              occurredAt: FIXTURE_TIMESTAMPS.failedOccurredAt,
-              failureEvidence: 'definitive',
-              failureCode: 'recipient_blocked',
-            }),
-          ),
-        );
-        expect(definitiveWebhook).toMatchObject({
-          state: 'FAILED',
-          failureEvidence: 'definitive',
-          failureCode: 'recipient_blocked',
-        });
+        const supportsDefinitiveFailure =
+          harness.supportsDefinitiveDeliveryFailure ?? true;
+
+        if (supportsDefinitiveFailure) {
+          const definitiveWebhook = expectNormalizedDelivery(
+            ctx.port.normalizeEvent(
+              await authenticateScenario(ctx, {
+                kind: 'delivery_update',
+                providerMessageId: 'wamid-fail-def',
+                state: 'FAILED',
+                occurredAt: FIXTURE_TIMESTAMPS.failedOccurredAt,
+                failureEvidence: 'definitive',
+                failureCode: 'recipient_blocked',
+              }),
+            ),
+          );
+          expect(definitiveWebhook).toMatchObject({
+            state: 'FAILED',
+            failureEvidence: 'definitive',
+            failureCode: 'recipient_blocked',
+          });
+        } else {
+          // Providers without verifiable terminal failure codes (e.g. WAHA `ack: -1`)
+          // must never promote insufficient failure signals to `'definitive'`.
+          const providerErrorWebhook = expectNormalizedDelivery(
+            ctx.port.normalizeEvent(
+              await authenticateScenario(ctx, {
+                kind: 'delivery_update',
+                providerMessageId: 'wamid-fail-def',
+                state: 'FAILED',
+                occurredAt: FIXTURE_TIMESTAMPS.failedOccurredAt,
+                failureEvidence: 'uncertain',
+              }),
+            ),
+          );
+          expect(providerErrorWebhook).toMatchObject({
+            state: 'FAILED',
+            failureEvidence: 'uncertain',
+          });
+          expect(providerErrorWebhook.failureEvidence).not.toBe('definitive');
+        }
 
         const conservativeUncertainWebhook = expectNormalizedDelivery(
           ctx.port.normalizeEvent(
@@ -1029,21 +1151,23 @@ export function runMessagingTransportConformanceSuite(
           connectionId: primary.connectionId,
           providerInstanceKey: primary.providerInstanceKey,
         };
-        ctx.scriptStatusRecovery(
-          {
-            ...baseScope,
-            correlationRef: 'corr-def',
-            providerMessageId: 'wamid-rec-def',
-          },
-          {
-            kind: 'known',
-            state: 'FAILED',
-            failureEvidence: 'definitive',
-            failureCode: 'invalid_destination',
-            providerMessageId: 'wamid-rec-def',
-            observedAt: FIXTURE_TIMESTAMPS.failedOccurredAt,
-          },
-        );
+        if (supportsDefinitiveFailure) {
+          ctx.scriptStatusRecovery(
+            {
+              ...baseScope,
+              correlationRef: 'corr-def',
+              providerMessageId: 'wamid-rec-def',
+            },
+            {
+              kind: 'known',
+              state: 'FAILED',
+              failureEvidence: 'definitive',
+              failureCode: 'invalid_destination',
+              providerMessageId: 'wamid-rec-def',
+              observedAt: FIXTURE_TIMESTAMPS.failedOccurredAt,
+            },
+          );
+        }
         ctx.scriptStatusRecovery(
           {
             ...baseScope,
@@ -1082,18 +1206,20 @@ export function runMessagingTransportConformanceSuite(
           },
         );
 
-        expect(
-          await ctx.port.recoverStatus(
-            normalizationAndTransportFixtures.recoverStatusCommand({
-              correlationRef: 'corr-def',
-              providerMessageId: 'wamid-rec-def',
-            }),
-          ),
-        ).toMatchObject({
-          kind: 'known',
-          state: 'FAILED',
-          failureEvidence: 'definitive',
-        });
+        if (supportsDefinitiveFailure) {
+          expect(
+            await ctx.port.recoverStatus(
+              normalizationAndTransportFixtures.recoverStatusCommand({
+                correlationRef: 'corr-def',
+                providerMessageId: 'wamid-rec-def',
+              }),
+            ),
+          ).toMatchObject({
+            kind: 'known',
+            state: 'FAILED',
+            failureEvidence: 'definitive',
+          });
+        }
         expect(
           await ctx.port.recoverStatus(
             normalizationAndTransportFixtures.recoverStatusCommand({

@@ -1,6 +1,6 @@
 import { resources, serviceResources, services } from '@agendoxa/database';
 import { and, eq } from 'drizzle-orm';
-import { transactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
+import { tenantTransactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import type {
   ServiceResourceSelectionFacts,
@@ -13,7 +13,7 @@ export class DrizzleServiceResourceRepository implements ServiceResourceSelectio
     scope: TransactionScope,
     { tenantId, serviceId, resourceId }: ServiceResourceSelection,
   ): Promise<ServiceResourceSelectionFacts> {
-    const transaction = transactionOf(scope);
+    const transaction = tenantTransactionOf(scope, tenantId);
     const [service] = await transaction
       .select({
         active: services.isActive,
@@ -32,7 +32,9 @@ export class DrizzleServiceResourceRepository implements ServiceResourceSelectio
     const [resource] = await transaction
       .select({ active: resources.isActive })
       .from(resources)
-      .where(and(eq(resources.tenantId, tenantId), eq(resources.id, resourceId)));
+      .where(
+        and(eq(resources.tenantId, tenantId), eq(resources.id, resourceId)),
+      );
 
     return {
       serviceActive: service?.active ?? null,

@@ -51,6 +51,8 @@ const EXTERNAL_SEND_KINDS: ReadonlySet<JobKind> = new Set([
   'notification.dispatch.v1',
   'notification.status-recovery.v1',
   'invitation.dispatch.v1',
+  'conversation.reply-dispatch.v1',
+  'conversation.status-recovery.v1',
 ]);
 
 function parsePositiveInt(

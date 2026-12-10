@@ -392,6 +392,7 @@ describe('MSG-02 architectural import, export and build boundaries', () => {
   const portFiles = [
     '../../src/modules/messaging/application/ports/messaging-transport.port.ts',
     '../../src/modules/messaging/application/ports/messaging-session-lifecycle.port.ts',
+    '../../src/modules/messaging/application/ports/messaging-presence.port.ts',
     '../../src/modules/messaging/application/ports/index.ts',
   ];
 
@@ -420,7 +421,7 @@ describe('MSG-02 architectural import, export and build boundaries', () => {
 
       for (const specifier of importSpecifiers) {
         expect(specifier).toMatch(
-          /^\.\/messaging-(transport|session-lifecycle)\.port\.js$/,
+          /^\.\/messaging-(transport|session-lifecycle|presence)\.port\.js$/,
         );
       }
 
@@ -471,8 +472,10 @@ describe('MSG-02 architectural import, export and build boundaries', () => {
     const forbiddenExports = [
       'MessagingTransportPort',
       'MessagingSessionLifecyclePort',
+      'MessagingPresencePort',
       'MESSAGING_TRANSPORT_PORT',
       'MESSAGING_SESSION_LIFECYCLE_PORT',
+      'MESSAGING_PRESENCE_PORT',
       'AuthenticatedWebhookIngress',
       'NormalizedMessage',
       'SendTextCommand',

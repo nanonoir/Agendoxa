@@ -1,3 +1,4 @@
+import type { EffectiveBookingPolicy } from '@agendoxa/shared';
 import type { TenantContext } from '../../../platform/context/tenant-context.js';
 import type { TransactionScope } from '../../../platform/transactions/transaction-runner.js';
 import type { ServiceResourceCompatibilityResult } from '../../catalog/contracts/service-resource-compatibility.js';
@@ -21,6 +22,7 @@ export interface ConfirmedCrmBookingTerms {
   blockedException?: boolean;
   agreedPrice: string;
   noticeSnapshot: number;
+  depositRefundPolicySnapshot: EffectiveBookingPolicy['depositRefundPolicy'];
   collectionModeSnapshot:
     | 'ALL_PROFESSIONAL'
     | 'DEPOSIT_BUSINESS_REMAINDER_PROFESSIONAL'
@@ -34,8 +36,6 @@ export interface PreparedNoDepositCrmBooking extends ConfirmedCrmBookingTerms {
 }
 
 export interface CrmOccupancyChecks {
-  /** Effective windows after applying calendar hours, openings and blocks. */
-  openWindows: readonly { startAt: Date; endAt: Date }[];
   futureBookings: { limit: number; now: Date } | null;
 }
 

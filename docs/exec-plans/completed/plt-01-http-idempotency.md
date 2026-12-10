@@ -14,7 +14,7 @@ Este plan cierra el **segundo PR (PR2)** de PLT-01 en la rama `feat/85-http-idem
 
 ## Progreso, validación y resultado
 
-**D4A** aprobado: [almacenamiento común en PostgreSQL y replay atómico de resultados formados antes del commit](../../design-docs/api-contracts.md#api-dm-10-state-changing-posts-require-an-idempotency-key), primero Catalog. Migración `0008_http-idempotency`, módulo `platform/http/idempotency`, extensión del runner transaccional y primer consumidor en Catalog (`POST /tenants/{tenantId}/services` y `/resources`).
+**D4A** aprobado: [almacenamiento común en PostgreSQL y replay atómico de resultados formados antes del commit](../../design-docs/api-contracts.md#api-dm-10-state-changing-posts-require-an-idempotency-key), primero Catalog. Migración `0011_http-idempotency` (generada como `0008` y regenerada, con el mismo SQL, tras integrar `develop`; la evidencia fechada de este plan la nombra `0008`), módulo `platform/http/idempotency`, extensión del runner transaccional y primer consumidor en Catalog (`POST /tenants/{tenantId}/services` y `/resources`).
 
 `feat/85-http-idempotency` parte de `83784fc`.
 
@@ -28,7 +28,7 @@ No se actualizó GitHub, no se cerró el issue #85 ni se autorizó publicación 
 
 ### Implemented
 
-- Tabla de plataforma `http_idempotency_records` (migración `0008_http-idempotency`) con scope `(tenant, user, operation, key)`, huella, retención 24 h y resultado en lista permitida; sin persistir cuerpos ni credenciales.
+- Tabla de plataforma `http_idempotency_records` (migración `0011_http-idempotency`) con scope `(tenant, user, operation, key)`, huella, retención 24 h y resultado en lista permitida; sin persistir cuerpos ni credenciales.
 - Infraestructura `platform/http/idempotency` (`HttpIdempotency.execute`, locks `pg_try_advisory_xact_lock`, admit hook en `runInTenant`, savepoint para `4xx` definitivos, sin persistir `5xx` ni `resource_busy`).
 - Contrato de adopción documentado en [guía backend](../../references/backend-module-reference.md#7-http-conventions) (POST idempotentes).
 - Primer consumidor: Catalog admin — creación de servicio y recurso con resultado y efecto en el mismo commit.
@@ -51,5 +51,5 @@ Rollback / no duplicación: suite dedicada con comando sintético para savepoint
 
 - Adoptar PLT-01 en otros consumidores solo donde el comando entrega la respuesta definitiva en la misma transacción; dueños con lectura compuesta después del commit deben coordinar recuperación sin promesa de replay HTTP ([API-Q-06](../../design-docs/api-contracts.md#13-decisions-and-open-questions)).
 - Registrar consumidores adicionales en composición explícita o en `AppModule` cuando el carril lo autorice; no contar POST con solo validación de header como migrados.
-- Retención física: ver [TD-08](../tech-debt-tracker.md) (sustitución perezosa al reutilizar clave expirada; filas de claves nunca reutilizadas permanecen hasta limpieza acotada coordinada; sin job genérico en este PR).
+- Retención física: ver [TD-09](../tech-debt-tracker.md) (sustitución perezosa al reutilizar clave expirada; filas de claves nunca reutilizadas permanecen hasta limpieza acotada coordinada; sin job genérico en este PR).
 - Cerrar el issue #85 cuando el alcance total del ticket esté entregado y aceptado; este plan no equivale a cierre de issue.
