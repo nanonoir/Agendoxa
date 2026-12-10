@@ -77,19 +77,27 @@ export const tenants = pgTable(
   ],
 );
 
-export const users = pgTable('users', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  email: text('email').notNull().unique(),
-  fullName: text('full_name').notNull(),
-  credentialRef: text('credential_ref'),
-  status: userStatus('status').notNull().default('ACTIVE'),
-  createdAt: timestamp('created_at', { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const users = pgTable(
+  'users',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    email: text('email').notNull().unique(),
+    fullName: text('full_name').notNull(),
+    credentialRef: text('credential_ref'),
+    status: userStatus('status').notNull().default('ACTIVE'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    // One pilot email policy (IAM-03): case-insensitive uniqueness that also
+    // covers legacy mixed-case rows, and the index behind canonical lookup.
+    uniqueIndex('users_email_lower_key').on(sql`lower(${t.email} COLLATE "C")`),
+  ],
+);
 
 // Global CRM sessions (IAM-03): no tenant, role, raw token or credential.
 export const userSessions = pgTable(

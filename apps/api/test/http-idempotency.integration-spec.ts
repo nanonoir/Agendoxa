@@ -204,7 +204,6 @@ describe('HTTP idempotency over the private catalog (PLT-01)', () => {
         DatabaseModule,
         TenantsModule,
         IdentityModule.register({
-          canonicalEmail: (value) => value.toLowerCase(),
           bcrypt: { concurrency: 1, queueSize: 8, waitMs: 2_000 },
           bcryptCost: 4,
           admission: { maxKeys: 64, maxInflight: 8, maxWaitMs: 2_000 },

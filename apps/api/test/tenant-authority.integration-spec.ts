@@ -205,7 +205,6 @@ describe('tenant authority over the private catalog (IAM-02)', () => {
         DatabaseModule,
         TenantsModule,
         IdentityModule.register({
-          canonicalEmail: (value) => value.toLowerCase(),
           bcrypt: { concurrency: 1, queueSize: 8, waitMs: 2_000 },
           bcryptCost: 4,
           admission: { maxKeys: 64, maxInflight: 8, maxWaitMs: 2_000 },

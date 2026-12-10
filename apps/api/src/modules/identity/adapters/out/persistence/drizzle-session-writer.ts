@@ -7,6 +7,7 @@ import {
   type DatabaseConnection,
   type DatabaseTransaction,
 } from '@agendoxa/database';
+import { canonicalizeEmail } from '@agendoxa/shared';
 import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm';
 import type { OperatorCommandAudit } from '../../../../../platform/audit/audit-event.js';
 import { DrizzleInstanceAuditTrail } from '../../../../../platform/audit/drizzle-audit-trail.js';
@@ -248,7 +249,7 @@ async function lockUser(
   if (!row) return null;
   return {
     userId: row.userId,
-    canonicalEmail: row.email,
+    canonicalEmail: canonicalizeEmail(row.email),
     active: row.status === 'ACTIVE',
     credentialRef: row.credentialRef,
   };

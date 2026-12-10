@@ -1,5 +1,6 @@
 import { type DynamicModule, Logger, Module } from '@nestjs/common';
 import type { DatabaseConnection } from '@agendoxa/database';
+import { canonicalizeEmail } from '@agendoxa/shared';
 import {
   DATABASE_CONNECTION,
   DatabaseModule,
@@ -24,6 +25,7 @@ import {
   TenantRequestContext,
 } from './adapters/in/http/tenant-request-context.js';
 import { BcryptPasswordHasher } from './adapters/out/bcrypt-password-hasher.js';
+import { DrizzleOnboardingStore } from './adapters/out/persistence/drizzle-onboarding-store.js';
 import { DrizzleLoginIncidentStore } from './adapters/out/persistence/drizzle-login-incidents.js';
 import { DrizzleSessionReader } from './adapters/out/persistence/drizzle-session-reader.js';
 import { DrizzleSessionViewReader } from './adapters/out/persistence/drizzle-session-view-reader.js';
@@ -33,6 +35,7 @@ import { DrizzleUserDirectory } from './adapters/out/persistence/drizzle-user-di
 import { observed } from './adapters/out/persistence/session-store-error.js';
 import { AdmissionLimiter } from './application/admission-limiter.js';
 import { AuthenticationCore } from './application/authentication-core.js';
+import { OperatorOnboarding } from './application/operator-onboarding.js';
 import {
   createPasswordVerifier,
   DEFAULT_BCRYPT_COST,
@@ -41,7 +44,6 @@ import {
 import {
   type BcryptWorkloadLimits,
   type Clock,
-  type EmailCanonicalizer,
   SESSION_VIEW_READER,
   type SessionLifecycleStore,
   type SessionViewReader,
@@ -51,8 +53,6 @@ import { SessionLifecycle } from './application/session-lifecycle.js';
 
 /** Everything the composer must choose. Nothing here has a business default. */
 export interface IdentityConfig {
-  /** The rule is pending with the account writers (#30). */
-  canonicalEmail: EmailCanonicalizer;
   bcrypt: BcryptWorkloadLimits;
   /** Keep fixed once credentials are issued. */
   bcryptCost?: number;
@@ -168,7 +168,8 @@ function lifecycle(
     users,
     passwords,
     admission,
-    canonicalEmail: config.canonicalEmail,
+    // The shared policy, also used by the account writers.
+    canonicalEmail: canonicalizeEmail,
     // Without `incidents` there is no capacity: the core reports every signal
     // as not recorded and never calls the sink.
     maxIncidents: config.incidents?.maxPending ?? 0,
@@ -201,7 +202,11 @@ export class IdentityModule {
       module: IdentityModule,
       controllers: http ? [SessionController] : [],
       // Consumers bind these in their composition; `identity` imports none.
-      exports: [PERMISSION_CHECKER, ...(http ? [TENANT_REQUEST_CONTEXT] : [])],
+      exports: [
+        PERMISSION_CHECKER,
+        OperatorOnboarding,
+        ...(http ? [TENANT_REQUEST_CONTEXT] : []),
+      ],
       providers: [
         {
           provide: DrizzleTenantAuthority,
@@ -261,6 +266,24 @@ export class IdentityModule {
             PasswordVerifier,
             AdmissionLimiter,
           ],
+        },
+        {
+          // Operator ingress (PR6) only; no HTTP route consumes it.
+          provide: OperatorOnboarding,
+          useFactory: (
+            connection: DatabaseConnection,
+            guard: TenantGuard,
+            passwords: PasswordVerifier,
+          ) =>
+            new OperatorOnboarding(
+              new DrizzleOnboardingStore(
+                connection.pool,
+                guard,
+                config.lockTimeoutMs,
+              ),
+              passwords,
+            ),
+          inject: [DATABASE_CONNECTION, TENANT_GUARD, PasswordVerifier],
         },
         {
           provide: SESSION_VIEW_READER,
