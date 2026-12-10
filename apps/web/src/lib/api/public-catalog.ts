@@ -4,27 +4,33 @@ import {
 } from "@agendoxa/shared";
 import { ApiHttpError, requestJson } from "./http-client";
 
+type PublicCatalogResult =
+  | ({ status: "found" } & PublicServiceList)
+  | { status: "not-found" }
+  | { status: "unavailable" };
+
 /**
  * Active services of the business a landing slug names, as the API returns
- * them. Returns null when the API reports no such business (404) or rejects
- * the slug (400); any other failure is thrown.
+ * them. A missing business (404) or rejected slug (400) is distinct from a
+ * catalog that could not be loaded.
  */
 export async function listPublicServices(
   slug: string,
-): Promise<PublicServiceList | null> {
+): Promise<PublicCatalogResult> {
   try {
     const body = await requestJson(
       `/api/v1/public/businesses/${encodeURIComponent(slug)}/services`,
       { cache: "no-store" },
     );
-    return publicServiceListSchema.parse(body);
+    return { status: "found", ...publicServiceListSchema.parse(body) };
   } catch (error) {
     if (
       error instanceof ApiHttpError &&
       (error.status === 400 || error.status === 404)
     ) {
-      return null;
+      return { status: "not-found" };
     }
-    throw error;
+    console.error(error);
+    return { status: "unavailable" };
   }
 }

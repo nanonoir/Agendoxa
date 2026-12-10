@@ -4,6 +4,7 @@ import {
   DATABASE_CONNECTION,
   DatabaseModule,
 } from '../../database/database.module.js';
+import { DrizzleTenantAuditTrail } from '../../platform/audit/drizzle-audit-trail.js';
 import {
   PERMISSION_CHECKER,
   type PermissionChecker,
@@ -18,10 +19,14 @@ import {
   type TenantTimezoneReader,
 } from '../tenants/contracts/tenant-timezone-reader.js';
 import { PublicServicesController } from './adapters/in/http/public-services.controller.js';
+import { DrizzleBookingCatalogNamesReader } from './adapters/out/persistence/drizzle-booking-catalog-names-reader.js';
+import { DrizzleBookingPolicyRepository } from './adapters/out/persistence/drizzle-booking-policy-repository.js';
 import { DrizzleCatalogAdminRepository } from './adapters/out/persistence/drizzle-catalog-admin-repository.js';
+import { DrizzlePublicRegularHoursReader } from './adapters/out/persistence/drizzle-public-regular-hours-reader.js';
 import { DrizzleResourceScheduleReader } from './adapters/out/persistence/drizzle-resource-schedule-reader.js';
 import { DrizzleServiceCatalogRepository } from './adapters/out/persistence/drizzle-service-catalog-repository.js';
 import { DrizzleServiceResourceRepository } from './adapters/out/persistence/drizzle-service-resource-repository.js';
+import type { BookingPolicyRepository } from './application/ports/booking-policy-repository.js';
 import {
   SERVICE_CATALOG_REPOSITORY,
   type ServiceCatalogRepository,
@@ -30,14 +35,25 @@ import type { ServiceResourceSelectionReader } from './application/ports/service
 import { CheckServiceResourceCompatibility } from './application/use-cases/check-service-resource-compatibility.js';
 import { CatalogAdminService } from './application/use-cases/catalog-admin.service.js';
 import { ListActiveServices } from './application/use-cases/list-active-services.js';
+import { ReadEffectiveBookingPolicy } from './application/use-cases/read-effective-booking-policy.js';
 import { ReadEffectiveResourceWindows } from './application/use-cases/read-effective-resource-windows.js';
+import { BOOKING_CATALOG_NAMES_READER } from './contracts/booking-catalog-names-reader.js';
+import { CATALOG_AVAILABILITY_READER } from './contracts/catalog-availability-reader.js';
+import { EFFECTIVE_BOOKING_POLICY_READER } from './contracts/effective-booking-policy-reader.js';
 import {
   EFFECTIVE_RESOURCE_WINDOWS_READER,
   LOCAL_DATE_RESOURCE_WINDOWS_READER,
 } from './contracts/effective-resource-windows-reader.js';
-import { SERVICE_RESOURCE_COMPATIBILITY } from './contracts/service-resource-compatibility.js';
+import { PUBLIC_REGULAR_HOURS_SOURCE } from './contracts/public-regular-hours.js';
+import {
+  SERVICE_RESOURCE_COMPATIBILITY,
+  type ServiceResourceCompatibility,
+} from './contracts/service-resource-compatibility.js';
 
-// Integration tests supply permissions until IAM-02 provides the production implementation.
+// Not registered here: the explicit composition binds `PERMISSION_CHECKER` and
+// `CATALOG_REQUEST_CONTEXT` from `identity` (IAM-02), adds the opt-in
+// `httpIdempotencyProvider` (PLT-01) that the creation POSTs need, and picks the
+// routes.
 export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
   {
     provide: CatalogAdminService,
@@ -50,6 +66,7 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
         new DrizzleCatalogAdminRepository(connection),
         permissions,
         transactions,
+        new DrizzleTenantAuditTrail(),
       ),
     inject: [DATABASE_CONNECTION, PERMISSION_CHECKER, TRANSACTION_RUNNER],
   };
@@ -60,8 +77,17 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
   imports: [DatabaseModule, TenantsModule],
   controllers: [PublicServicesController],
   providers: [
+    {
+      provide: BOOKING_CATALOG_NAMES_READER,
+      useClass: DrizzleBookingCatalogNamesReader,
+    },
+    DrizzleBookingPolicyRepository,
     DrizzleResourceScheduleReader,
     DrizzleServiceResourceRepository,
+    {
+      provide: CATALOG_AVAILABILITY_READER,
+      useExisting: DrizzleServiceResourceRepository,
+    },
     {
       provide: EFFECTIVE_RESOURCE_WINDOWS_READER,
       useFactory: (
@@ -69,6 +95,14 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
         timezones: TenantTimezoneReader,
       ) => new ReadEffectiveResourceWindows(schedules, timezones),
       inject: [DrizzleResourceScheduleReader, TENANT_TIMEZONE_READER],
+    },
+    {
+      provide: EFFECTIVE_BOOKING_POLICY_READER,
+      useFactory: (
+        policies: BookingPolicyRepository,
+        compatibility: ServiceResourceCompatibility,
+      ) => new ReadEffectiveBookingPolicy(policies, compatibility),
+      inject: [DrizzleBookingPolicyRepository, SERVICE_RESOURCE_COMPATIBILITY],
     },
     {
       provide: LOCAL_DATE_RESOURCE_WINDOWS_READER,
@@ -92,11 +126,21 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
         new CheckServiceResourceCompatibility(selection),
       inject: [DrizzleServiceResourceRepository],
     },
+    {
+      provide: PUBLIC_REGULAR_HOURS_SOURCE,
+      useFactory: (connection: DatabaseConnection) =>
+        new DrizzlePublicRegularHoursReader(connection.db),
+      inject: [DATABASE_CONNECTION],
+    },
   ],
   exports: [
+    BOOKING_CATALOG_NAMES_READER,
+    CATALOG_AVAILABILITY_READER,
+    EFFECTIVE_BOOKING_POLICY_READER,
     SERVICE_RESOURCE_COMPATIBILITY,
     EFFECTIVE_RESOURCE_WINDOWS_READER,
     LOCAL_DATE_RESOURCE_WINDOWS_READER,
+    PUBLIC_REGULAR_HOURS_SOURCE,
   ],
 })
 export class CatalogModule {}

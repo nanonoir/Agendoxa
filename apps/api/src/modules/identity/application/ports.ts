@@ -1,4 +1,6 @@
-import type { SessionView } from '@agendoxa/shared';
+import type { SessionView, TenantContextView } from '@agendoxa/shared';
+import type { OperatorCommandAudit } from '../../../platform/audit/audit-event.js';
+import type { TenantContext } from '../../../platform/context/tenant-context.js';
 
 /** Replaceable password hash. The pilot uses native bcrypt. */
 export interface PasswordHasher {
@@ -42,6 +44,26 @@ export const SESSION_VIEW_READER = Symbol('SESSION_VIEW_READER');
 /** Display only. Null for a missing or disabled user; failed reads throw. */
 export interface SessionViewReader {
   findActive(userId: string): Promise<Omit<SessionView, 'csrfToken'> | null>;
+}
+
+/**
+ * The tenant selected by the path is only a selector: this answers with a
+ * context only for the user's active membership, active role and active user
+ * of that tenant. Failed reads throw.
+ */
+export interface TenantMembershipReader {
+  findActive(tenantId: string, userId: string): Promise<TenantContext | null>;
+}
+
+export const TENANT_CONTEXT_READER = Symbol('TENANT_CONTEXT_READER');
+
+/**
+ * The actor's role and effective permissions, read fresh in one statement
+ * under the same rule as the permission checker (API-DM-07). Null when the
+ * membership, role or user no longer counts; failed reads throw.
+ */
+export interface TenantContextReader {
+  describe(context: TenantContext): Promise<TenantContextView | null>;
 }
 
 export interface LoginIncidentSignal {
@@ -106,6 +128,8 @@ export interface SessionLifecycleStore {
     userId: string;
     credentialRef: string;
     at: Date;
+    /** Operator command: the instance record commits with the reset. */
+    audit?: OperatorCommandAudit;
   }): Promise<CommitResult>;
   /**
    * In one transaction, acquire shared tenant guards in stable order for every
@@ -116,8 +140,44 @@ export interface SessionLifecycleStore {
    * Re-read eligible Admins under those guards and reject without changing the
    * user or sessions if any business would lose its last active Admin.
    */
-  deactivate(input: { userId: string; at: Date }): Promise<CommitResult>;
+  deactivate(input: {
+    userId: string;
+    at: Date;
+    /** Operator command: the instance record commits with the change. */
+    audit?: OperatorCommandAudit;
+  }): Promise<CommitResult>;
   findByDigest(tokenDigest: string): Promise<StoredSession | null>;
   /** Check presence, revocation and expiry using the clock under the user lock. */
   revokePresented(tokenDigest: string, clock: Clock): Promise<boolean>;
+}
+
+/** Why a global disable wrote nothing. Retry needs a new transaction. */
+export type DisableResult =
+  'committed' | 'user_not_found' | 'last_admin' | 'membership_changed';
+
+/**
+ * Operator-only global writes (IAM-01). Same transactions as the lifecycle
+ * store, but the instance audit record is mandatory: it commits with the change
+ * or nothing does. `rejected` means the user does not exist. No session is
+ * ever issued.
+ */
+export interface OperatorSessionStore {
+  resetCredential(input: {
+    userId: string;
+    credentialRef: string;
+    at: Date;
+    audit: OperatorCommandAudit;
+  }): Promise<CommitResult>;
+  /** Revoke every live session; credential and status stay as they were. */
+  revokeSessions(input: {
+    userId: string;
+    at: Date;
+    audit: OperatorCommandAudit;
+  }): Promise<CommitResult>;
+  /** Same guards and last-Admin protection as `deactivate`, with the reason. */
+  disable(input: {
+    userId: string;
+    at: Date;
+    audit: OperatorCommandAudit;
+  }): Promise<DisableResult>;
 }

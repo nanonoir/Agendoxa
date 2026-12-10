@@ -1,8 +1,10 @@
-import type {
-  CrmBookingOccupancy,
-  PreparedNoDepositCrmBooking,
-} from '../../../modules/bookings/contracts/crm-booking-occupancy.js';
+import type { BookingClaimPreparer } from '../../../modules/bookings/contracts/booking-claim-preparer.js';
 import { BookingChangeError } from '../../../modules/bookings/contracts/booking-change-error.js';
+import {
+  BookingSelectionError,
+  type ConfirmedCrmBookingTerms,
+  type CrmBookingOccupancy,
+} from '../../../modules/bookings/contracts/crm-booking-occupancy.js';
 import type {
   PermissionChecker,
   TenantContext,
@@ -13,23 +15,23 @@ import type {
 } from '../../../platform/transactions/transaction-runner.js';
 
 export interface CrmBookingPreparation {
-  booking: Omit<PreparedNoDepositCrmBooking, 'endAt' | 'blockedException'>;
-  serviceDurationMinutes: number;
-  depositRequired: boolean;
+  booking: Omit<
+    ConfirmedCrmBookingTerms,
+    'blockedException' | 'noticeSnapshot' | 'depositRefundPolicySnapshot'
+  > & {
+    resourceId: string | null;
+    startAt: Date;
+  };
   customerRestriction: 'NONE' | 'BLOCKED' | 'FULL_PREPAYMENT';
   acknowledgeBlockedCustomer?: boolean;
-  bookingLeadMinutes: number;
-  futureBookingLimit: number | null;
 }
-
-const minuteInMs = 60_000;
 
 export class CreatePreparedCrmBooking {
   constructor(
     private readonly permissions: PermissionChecker,
     private readonly transactions: TransactionRunner,
     private readonly occupancy: CrmBookingOccupancy,
-    private readonly clock: () => Date = () => new Date(),
+    private readonly claims: BookingClaimPreparer,
   ) {}
 
   /** The trusted caller resolves business facts on the supplied transaction scope. */
@@ -49,35 +51,49 @@ export class CreatePreparedCrmBooking {
           'customer_blocked_requires_acknowledgement',
         );
       }
-      if (
-        facts.depositRequired !== false ||
-        facts.customerRestriction === 'FULL_PREPAYMENT'
-      ) {
+      if (facts.customerRestriction === 'FULL_PREPAYMENT') {
         throw new BookingChangeError('deposit_required');
       }
 
-      const { booking } = facts;
-      const now = this.clock();
-      const start = booking.startAt.getTime();
-      if (start < now.getTime()) throw new BookingChangeError('slot_in_past');
-      if (start < now.getTime() + facts.bookingLeadMinutes * minuteInMs) {
-        throw new BookingChangeError('booking_lead_not_met');
+      const { resourceId, startAt, ...terms } = facts.booking;
+      const claim = await this.claims.prepare(
+        scope,
+        { kind: 'crm', context },
+        terms.customerId,
+        {
+          serviceId: terms.serviceId,
+          resource:
+            resourceId === null
+              ? { mode: 'ANY' }
+              : { mode: 'SPECIFIC', resourceId },
+          startAt,
+        },
+        { requireNoDeposit: true },
+      );
+      if (claim.kind === 'refused') {
+        switch (claim.reason) {
+          case 'inactive_service':
+          case 'inactive_resource':
+          case 'incompatible_resource':
+          case 'not_found':
+            throw new BookingSelectionError(claim.reason);
+          case 'invalid_query':
+            throw new BookingSelectionError('not_found');
+          default:
+            throw new BookingChangeError(claim.reason);
+        }
       }
-      const endAt = new Date(start + facts.serviceDurationMinutes * minuteInMs);
+
       return this.occupancy.execute(
         scope,
         context,
         {
-          ...booking,
-          endAt,
+          ...terms,
           blockedException: blocked,
+          noticeSnapshot: claim.terms.noticeSnapshot,
+          depositRefundPolicySnapshot: claim.terms.depositRefundPolicySnapshot,
         },
-        {
-          futureBookings:
-            facts.futureBookingLimit === null
-              ? null
-              : { limit: facts.futureBookingLimit, now },
-        },
+        claim,
       );
     });
   }

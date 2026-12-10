@@ -15,6 +15,8 @@
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
     "jobs:migrate": "node dist/platform/jobs/pg-boss-migrate.cli.js",
+    "idempotency:purge": "node dist/platform/http/idempotency/purge-expired-idempotency.cli.js",
+    "operator:console": "node dist/modules/identity/adapters/in/cli/operator.cli.js",
     "agent:provision-checkpoints": "node dist/modules/agent/infrastructure/checkpoints/provision-cli.js",
     "lint": "oxlint --type-aware --deny-warnings src/ test/",
     "typecheck": "tsc --noEmit",

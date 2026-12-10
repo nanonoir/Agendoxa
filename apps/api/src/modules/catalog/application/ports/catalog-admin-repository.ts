@@ -16,6 +16,12 @@ export interface CatalogAdminRepository {
     tenantId: string,
     input: CreateServiceRequest,
   ): Promise<Service>;
+  // Locks the row and returns its stored price; undefined if not in the tenant.
+  lockServicePrice(
+    scope: TransactionScope,
+    tenantId: string,
+    serviceId: string,
+  ): Promise<string | undefined>;
   updateService(
     scope: TransactionScope,
     tenantId: string,

@@ -12,9 +12,15 @@ import {
 } from '@nestjs/common';
 import { vi } from 'vitest';
 import { problemSchema, type Problem } from '@agendoxa/shared';
-import { PermissionDeniedError } from '../context/tenant-context.js';
+import {
+  AdminOnlyError,
+  MembershipNotActiveError,
+  PermissionDeniedError,
+} from '../context/tenant-context.js';
 import { DependencyUnavailableError } from '../errors/dependency-unavailable.js';
 import { TenantNotFoundError } from '../transactions/transaction-runner.js';
+import { DomainProblemException } from './domain-problem.js';
+import { IdempotencyConflictException } from './idempotency/idempotency-conflict.js';
 import { ProblemDetailsFilter } from './problem-details.filter.js';
 import { RequestValidationException } from './request-validation.js';
 import {
@@ -114,6 +120,45 @@ describe('ProblemDetailsFilter', () => {
     expect(problem.errors).toEqual([{ path: '/slug', message: 'Invalid' }]);
   });
 
+  // Every source of `reason` shares one expression in the filter: each module
+  // that raises one keeps it.
+  it.each([
+    [
+      'a Catalog range limit',
+      new RequestValidationException([], 'range_too_large'),
+      400,
+      'range_too_large',
+    ],
+    [
+      'a Messaging session refusal',
+      new DomainProblemException(401, 'session_invalid'),
+      401,
+      'session_invalid',
+    ],
+    [
+      'a Messaging domain conflict',
+      new DomainProblemException(409, 'number_in_use'),
+      409,
+      'number_in_use',
+    ],
+    [
+      'a reused idempotency key',
+      new IdempotencyConflictException('idempotency_key_reused'),
+      409,
+      'idempotency_key_reused',
+    ],
+    [
+      'an idempotent request still running',
+      new IdempotencyConflictException('idempotency_request_in_progress'),
+      409,
+      'idempotency_request_in_progress',
+    ],
+  ])('publishes the reason of %s', (_source, exception, status, reason) => {
+    const { captured, problem } = run(exception);
+
+    expect(captured.status).toBe(status);
+    expect(problem.reason).toBe(reason);
+  });
   it('maps 413 to validation/payload_too_large and keeps the status', () => {
     const { captured, problem } = run(new HttpException('big', 413));
 
@@ -269,6 +314,30 @@ describe('ProblemDetailsFilter', () => {
         requestId: 'req_test_01',
       });
       expectSafe(captured, 'bookings.manage', 'Missing permission');
+    });
+
+    it('maps AdminOnlyError to 403 admin_only without naming the permission', () => {
+      const { captured, problem } = run(new AdminOnlyError('cash.adjust'));
+
+      expect(captured.status).toBe(403);
+      expect(problem).toMatchObject({
+        code: 'forbidden',
+        reason: 'admin_only',
+      });
+      expectSafe(captured, 'cash.adjust', 'Missing permission');
+    });
+
+    it('maps MembershipNotActiveError to a plain 404 without the tenant warning', () => {
+      const warn = vi
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+
+      const { captured, problem } = run(new MembershipNotActiveError());
+
+      expect(captured.status).toBe(404);
+      expect(problem).toMatchObject({ code: 'not_found' });
+      expect(problem).not.toHaveProperty('reason');
+      expect(warn).not.toHaveBeenCalled();
     });
 
     it('maps a lock timeout on the surface to 409 resource_busy', () => {

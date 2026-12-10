@@ -1,13 +1,20 @@
 import { type DynamicModule, Logger, Module } from '@nestjs/common';
 import type { DatabaseConnection } from '@agendoxa/database';
+import { canonicalizeEmail } from '@agendoxa/shared';
 import {
   DATABASE_CONNECTION,
   DatabaseModule,
 } from '../../database/database.module.js';
+import { PERMISSION_CHECKER } from '../../platform/context/tenant-context.js';
+import { httpIdempotencyProvider } from '../../platform/http/idempotency/index.js';
 import {
   TENANT_GUARD,
   type TenantGuard,
 } from '../../platform/transactions/tenant-guard.js';
+import {
+  TRANSACTION_RUNNER,
+  type TransactionRunner,
+} from '../../platform/transactions/transaction-runner.js';
 import {
   TENANT_DIRECTORY,
   type TenantDirectory,
@@ -18,14 +25,30 @@ import {
   type SessionHttpConfig,
 } from './adapters/in/http/session-http.js';
 import { SessionController } from './adapters/in/http/session.controller.js';
+import { StaffMembershipsController } from './adapters/in/http/staff-memberships.controller.js';
+import { StaffRolesController } from './adapters/in/http/staff-roles.controller.js';
+import { TenantContextController } from './adapters/in/http/tenant-context.controller.js';
+import {
+  TENANT_REQUEST_CONTEXT,
+  TenantRequestContext,
+} from './adapters/in/http/tenant-request-context.js';
 import { BcryptPasswordHasher } from './adapters/out/bcrypt-password-hasher.js';
+import { DrizzleMembershipStore } from './adapters/out/persistence/drizzle-membership-store.js';
+import { DrizzleOnboardingStore } from './adapters/out/persistence/drizzle-onboarding-store.js';
+import { DrizzleLoginIncidentStore } from './adapters/out/persistence/drizzle-login-incidents.js';
 import { DrizzleSessionReader } from './adapters/out/persistence/drizzle-session-reader.js';
 import { DrizzleSessionViewReader } from './adapters/out/persistence/drizzle-session-view-reader.js';
 import { DrizzleSessionWriter } from './adapters/out/persistence/drizzle-session-writer.js';
+import { DrizzleStaffMembershipReader } from './adapters/out/persistence/drizzle-staff-membership-reader.js';
+import { DrizzleStaffRoleRepository } from './adapters/out/persistence/drizzle-staff-role-repository.js';
+import { DrizzleTenantAuthority } from './adapters/out/persistence/drizzle-tenant-authority.js';
 import { DrizzleUserDirectory } from './adapters/out/persistence/drizzle-user-directory.js';
 import { observed } from './adapters/out/persistence/session-store-error.js';
 import { AdmissionLimiter } from './application/admission-limiter.js';
 import { AuthenticationCore } from './application/authentication-core.js';
+import { MembershipCommands } from './application/membership-commands.js';
+import { OperatorCommands } from './application/operator-commands.js';
+import { OperatorOnboarding } from './application/operator-onboarding.js';
 import {
   createPasswordVerifier,
   DEFAULT_BCRYPT_COST,
@@ -34,24 +57,30 @@ import {
 import {
   type BcryptWorkloadLimits,
   type Clock,
-  type EmailCanonicalizer,
   SESSION_VIEW_READER,
+  TENANT_CONTEXT_READER,
   type SessionLifecycleStore,
   type SessionViewReader,
   type UserDirectory,
 } from './application/ports.js';
 import { SessionLifecycle } from './application/session-lifecycle.js';
+import { StaffMemberships } from './application/staff-memberships.js';
+import { StaffRoles } from './application/staff-roles.js';
 
 /** Everything the composer must choose. Nothing here has a business default. */
 export interface IdentityConfig {
-  /** The rule is pending with the account writers (#30). */
-  canonicalEmail: EmailCanonicalizer;
   bcrypt: BcryptWorkloadLimits;
   /** Keep fixed once credentials are issued. */
   bcryptCost?: number;
   admission: { maxKeys: number; maxInflight: number; maxWaitMs: number };
   lockTimeoutMs?: number;
   clock?: Clock;
+  /**
+   * Persists login security incidents (BR-IAM-12) off the response path.
+   * `maxPending` bounds queued and running writes; `timeoutMs` bounds each
+   * statement. Without it no incident is stored.
+   */
+  incidents?: { maxPending: number; timeoutMs?: number };
   /** Without it the module has no routes. */
   http?: SessionHttpConfig;
 }
@@ -74,6 +103,7 @@ function assertLimits({
   bcrypt,
   admission,
   lockTimeoutMs,
+  incidents,
 }: IdentityConfig): void {
   const timer = 2 ** 31 - 1;
   const limits: [string, number, number, number?][] = [
@@ -88,6 +118,12 @@ function assertLimits({
   if (lockTimeoutMs !== undefined) {
     // PostgreSQL stores lock_timeout in signed 32-bit milliseconds.
     limits.push(['lockTimeoutMs', lockTimeoutMs, 1, 2 ** 31 - 1]);
+  }
+  if (incidents) {
+    limits.push(['incidents.maxPending', incidents.maxPending, 1]);
+    if (incidents.timeoutMs !== undefined) {
+      limits.push(['incidents.timeoutMs', incidents.timeoutMs, 1, timer]);
+    }
   }
   for (const [name, value, min, max = Number.MAX_SAFE_INTEGER] of limits) {
     if (!Number.isSafeInteger(value) || value < min || value > max) {
@@ -148,11 +184,17 @@ function lifecycle(
     users,
     passwords,
     admission,
-    canonicalEmail: config.canonicalEmail,
-    // Incident persistence is not built (AUD-01). With no capacity the core
-    // reports every signal as not recorded and never calls a sink.
-    maxIncidents: 0,
-    incidents: { record: () => Promise.reject(new Error('not recorded')) },
+    // The shared policy, also used by the account writers.
+    canonicalEmail: canonicalizeEmail,
+    // Without `incidents` there is no capacity: the core reports every signal
+    // as not recorded and never calls the sink.
+    maxIncidents: config.incidents?.maxPending ?? 0,
+    incidents: config.incidents
+      ? new DrizzleLoginIncidentStore(
+          connection.pool,
+          config.incidents.timeoutMs,
+        )
+      : { record: () => Promise.reject(new Error('not recorded')) },
     log: {
       securityIncidentFailed: () =>
         logger.warn('Login security incident was not recorded'),
@@ -174,9 +216,86 @@ export class IdentityModule {
       config.http && new SessionHttp(config.http, config.clock ?? systemClock);
     return {
       module: IdentityModule,
-      controllers: http ? [SessionController] : [],
+      controllers: http
+        ? [
+            SessionController,
+            TenantContextController,
+            StaffRolesController,
+            StaffMembershipsController,
+          ]
+        : [],
+      // Consumers bind these in their composition; `identity` imports none.
+      exports: [
+        PERMISSION_CHECKER,
+        OperatorOnboarding,
+        OperatorCommands,
+        MembershipCommands,
+        ...(http ? [TENANT_REQUEST_CONTEXT] : []),
+      ],
       providers: [
-        ...(http ? [{ provide: SessionHttp, useValue: http }] : []),
+        {
+          provide: DrizzleTenantAuthority,
+          useFactory: (connection: DatabaseConnection) =>
+            new DrizzleTenantAuthority(connection.db, report),
+          inject: [DATABASE_CONNECTION],
+        },
+        { provide: PERMISSION_CHECKER, useExisting: DrizzleTenantAuthority },
+        { provide: TENANT_CONTEXT_READER, useExisting: DrizzleTenantAuthority },
+        ...(http
+          ? [
+              { provide: SessionHttp, useValue: http },
+              {
+                provide: TENANT_REQUEST_CONTEXT,
+                useFactory: (
+                  sessions: SessionLifecycle,
+                  sessionHttp: SessionHttp,
+                  authority: DrizzleTenantAuthority,
+                ) => new TenantRequestContext(sessions, sessionHttp, authority),
+                inject: [SessionLifecycle, SessionHttp, DrizzleTenantAuthority],
+              },
+              // Role administration reuses this module's authority, the
+              // tenants module's guarded runner and the platform's replay.
+              httpIdempotencyProvider,
+              {
+                provide: StaffRoles,
+                useFactory: (
+                  connection: DatabaseConnection,
+                  authority: DrizzleTenantAuthority,
+                  transactions: TransactionRunner,
+                ) =>
+                  new StaffRoles(
+                    new DrizzleStaffRoleRepository(connection),
+                    authority,
+                    transactions,
+                  ),
+                inject: [
+                  DATABASE_CONNECTION,
+                  DrizzleTenantAuthority,
+                  TRANSACTION_RUNNER,
+                ],
+              },
+              {
+                // Membership writes stay in MembershipCommands; this adds the
+                // Admin check and the tenant-scoped read of the answer.
+                provide: StaffMemberships,
+                useFactory: (
+                  connection: DatabaseConnection,
+                  authority: DrizzleTenantAuthority,
+                  commands: MembershipCommands,
+                ) =>
+                  new StaffMemberships(
+                    new DrizzleStaffMembershipReader(connection),
+                    authority,
+                    commands,
+                  ),
+                inject: [
+                  DATABASE_CONNECTION,
+                  DrizzleTenantAuthority,
+                  MembershipCommands,
+                ],
+              },
+            ]
+          : []),
         {
           // One bounded bcrypt workload for real, decoy and new hashes.
           provide: PasswordVerifier,
@@ -214,6 +333,75 @@ export class IdentityModule {
             PasswordVerifier,
             AdmissionLimiter,
           ],
+        },
+        {
+          // Operator ingress (PR6) only; no HTTP route consumes it.
+          provide: OperatorOnboarding,
+          useFactory: (
+            connection: DatabaseConnection,
+            guard: TenantGuard,
+            passwords: PasswordVerifier,
+          ) =>
+            new OperatorOnboarding(
+              new DrizzleOnboardingStore(
+                connection.pool,
+                guard,
+                config.lockTimeoutMs,
+              ),
+              passwords,
+            ),
+          inject: [DATABASE_CONNECTION, TENANT_GUARD, PasswordVerifier],
+        },
+        {
+          // Operator attach (PR6) and the Admin commands that
+          // `StaffMemberships` exposes over HTTP; no route creates a membership.
+          provide: MembershipCommands,
+          useFactory: (connection: DatabaseConnection, guard: TenantGuard) =>
+            new MembershipCommands(
+              new DrizzleMembershipStore(
+                connection.pool,
+                guard,
+                config.lockTimeoutMs,
+              ),
+            ),
+          inject: [DATABASE_CONNECTION, TENANT_GUARD],
+        },
+        {
+          // Operator ingress only (IAM-01 PR6); mandatory audit, no HTTP route.
+          provide: OperatorCommands,
+          useFactory: (
+            connection: DatabaseConnection,
+            guard: TenantGuard,
+            passwords: PasswordVerifier,
+          ) => {
+            const writer = new DrizzleSessionWriter(
+              connection.pool,
+              guard,
+              config.lockTimeoutMs,
+            );
+            return new OperatorCommands(
+              {
+                resetCredential: observed(
+                  report,
+                  'operatorReset',
+                  writer.resetCredential.bind(writer),
+                ),
+                revokeSessions: observed(
+                  report,
+                  'operatorRevoke',
+                  writer.revokeSessions.bind(writer),
+                ),
+                disable: observed(
+                  report,
+                  'operatorDisable',
+                  writer.disable.bind(writer),
+                ),
+              },
+              passwords,
+              config.clock ?? systemClock,
+            );
+          },
+          inject: [DATABASE_CONNECTION, TENANT_GUARD, PasswordVerifier],
         },
         {
           provide: SESSION_VIEW_READER,

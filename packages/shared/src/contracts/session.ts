@@ -75,8 +75,19 @@ export const signInPasswordSchema = z
     error: "Must be at most 72 UTF-8 bytes",
   });
 
+/** The one wire grammar for an account email: sign-in and account writes. */
+export const accountEmailSchema = z.email().max(254);
+
+/**
+ * The one pilot canonical form: ASCII lower case across the whole address. Dots and
+ * provider aliases stay. Account writes, lookup, uniqueness and login
+ * admission all use it, so it must be applied to a validated address only.
+ */
+export const canonicalizeEmail = (email: string): string =>
+  email.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
 export const signInRequestSchema = z.strictObject({
-  email: z.email().max(254),
+  email: accountEmailSchema,
   password: signInPasswordSchema,
 });
 

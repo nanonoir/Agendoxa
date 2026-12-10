@@ -31,7 +31,7 @@ export type TenantAccessResult =
   | { kind: "unavailable" };
 
 /**
- * Legacy standalone mock demos (CFG-01..06, OPE-01) hit `/crm/[tenantId]`
+ * Legacy standalone mock demos (CFG-01..06, OPE-01, OPE-02) hit `/crm/[tenantId]`
  * directly against `mock:api` without logging in yet. Keep them working in
  * local development unless ACC-01 session protection is explicitly requested.
  * In production or against any non-mock API, session protection is always on.
@@ -52,11 +52,18 @@ export function isLegacyUnauthenticatedDemo(): boolean {
     process.env.CFG_04_MOCK_POLICIES === "1" ||
     process.env.CFG_05_MOCK_STAFF === "1" ||
     process.env.CFG_06_MOCK_WHATSAPP === "1" ||
-    process.env.OPE_01_MOCK_AGENDA === "1"
+    process.env.OPE_01_MOCK_AGENDA === "1" ||
+    process.env.OPE_04_MOCK_CUSTOMERS === "1" ||
+    process.env.OPE_02_MOCK_BOOKINGS === "1"
   );
 }
 
-async function readSingleSessionCookie(): Promise<{
+/**
+ * The one SSR cookie selection (G-6): server adapters of any lane (staff,
+ * profile, ...) must take the token from here and pass it to
+ * `requestAuthenticatedJson`; none may read cookies on its own.
+ */
+export async function readSingleSessionCookie(): Promise<{
   present: boolean;
   token: string | null;
 }> {

@@ -7,6 +7,7 @@ import {
   type PermissionKey,
   type TenantContext,
 } from '../../src/platform/context/tenant-context.js';
+import type { TransactionScope } from '../../src/platform/transactions/transaction-runner.js';
 
 /** A validated context of a CRM member, with stable test IDs by default. */
 export function memberContext(
@@ -40,6 +41,14 @@ export class FakePermissionChecker implements PermissionChecker {
 
   constructor(granted: Iterable<PermissionKey> = []) {
     this.granted = new Set(granted);
+  }
+
+  requireInScope(
+    _scope: TransactionScope,
+    context: TenantContext,
+    permission: PermissionKey,
+  ): Promise<void> {
+    return this.require(context, permission);
   }
 
   require(context: TenantContext, permission: PermissionKey): Promise<void> {

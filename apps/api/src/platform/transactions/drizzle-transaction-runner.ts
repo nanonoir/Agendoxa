@@ -9,6 +9,7 @@ import {
 } from '@agendoxa/database';
 import type { TenantGuard } from './tenant-guard.js';
 import {
+  type RunInTenantOptions,
   TenantNotFoundError,
   type TransactionRunner,
   type TransactionScope,
@@ -91,6 +92,33 @@ export async function lockTenants(
   }
 }
 
+/**
+ * Bootstrap seam, for a tenant row that this same transaction inserted and no
+ * other transaction can see or lock yet. The guard still runs, so the row must
+ * be visible here, and `work` gets a scope that protects that tenant: tenant
+ * audit appends then share the physical transaction of the first tenant row.
+ * The scope ends when `work` does. Existing tenants use `runInTenant`.
+ */
+export async function withInsertedTenantScope<T>(
+  transaction: DatabaseTransaction,
+  guard: TenantGuard,
+  tenantId: string,
+  work: (scope: TransactionScope) => Promise<T>,
+): Promise<T> {
+  const scope = Object.freeze({}) as unknown as TransactionScope;
+  const entry: OpenTransaction = { transaction, tenantId: null };
+  openTransactions.set(scope, entry);
+  try {
+    if (!(await guard.lock(scope, tenantId))) {
+      throw new TenantNotFoundError(tenantId);
+    }
+    entry.tenantId = tenantId.toLowerCase();
+    return await work(scope);
+  } finally {
+    openTransactions.delete(scope);
+  }
+}
+
 export class DrizzleTransactionRunner implements TransactionRunner {
   private readonly current = new AsyncLocalStorage<TransactionScope>();
 
@@ -107,6 +135,7 @@ export class DrizzleTransactionRunner implements TransactionRunner {
   async runInTenant<T>(
     tenantId: string,
     work: (scope: TransactionScope) => Promise<T>,
+    options: RunInTenantOptions = {},
   ): Promise<T> {
     if (this.current.getStore()) {
       throw new Error(
@@ -125,6 +154,7 @@ export class DrizzleTransactionRunner implements TransactionRunner {
       openTransactions.set(scope, entry);
       try {
         return await this.current.run(scope, async () => {
+          await options.admit?.(scope);
           if (!(await this.tenantGuard.lock(scope, tenantId))) {
             throw new TenantNotFoundError(tenantId);
           }

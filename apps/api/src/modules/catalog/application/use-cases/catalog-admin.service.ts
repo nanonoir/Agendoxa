@@ -6,6 +6,7 @@ import type {
   UpdateResourceRequest,
   UpdateServiceRequest,
 } from '@agendoxa/shared';
+import type { TenantAuditTrail } from '../../../../platform/audit/audit-event.js';
 import type {
   PermissionChecker,
   TenantContext,
@@ -33,6 +34,7 @@ export class CatalogAdminService {
     private readonly repository: CatalogAdminRepository,
     private readonly permissions: PermissionChecker,
     private readonly transactions: TransactionRunner,
+    private readonly audit: TenantAuditTrail,
   ) {}
 
   async listServices(
@@ -55,10 +57,26 @@ export class CatalogAdminService {
     );
   }
 
-  async createService(context: TenantContext, input: CreateServiceRequest) {
-    return this.write(context, (scope) =>
-      this.repository.createService(scope, context.tenantId, input),
-    );
+  /** Checked before and again inside the transaction of an initiating command. */
+  requireManage(context: TenantContext): Promise<void> {
+    return this.permissions.require(context, 'catalog.manage');
+  }
+
+  requireManageInScope(
+    scope: TransactionScope,
+    context: TenantContext,
+  ): Promise<void> {
+    return this.permissions.requireInScope(scope, context, 'catalog.manage');
+  }
+
+  // Creation joins the transaction of its initiator (the idempotent HTTP
+  // command, PLT-01): it opens none and assumes `requireManage*` already ran.
+  createServiceInScope(
+    scope: TransactionScope,
+    context: TenantContext,
+    input: CreateServiceRequest,
+  ) {
+    return this.repository.createService(scope, context.tenantId, input);
   }
 
   async updateService(
@@ -66,16 +84,37 @@ export class CatalogAdminService {
     serviceId: string,
     patch: UpdateServiceRequest,
   ) {
-    return this.write(context, async (scope) =>
-      requireItem(
+    return this.write(context, async (scope) => {
+      // Only a price patch reads the stored price, under the row lock.
+      const previous =
+        patch.price === undefined
+          ? undefined
+          : await this.repository.lockServicePrice(
+              scope,
+              context.tenantId,
+              serviceId,
+            );
+      const service = requireItem(
         await this.repository.updateService(
           scope,
           context.tenantId,
           serviceId,
           patch,
         ),
-      ),
-    );
+      );
+      // An actual change only: a repeated or equal price emits nothing. A
+      // failed append rejects here and rolls the price back with it.
+      if (previous !== undefined && previous !== service.price) {
+        await this.audit.append(scope, {
+          tenantId: context.tenantId,
+          action: 'service.price_changed',
+          actor: { kind: 'MEMBER', membershipId: context.actor.membershipId },
+          target: { type: 'SERVICE', id: service.id },
+          channel: 'CRM',
+        });
+      }
+      return service;
+    });
   }
 
   async listResources(
@@ -98,10 +137,12 @@ export class CatalogAdminService {
     );
   }
 
-  async createResource(context: TenantContext, input: CreateResourceRequest) {
-    return this.write(context, (scope) =>
-      this.repository.createResource(scope, context.tenantId, input),
-    );
+  createResourceInScope(
+    scope: TransactionScope,
+    context: TenantContext,
+    input: CreateResourceRequest,
+  ) {
+    return this.repository.createResource(scope, context.tenantId, input);
   }
 
   async updateResource(
@@ -169,7 +210,11 @@ export class CatalogAdminService {
     context: TenantContext,
     work: (scope: TransactionScope) => Promise<T>,
   ): Promise<T> {
-    await this.permissions.require(context, 'catalog.manage');
-    return this.transactions.runInTenant(context.tenantId, work);
+    await this.requireManage(context);
+    return this.transactions.runInTenant(context.tenantId, async (scope) => {
+      // Authority can change while the guard is awaited: read it again here.
+      await this.requireManageInScope(scope, context);
+      return work(scope);
+    });
   }
 }

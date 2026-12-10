@@ -7,6 +7,7 @@ import {
   signOutBrowser,
 } from "@/lib/api/session-client";
 import { formatRetryAfter } from "./format-retry-after";
+import { useSessionRecheckOnFocus } from "./use-session-recheck";
 
 type RevokeStatus =
   | { kind: "ok"; message: string }
@@ -33,6 +34,13 @@ export function SessionControls({
   const [password, setPassword] = useState("");
   const [revoking, setRevoking] = useState(false);
   const [revokeStatus, setRevokeStatus] = useState<RevokeStatus | null>(null);
+
+  // Another tab signed out or the session expired: leave the private CRM.
+  // A temporary failure of the recheck never counts as logout.
+  useSessionRecheckOnFocus("authenticated", () => {
+    router.replace("/login?reason=expired");
+    router.refresh();
+  });
 
   async function handleSignOut() {
     if (signingOut) return;

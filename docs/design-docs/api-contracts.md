@@ -139,7 +139,7 @@ Clients never compute availability, prices or deposits; they display what the AP
 ### API-DM-08: Permissions are checked per operation; Admin-only operations stay Admin-only
 
 - **Defined:** Permissions come only from the membership's role; the backend checks effective permissions; Admin-only operations are non-delegable (BR-IAM-01–04). The exact permission keys are detailed design ([ERD `Permission`](./erd.md#permission)).
-- **Rule (Proposed):** Each operation requires one permission from the `identity` catalog. Lacking it returns `403` with reason `missing_permission`. The keys below are **placeholders** to agree with `identity` ([API-Q-02](#13-decisions-and-open-questions)); renaming them does not change the contract shape.
+- **Rule (Proposed):** Each operation requires one permission from the `identity` catalog. Lacking it returns `403` with reason `missing_permission`. IAM-02 fixes keys only for real consumers in the increment: `schedule.view` and `catalog.manage` in Catalog, and `bookings.create` in the booking workflow. Other keys remain proposals for their owners unless explicitly agreed for an operation ([API-Q-02](#13-decisions-and-open-questions)). This does not make Admin-only operations delegable.
 
 | Placeholder key | Operations |
 |---|---|
@@ -213,6 +213,8 @@ Any other framework `4xx` without a category of its own (for example `405` or `4
   - `400`, `422` and the other `409` reasons appear only on the operations whose inputs or rules can produce them. See the OpenAPI responses for the per-operation matrix.
 - **Example:** A Staff member cancels inside the notice window without the customer's acceptance. The API answers `422`, `rule_violation`, reason `late_change_requires_acceptance`, with a `lateChange` object holding the notice and the deposit policy so the CRM can state the consequence (BR-CAN-14). Sending again with `acceptLateConsequence: true` cancels. [§8](#8-representative-examples) shows the full body.
 
+IAM-04 also uses `409 conflict` for `protected_role`, `role_name_taken`, `membership_inactive` and `last_active_admin`; see the staff operations in [OpenAPI](./api-contracts.openapi.yaml).
+
 ## 6. Idempotency and concurrency
 
 ### API-DM-10: State-changing POSTs require an idempotency key
@@ -229,7 +231,7 @@ Any other framework `4xx` without a category of its own (for example `405` or `4
   - `409 resource_busy` (a lock wait exceeded `lock_timeout`, [API-DM-09](#api-dm-09-one-problem-format-with-stable-codes-and-reasons)) is a transient failure, unlike the other `4xx`: the transaction rolled back before completing, so it does not count as a completed response, it is not stored for the `Idempotency-Key`, and the client may retry with the same key *(2026-12-07, #74)*.
 - **Example:** `POST …/bookings` times out on the client after the booking was created. The retry with the same key returns the original `201` and the same booking, not `409 slot_unavailable` for the slot the first request took.
 - **Money operations** *(added 2026-11-10)*: `POST /payments` maps the header to `Payment.idempotency_key` (ERD T-03), and a later refund endpoint will map it to `Refund.idempotency_key`. A review decision is also protected by the review itself: it can be decided once, so a repeated approval with a new key cannot create a second payment (INV-PAY-02). Two separate entries that may be the same money are kept and flagged, never merged (INV-PAY-08).
-- **Open:** where idempotency records are stored, since they are not an ERD entity ([API-Q-06](#13-decisions-and-open-questions)).
+- **PLT-01 implementation decision:** keep HTTP replay records in shared PostgreSQL platform storage, separate from domain idempotency keys. Adopt it first in Catalog for commands that can commit their effect and final response together. Commands with a response assembled after commit are not covered by this guarantee; their owners must coordinate recovery without rerunning the committed effect ([API-Q-06](#13-decisions-and-open-questions)).
 
 ### API-DM-11: Commands are checked against current state; configuration is last-write-wins
 
@@ -440,11 +442,20 @@ For block removal, the target workflow records a range/resource reevaluation int
 | `POST /bookings/{bookingId}/outcome-correction` | `correctBookingOutcome` | `bookings.correct_outcome` | Below; `bookings` owner command |
 | `POST /bookings/{bookingId}/remainder-walk-ins` | `createRemainderWalkIn` | `bookings.create` | Below; `workflows`, same participants as `POST /bookings` |
 
+Cancel and reschedule accept optional `expectedSourceSlot: { startAt, resourceId }` from CRM clients (RES-04a #93). If provided, both values must match the source claim inside the command transaction. A mismatch returns `409 state_changed` and the caller reloads the booking. OPE-03 sends the source slot shown to the operator. An `adminException.reason` containing only whitespace returns `400 validation` for either command, including when `acceptLateConsequence` is true.
+
 The participants follow the same-transaction effects of [modules §6.2](./modules.md#62-transactions): a booking creation includes the applied deposit snapshot, the service charge (created from the agreed price whether or not a deposit applies), any payment instruction and its notices; a cancellation its notice suppression and release intent; a reschedule its charge correction and notices. Whether a participant has work to do depends on the request (for example, no deposit instruction without a deposit; the charge exists either way, so the financial state still shows the amount owed); the coordinator is the same.
 
 *Proposed 2026-12-07 (MSG-01, [API-DM-27](#api-dm-27-channel-scope-handoff-and-internal-notices-stay-outside-new-http-routes)):* `notifications` on these booking commands is not a separate WhatsApp confirmation and not the professional internal notice. The HTTP result is the visual confirmation of a personnel command. Reminder suppression stays a deferred constraint and does not activate a WhatsApp send. The internal notice for a successful automatic create, cancel or reschedule is projected after the commit and cannot roll the command back.
 
 *Proposed 2026-12-09 (OPE-01, to confirm with RES-03 and CON-02):* each item of `AgendaView.exceptions` is an `AgendaException`, the `AvailabilityException` fields plus `resourceId`. A resource ID places the exception directly. A null ID identifies the tenant calendar. Tenant blocks apply to all resources. To place tenant openings, CAT-02 proposes joining the agenda's resources to the same tenant's active RESOURCE calendars from `GET /calendars`. Resources absent from that set inherit. `GET /availability-exceptions` keeps returning `AvailabilityException`. [OPE-01 #97](https://github.com/nanonoir/Agendoxa/issues/97)
+
+*Proposed 2026-12-09 (OPE-02, to confirm with RES-03):* the CRM booking reads and the no-deposit creation use these shapes, published as [shared schemas](../../packages/shared/src/contracts/bookings.ts) and [fixtures](../../packages/shared/fixtures/bookings.examples.json) (T-6). [OPE-02 #98](https://github.com/nanonoir/Agendoxa/issues/98)
+
+- **`GET /bookings`.** The strict query rejects unknown fields. `status` may repeat, up to the seven values; omitted, every status is listed, including `CANCELLED` and `EXPIRED`, which the agenda omits. `from` is inclusive and `to` exclusive, both on `startAt`; when both are sent, `from` must be earlier, otherwise `400 validation`. `sort` is `startAt` (default) or `-startAt`, with the booking UUID as the tie-breaker. The `BookingPage` follows API-DM-05.
+- **`GET /bookings/{bookingId}`** and a `201` from `POST /bookings` return the same `BookingDetail`. A booking of another tenant is `404 not_found` without a `reason`, like an unknown one.
+- **`GET /bookings/{bookingId}/events`** returns a `BookingEventList`, not paginated, ordered by `occurredAt`. The history is never empty: creating a booking always writes its `CREATED` event, the first one, with a null `fromStatus`. `eventType` stays free text (ERD `BookingEvent`), so clients show an unknown value as a generic change. Only a `MEMBER` actor carries `actorMembershipId`, as the database check requires.
+- **No-deposit creation from the CRM.** With `resourceId: null` the response names the resource the assignment mode chose. A refusal is shown with its `code` and `reason`, without inventing a status: `422` `customer_blocked_requires_acknowledgement`, `deposit_required`, `booking_lead_not_met` or `outside_open_hours`, and `409` `slot_unavailable`, `idempotency_key_reused` or `resource_busy` (retried with the same key, API-DM-10).
 
 HOLD creation, confirmation and expiry have no HTTP endpoint: a HOLD exists only in the WhatsApp flow, through the agent (**Defined:** the CRM never creates a HOLD, BR-SEN-09), and expiry is a job (CU-22).
 
@@ -486,6 +497,10 @@ HOLD creation, confirmation and expiry have no HTTP endpoint: a HOLD exists only
 
   `bookings` alone knows the applied requirement and the booking status; the review, correction, partial and met conditions need `payments` facts. So `depositState` is produced by a read composition above `bookings` and `payments`, never by a finance port inside `bookings` *(reconciled 2026-11-10: CON-01 removed that port, [modules §6.4](./modules.md#64-queries-and-read-compositions))*. Until `payments` exists, the composition can only produce `NOT_REQUIRED`, `AWAITING_EVIDENCE` and `ADMIN_EXCEPTION`. Clients must treat an unknown `depositState` as "see booking detail" ([API-DM-16](#api-dm-16-contracts-evolve-additively-within-v1)).
 
+**`GET /free-slots` — service availability (CU-21, RES-02).** The strict query takes a service UUID, at most one resource UUID and two inclusive tenant-local dates (`YYYY-MM-DD`). Reject unknown or repeated query fields. The range must be ordered and span at most 14 calendar days. A longer range returns `400 validation` with `range_too_large`. Omitting `resourceId` searches every active compatible resource. Each service-length slot fits entirely in the range and starts on the 15-minute local grid, including both real instants of a repeated hour when available. Results contain only `serviceId` and `items` with concrete resource IDs and UTC start and end instants. Sort by start, resource preference (nulls last), then resource UUID. Return `200` with an empty array when the valid search finds no slot, and send `Cache-Control: no-store` on success.
+
+CRM access requires an active tenant membership and `schedule.view`. A missing/foreign selection, inactive service or named inactive/incompatible resource returns the same `404 not_found`. A tenant guard timeout returns `409 conflict` with `resource_busy`. The search takes the tenant guard for its scoped reads and never reserves or advances assignment. The booking command rechecks the choice. See the [OPE-01 fixtures](../../packages/shared/fixtures/free-slots.examples.json).
+
 **`POST /bookings` — create a CRM booking (CU-02 A7, CU-03 CRM, CU-04).**
 
 - **Input:** an existing `customerId` or a `newCustomer` (name required, phone optional, BR-CLI-04); optional attendee name and phone; `serviceId`; `resourceId`, or `null` to let the tenant's assignment mode choose a compatible one (BR-DISP-05); `startAt`. The end comes from the service duration. *Added 2026-11-10:* an optional `deposit` with `allocations` of existing verified payments, `evidence` (an upload ID or typed transfer details) for human review, or both ([§7.7](#77-payments-evidence-and-human-review), [§7.8](#78-payments-verified-payments-and-explicit-allocation)). *Tightened 2026-11-12:* a `deposit` needs `evidence` or a non-empty `allocations`; `declaredAmount` is accepted only together with `evidence`, never proves credit and never confirms the booking; both routes together are not two credits; unknown properties are rejected; `deposit` and `depositException` are mutually exclusive in the schema. `POST …/remainder-walk-ins` uses the same `DepositInput`.
@@ -501,7 +516,7 @@ HOLD creation, confirmation and expiry have no HTTP endpoint: a HOLD exists only
 
 **`POST /bookings/{id}/cancel` — CU-08.**
 
-- **Input:** `cause` (`CUSTOMER_REQUEST` or `BUSINESS_OPERATIONAL`); `reason`, required for a business cause (`400` otherwise, BR-CAN-06); `acceptLateConsequence`; optional `adminException`.
+- **Input:** `cause` (`CUSTOMER_REQUEST` or `BUSINESS_OPERATIONAL`); `reason`, required for a business cause and must contain at least one non-whitespace character (`400` otherwise, BR-CAN-06); `acceptLateConsequence`; optional `adminException`.
 - **Allowed from** `HOLD`, `PENDING_PAYMENT_REVIEW` and `CONFIRMED`, including partial-deposit waiting; any other status returns `409 state_changed`. Cancelling a `HOLD` from the CRM follows the proposal in [INV §2.1](../product-specs/uc-03/invariants.md#21-allowed-transitions).
 - **Late changes:** a customer-requested cancellation inside the notice window needs `acceptLateConsequence: true` or an Admin exception; otherwise `422 late_change_requires_acceptance` with the `lateChange` details. The executed change records one late cancellation (BR-CLI-12). A business-caused cancellation never counts as a late change.
 - **Effects:** releases the slot at once and suppresses reminders, while any review or refund continues separately (BR-CAN-04); never moves money. The response is the cancelled `BookingDetail`, composed after the commit because its deposit fields need `payments` facts ([API-DM-25](#api-dm-25-a-response-carries-another-owners-facts-only-if-it-is-composed-above-the-owners)).
@@ -1439,11 +1454,11 @@ These CRM operations are needed by the MVP and identified here so that their con
 | `messaging` | `GET /conversations`; `GET /conversations/{conversationId}/messages` | Owner | CU-14 | Shared inbox |
 | `messaging` | `POST /conversations/{conversationId}/takeover`, `/handback`; `PUT /settings/ai` | Owner | CU-14, CU-15 | Global AI is Admin-only (BR-HND-04). Takeover does not cancel an admitted command and does not admit a new one ([API-DM-27](#api-dm-27-channel-scope-handoff-and-internal-notices-stay-outside-new-http-routes)). No preset, ambiguity or reply route is added |
 | `messaging` | `GET /channel-connections`; `POST /channel-connections`; `POST /channel-connections/{connectionId}/pause`, `/retire` | Owner | CU-18 | Several connections per tenant. Pause, retire and a technical outage are distinct (API-DM-27). Schemas are not fixed here |
-| `identity` | `GET /permissions`; `GET`, `POST`, `PATCH /roles`; `PUT /roles/{roleId}/permissions` | Owner | CU-15 | Admin-only role management |
-| `identity` | `GET`, `POST`, `PATCH /memberships` | Owner | CU-15 | Depends on [TEN-Q6](./tenancy.md#10-open-questions) |
 | `notifications` | No path in this increment | — | NOT-01 | The internal notice for a successful automatic booking change is not `GET /notifications?status=UNKNOWN`. Uncertain transport (`UNKNOWN`) remains for conversational WhatsApp and for deferred external notices (API-DM-27) |
 | `audit` | `GET /audit-events` | Owner | BR-AUD-02 | Personnel only |
 | — | `GET /overview` | Read composition (API-Q-10) | CU-15 step 3 | Daily overview composed from several owners; no single owner |
+
+**Staff access (IAM-04):** the seven operations for permissions, roles and memberships are now specified in [OpenAPI](./api-contracts.openapi.yaml) and the shared staff schemas. Role administration is Admin-only; `POST /roles` requires `Idempotency-Key`. Memberships support listing and `PATCH /memberships/{membershipId}` for exactly one of role reassignment or deactivation. There is no HTTP membership creation or invitation; onboarding remains with the instance operator and invitations are deferred ([TEN-Q6](./tenancy.md#10-open-questions)). The historical verification counts in §15–16 describe earlier versions.
 
 ## 12. Contract evolution
 
@@ -1502,11 +1517,11 @@ These questions are flagged, not resolved here.
 | ID | Question | Why it matters | Owner | Blocks |
 |---|---|---|---|---|
 | `API-Q-01` | Where is the business location stored? The landing shows it (MVP §7.2), but `Tenant` has no address field. *Proposed 2026-11-12 (product-owner agreement):* a public business address text plus an optional Maps link on `Tenant`, shown in the public profile as `location` | The contract carries `location` (`null` until set) but the attributes are only proposed in the [ERD](./erd.md#tenant) and not migrated | Product, with DOM-01 | Adoption of the attributes; location on the landing |
-| `API-Q-02` | What are the real permission keys? §4 uses placeholders | Each protected endpoint names one | `identity` design | The first protected endpoint |
+| `API-Q-02` | Which remaining permission keys should become stable? | IAM-02 fixes only the keys used by real consumers in this increment; see API-DM-08 | `identity` and each consumer | Adoption of a new protected operation |
 | `API-Q-03` | Can personnel change an existing customer's phone, and how? | The phone is the WhatsApp identity; the ERD asks for safe identity handling | Product | Phone edits only |
 | `API-Q-04` | What happens to future bookings when a compatibility link is removed? | Needs the locking protocol between catalog and booking writes | [#31](https://github.com/nanonoir/Agendoxa/issues/31) | Nothing in this contract; existing bookings are kept |
 | `API-Q-05` | What is the default reminder lead time? | No value is agreed; with `null` no reminder is scheduled | Product | Reminders |
-| `API-Q-06` | Where are idempotency records stored? | They are not an ERD entity | Implementation, with REP-03 or [#31](https://github.com/nanonoir/Agendoxa/issues/31) | The first POST endpoint |
+| `API-Q-06` | Where are idempotency records stored, and what happens with post-commit response composition? | PLT-01 uses PostgreSQL platform storage. Atomic replay covers responses produced before commit; post-commit recovery stays with the relevant integration | PLT-01 and consuming owners | Before enabling replay for a new consumer |
 | `API-Q-07` | What does `availability_rules.weekday` 0–6 mean? Proposal: 0 is Sunday, as in PostgreSQL | The API uses names, so the mapping must be fixed once | REP-02 owner | The first availability endpoint |
 | `API-Q-08` | How are passwords set and recovered, and how are personnel invited ([TEN-Q6](./tenancy.md#10-open-questions))? | **Partly resolved for the pilot, still a proposal.** The session lasts 30 days from issuance, with no idle timeout, and the CRM and API share one origin ([G-6](../references/roadmap.md), [API-DM-06](#api-dm-06-the-crm-uses-an-opaque-server-side-session-cookie)). Password setup, recovery and invitations stay with their owners. Closing other sessions is `POST /session/revoke-others` ([API-DM-06](#api-dm-06-the-crm-uses-an-opaque-server-side-session-cookie)). Production ingress stays with OPS-01 | `identity` authentication design; IAM-01 for passwords and invitations | Password setup and invitations only |
 | `API-Q-09` | Should the architecture proposal add `rule_violation` to its error categories? | API-DM-09 uses it | Team, in the architecture review | Nothing |

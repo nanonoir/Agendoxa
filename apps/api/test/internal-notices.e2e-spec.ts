@@ -49,6 +49,11 @@ describe('GET /api/v1/tenants/:tenantId/internal-notices (NOT-01 HTTP contract)'
         context.actor.userId === USER_A ? viewerChecker : emptyChecker
       ).require(context, key);
     },
+    requireInScope(scope, context, key) {
+      return (
+        context.actor.userId === USER_A ? viewerChecker : emptyChecker
+      ).requireInScope(scope, context, key);
+    },
   };
 
   const requestContext: InternalNoticesRequestContext = {

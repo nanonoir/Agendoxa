@@ -60,7 +60,7 @@ En PowerShell, se puede usar `Copy-Item .env.example .env` en lugar de `cp`. Tur
 | Aplicación | Dirección |
 |---|---|
 | Web | http://localhost:3000; con el seed, http://localhost:3000/businesses/demo-barber y `/businesses/demo-club` muestran sus servicios |
-| API | http://localhost:3001; `GET /health` devuelve `{"status":"ok"}` y `GET /api/v1/public/businesses/{slug}/services`, los servicios activos |
+| API | http://localhost:3001; `GET /health` devuelve `{"status":"ok"}`, `GET /api/v1/public/businesses/{slug}`, el perfil público, y `…/{slug}/services`, los servicios activos |
 
 La API carga el `.env` de la raíz si existe, requiere DATABASE_URL y usa PORT o el puerto 3001. La web usa `apps/web/.env.local`; `API_BASE_URL` (solo del servidor) apunta a la API y vale `http://localhost:3001` por defecto. PostgreSQL se publica en loopback, puerto 5432 por defecto; cambiá POSTGRES_PORT y DATABASE_URL juntos si está ocupado. Las credenciales del ejemplo son solo para desarrollo local. El seed no crea contraseñas ni un login funcional. No subas credenciales reales al repositorio.
 
@@ -101,18 +101,20 @@ Abrí [Iniciar sesión](http://localhost:3000/login) con la contraseña `correct
 - `throttled@example.com` y `unavailable@example.com`: simulan `429` con `Retry-After` y `503` temporal sin borrar la sesión.
 - Con sesión iniciada, navegar a `/crm/00000000-0000-4000-8000-000000000103` (negocio ajeno o inexistente) muestra acceso denegado sin revelar existencia y conservando la sesión; `/crm/00000000-0000-4000-8000-000000000503` simula `503` temporal en `/me` sin cerrar la sesión.
 
-Los Server Components reenvían únicamente la cookie configurada por `SESSION_COOKIE_PROFILE` (`agendoxa_session` en desarrollo HTTP por defecto; `__Host-agendoxa_session` fuera de desarrollo, sin fallback). La integración con la sesión real y permisos persistidos depende de [IAM-02 #81](https://github.com/nanonoir/Agendoxa/issues/81), [IAM-03 #82](https://github.com/nanonoir/Agendoxa/issues/82) e [IAM-04 #83](https://github.com/nanonoir/Agendoxa/issues/83).
+Los Server Components reenvían únicamente la cookie configurada por `SESSION_COOKIE_PROFILE` (`agendoxa_session` en desarrollo HTTP por defecto; `__Host-agendoxa_session` fuera de desarrollo, sin fallback). Debe coincidir con `IDENTITY_COOKIE_PROFILE` de la API (nombres distintos para la misma elección `http`/`https`), y el origen del navegador debe ser idéntico a `IDENTITY_PUBLIC_ORIGIN` (ver [`.env.example`](.env.example)). El navegador usa un único cliente same-origin (`apps/web/src/lib/api/session-client.ts`: `sameOriginRequest`, sin redirecciones ni caché, CSRF e `Idempotency-Key` explícitos) y el servidor una única selección de cookie (`readSingleSessionCookie` en `lib/api/session.ts`). La integración con la sesión real y permisos persistidos depende de [IAM-02 #81](https://github.com/nanonoir/Agendoxa/issues/81), [IAM-03 #82](https://github.com/nanonoir/Agendoxa/issues/82) e [IAM-04 #83](https://github.com/nanonoir/Agendoxa/issues/83).
 
 #### Landing pública con datos de prueba (WEB-01)
 
-Con el mock levantado como arriba, agregá `WEB_01_MOCK_LANDING=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
+Con el mock levantado como arriba, poné `API_BASE_URL=http://127.0.0.1:3101` en `apps/web/.env.local` y reiniciá `pnpm --filter @agendoxa/web dev`.
 
 - [demo-barber](http://localhost:3000/businesses/demo-barber): un WhatsApp general y otro restringido a dos profesionales, ubicación con mapa, servicios y horarios cortados.
 - [demo-club](http://localhost:3000/businesses/demo-club): solo WhatsApp restringidos a canchas, sin número general ni ubicación, y sin servicios publicados.
 - [demo-studio](http://localhost:3000/businesses/demo-studio): sin WhatsApp disponible, sin horarios y con ubicación sin mapa.
 - [unknown-business](http://localhost:3000/businesses/unknown-business): negocio inexistente, responde 404.
 
-Ningún enlace de WhatsApp se elige como predeterminado: la página muestra cada uno con su alcance, en el orden de la API. La landing no tiene disponibilidad, formulario ni reserva. Sin la variable, la página muestra solo los servicios del catálogo, porque la API real todavía no sirve `GET /api/v1/public/businesses/{slug}`; los datos reales dependen de [IAM-05 #84](https://github.com/nanonoir/Agendoxa/issues/84), [CAT-01 #88](https://github.com/nanonoir/Agendoxa/issues/88) y las conexiones de MSG-01 ([#110](https://github.com/nanonoir/Agendoxa/issues/110)).
+Ningún enlace de WhatsApp se elige como predeterminado: la página muestra cada uno con su alcance, en el orden de la API. La landing no tiene disponibilidad, formulario ni reserva.
+
+Contra la API real no hace falta ninguna bandera: la landing lee `GET /api/v1/public/businesses/{slug}` (identidad, horario semanal y los WhatsApp activos, públicos y conectados) y los servicios del catálogo. La ubicación todavía es siempre `null`. Si el perfil no se puede leer, la página conserva los servicios y avisa que faltan el contacto y los horarios.
 
 #### Roles, permisos y membresías con datos de prueba (CFG-05)
 
@@ -144,6 +146,18 @@ Con el mock levantado, agregá `OPE_01_MOCK_AGENDA=1` a `apps/web/.env.local` ju
 - `/me` concede solo `schedule.view`, sin permisos de acciones. `resourceId` filtra profesionales. Un rango de más de 14 días responde `400 range_too_large`, el tenant `00000000-0000-4000-8000-000000000097` responde `403` y cualquier otro, `404`.
 
 La pantalla llega en un PR posterior de OPE-01. El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92), y la integración con el backend depende de ese issue.
+
+#### Reservas con datos de prueba (OPE-02)
+
+Con el mock levantado, agregá `OPE_02_MOCK_BOOKINGS=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`. Sin el flag, el adaptador de reservas responde `not_found` sin llamar a la API.
+
+- El mock sirve `GET /bookings`, `GET /bookings/{bookingId}` y `GET /bookings/{bookingId}/events` para `2d4c6e8a-1b3d-4f5a-9c7e-0a2b4c6d8e01` con el fixture compartido [`bookings.examples.json`](packages/shared/fixtures/bookings.examples.json), en su día fijo (14/12/2026): las consultas del fixture devuelven sus páginas tal cual. Las reservas que el fixture lista sin detalle reciben uno derivado, con un historial que empieza en `CREATED`.
+- El listado filtra por `customerId`, `status` (repetible), `from` (inclusivo) y `to` (exclusivo), ordena por `startAt` o `-startAt` y pagina con `cursor` y `limit`. Una consulta inválida responde `400 validation`, y el tenant `00000000-0000-4000-8000-000000000098` o una reserva desconocida, `404`.
+- Sin sesión, `/me` es el de la agenda (solo `schedule.view`). Con `ACC_01_MOCK_SESSION=1` y una sesión iniciada, los permisos vienen del rol en mock-session, como en la agenda.
+- `POST /bookings` exige `Idempotency-Key` y responde `201` con el `BookingDetail` y `Location`. La misma clave con el mismo cuerpo repite la respuesta guardada; con otro cuerpo, `409 idempotency_key_reused`. Con `resourceId: null` asigna el recurso que nombra el fixture. Para ofrecer el alta hace falta `bookings.create`: iniciá sesión como Admin (`uno@example.com` o `ana@example.com` en Barbería Centro). El mock no revisa permisos en el `POST`.
+- Problemas de la demo: la clienta `ff2bd4f9-a327-4d92-92b2-6f50d4d850a4` está bloqueada y responde `422 customer_blocked_requires_acknowledgement` hasta reenviar con `acknowledgeBlockedCustomer: true` y una clave nueva. Escribir `deposit_required`, `booking_lead_not_met`, `outside_open_hours` o `slot_unavailable` como nombre del asistente devuelve ese problema; `resource_busy` falla solo el primer intento, y reintentar con la misma clave crea la reserva. Un cliente, servicio o recurso desconocido responde `404`.
+
+Las pantallas llegan en PR posteriores de OPE-02. El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92).
 
 #### Servicios y recursos con datos de prueba (CFG-02)
 

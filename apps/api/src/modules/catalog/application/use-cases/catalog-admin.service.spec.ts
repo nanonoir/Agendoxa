@@ -39,22 +39,10 @@ const resourcePatch = { preferenceOrder: null, isActive: false };
 
 const writes = [
   {
-    method: 'createService',
-    execute: (catalog: CatalogAdminService) =>
-      catalog.createService(context, serviceInput),
-    args: [serviceInput],
-  },
-  {
     method: 'updateService',
     execute: (catalog: CatalogAdminService) =>
       catalog.updateService(context, service.id, servicePatch),
     args: [service.id, servicePatch],
-  },
-  {
-    method: 'createResource',
-    execute: (catalog: CatalogAdminService) =>
-      catalog.createResource(context, resourceInput),
-    args: [resourceInput],
   },
   {
     method: 'updateResource',
@@ -88,6 +76,10 @@ function setup(permissions: string[] = ['catalog.manage', 'schedule.view']) {
     listServices: vi.fn().mockResolvedValue([service]),
     getService: vi.fn().mockResolvedValue(service),
     createService: write('createService', service),
+    lockServicePrice: write<string | undefined>(
+      'lockServicePrice',
+      service.price,
+    ),
     updateService: write<Service | undefined>('updateService', service),
     listResources: vi.fn().mockResolvedValue([resource]),
     getResource: vi.fn().mockResolvedValue(resource),
@@ -98,8 +90,10 @@ function setup(permissions: string[] = ['catalog.manage', 'schedule.view']) {
     unlinkServiceResource: write('unlinkServiceResource', true),
   } satisfies CatalogAdminRepository;
   const checker = new FakePermissionChecker(permissions);
+  const audit = { append: vi.fn().mockResolvedValue(undefined) };
   return {
-    catalog: new CatalogAdminService(repository, checker, transactions),
+    catalog: new CatalogAdminService(repository, checker, transactions, audit),
+    audit,
     checker,
     repository,
     transactions,
@@ -194,6 +188,82 @@ describe('CatalogAdminService', () => {
         context.tenantId,
         ...args,
       );
+    },
+  );
+
+  it('creates inside the transaction of its initiator without opening another', async () => {
+    const { catalog, repository, transactions } = setup(['catalog.manage']);
+    await transactions.runInTenant(context.tenantId, async (scope) => {
+      await catalog.createServiceInScope(scope, context, serviceInput);
+      await catalog.createResourceInScope(scope, context, resourceInput);
+    });
+    const scope = transactions.events[0]?.scope;
+    expect(transactions.events).toEqual([
+      { type: 'lockTenant', tenantId: context.tenantId, scope },
+      { type: 'use', scope, label: 'createService' },
+      { type: 'use', scope, label: 'createResource' },
+      { type: 'commit', scope },
+    ]);
+    expect(repository.createService).toHaveBeenCalledExactlyOnceWith(
+      scope,
+      context.tenantId,
+      serviceInput,
+    );
+    expect(repository.createResource).toHaveBeenCalledExactlyOnceWith(
+      scope,
+      context.tenantId,
+      resourceInput,
+    );
+  });
+
+  it('audits only an actual price change, attributed to the acting membership', async () => {
+    const { catalog, audit, repository } = setup();
+    repository.updateService.mockResolvedValue({ ...service, price: '9.00' });
+    await catalog.updateService(context, service.id, { price: '9.00' });
+    expect(audit.append).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      tenantId: context.tenantId,
+      action: 'service.price_changed',
+      actor: { kind: 'MEMBER', membershipId: context.actor.membershipId },
+      target: { type: 'SERVICE', id: service.id },
+      channel: 'CRM',
+    });
+
+    audit.append.mockClear();
+    repository.updateService.mockResolvedValue(service);
+    await catalog.updateService(context, service.id, { price: service.price });
+    await catalog.updateService(context, service.id, { isActive: false });
+    expect(audit.append).not.toHaveBeenCalled();
+  });
+
+  it('fails the update when the price audit cannot be appended', async () => {
+    const { catalog, audit, repository, transactions } = setup();
+    repository.updateService.mockResolvedValue({ ...service, price: '9.00' });
+    audit.append.mockRejectedValueOnce(new Error('append failed'));
+    await expect(
+      catalog.updateService(context, service.id, { price: '9.00' }),
+    ).rejects.toThrow('append failed');
+    expect(transactions.events.at(-1)?.type).toBe('rollback');
+  });
+
+  it.each(writes)(
+    '$method rechecks authority inside the guarded transaction and writes nothing when it was revoked',
+    async ({ execute }) => {
+      const { catalog, checker, repository, transactions } = setup([
+        'catalog.manage',
+      ]);
+      vi.spyOn(checker, 'requireInScope').mockRejectedValueOnce(
+        new PermissionDeniedError('catalog.manage'),
+      );
+      await expect(execute(catalog)).rejects.toBeInstanceOf(
+        PermissionDeniedError,
+      );
+      expect(transactions.events.map(({ type }) => type)).toEqual([
+        'lockTenant',
+        'rollback',
+      ]);
+      for (const operation of Object.values(repository)) {
+        expect(operation).not.toHaveBeenCalled();
+      }
     },
   );
 

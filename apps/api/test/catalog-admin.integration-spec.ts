@@ -10,6 +10,7 @@ import {
   serviceResources,
   slotClaims,
   tenants,
+  users,
 } from '@agendoxa/database';
 import type {
   CreateResourceRequest,
@@ -28,17 +29,13 @@ import request, { type Test as HttpTest } from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
+import { PrivateCatalogModule } from '../src/composition/private-catalog.module.js';
+import { DATABASE_CONNECTION } from '../src/database/database.module.js';
+import type { CatalogRequestContext } from '../src/modules/catalog/adapters/in/http/catalog-admin.controller.js';
 import {
-  DATABASE_CONNECTION,
-  DatabaseModule,
-} from '../src/database/database.module.js';
-import {
-  CATALOG_REQUEST_CONTEXT,
-  CatalogAdminController,
-  type CatalogRequestContext,
-} from '../src/modules/catalog/adapters/in/http/catalog-admin.controller.js';
-import { catalogAdminServiceProvider } from '../src/modules/catalog/catalog.module.js';
-import { TenantsModule } from '../src/modules/tenants/index.js';
+  IdentityModule,
+  TENANT_REQUEST_CONTEXT,
+} from '../src/modules/identity/index.js';
 import {
   PERMISSION_CHECKER,
   type PermissionChecker,
@@ -104,6 +101,9 @@ const permissions: PermissionChecker = {
       insufficientPermissions
     ).require(context, key);
   },
+  requireInScope(_scope, context, key) {
+    return this.require(context, key);
+  },
 };
 const auth: CatalogRequestContext = {
   resolve(req, tenantId) {
@@ -150,18 +150,33 @@ describe('administrative catalog through NestJS and PostgreSQL', () => {
     );
     vi.stubEnv('DATABASE_URL', isolatedUrl.toString());
     const module = await Test.createTestingModule({
-      imports: [AppModule, DatabaseModule, TenantsModule],
-      controllers: [CatalogAdminController],
-      providers: [
-        catalogAdminServiceProvider,
-        { provide: PERMISSION_CHECKER, useValue: permissions },
-        { provide: CATALOG_REQUEST_CONTEXT, useValue: auth },
+      // The real composition; only the authority is replaced by test doubles,
+      // so these tests exercise the catalog contract, not session handling.
+      imports: [
+        AppModule,
+        PrivateCatalogModule.register(
+          IdentityModule.register({
+            bcrypt: { concurrency: 1, queueSize: 1, waitMs: 1_000 },
+            admission: { maxKeys: 1, maxInflight: 1, maxWaitMs: 1_000 },
+            http: {
+              publicOrigin: 'http://crm.example.test',
+              cookieProfile: 'http',
+            },
+          }),
+        ),
       ],
-    }).compile();
+    })
+      .overrideProvider(PERMISSION_CHECKER)
+      .useValue(permissions)
+      .overrideProvider(TENANT_REQUEST_CONTEXT)
+      .useValue(auth)
+      .compile();
     app = module.createNestApplication();
     configureHttp(app);
     await app.init();
     connection = app.get<DatabaseConnection>(DATABASE_CONNECTION);
+    // Replay records reference the acting user, as real sessions provide.
+    await seedUsers(tenantA, tenantB);
     await connection.db.insert(tenants).values([
       {
         id: tenantA.tenantId,
@@ -178,6 +193,15 @@ describe('administrative catalog through NestJS and PostgreSQL', () => {
         currency: 'ARS',
       },
     ]);
+    // Price changes are audited with the acting membership (AUD-01).
+    for (const { tenantId, actor } of [tenantA, tenantB]) {
+      await connection.pool.query(
+        `WITH role AS (INSERT INTO roles (tenant_id, name) VALUES ($1, 'Catalog') RETURNING id)
+         INSERT INTO tenant_memberships (id, tenant_id, user_id, role_id)
+         SELECT $2, $1, $3, id FROM role`,
+        [tenantId, actor.membershipId, actor.userId],
+      );
+    }
   }, 60_000);
 
   afterAll(async () => {
@@ -197,6 +221,19 @@ describe('administrative catalog through NestJS and PostgreSQL', () => {
   });
 
   const api = () => request(app.getHttpServer());
+
+  const seedUsers = (...contexts: (typeof tenantA)[]) =>
+    connection.db
+      .insert(users)
+      .values(
+        contexts.map(({ actor }) => ({
+          id: actor.userId,
+          email: `${actor.userId}@example.test`,
+          fullName: 'Catalog test actor',
+        })),
+      )
+      // The context double reuses one user for every actor by default.
+      .onConflictDoNothing();
 
   async function createService(
     overrides: Partial<CreateServiceRequest> = {},
@@ -319,6 +356,7 @@ describe('administrative catalog through NestJS and PostgreSQL', () => {
     const context = memberContext({ tenantId, membershipId: randomUUID() });
     actors.set(actor, context);
     permissionsByMembership.set(context.actor.membershipId, managerPermissions);
+    await seedUsers(context);
     await connection.db.insert(tenants).values({
       id: tenantId,
       name: 'Catalog lock test',
@@ -845,5 +883,87 @@ describe('administrative catalog through NestJS and PostgreSQL', () => {
       .get('/api/v1/tenants/no-es-un-uuid/services')
       .set('x-test-actor', 'viewer')
       .expect(400);
+  });
+
+  it('audits an actual service price change inside the PATCH transaction (AUD-01)', async () => {
+    const service = await createService({ price: '10.00' });
+    const other = await createService({ price: '10.00' }, baseB, 'manager-b');
+    const detail = `${baseA}/services/${service.id}`;
+    const patch = (body: object) =>
+      api().patch(detail).set('x-test-actor', 'manager-a').send(body);
+    const events = async () =>
+      (
+        await connection.pool.query<{
+          tenant_id: string;
+          action: string;
+          actor_kind: string;
+          actor_membership_id: string;
+          target_type: string;
+          target_id: string;
+          occurred_at: Date;
+        }>('SELECT * FROM audit_events WHERE target_id = $1', [service.id])
+      ).rows;
+    const priceOf = async (id: string) =>
+      (
+        await connection.pool.query<{ price: string }>(
+          'SELECT price FROM services WHERE id = $1',
+          [id],
+        )
+      ).rows[0].price;
+
+    // Equal price and non-price patches emit nothing.
+    await patch({ price: '10.00' }).expect(200);
+    await patch({ name: 'Renamed', isActive: false }).expect(200);
+    expect(await events()).toEqual([]);
+
+    await patch({ price: '12.50', name: 'Repriced' }).expect(200);
+    const [event, ...rest] = await events();
+    expect(rest).toEqual([]);
+    expect(event).toMatchObject({
+      tenant_id: tenantA.tenantId,
+      action: 'service.price_changed',
+      actor_kind: 'MEMBER',
+      actor_membership_id: tenantA.actor.membershipId,
+      target_type: 'SERVICE',
+      target_id: service.id,
+    });
+    expect(event.occurred_at).toBeInstanceOf(Date);
+    expect(await priceOf(service.id)).toBe('12.50');
+    // The same price again is not a change.
+    await patch({ price: '12.50' }).expect(200);
+    expect(await events()).toHaveLength(1);
+
+    // Another tenant's service is never reachable or audited by this actor.
+    await api()
+      .patch(`${baseA}/services/${other.id}`)
+      .set('x-test-actor', 'manager-a')
+      .send({ price: '99.00' })
+      .expect(404);
+    expect(await priceOf(other.id)).toBe('10.00');
+    expect(
+      (
+        await connection.pool.query(
+          'SELECT 1 FROM audit_events WHERE target_id = $1',
+          [other.id],
+        )
+      ).rowCount,
+    ).toBe(0);
+
+    // A failing append rolls the price back with it.
+    await connection.pool.query(`
+      CREATE FUNCTION fail_audit_insert() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'induced'; END $$;
+      CREATE TRIGGER fail_audit BEFORE INSERT ON audit_events
+      FOR EACH ROW EXECUTE FUNCTION fail_audit_insert();`);
+    try {
+      const failed = await patch({ price: '20.00' });
+      expect(failed.status).toBeGreaterThanOrEqual(500);
+      expect(await priceOf(service.id)).toBe('12.50');
+    } finally {
+      await connection.pool.query(
+        'DROP TRIGGER fail_audit ON audit_events; DROP FUNCTION fail_audit_insert();',
+      );
+    }
+    expect(await events()).toHaveLength(1);
   });
 });

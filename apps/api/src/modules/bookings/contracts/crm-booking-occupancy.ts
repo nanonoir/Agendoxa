@@ -1,6 +1,8 @@
+import type { EffectiveBookingPolicy } from '@agendoxa/shared';
 import type { TenantContext } from '../../../platform/context/tenant-context.js';
 import type { TransactionScope } from '../../../platform/transactions/transaction-runner.js';
 import type { ServiceResourceCompatibilityResult } from '../../catalog/contracts/service-resource-compatibility.js';
+import type { PreparedBookingClaim } from './booking-claim-preparer.js';
 
 export const CRM_BOOKING_OCCUPANCY = Symbol('CRM_BOOKING_OCCUPANCY');
 
@@ -21,20 +23,11 @@ export interface ConfirmedCrmBookingTerms {
   blockedException?: boolean;
   agreedPrice: string;
   noticeSnapshot: number;
+  depositRefundPolicySnapshot: EffectiveBookingPolicy['depositRefundPolicy'];
   collectionModeSnapshot:
     | 'ALL_PROFESSIONAL'
     | 'DEPOSIT_BUSINESS_REMAINDER_PROFESSIONAL'
     | 'ALL_BUSINESS';
-}
-
-export interface PreparedNoDepositCrmBooking extends ConfirmedCrmBookingTerms {
-  resourceId: string;
-  startAt: Date;
-  endAt: Date;
-}
-
-export interface CrmOccupancyChecks {
-  futureBookings: { limit: number; now: Date } | null;
 }
 
 export interface CrmBookingOccupancy {
@@ -42,7 +35,7 @@ export interface CrmBookingOccupancy {
   execute(
     scope: TransactionScope,
     context: TenantContext,
-    input: PreparedNoDepositCrmBooking,
-    checks: CrmOccupancyChecks,
+    input: ConfirmedCrmBookingTerms,
+    claim: PreparedBookingClaim,
   ): Promise<string>;
 }
