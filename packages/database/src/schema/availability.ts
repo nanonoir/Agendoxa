@@ -213,11 +213,16 @@ export const bookingPolicies = pgTable(
     ),
     check(
       'booking_policies_nonnegative_values',
-      sql`(${t.notice} IS NULL OR ${t.notice} >= 0) AND (${t.bookingLead} IS NULL OR ${t.bookingLead} >= 0) AND (${t.reminderLead} IS NULL OR ${t.reminderLead} >= 0) AND (${t.rescheduleLimit} IS NULL OR ${t.rescheduleLimit} >= 0) AND (${t.futureBookingLimit} IS NULL OR ${t.futureBookingLimit} > 0) AND (${t.depositValue} IS NULL OR ${t.depositValue} >= 0)`,
+      sql`(${t.notice} IS NULL OR ${t.notice} >= 0) AND (${t.bookingLead} IS NULL OR ${t.bookingLead} >= 0) AND (${t.reminderLead} IS NULL OR ${t.reminderLead} >= 0) AND (${t.rescheduleLimit} IS NULL OR ${t.rescheduleLimit} >= 0) AND (${t.futureBookingLimit} IS NULL OR ${t.futureBookingLimit} > 0)`,
     ),
     check(
-      'booking_policies_percentage_range',
-      sql`${t.depositMode} IS DISTINCT FROM 'PERCENTAGE' OR ${t.depositValue} IS NULL OR ${t.depositValue} <= 100`,
+      'booking_policies_deposit_rule',
+      sql`CASE ${t.depositMode}
+        WHEN 'DISABLED' THEN ${t.depositValue} IS NULL
+        WHEN 'FIXED' THEN ${t.depositValue} IS NOT NULL AND ${t.depositValue} > 0 AND ${t.depositValue} < 'Infinity'::numeric
+        WHEN 'PERCENTAGE' THEN ${t.depositValue} IS NOT NULL AND ${t.depositValue} > 0 AND ${t.depositValue} <= 100
+        ELSE ${t.depositMode} IS NULL AND ${t.depositValue} IS NULL
+      END`,
     ),
     check(
       'booking_policies_deposit_finite',
