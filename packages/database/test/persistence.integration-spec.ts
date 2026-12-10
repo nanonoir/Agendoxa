@@ -185,11 +185,11 @@ describe('versioned core persistence', () => {
     }
   });
 
-  it('creates the 17 core tables and sessions from an empty database', async () => {
+  it('creates the 17 core tables, sessions, and 8 messaging tables from an empty database', async () => {
     const result = await pool.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
-    expect(result.rows[0].count).toBe(18);
+    expect(result.rows[0].count).toBe(26);
   });
 
   it('creates nullable calendar archival and exception removal columns from an empty database', async () => {
@@ -229,7 +229,7 @@ describe('versioned core persistence', () => {
     const result = await pool.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
-    expect(result.rows[0].count).toBe(18);
+    expect(result.rows[0].count).toBe(26);
   });
 
   it('provides a typed Drizzle connection and releases its pool', async () => {
