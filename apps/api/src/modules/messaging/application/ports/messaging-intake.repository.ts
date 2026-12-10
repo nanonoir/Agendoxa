@@ -156,6 +156,13 @@ export interface MessagingIntakeRepository {
     tenantId: string,
   ): Promise<TenantAiState>;
 
+  updateTenantAiEnabled(
+    scope: TransactionScope,
+    tenantId: string,
+    enabled: boolean,
+    now: Date,
+  ): Promise<TenantAiState>;
+
   findOrCreateConversationForUpdate(
     scope: TransactionScope,
     input: {

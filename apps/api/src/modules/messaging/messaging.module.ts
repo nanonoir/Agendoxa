@@ -25,6 +25,7 @@ import {
 import { TenantsModule } from '../tenants/index.js';
 import { ChannelConnectionsController } from './adapters/in/http/channel-connections.controller.js';
 import { ConversationsController } from './adapters/in/http/conversations.controller.js';
+import { HandoffControlsController } from './adapters/in/http/handoff-controls.controller.js';
 import {
   DrizzleMessagingPermissionChecker,
   DrizzleSessionMessagingRequestContext,
@@ -81,6 +82,7 @@ import {
 } from './application/ports/index.js';
 import { ChannelConnectionsService } from './application/use-cases/channel-connections.service.js';
 import { ConversationsService } from './application/use-cases/conversations.service.js';
+import { HandoffControlsService } from './application/use-cases/handoff-controls.service.js';
 import { MessagingWorkerService } from './application/use-cases/messaging-worker.service.js';
 import { OutboundDispatchService } from './application/use-cases/outbound-dispatch.service.js';
 import { WebhookIntakeService } from './application/use-cases/webhook-intake.service.js';
@@ -153,6 +155,7 @@ function buildOptionalWahaBundle(
   controllers: [
     ChannelConnectionsController,
     ConversationsController,
+    HandoffControlsController,
     PublicWhatsappLinksController,
     WahaWebhookController,
   ],
@@ -332,6 +335,33 @@ function buildOptionalWahaBundle(
         ),
     },
     {
+      provide: HandoffControlsService,
+      inject: [
+        TRANSACTION_RUNNER,
+        PERMISSION_CHECKER,
+        CHANNEL_CONNECTION_REPOSITORY,
+        MESSAGING_INTAKE_REPOSITORY,
+        SCHEDULER_PORT,
+        MESSAGING_AUDIT_WRITER,
+      ],
+      useFactory: (
+        transactions: TransactionRunner,
+        permissions: PermissionChecker,
+        connections: ChannelConnectionRepository,
+        intake: MessagingIntakeRepository,
+        scheduler: SchedulerPort,
+        audit: MessagingAuditWriter,
+      ) =>
+        new HandoffControlsService(
+          transactions,
+          permissions,
+          connections,
+          intake,
+          scheduler,
+          audit,
+        ),
+    },
+    {
       provide: MessagingWorkerService,
       inject: [
         PG_BOSS_WORKER,
@@ -362,6 +392,7 @@ function buildOptionalWahaBundle(
   exports: [
     ChannelConnectionsService,
     ConversationsService,
+    HandoffControlsService,
     WebhookIntakeService,
     OutboundDispatchService,
     MessagingWorkerService,

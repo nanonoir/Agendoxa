@@ -6,6 +6,13 @@ export {
 } from './application/use-cases/channel-connections.service.js';
 export { ConversationsService } from './application/use-cases/conversations.service.js';
 export {
+  HandoffControlsService,
+  type ConversationAuthorityDenialReason,
+  type ConversationAuthorityResolution,
+  type ConversationAuthorityScope,
+  type EscalationReason,
+} from './application/use-cases/handoff-controls.service.js';
+export {
   CONVERSATION_DEBOUNCE_WINDOW_MS,
   WebhookIntakeService,
   type WebhookHttpResult,
