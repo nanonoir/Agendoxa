@@ -137,6 +137,7 @@ type CancelActor =
     };
 
 const stateChanged = () => new CancellationRefused('conflict', 'state_changed');
+const cancelPermission = 'bookings.cancel';
 
 export class CancelBooking {
   constructor(
@@ -155,20 +156,41 @@ export class CancelBooking {
     bookingId: string,
     input: CancelBookingRequest,
   ) {
-    await this.permissions.require(context, 'bookings.cancel');
+    await this.requireCrmCancellation(context);
+    return this.transactions.runInTenant(context.tenantId, async (scope) => {
+      await this.requireCrmCancellationInScope(scope, context);
+      return this.executeCrmInScope(scope, context, bookingId, input);
+    });
+  }
+
+  requireCrmCancellation(context: TenantContext) {
+    return this.permissions.require(context, cancelPermission);
+  }
+
+  requireCrmCancellationInScope(
+    scope: TransactionScope,
+    context: TenantContext,
+  ) {
+    return this.permissions.requireInScope(scope, context, cancelPermission);
+  }
+
+  async executeCrmInScope(
+    scope: TransactionScope,
+    context: TenantContext,
+    bookingId: string,
+    input: CancelBookingRequest,
+  ) {
     if (
       input.adminException &&
       input.adminException.reason.trim().length === 0
     ) {
       throw new CancellationRefused('validation');
     }
-    return this.transactions.runInTenant(context.tenantId, (scope) =>
-      this.cancel(scope, context.tenantId, bookingId, {
-        kind: 'crm',
-        context,
-        input,
-      }),
-    );
+    return this.cancel(scope, context.tenantId, bookingId, {
+      kind: 'crm',
+      context,
+      input,
+    });
   }
 
   executeOwn(

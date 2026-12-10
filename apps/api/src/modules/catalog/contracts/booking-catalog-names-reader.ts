@@ -10,8 +10,10 @@ export interface BookingCatalogNamesReader {
       serviceIds: readonly string[];
       resourceIds: readonly string[];
     },
+    scope?: TransactionScope,
   ): Promise<{
     services: ReadonlyMap<string, string>;
     resources: ReadonlyMap<string, string>;
   }>;
 }
+import type { TransactionScope } from '../../../platform/transactions/transaction-runner.js';

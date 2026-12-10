@@ -2,7 +2,6 @@ import {
   Body,
   Controller,
   Header,
-  Headers,
   HttpCode,
   Inject,
   NotFoundException,
@@ -13,14 +12,19 @@ import {
 import {
   bookingDetailSchema,
   cancelBookingRequestSchema,
-  idempotencyKeySchema,
   uuidSchema,
   type BookingDetail,
 } from '@agendoxa/shared';
 import type { Request } from 'express';
 import type { TenantContext } from '../../../../platform/context/tenant-context.js';
 import { DomainProblemException } from '../../../../platform/http/domain-problem.js';
+import {
+  describeRequest,
+  HTTP_IDEMPOTENCY,
+  type HttpIdempotency,
+} from '../../../../platform/http/idempotency/index.js';
 import { parseRequest } from '../../../../platform/http/request-validation.js';
+import type { TransactionScope } from '../../../../platform/transactions/transaction-runner.js';
 import {
   CancelBooking,
   CancellationRefused,
@@ -38,7 +42,11 @@ export interface CancellationRequestContext {
 }
 
 export interface CancellationBookingDetail {
-  get(context: TenantContext, bookingId: string): Promise<BookingDetail>;
+  get(
+    context: TenantContext,
+    bookingId: string,
+    scope: TransactionScope,
+  ): Promise<BookingDetail>;
 }
 
 const statuses = {
@@ -49,7 +57,6 @@ const statuses = {
   forbidden: 403,
 } as const;
 
-// Registered only in tests pending the real IAM, PLT-01 and detail composition.
 @Controller('tenants/:tenantId/bookings/:bookingId/cancel')
 export class BookingCancellationController {
   constructor(
@@ -58,6 +65,8 @@ export class BookingCancellationController {
     @Inject(CancelBooking) private readonly command: CancelBooking,
     @Inject(CANCELLATION_BOOKING_DETAIL)
     private readonly detail: CancellationBookingDetail,
+    @Inject(HTTP_IDEMPOTENCY)
+    private readonly idempotency: HttpIdempotency,
   ) {}
 
   @Post()
@@ -67,7 +76,6 @@ export class BookingCancellationController {
     @Req() request: Request,
     @Param('tenantId') rawTenantId: string,
     @Param('bookingId') rawBookingId: string,
-    @Headers('idempotency-key') key: string | undefined,
     @Body() body: unknown,
   ) {
     const tenantId = parseRequest(
@@ -83,11 +91,39 @@ export class BookingCancellationController {
       rawBookingId,
       '/bookingId',
     ).toLowerCase();
-    parseRequest(idempotencyKeySchema, key, '/headers/Idempotency-Key');
-    const input = parseRequest(cancelBookingRequestSchema, body, '');
     try {
-      await this.command.executeCrm(context, bookingId, input);
+      const result = await this.idempotency.execute({
+        context,
+        operation: 'bookings.cancel',
+        get request() {
+          const { key, target } = describeRequest(request);
+          // The route template is shared by all bookings.
+          return { key, target: JSON.stringify([target, bookingId]) };
+        },
+        payload: body,
+        authorize: () => this.command.requireCrmCancellation(context),
+        authorizeInScope: (scope) =>
+          this.command.requireCrmCancellationInScope(scope, context),
+        run: async (scope) => {
+          const input = parseRequest(cancelBookingRequestSchema, body, '');
+          await this.command.executeCrmInScope(
+            scope,
+            context,
+            bookingId,
+            input,
+          );
+          return {
+            status: 200,
+            body: bookingDetailSchema.parse(
+              await this.detail.get(context, bookingId, scope),
+            ),
+          };
+        },
+      });
+      return result.body;
     } catch (error) {
+      // PLT-01 cannot replay booking reasons or the late-change notice yet.
+      // Convert the refusal after it has rolled back the transaction.
       if (!(error instanceof CancellationRefused)) throw error;
       throw new DomainProblemException(
         statuses[error.code],
@@ -95,6 +131,5 @@ export class BookingCancellationController {
         error.lateChange,
       );
     }
-    return bookingDetailSchema.parse(await this.detail.get(context, bookingId));
   }
 }

@@ -18,6 +18,10 @@ import { DATABASE_CONNECTION } from '../src/database/database.module.js';
 import type { BookingCancellation } from '../src/modules/bookings/contracts/booking-cancellation.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
 import {
+  HTTP_IDEMPOTENCY,
+  type IdempotentCommand,
+} from '../src/platform/http/idempotency/index.js';
+import {
   BookingCancellationController,
   CANCELLATION_BOOKING_DETAIL,
   CANCELLATION_REQUEST_CONTEXT,
@@ -44,7 +48,7 @@ const resourceId = detail.booking.resource.id;
 const member = memberContext();
 const path = `/api/v1/tenants/${member.tenantId}/bookings/${bookingId}/cancel`;
 
-describe('test-only CRM cancellation route', () => {
+describe('CRM cancellation HTTP contract', () => {
   let app: INestApplication<App>;
   const permissions = new FakePermissionChecker(['bookings.cancel']);
   const transactions = new RecordingTransactionRunner();
@@ -68,10 +72,16 @@ describe('test-only CRM cancellation route', () => {
       transactions.use(scope, 'booking cancellation', tenantId);
     },
   );
-  const result = vi.fn(() => {
-    expect(transactions.events.at(-1)?.type).toBe('commit');
-    return Promise.resolve(detail);
-  });
+  const result = vi.fn(
+    (
+      _context: typeof member,
+      _bookingId: string,
+      scope: Parameters<BookingCancellation['lock']>[0],
+    ) => {
+      transactions.use(scope, 'cancelled booking detail', member.tenantId);
+      return Promise.resolve(detail);
+    },
+  );
 
   beforeAll(async () => {
     const testingModule = await Test.createTestingModule({
@@ -92,6 +102,22 @@ describe('test-only CRM cancellation route', () => {
           useValue: { resolve: async () => member },
         },
         { provide: CANCELLATION_BOOKING_DETAIL, useValue: { get: result } },
+        {
+          provide: HTTP_IDEMPOTENCY,
+          useValue: {
+            async execute(command: IdempotentCommand) {
+              await command.authorize();
+              expect(command.request.key).toBe('booking-cancel-http-example');
+              return transactions.runInTenant(
+                command.context.tenantId,
+                async (scope) => {
+                  await command.authorizeInScope(scope);
+                  return command.run(scope);
+                },
+              );
+            },
+          },
+        },
       ],
     }).compile();
     app = testingModule.createNestApplication();
@@ -112,7 +138,7 @@ describe('test-only CRM cancellation route', () => {
       .set('Idempotency-Key', 'booking-cancel-http-example')
       .send(body);
 
-  it('returns the stored-policy warning, then composes detail after accepted cancellation commits', async () => {
+  it('returns the stored-policy warning, then composes detail in the accepted cancellation transaction', async () => {
     const expectedSourceSlot = { resourceId, startAt: detail.booking.startAt };
     const warning = await submit({
       cause: 'CUSTOMER_REQUEST',
@@ -186,8 +212,10 @@ describe('test-only CRM cancellation route', () => {
     },
   );
 
-  it('keeps cancellation out of AppModule', async () => {
-    const module = await Test.createTestingModule({ imports: [AppModule] })
+  it('keeps cancellation disabled without runtime Identity configuration', async () => {
+    const module = await Test.createTestingModule({
+      imports: [AppModule.register(null)],
+    })
       .overrideProvider(DATABASE_CONNECTION)
       .useValue({ close: () => Promise.resolve() })
       .compile();

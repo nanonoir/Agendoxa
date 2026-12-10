@@ -32,7 +32,6 @@ import {
   type CatalogRequestContext,
 } from './catalog-admin.controller.js';
 
-// Register with real tenant context and permissions in IAM-02.
 @Controller('tenants/:tenantId/resources/:resourceId/windows')
 export class ResourceWindowsController {
   constructor(

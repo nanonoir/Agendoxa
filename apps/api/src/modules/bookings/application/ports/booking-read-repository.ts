@@ -1,4 +1,5 @@
 import type { BookingEvent, BookingListQuery } from '@agendoxa/shared';
+import type { TransactionScope } from '../../../../platform/transactions/transaction-runner.js';
 import type {
   AgendaBookingSelection,
   BookingReadRecord,
@@ -33,7 +34,11 @@ export interface BookingReadRepository {
     limit: number,
     after: BookingPosition | null,
   ): Promise<readonly BookingSearchRow[]>;
-  find(tenantId: string, id: string): Promise<BookingReadRecord | null>;
+  find(
+    tenantId: string,
+    id: string,
+    scope?: TransactionScope,
+  ): Promise<BookingReadRecord | null>;
   findForAgenda(
     tenantId: string,
     selection: AgendaBookingSelection,

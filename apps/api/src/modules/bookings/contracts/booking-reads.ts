@@ -6,6 +6,7 @@ import type {
   BookingSummary,
 } from '@agendoxa/shared';
 import type { TenantContext } from '../../../platform/context/tenant-context.js';
+import type { TransactionScope } from '../../../platform/transactions/transaction-runner.js';
 
 export const BOOKING_READS = Symbol('BOOKING_READS');
 
@@ -47,7 +48,11 @@ export interface BookingReads {
     items: readonly BookingReadRecord[];
     nextCursor: string | null;
   }>;
-  get(context: TenantContext, id: string): Promise<BookingReadRecord | null>;
+  get(
+    context: TenantContext,
+    id: string,
+    scope?: TransactionScope,
+  ): Promise<BookingReadRecord | null>;
   listForAgenda(
     context: TenantContext,
     selection: AgendaBookingSelection,

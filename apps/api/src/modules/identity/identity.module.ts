@@ -65,7 +65,7 @@ import {
 } from './application/ports.js';
 import { SessionLifecycle } from './application/session-lifecycle.js';
 import { StaffMemberships } from './application/staff-memberships.js';
-import { StaffRoles } from './application/staff-roles.js';
+import { ADMIN_AUTHORITY, StaffRoles } from './application/staff-roles.js';
 
 /** Everything the composer must choose. Nothing here has a business default. */
 export interface IdentityConfig {
@@ -226,6 +226,7 @@ export class IdentityModule {
         : [],
       // Consumers bind these in their composition; `identity` imports none.
       exports: [
+        ADMIN_AUTHORITY,
         PERMISSION_CHECKER,
         OperatorOnboarding,
         OperatorCommands,
@@ -240,6 +241,7 @@ export class IdentityModule {
           inject: [DATABASE_CONNECTION],
         },
         { provide: PERMISSION_CHECKER, useExisting: DrizzleTenantAuthority },
+        { provide: ADMIN_AUTHORITY, useExisting: DrizzleTenantAuthority },
         { provide: TENANT_CONTEXT_READER, useExisting: DrizzleTenantAuthority },
         ...(http
           ? [

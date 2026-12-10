@@ -1,6 +1,10 @@
 // Nest composition export (MOD-DM-10).
 export { IdentityModule, type IdentityConfig } from './identity.module.js';
 export {
+  ADMIN_AUTHORITY,
+  type AdminAuthority,
+} from './application/staff-roles.js';
+export {
   MembershipCommands,
   type AttachOutcome,
   type DeactivateOutcome,

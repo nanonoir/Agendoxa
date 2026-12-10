@@ -5,6 +5,7 @@ import {
   type BookingListQuery,
 } from '@agendoxa/shared';
 import type { TenantContext } from '../../../../platform/context/tenant-context.js';
+import type { TransactionScope } from '../../../../platform/transactions/transaction-runner.js';
 import {
   InvalidBookingCursorError,
   type AgendaBookingSelection,
@@ -81,8 +82,8 @@ export class ReadBookings implements BookingReads {
     return { items: items.map(({ record }) => record), nextCursor };
   }
 
-  get(context: TenantContext, id: string) {
-    return this.repository.find(context.tenantId, id);
+  get(context: TenantContext, id: string, scope?: TransactionScope) {
+    return this.repository.find(context.tenantId, id, scope);
   }
 
   listForAgenda(context: TenantContext, selection: AgendaBookingSelection) {
