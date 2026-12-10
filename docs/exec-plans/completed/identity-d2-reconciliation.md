@@ -41,7 +41,7 @@ En esta máquina, las bases `agendoxa` y `agendoxa_test` no tienen ninguna migra
 - [x] Paso 3: `feat/84-public-profile-cta-d2` monta el perfil público con el lector real de MSG-04 y la landing consume el endpoint real.
 - [x] Paso 4: autovalidación y revisión independiente con navegador real y PostgreSQL 18 (ver Validación).
 - [x] Paso 5: revisión independiente **PASS WITH FINDINGS** en `e34e6eb`; correcciones en `8305173` (landing durante caída de API) y en la rama independiente `fix/115-messaging-session-digest` `bb9f8f0` (digest de sesión alineado con Identity); re-revisión focal **PASS**, incluido login real de Identity contra lectura y mutación de Mensajería en el estado combinado.
-- [x] Paso 6: condición de migraciones confirmada; comentarios con evidencia en los seis PRs; revisiones re-solicitadas (Nuria en todos; Gonza en #194–#196); propuesta de publicación encadenada documentada en [identity-lane-integration.md](../active/identity-lane-integration.md). Pendiente aprobación humana; nada fusionado. La CI de GitHub no corre en PRs hacia `develop`.
+- [x] Paso 6: condición de migraciones confirmada; comentarios con evidencia en los seis PRs; revisiones re-solicitadas (Nuria en todos; Gonza en #194–#196); propuesta de publicación encadenada documentada en [identity-lane-integration.md](../active/identity-lane-integration.md). Estado al cierre: Nuria aprobó #194–#198 sobre las cabezas nuevas; #193 conserva la aprobación previa sobre `aa4dde7` y falta confirmarla sobre `d33c0be`. Sin merge. La CI de GitHub no corre en PRs hacia `develop`.
 
 ## Validación
 
