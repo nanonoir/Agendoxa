@@ -1,0 +1,346 @@
+// Concrete WAHA/GOWS implementation of `MessagingSessionLifecyclePort` (MSG-03 #112).
+// Server-only channel setup adapter; never exposed to customer tools or LLM context.
+//
+// Invariants:
+// - Configures WAHA sessions explicitly for `GOWS` with `storage.messages`
+//   matching config (`enableMessageStorage`) and disables unnecessary extra
+//   storage categories (`groups`, `chats`, `labels`, `contacts`) per ND-5A.
+// - Ignores non-individual feeds (`status`, `groups`, `channels`) at source.
+// - Resolves active webhook HMAC keys strictly via `WebhookSecretResolver`
+//   and never logs or returns raw secret material.
+
+import type {
+  ConnectionState,
+  EnsureInstanceCommand,
+  EnsureInstanceResult,
+  MessagingSessionLifecyclePort,
+  ReadConnectionCommand,
+  ReadConnectionResult,
+  ReadQrCommand,
+  ReadQrResult,
+  UtcInstant,
+} from '../../../application/ports/index.js';
+import {
+  isSafeWahaSessionName,
+  type ValidatedWahaAdapterConfig,
+  type WebhookSecretResolver,
+} from './waha-config.js';
+import {
+  WahaHttpClient,
+  mapWahaHttpStatusToFailure,
+} from './waha-http.client.js';
+import { WAHA_PINNED_ENGINE } from './waha-pinning.js';
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function extractSessionStatus(body: unknown): string | undefined {
+  if (!isPlainRecord(body)) {
+    return undefined;
+  }
+  return nonEmptyString(body.status)?.toUpperCase();
+}
+
+function mapSessionStatusToConnectionState(
+  status: string | undefined,
+): ConnectionState {
+  return status === 'WORKING' ? 'CONNECTED' : 'DISCONNECTED';
+}
+
+export interface WahaSessionLifecycleAdapterOptions {
+  readonly config: ValidatedWahaAdapterConfig;
+  readonly httpClient: WahaHttpClient;
+  readonly secretResolver: WebhookSecretResolver;
+  readonly now?: () => UtcInstant;
+}
+
+export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePort {
+  private readonly config: ValidatedWahaAdapterConfig;
+  private readonly httpClient: WahaHttpClient;
+  private readonly secretResolver: WebhookSecretResolver;
+  private readonly now: () => UtcInstant;
+
+  constructor(options: WahaSessionLifecycleAdapterOptions) {
+    this.config = options.config;
+    this.httpClient = options.httpClient;
+    this.secretResolver = options.secretResolver;
+    this.now = options.now ?? (() => new Date().toISOString());
+  }
+
+  async ensureInstance(
+    command: EnsureInstanceCommand,
+  ): Promise<EnsureInstanceResult> {
+    const session = command.providerInstanceKey.trim();
+    if (!isSafeWahaSessionName(session)) {
+      return {
+        kind: 'failed',
+        failure: { code: 'invalid_response' },
+      };
+    }
+
+    const existing = await this.httpClient.requestJson({
+      method: 'GET',
+      path: `/api/sessions/${encodeURIComponent(session)}`,
+    });
+
+    if (existing.kind === 'network_error') {
+      return { kind: 'failed', failure: existing.failure };
+    }
+
+    if (existing.status >= 200 && existing.status < 300) {
+      return {
+        kind: 'ready',
+        providerInstanceKey: session,
+        alreadyExisted: true,
+      };
+    }
+
+    if (existing.status !== 404) {
+      return {
+        kind: 'failed',
+        failure: mapWahaHttpStatusToFailure(
+          existing.status,
+          existing.retryAfterMs,
+        ),
+      };
+    }
+
+    const webhooks: Array<Record<string, unknown>> = [];
+    if (this.config.webhookCallbackUrl) {
+      const activeKey = this.secretResolver.resolveActiveKey
+        ? await this.secretResolver.resolveActiveKey({
+            credentialRef: command.webhookCredentialRef.credentialRef,
+            providerInstanceKey: session,
+            connectionId: command.connectionId,
+          })
+        : (
+            await this.secretResolver.resolveVerificationKeys({
+              credentialRef: command.webhookCredentialRef.credentialRef,
+              providerInstanceKey: session,
+              connectionId: command.connectionId,
+            })
+          )?.[0];
+
+      if (!activeKey) {
+        return {
+          kind: 'failed',
+          failure: { code: 'authentication_failed' },
+        };
+      }
+
+      webhooks.push({
+        url: this.config.webhookCallbackUrl,
+        events: ['message.any', 'message.ack', 'session.status'],
+        hmac: { key: activeKey },
+      });
+    }
+
+    const created = await this.httpClient.requestJson({
+      method: 'POST',
+      path: '/api/sessions',
+      body: {
+        name: session,
+        start: true,
+        config: {
+          engine: WAHA_PINNED_ENGINE,
+          ignore: {
+            status: true,
+            groups: true,
+            channels: true,
+          },
+          gows: {
+            storage: {
+              messages: this.config.enableMessageStorage,
+              groups: false,
+              chats: false,
+              labels: false,
+              contacts: false,
+            },
+          },
+          ...(webhooks.length > 0 ? { webhooks } : {}),
+        },
+      },
+    });
+
+    if (created.kind === 'network_error') {
+      return { kind: 'failed', failure: created.failure };
+    }
+
+    if (created.status >= 200 && created.status < 300) {
+      return {
+        kind: 'ready',
+        providerInstanceKey: session,
+        alreadyExisted: false,
+      };
+    }
+
+    // Concurrent session creation race: treat 409 Conflict as already existing.
+    if (created.status === 409) {
+      return {
+        kind: 'ready',
+        providerInstanceKey: session,
+        alreadyExisted: true,
+      };
+    }
+
+    return {
+      kind: 'failed',
+      failure: mapWahaHttpStatusToFailure(created.status, created.retryAfterMs),
+    };
+  }
+
+  async readConnection(
+    command: ReadConnectionCommand,
+  ): Promise<ReadConnectionResult> {
+    const session = command.providerInstanceKey.trim();
+    if (!isSafeWahaSessionName(session)) {
+      return {
+        kind: 'failed',
+        failure: { code: 'invalid_response' },
+      };
+    }
+
+    const response = await this.httpClient.requestJson({
+      method: 'GET',
+      path: `/api/sessions/${encodeURIComponent(session)}`,
+    });
+
+    if (response.kind === 'network_error') {
+      return { kind: 'failed', failure: response.failure };
+    }
+
+    const observedAt = this.now();
+    if (response.status === 404) {
+      return {
+        kind: 'observed',
+        observation: {
+          tenantId: command.tenantId,
+          connectionId: command.connectionId,
+          providerInstanceKey: session,
+          state: 'DISCONNECTED',
+          observedAt,
+        },
+      };
+    }
+
+    if (response.status < 200 || response.status >= 300) {
+      return {
+        kind: 'failed',
+        failure: mapWahaHttpStatusToFailure(
+          response.status,
+          response.retryAfterMs,
+        ),
+      };
+    }
+
+    const status = extractSessionStatus(response.body);
+    return {
+      kind: 'observed',
+      observation: {
+        tenantId: command.tenantId,
+        connectionId: command.connectionId,
+        providerInstanceKey: session,
+        state: mapSessionStatusToConnectionState(status),
+        observedAt,
+      },
+    };
+  }
+
+  async readQr(command: ReadQrCommand): Promise<ReadQrResult> {
+    const session = command.providerInstanceKey.trim();
+    if (!isSafeWahaSessionName(session)) {
+      return {
+        kind: 'failed',
+        failure: { code: 'invalid_response' },
+      };
+    }
+
+    const sessionResp = await this.httpClient.requestJson({
+      method: 'GET',
+      path: `/api/sessions/${encodeURIComponent(session)}`,
+    });
+
+    if (sessionResp.kind === 'network_error') {
+      return { kind: 'failed', failure: sessionResp.failure };
+    }
+
+    if (sessionResp.status === 404) {
+      return { kind: 'unavailable', reason: 'not_ready' };
+    }
+
+    if (sessionResp.status < 200 || sessionResp.status >= 300) {
+      return {
+        kind: 'failed',
+        failure: mapWahaHttpStatusToFailure(
+          sessionResp.status,
+          sessionResp.retryAfterMs,
+        ),
+      };
+    }
+
+    const status = extractSessionStatus(sessionResp.body);
+    if (status === 'WORKING') {
+      return {
+        kind: 'already_connected',
+        observation: {
+          tenantId: command.tenantId,
+          connectionId: command.connectionId,
+          providerInstanceKey: session,
+          state: 'CONNECTED',
+          observedAt: this.now(),
+        },
+      };
+    }
+
+    if (status !== 'SCAN_QR_CODE') {
+      return { kind: 'unavailable', reason: 'not_ready' };
+    }
+
+    const qrResp = await this.httpClient.requestJson({
+      method: 'GET',
+      path: `/api/${encodeURIComponent(session)}/auth/qr?format=raw`,
+    });
+
+    if (qrResp.kind === 'network_error') {
+      return { kind: 'failed', failure: qrResp.failure };
+    }
+
+    if (qrResp.status === 404 || qrResp.status === 422) {
+      return { kind: 'unavailable', reason: 'not_ready' };
+    }
+
+    if (qrResp.status < 200 || qrResp.status >= 300) {
+      return {
+        kind: 'failed',
+        failure: mapWahaHttpStatusToFailure(qrResp.status, qrResp.retryAfterMs),
+      };
+    }
+
+    const qrData = isPlainRecord(qrResp.body)
+      ? nonEmptyString(qrResp.body.value)
+      : undefined;
+    if (!qrData) {
+      return { kind: 'unavailable', reason: 'not_ready' };
+    }
+
+    return {
+      kind: 'challenge',
+      challenge: {
+        tenantId: command.tenantId,
+        connectionId: command.connectionId,
+        providerInstanceKey: session,
+        qrData,
+        observedAt: this.now(),
+      },
+    };
+  }
+}

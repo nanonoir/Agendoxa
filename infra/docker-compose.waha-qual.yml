@@ -1,0 +1,65 @@
+# Isolated Docker Compose stack for MSG-03 (#112) WAHA/GOWS live technical
+# qualification (INT-Q-05, D1-A, D3-A, ND-3A).
+#
+# Deliberately separate from `infra/docker-compose.yml` to preserve complete
+# independence from the Platform lane.
+#
+# Usage (from repository root, ONLY after explicit checkpoint authorization):
+#   docker compose -f infra/docker-compose.waha-qual.yml --profile waha-qual up -d
+#   docker compose -f infra/docker-compose.waha-qual.yml --profile waha-qual down
+#
+# Required environment variables (never commit real values):
+#   WAHA_QUAL_API_KEY       - Outbound REST API key for WAHA (separate from webhook HMAC)
+#   WAHA_QUAL_PORT          - Localhost bind port (default: 3100)
+#   WAHA_QUAL_FULL_SYNC     - GOWS full history sync toggle (default: false)
+
+name: agendoxa-waha-qual
+
+services:
+  waha-qual:
+    profiles: ["waha-qual"]
+    # Pinned WAHA 2026.11.1 GOWS linux/amd64 OCI index digest (D1-A).
+    # Tag: devlikeapro/waha:gows-2026.11.1
+    # linux/amd64 manifest: sha256:c1a5ec9829927917cac14cd368d1bd15aa935b33e78db251494b20dba3302c21
+    # (arm64 tag gows-arm-2026.11.1 index: sha256:748ea1b7d5d58fda52f1041a6e69c9d84fd8d491fdef055086b25b683e4df720)
+    image: devlikeapro/waha@sha256:21fe3a3be3f500764ab7705609ad045e147845726423e896a90f7ba4ca179b76
+    platform: linux/amd64
+    restart: "no"
+    # Bind strictly to localhost (never 0.0.0.0) so WAHA is unreachable externally.
+    ports:
+      - "127.0.0.1:${WAHA_QUAL_PORT:-3100}:3000"
+    # Enables WAHA inside Docker Desktop (Windows/macOS/Linux) to deliver webhooks
+    # to the local qualification receiver on http://host.docker.internal:<port>.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      WHATSAPP_DEFAULT_ENGINE: GOWS
+      WAHA_API_KEY: "${WAHA_QUAL_API_KEY:?WAHA_QUAL_API_KEY is required}"
+      WAHA_BASE_URL: "http://127.0.0.1:${WAHA_QUAL_PORT:-3100}"
+      WHATSAPP_SWAGGER_ENABLED: "false"
+      WAHA_DASHBOARD_ENABLED: "false"
+      WHATSAPP_DOWNLOAD_MEDIA: "true"
+      WHATSAPP_FILES_MIMETYPES: "image/jpeg,image/png,image/webp,application/pdf"
+      WAHA_GOWS_DEVICE_REQUIRE_FULL_SYNC: "${WAHA_QUAL_FULL_SYNC:-false}"
+      WAHA_LOG_LEVEL: "info"
+    volumes:
+      - waha_qual_sessions:/app/.sessions
+    networks:
+      - waha_qual_net
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'node -e "fetch(''http://127.0.0.1:3000/api/version'',{headers:{''X-Api-Key'':process.env.WAHA_API_KEY}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+networks:
+  waha_qual_net:
+    driver: bridge
+
+volumes:
+  waha_qual_sessions:
