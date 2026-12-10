@@ -28,6 +28,10 @@ import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
+import {
+  BOOKING_CLAIM_PREPARER,
+  type BookingClaimPreparer,
+} from '../src/modules/bookings/contracts/booking-claim-preparer.js';
 import type { ListOwnBookingsOutput } from '../src/modules/agent/tools/contracts.js';
 import { projectOwnBookings } from '../src/modules/agent/tools/projections.js';
 import { DrizzleBookingCreationRepository } from '../src/modules/bookings/adapters/out/persistence/drizzle-booking-creation-repository.js';
@@ -91,6 +95,7 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
   let moduleRef: TestingModule | undefined;
   let runner: TransactionRunner;
   let occupancy: CrmBookingOccupancy;
+  let claims: BookingClaimPreparer;
   let policyReader: EffectiveBookingPolicyReader;
   let catalogRepository: DrizzleCatalogAdminRepository;
   let bookingRepository: DrizzleBookingCreationRepository;
@@ -121,6 +126,7 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     }).compile();
     runner = moduleRef.get<TransactionRunner>(TRANSACTION_RUNNER);
     occupancy = moduleRef.get<CrmBookingOccupancy>(CRM_BOOKING_OCCUPANCY);
+    claims = moduleRef.get<BookingClaimPreparer>(BOOKING_CLAIM_PREPARER);
     policyReader = moduleRef.get<EffectiveBookingPolicyReader>(
       EFFECTIVE_BOOKING_POLICY_READER,
     );
@@ -215,7 +221,10 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     const link = { tenantId, serviceId, resourceId };
     if (linked) await db.insert(serviceResources).values(link);
     const context = memberContext({ tenantId, userId, membershipId });
-    const booking: CrmBookingPreparation['booking'] & { endAt: Date } = {
+    const booking: CrmBookingPreparation['booking'] & {
+      resourceId: string;
+      endAt: Date;
+    } = {
       customerId,
       serviceId,
       resourceId,
@@ -259,19 +268,19 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
   const create = (
     { context, booking }: Fixture,
     transactions = runner,
-    clock?: () => Date,
-  ) =>
-    new CreatePreparedCrmBooking(
+    resourceId: string | null = booking.resourceId,
+  ) => {
+    const { endAt: _endAt, ...request } = booking;
+    return new CreatePreparedCrmBooking(
       permissions,
       transactions,
       occupancy,
-      policyReader,
-      clock,
+      claims,
     ).execute(context, async () => ({
-      booking,
-      serviceDurationMinutes: 30,
+      booking: { ...request, resourceId },
       customerRestriction: 'NONE',
     }));
+  };
 
   const catalogAdmin = (transactions = runner) =>
     new CatalogAdminService(catalogRepository, permissions, transactions);
@@ -339,6 +348,399 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     }
     return settled;
   }
+
+  it('assigns a compatible resource when CRM sends a null resourceId', async () => {
+    const data = await fixture();
+    const id = await create(data, runner, null);
+    expect((await bookingState(data)).claims).toEqual([
+      expect.objectContaining({
+        bookingId: id,
+        resourceId: data.link.resourceId,
+      }),
+    ]);
+  });
+
+  async function withResources(
+    mode: 'PREFERENCE_ORDER' | 'ROTATION',
+    preferences: readonly (number | null)[],
+  ) {
+    const data = await fixture();
+    const { tenantId, serviceId, resourceId } = data.link;
+    const ids = [
+      resourceId,
+      ...preferences.slice(1).map(() => randomUUID()),
+    ].sort();
+    for (const [index, id] of ids.entries()) {
+      const preferenceOrder = preferences[index];
+      if (id === resourceId) {
+        await db
+          .update(resources)
+          .set({ preferenceOrder })
+          .where(eq(resources.id, id));
+      } else {
+        await db.insert(resources).values({
+          id,
+          tenantId,
+          name: `Chair ${index}`,
+          kind: 'PROFESSIONAL',
+          preferenceOrder,
+        });
+        await db
+          .insert(serviceResources)
+          .values({ tenantId, serviceId, resourceId: id });
+      }
+    }
+    await db
+      .update(tenants)
+      .set({ resourceAssignmentMode: mode })
+      .where(eq(tenants.id, tenantId));
+    return { data, ids };
+  }
+
+  async function cursor({ context: { tenantId } }: Fixture) {
+    const [tenant] = await db
+      .select({ cursor: tenants.resourceRotationCursor })
+      .from(tenants)
+      .where(eq(tenants.id, tenantId));
+    return tenant.cursor;
+  }
+
+  async function claimedResource(data: Fixture, bookingId: string) {
+    return (await bookingState(data)).claims.find(
+      (claim) => claim.bookingId === bookingId,
+    )?.resourceId;
+  }
+
+  describe('guarded resource assignment', () => {
+    it('keeps an explicit resource and leaves the rotation cursor in place', async () => {
+      const {
+        data,
+        ids: [first, second],
+      } = await withResources('ROTATION', [0, 1]);
+      await db
+        .update(tenants)
+        .set({ resourceRotationCursor: second })
+        .where(eq(tenants.id, data.context.tenantId));
+      const id = await create(
+        startingAt(data, '2031-06-10T18:07:00Z'),
+        runner,
+        first,
+      );
+      expect(await claimedResource(data, id)).toBe(first);
+      expect(await cursor(data)).toBe(second);
+    });
+
+    it('orders by preference and UUID, with null last, skipping busy resources', async () => {
+      const {
+        data,
+        ids: [unranked, tiedFirst, tiedSecond, ranked],
+      } = await withResources('PREFERENCE_ORDER', [null, 1, 1, 2]);
+      await db
+        .update(tenants)
+        .set({ resourceRotationCursor: ranked })
+        .where(eq(tenants.id, data.context.tenantId));
+      for (const expected of [tiedFirst, tiedSecond, ranked, unranked]) {
+        const id = await create(data, runner, null);
+        expect(await claimedResource(data, id)).toBe(expected);
+      }
+      expect(await cursor(data)).toBe(ranked);
+    });
+
+    it('starts without a cursor, traverses a UUID ring and wraps independently of preference', async () => {
+      const {
+        data,
+        ids: [first, second, third],
+      } = await withResources('ROTATION', [null, 5, 0]);
+      expect(await cursor(data)).toBeNull();
+      for (const [index, resource] of [first, second, third, first].entries()) {
+        const startAt = new Date(
+          data.booking.startAt.getTime() + index * 30 * 60_000,
+        ).toISOString();
+        const id = await create(startingAt(data, startAt), runner, null);
+        expect(await claimedResource(data, id)).toBe(resource);
+        expect(await cursor(data)).toBe(resource);
+      }
+    });
+
+    it('starts at the first active UUID when the stored cursor is inactive', async () => {
+      const {
+        data,
+        ids: [first, inactive, last],
+      } = await withResources('ROTATION', [2, null, 0]);
+      await db
+        .update(tenants)
+        .set({ resourceRotationCursor: inactive })
+        .where(eq(tenants.id, data.context.tenantId));
+      await db
+        .update(resources)
+        .set({ isActive: false })
+        .where(eq(resources.id, inactive));
+      const id = await create(data, runner, null);
+      expect(await claimedResource(data, id)).toBe(first);
+      expect(await cursor(data)).toBe(first);
+      expect(first).not.toBe(last);
+    });
+
+    it('scopes the ring and lets a WhatsApp workflow acquire its own HOLD claim', async () => {
+      const {
+        data,
+        ids: [outsideScope, first, last],
+      } = await withResources('ROTATION', [0, null, 0]);
+      const { tenantId, serviceId, customerId, startAt } = {
+        ...data.booking,
+        tenantId: data.context.tenantId,
+      };
+      await db
+        .update(tenants)
+        .set({ resourceRotationCursor: outsideScope })
+        .where(eq(tenants.id, tenantId));
+      const authority = {
+        kind: 'whatsapp',
+        tenantId,
+        connectionId: randomUUID(),
+        requesterId: customerId,
+        scope: { kind: 'RESTRICTED', resourceIds: [last, first] },
+      } as const;
+      const request = {
+        serviceId,
+        startAt,
+        resource: { mode: 'ANY' },
+      } as const;
+      await expect(
+        runner.runInTenant(tenantId, (scope) =>
+          claims.prepare(scope, authority, customerId, {
+            ...request,
+            resource: { mode: 'SPECIFIC', resourceId: outsideScope },
+          }),
+        ),
+      ).resolves.toEqual({ kind: 'refused', reason: 'not_found' });
+      expect(await cursor(data)).toBe(outsideScope);
+
+      const bookingId = await runner.runInTenant(tenantId, async (scope) => {
+        const claim = await claims.prepare(
+          scope,
+          authority,
+          customerId,
+          request,
+          { requireNoDeposit: true },
+        );
+        expect(claim).toMatchObject({
+          kind: 'prepared',
+          resourceId: first,
+          terms: { basePrice: '7500.00' },
+        });
+        if (claim.kind !== 'prepared')
+          throw new Error('Expected an available resource');
+        expect(await cursor(data)).toBe(outsideScope);
+        const id = randomUUID();
+        await tenantTransactionOf(scope, tenantId)
+          .insert(bookings)
+          .values({
+            id,
+            tenantId,
+            serviceId,
+            customerId,
+            origin: 'WHATSAPP',
+            status: 'HOLD',
+            agreedPrice: claim.terms.basePrice,
+            noticeSnapshot: claim.terms.noticeSnapshot,
+            holdExpiresAt: new Date(startAt.getTime() - 60_000),
+            collectionModeSnapshot: 'ALL_PROFESSIONAL',
+          });
+        await claim.acquire(scope, id);
+        return id;
+      });
+      expect(await claimedResource(data, bookingId)).toBe(first);
+      expect(await cursor(data)).toBe(first);
+    });
+
+    it.each(['service', 'requester'] as const)(
+      'refuses to use a claim prepared for another %s',
+      async (mismatch) => {
+        const { data } = await withResources('ROTATION', [0]);
+        const { tenantId, serviceId } = data.link;
+        const otherCustomer = randomUUID();
+        const otherService = randomUUID();
+        await db
+          .insert(customers)
+          .values({ id: otherCustomer, tenantId, fullName: 'Other requester' });
+        await db.insert(services).values({
+          id: otherService,
+          tenantId,
+          name: 'Other service',
+          duration: 30,
+          price: '0.00',
+        });
+        await expect(
+          runner.runInTenant(tenantId, async (scope) => {
+            const claim = await claims.prepare(
+              scope,
+              { kind: 'crm', context: data.context },
+              data.booking.customerId,
+              {
+                serviceId,
+                startAt: data.booking.startAt,
+                resource: { mode: 'ANY' },
+              },
+            );
+            if (claim.kind !== 'prepared')
+              throw new Error(`Unexpected refusal: ${claim.reason}`);
+            const bookingId = randomUUID();
+            await tenantTransactionOf(scope, tenantId)
+              .insert(bookings)
+              .values({
+                id: bookingId,
+                tenantId,
+                serviceId: mismatch === 'service' ? otherService : serviceId,
+                customerId:
+                  mismatch === 'requester'
+                    ? otherCustomer
+                    : data.booking.customerId,
+                origin: 'CRM',
+                status: 'CONFIRMED',
+                createdByMembershipId: data.context.actor.membershipId,
+                agreedPrice: claim.terms.basePrice,
+                noticeSnapshot: claim.terms.noticeSnapshot,
+                collectionModeSnapshot: 'ALL_PROFESSIONAL',
+              });
+            await claim.acquire(scope, bookingId);
+          }),
+        ).rejects.toMatchObject({ reason: 'not_found' });
+        expect(await bookingState(data)).toEqual({
+          records: [],
+          claims: [],
+          events: [],
+        });
+        expect(await cursor(data)).toBeNull();
+      },
+    );
+
+    it.each([1, 2])(
+      'serializes two automatic attempts for the same slot with %i candidate(s)',
+      async (count) => {
+        const { data, ids } = await withResources(
+          'ROTATION',
+          Array<number>(count).fill(0),
+        );
+        const [first, second] = await compete(
+          (transactions) => create(data, transactions, null),
+          () => create(data, runner, null),
+        );
+        expect(first.status).toBe('fulfilled');
+        if (count === 1)
+          expect(second).toMatchObject({
+            status: 'rejected',
+            reason: { reason: 'slot_unavailable' },
+          });
+        else expect(second.status).toBe('fulfilled');
+        const state = await bookingState(data);
+        expect(
+          state.claims.map(({ resourceId }) => resourceId).toSorted(),
+        ).toEqual(ids);
+        expect(state.records).toHaveLength(count);
+        expect(state.events).toHaveLength(count);
+        expect(await cursor(data)).toBe(ids.at(-1));
+      },
+    );
+
+    it('rolls back a cursor write together with the booking, claim and event', async () => {
+      const {
+        data,
+        ids: [first, previous],
+      } = await withResources('ROTATION', [0, 1]);
+      const { tenantId } = data.context;
+      await db
+        .update(tenants)
+        .set({ resourceRotationCursor: previous })
+        .where(eq(tenants.id, tenantId));
+      const failure = new Error('forced failure after cursor update');
+      const writeEvent =
+        bookingRepository.appendBookingCreated.bind(bookingRepository);
+      const append = vi.spyOn(bookingRepository, 'appendBookingCreated');
+      append.mockImplementationOnce(async (scope, event) => {
+        await writeEvent(scope, event);
+        const [row] = await tenantTransactionOf(scope, tenantId)
+          .select({ cursor: tenants.resourceRotationCursor })
+          .from(tenants)
+          .where(eq(tenants.id, tenantId));
+        expect(row.cursor).toBe(first);
+        throw failure;
+      });
+      try {
+        await expect(create(data, runner, null)).rejects.toBe(failure);
+      } finally {
+        append.mockRestore();
+      }
+      expect(await cursor(data)).toBe(previous);
+      expect(await bookingState(data)).toEqual({
+        records: [],
+        claims: [],
+        events: [],
+      });
+    });
+
+    it.each(['schedule', 'policy', 'mode'] as const)(
+      'uses the concurrent %s change when it holds the guard first',
+      async (change) => {
+        const {
+          data,
+          ids: [, preferred],
+        } = await withResources('ROTATION', [5, 0]);
+        const { tenantId } = data.context;
+        if (change === 'mode') {
+          await db
+            .update(tenants)
+            .set({ resourceRotationCursor: preferred })
+            .where(eq(tenants.id, tenantId));
+        }
+        const [edit, booked] = await compete(
+          (transactions) =>
+            transactions.runInTenant(tenantId, async (scope) => {
+              const tx = tenantTransactionOf(scope, tenantId);
+              if (change === 'schedule') {
+                await tx
+                  .update(availabilityRules)
+                  .set({ endTime: '14:30' })
+                  .where(eq(availabilityRules.calendarId, data.calendarId));
+              } else if (change === 'policy') {
+                await tx.insert(bookingPolicies).values({
+                  tenantId,
+                  scope: 'TENANT',
+                  depositMode: 'FIXED',
+                  depositValue: '10.00',
+                });
+              } else {
+                await tx
+                  .update(tenants)
+                  .set({ resourceAssignmentMode: 'PREFERENCE_ORDER' })
+                  .where(eq(tenants.id, tenantId));
+              }
+            }),
+          () => create(data, runner, null),
+        );
+        expect(edit.status).toBe('fulfilled');
+        if (change === 'mode') {
+          expect(booked.status).toBe('fulfilled');
+          if (booked.status === 'fulfilled')
+            expect(await claimedResource(data, booked.value)).toBe(preferred);
+        } else {
+          expect(booked).toMatchObject({
+            status: 'rejected',
+            reason: {
+              reason:
+                change === 'policy' ? 'deposit_required' : 'slot_unavailable',
+            },
+          });
+          expect(await bookingState(data)).toEqual({
+            records: [],
+            claims: [],
+            events: [],
+          });
+        }
+        expect(await cursor(data)).toBe(change === 'mode' ? preferred : null);
+      },
+    );
+  });
 
   it('books inherited hours and persists the booking, claim and event together', async () => {
     const data = await fixture();
@@ -625,22 +1027,27 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
       scope: 'TENANT',
       bookingLead: 30,
     });
-    const clock = () => new Date('2031-06-10T17:30:00Z');
-    const tooEarly = startingAt(data, '2031-06-10T17:59:59.999Z');
-
-    await expect(create(tooEarly, runner, clock)).rejects.toMatchObject({
-      reason: 'booking_lead_not_met',
-    });
-    expect(await bookingState(data)).toEqual({
-      records: [],
-      claims: [],
-      events: [],
-    });
-
-    const id = await create(data, runner, clock);
-    expect((await bookingState(data)).claims).toEqual([
-      expect.objectContaining({ bookingId: id, startAt: data.booking.startAt }),
-    ]);
+    vi.setSystemTime(new Date('2031-06-10T17:30:00Z'));
+    try {
+      const tooEarly = startingAt(data, '2031-06-10T17:59:59.999Z');
+      await expect(create(tooEarly)).rejects.toMatchObject({
+        reason: 'booking_lead_not_met',
+      });
+      expect(await bookingState(data)).toEqual({
+        records: [],
+        claims: [],
+        events: [],
+      });
+      const id = await create(data);
+      expect((await bookingState(data)).claims).toEqual([
+        expect.objectContaining({
+          bookingId: id,
+          startAt: data.booking.startAt,
+        }),
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rejects both a foreign tenant guard and a scope that has already committed', async () => {

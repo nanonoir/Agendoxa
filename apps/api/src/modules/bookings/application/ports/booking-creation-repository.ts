@@ -18,6 +18,8 @@ export interface BookingCreationRepository {
     input: {
       tenantId: string;
       bookingId: string;
+      serviceId: string;
+      customerId: string;
       resourceId: string;
       startAt: Date;
       endAt: Date;

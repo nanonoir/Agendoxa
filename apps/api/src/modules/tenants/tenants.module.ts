@@ -12,10 +12,12 @@ import {
 import { TRANSACTION_RUNNER } from '../../platform/transactions/transaction-runner.js';
 import { DrizzleTenantDirectory } from './adapters/out/persistence/drizzle-tenant-directory.js';
 import { DrizzlePublicTenantLookup } from './adapters/out/persistence/drizzle-public-tenant-lookup.js';
+import { DrizzleTenantResourceAssignment } from './adapters/out/persistence/drizzle-tenant-resource-assignment.js';
 import { DrizzleTenantGuard } from './adapters/out/persistence/drizzle-tenant-guard.js';
 import { DrizzleTenantTimezoneReader } from './adapters/out/persistence/drizzle-tenant-timezone-reader.js';
 import { PUBLIC_TENANT_LOOKUP } from './contracts/public-tenant-lookup.js';
 import { TENANT_DIRECTORY } from './contracts/tenant-directory.js';
+import { TENANT_RESOURCE_ASSIGNMENT } from './contracts/tenant-resource-assignment.js';
 import { TENANT_TIMEZONE_READER } from './contracts/tenant-timezone-reader.js';
 
 // `tenants` composes the transaction runner because the tenant-first guard of
@@ -40,6 +42,10 @@ import { TENANT_TIMEZONE_READER } from './contracts/tenant-timezone-reader.js';
     { provide: TENANT_GUARD, useFactory: () => new DrizzleTenantGuard() },
     { provide: TENANT_TIMEZONE_READER, useClass: DrizzleTenantTimezoneReader },
     {
+      provide: TENANT_RESOURCE_ASSIGNMENT,
+      useClass: DrizzleTenantResourceAssignment,
+    },
+    {
       provide: TRANSACTION_RUNNER,
       useFactory: (connection: DatabaseConnection, guard: TenantGuard) =>
         new DrizzleTransactionRunner(connection.pool, guard),
@@ -51,6 +57,7 @@ import { TENANT_TIMEZONE_READER } from './contracts/tenant-timezone-reader.js';
     TENANT_DIRECTORY,
     TENANT_GUARD,
     TENANT_TIMEZONE_READER,
+    TENANT_RESOURCE_ASSIGNMENT,
     TRANSACTION_RUNNER,
   ],
 })
