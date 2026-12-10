@@ -7,6 +7,8 @@ import {
 import { RecordingTransactionRunner } from '../../../../test/doubles/transaction-runner.double.js';
 import type { BookingCreationRepository } from '../../../modules/bookings/application/ports/booking-creation-repository.js';
 import { CreateCrmBookingOccupancy } from '../../../modules/bookings/application/use-cases/create-crm-booking-occupancy.js';
+import { PrepareBookingClaim } from '../../../modules/bookings/application/use-cases/prepare-booking-claim.js';
+import type { CatalogAvailabilityReader } from '../../../modules/catalog/contracts/catalog-availability-reader.js';
 import type {
   ServiceResourceSelectionFacts,
   ServiceResourceSelectionReader,
@@ -26,9 +28,9 @@ const context = memberContext({
   membershipId: 'membership-a',
 });
 const booking = {
-  customerId: 'customer-a',
-  serviceId: 'haircut',
-  resourceId: 'chair-a',
+  customerId: '00000000-0000-4000-8000-000000000101',
+  serviceId: '00000000-0000-4000-8000-000000000102',
+  resourceId: '00000000-0000-4000-8000-000000000103',
   startAt: new Date('2026-12-10T18:00:00Z'),
   agreedPrice: '7500.00',
   collectionModeSnapshot: 'ALL_PROFESSIONAL',
@@ -38,7 +40,6 @@ const now = new Date('2026-12-10T17:30:00Z');
 const preparedEndAt = new Date('2026-12-10T18:45:00Z');
 const preparation: CrmBookingPreparation = {
   booking,
-  serviceDurationMinutes: 45,
   customerRestriction: 'NONE',
   acknowledgeBlockedCustomer: false,
 };
@@ -69,7 +70,11 @@ const compatible: ServiceResourceSelectionFacts = {
   linked: true,
 };
 
-function setup(facts = compatible, granted = ['bookings.create']) {
+function setup(
+  facts = compatible,
+  granted = ['bookings.create'],
+  clock = () => now,
+) {
   const runner = new RecordingTransactionRunner();
   const permissions = new FakePermissionChecker(granted);
   const prepare = vi.fn<Parameters<CreatePreparedCrmBooking['execute']>[1]>(
@@ -82,10 +87,25 @@ function setup(facts = compatible, granted = ['bookings.create']) {
     runner.use(scope, 'catalog');
     return Promise.resolve(facts);
   });
+  const compatibility = new CheckServiceResourceCompatibility({ read });
   const readPolicy = vi.fn<EffectiveBookingPolicyReader['read']>(
+    async (scope, target) => {
+      runner.use(scope, 'policy', target.tenantId);
+      const check = await compatibility.check(scope, target);
+      return check === 'compatible'
+        ? { kind: 'found', policy }
+        : { kind: 'selection_rejected', reason: check };
+    },
+  );
+  const readCatalog = vi.fn<CatalogAvailabilityReader['readAvailability']>(
     (scope, { tenantId }) => {
-      runner.use(scope, 'policy', tenantId);
-      return Promise.resolve({ kind: 'found', policy });
+      runner.use(scope, 'candidates', tenantId);
+      return Promise.resolve({
+        kind: 'found',
+        durationMinutes: 45,
+        price: booking.agreedPrice,
+        resourceIds: [booking.resourceId],
+      });
     },
   );
   const readWindows = vi.fn<EffectiveResourceWindowsReader['read']>(
@@ -119,22 +139,31 @@ function setup(facts = compatible, granted = ['bookings.create']) {
     runner.use(scope, 'future bookings');
     return Promise.resolve(0);
   });
-  const occupancy = new CreateCrmBookingOccupancy(
-    new CheckServiceResourceCompatibility({ read }),
+  const repository = {
+    insertConfirmedCrmBooking,
+    insertBookingClaim,
+    appendBookingCreated,
+    countFutureBookings,
+  };
+  const claims = new PrepareBookingClaim(
+    { readAvailability: readCatalog },
+    { read: readPolicy },
     { read: readWindows },
     {
-      insertConfirmedCrmBooking,
-      insertBookingClaim,
-      appendBookingCreated,
-      countFutureBookings,
+      listActiveOverlaps: (scope) => {
+        runner.use(scope, 'claims read');
+        return Promise.resolve([]);
+      },
     },
+    repository,
+    { read: vi.fn(), advanceRotation: vi.fn() },
+    clock,
   );
   const useCase = new CreatePreparedCrmBooking(
     permissions,
     runner,
-    occupancy,
-    { read: readPolicy },
-    () => now,
+    new CreateCrmBookingOccupancy(repository),
+    claims,
   );
 
   return {
@@ -143,6 +172,7 @@ function setup(facts = compatible, granted = ['bookings.create']) {
     prepare,
     countFutureBookings,
     readPolicy,
+    readCatalog,
     read,
     readWindows,
     insertConfirmedCrmBooking,
@@ -209,6 +239,8 @@ describe('CreatePreparedCrmBooking', () => {
     expect(insertBookingClaim).toHaveBeenCalledExactlyOnceWith(scope, {
       tenantId: 'tenant-a',
       bookingId: 'booking-a',
+      customerId: input.customerId,
+      serviceId: input.serviceId,
       resourceId: input.resourceId,
       startAt: input.startAt,
       endAt: preparedEndAt,
@@ -223,7 +255,9 @@ describe('CreatePreparedCrmBooking', () => {
       { type: 'use', label: 'prepare', scope },
       { type: 'use', label: 'policy', scope },
       { type: 'use', label: 'catalog', scope },
+      { type: 'use', label: 'candidates', scope },
       { type: 'use', label: 'windows', scope },
+      { type: 'use', label: 'claims read', scope },
       { type: 'use', label: 'booking', scope },
       { type: 'use', label: 'claim', scope },
       { type: 'use', label: 'event', scope },
@@ -305,6 +339,29 @@ describe('CreatePreparedCrmBooking', () => {
     expect(insertConfirmedCrmBooking).not.toHaveBeenCalled();
   });
 
+  it('keeps an exact lead boundary when the clock advances before the claim', async () => {
+    const clock = vi
+      .fn(() => new Date(now.getTime() + 1))
+      .mockReturnValueOnce(now);
+    await expect(
+      setup(compatible, ['bookings.create'], clock).execute(),
+    ).resolves.toBe('booking-a');
+  });
+
+  it('rolls back if the slot starts before its claim can be inserted', async () => {
+    const clock = vi
+      .fn(() => new Date(booking.startAt.getTime() + 1))
+      .mockReturnValueOnce(now);
+    const { runner, execute, insertBookingClaim } = setup(
+      compatible,
+      ['bookings.create'],
+      clock,
+    );
+    await expect(execute()).rejects.toMatchObject({ reason: 'slot_in_past' });
+    expect(insertBookingClaim).not.toHaveBeenCalled();
+    expect(runner.events.at(-1)?.type).toBe('rollback');
+  });
+
   it('maps a refused policy selection before calling the occupancy participant', async () => {
     const { readPolicy, read, readWindows, execute } = setup();
     readPolicy.mockResolvedValueOnce({
@@ -329,10 +386,6 @@ describe('CreatePreparedCrmBooking', () => {
       reason: 'slot_in_past',
       facts: { booking: { ...input, startAt: new Date(now.getTime() - 1) } },
     },
-    {
-      reason: 'outside_open_hours',
-      facts: { serviceDurationMinutes: 0 },
-    },
   ] satisfies { reason: string; facts: Partial<typeof preparation> }[])(
     'rejects $reason without writing booking, claim or event',
     async ({ reason, facts }) => {
@@ -350,6 +403,20 @@ describe('CreatePreparedCrmBooking', () => {
       expect(appendBookingCreated).not.toHaveBeenCalled();
     },
   );
+
+  it('rejects an invalid catalog duration before writing', async () => {
+    const { readCatalog, insertConfirmedCrmBooking, execute } = setup();
+    readCatalog.mockResolvedValueOnce({
+      kind: 'found',
+      durationMinutes: 0,
+      price: booking.agreedPrice,
+      resourceIds: [booking.resourceId],
+    });
+    await expect(execute()).rejects.toMatchObject({
+      reason: 'outside_open_hours',
+    });
+    expect(insertConfirmedCrmBooking).not.toHaveBeenCalled();
+  });
 
   it('records the blocked-customer exception and attendee for an acknowledged CRM booking', async () => {
     const { prepare, insertConfirmedCrmBooking, execute } = setup();

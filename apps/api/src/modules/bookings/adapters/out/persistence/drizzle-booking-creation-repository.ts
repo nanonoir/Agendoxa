@@ -1,14 +1,22 @@
 import { bookingEvents, bookings, slotClaims } from '@agendoxa/database';
 import { and, count, eq, gt, inArray } from 'drizzle-orm';
-import { transactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
+import {
+  tenantTransactionOf,
+  transactionOf,
+} from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import type { BookingCreationRepository } from '../../../application/ports/booking-creation-repository.js';
 import { BookingChangeError } from '../../../contracts/booking-change-error.js';
+import { BookingSelectionError } from '../../../contracts/crm-booking-occupancy.js';
 
 export class DrizzleBookingCreationRepository implements BookingCreationRepository {
   async countFutureBookings(
     scope: TransactionScope,
-    { tenantId, customerId, now }: {
+    {
+      tenantId,
+      customerId,
+      now,
+    }: {
       tenantId: string;
       customerId: string;
       now: Date;
@@ -28,7 +36,11 @@ export class DrizzleBookingCreationRepository implements BookingCreationReposito
         and(
           eq(bookings.tenantId, tenantId),
           eq(bookings.customerId, customerId),
-          inArray(bookings.status, ['HOLD', 'PENDING_PAYMENT_REVIEW', 'CONFIRMED']),
+          inArray(bookings.status, [
+            'HOLD',
+            'PENDING_PAYMENT_REVIEW',
+            'CONFIRMED',
+          ]),
           eq(slotClaims.kind, 'BOOKING'),
           eq(slotClaims.status, 'ACTIVE'),
           gt(slotClaims.startAt, now),
@@ -39,7 +51,9 @@ export class DrizzleBookingCreationRepository implements BookingCreationReposito
 
   async insertConfirmedCrmBooking(
     scope: TransactionScope,
-    input: Parameters<BookingCreationRepository['insertConfirmedCrmBooking']>[1],
+    input: Parameters<
+      BookingCreationRepository['insertConfirmedCrmBooking']
+    >[1],
   ): Promise<string> {
     const [booking] = await transactionOf(scope)
       .insert(bookings)
@@ -52,10 +66,24 @@ export class DrizzleBookingCreationRepository implements BookingCreationReposito
     scope: TransactionScope,
     input: Parameters<BookingCreationRepository['insertBookingClaim']>[1],
   ): Promise<void> {
+    const { serviceId, customerId, ...claim } = input;
+    const tx = tenantTransactionOf(scope, claim.tenantId);
+    const [booking] = await tx
+      .select({ id: bookings.id })
+      .from(bookings)
+      .where(
+        and(
+          eq(bookings.tenantId, claim.tenantId),
+          eq(bookings.id, claim.bookingId),
+          eq(bookings.serviceId, serviceId),
+          eq(bookings.customerId, customerId),
+        ),
+      );
+    if (!booking) throw new BookingSelectionError('not_found');
     try {
-      await transactionOf(scope)
+      await tx
         .insert(slotClaims)
-        .values({ ...input, kind: 'BOOKING', status: 'ACTIVE' });
+        .values({ ...claim, kind: 'BOOKING', status: 'ACTIVE' });
     } catch (error) {
       const seen = new Set<unknown>();
       let cause: unknown = error;

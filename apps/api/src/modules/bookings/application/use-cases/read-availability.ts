@@ -1,4 +1,4 @@
-import { freeSlotsQuerySchema, uuidSchema } from '@agendoxa/shared';
+import { freeSlotsQuerySchema } from '@agendoxa/shared';
 import type {
   TransactionRunner,
   TransactionScope,
@@ -21,12 +21,14 @@ import type {
 import {
   bookableBounds,
   bookableStarts,
+  earliestBookingStart,
   findResourceSlots,
 } from '../../domain/free-slots.js';
 import type {
   ActiveSlotClaimRange,
   ActiveSlotClaimsReader,
 } from '../ports/active-slot-claims-reader.js';
+import { resolveResourceSelectionScope } from '../resource-selection-scope.js';
 
 type Refusal = Extract<AvailabilityResult, { kind: 'refused' }>;
 const refuse = (reason: AvailabilityRefusalReason): Refusal => ({
@@ -71,35 +73,10 @@ export class ReadAvailability implements AvailabilityReader {
       );
     }
 
-    if (authority.kind !== 'crm' && authority.kind !== 'whatsapp') {
-      return refuse('not_found');
-    }
-    const tenantId = (
-      authority.kind === 'crm' ? authority.context.tenantId : authority.tenantId
-    ).toLowerCase();
+    const target = resolveResourceSelectionScope(authority, query.resource);
+    if (target.kind === 'refused') return target;
+    const { tenantId, resourceId, resourceIds } = target;
     const serviceId = parsed.data.serviceId.toLowerCase();
-    const resourceId = parsed.data.resourceId?.toLowerCase();
-    if (query.resource.mode === 'SPECIFIC' && resourceId === undefined) {
-      return refuse('invalid_query');
-    }
-    let allowedIds: readonly string[] | undefined;
-    if (authority.kind === 'whatsapp') {
-      const scope = authority.scope;
-      if (scope?.kind === 'RESTRICTED') {
-        if (
-          !Array.isArray(scope.resourceIds) ||
-          scope.resourceIds.some((id) => !uuidSchema.safeParse(id).success)
-        ) {
-          return refuse('not_found');
-        }
-        allowedIds = scope.resourceIds.map((id) => id.toLowerCase());
-      } else if (scope?.kind !== 'GENERAL') {
-        return refuse('not_found');
-      }
-    }
-    if (resourceId && allowedIds && !allowedIds.includes(resourceId)) {
-      return refuse('not_found');
-    }
 
     const read = await this.transactions.runInTenant(tenantId, (scope) =>
       this.readUnderGuard(
@@ -108,7 +85,7 @@ export class ReadAvailability implements AvailabilityReader {
           tenantId,
           serviceId,
           resourceId,
-          resourceIds: resourceId ? [resourceId] : allowedIds,
+          resourceIds,
           from: parsed.data.from,
           to: parsed.data.to,
         },
@@ -135,7 +112,7 @@ export class ReadAvailability implements AvailabilityReader {
           starts,
           windows,
           claims: claims.get(id) ?? [],
-          earliestStart: now + bookingLeadMinutes * 60_000,
+          earliestStart: earliestBookingStart(now, bookingLeadMinutes),
           durationMinutes,
         }).map((slot) => ({ ...slot, resourceId: id })),
     );
