@@ -1671,6 +1671,8 @@ paths:
                   $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/detail'
                 whatsappDetail:
                   $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/whatsappDetail'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1697,6 +1699,8 @@ paths:
                   $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/events'
                 whatsappEvents:
                   $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/whatsappEvents'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':

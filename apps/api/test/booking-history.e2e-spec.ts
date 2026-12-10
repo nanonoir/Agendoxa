@@ -132,10 +132,14 @@ describe('booking history HTTP adapter', () => {
       .get(path())
       .set('x-test-actor', 'mismatched')
       .expect(404);
-    await request(app.getHttpServer())
+    const invalidBookingId = await request(app.getHttpServer())
       .get(path(viewer.tenantId, 'invalid'))
       .set('x-test-actor', 'viewer')
       .expect(400);
+    expect(invalidBookingId.body).toMatchObject({
+      code: 'validation',
+      errors: [{ path: '/bookingId' }],
+    });
     expect(listEvents).not.toHaveBeenCalled();
     await request(app.getHttpServer())
       .get(path(viewer.tenantId, other.tenantId))
