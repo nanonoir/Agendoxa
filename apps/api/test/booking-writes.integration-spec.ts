@@ -22,12 +22,14 @@ import {
   users,
   type DatabaseConnection,
 } from '@agendoxa/database';
-import { bookingListQuerySchema } from '@agendoxa/shared';
+import { bookingListQuerySchema, type BookingStatus } from '@agendoxa/shared';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
+import type { ListOwnBookingsOutput } from '../src/modules/agent/tools/contracts.js';
+import { projectOwnBookings } from '../src/modules/agent/tools/projections.js';
 import { DrizzleBookingCreationRepository } from '../src/modules/bookings/adapters/out/persistence/drizzle-booking-creation-repository.js';
 import {
   CRM_BOOKING_OCCUPANCY,
@@ -38,6 +40,10 @@ import {
   InvalidBookingCursorError,
   type BookingReads,
 } from '../src/modules/bookings/contracts/booking-reads.js';
+import {
+  OWN_BOOKINGS_READER,
+  type OwnBookingsReader,
+} from '../src/modules/bookings/contracts/own-bookings.js';
 import { DrizzleCatalogAdminRepository } from '../src/modules/catalog/adapters/out/persistence/drizzle-catalog-admin-repository.js';
 import {
   CatalogAdminService,
@@ -1014,16 +1020,24 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     async function insertBooking(
       { context, booking }: Fixture,
       id: string,
-      status: 'CONFIRMED' | 'CANCELLED' | 'EXPIRED' | 'COMPLETED',
+      status: BookingStatus,
+      details?: Pick<
+        Partial<typeof bookings.$inferInsert>,
+        'attendeeName' | 'attendeePhone' | 'blockedException'
+      >,
     ) {
       await db.insert(bookings).values({
         id,
         tenantId: context.tenantId,
         customerId: booking.customerId,
         serviceId: booking.serviceId,
-        origin: 'CRM',
+        origin: status === 'HOLD' ? 'WHATSAPP' : 'CRM',
         status,
-        createdByMembershipId: context.actor.membershipId,
+        createdByMembershipId:
+          status === 'HOLD' ? null : context.actor.membershipId,
+        holdExpiresAt:
+          status === 'HOLD' ? new Date('2031-06-10T16:15:00.000Z') : null,
+        ...details,
         agreedPrice: '7500.00',
         noticeSnapshot: 600,
         collectionModeSnapshot: 'ALL_PROFESSIONAL',
@@ -1048,6 +1062,199 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
         closedAt: closedAt ? new Date(closedAt) : null,
       });
     }
+
+    describe('requester-owned bookings', () => {
+      const ownReads = () =>
+        moduleRef!.get<OwnBookingsReader>(OWN_BOOKINGS_READER);
+      const requester = ({ context, booking }: Fixture) => ({
+        tenantId: context.tenantId,
+        customerId: booking.customerId,
+      });
+      const now = '2031-06-10T16:00:00.000Z';
+
+      it('isolates tenants and customers even when customer phones match across tenants', async () => {
+        const own = await fixture();
+        const foreign = await fixture();
+        const unrelatedCustomer = randomUUID();
+        const phone = '+5491100000092';
+
+        await db
+          .update(customers)
+          .set({ phone })
+          .where(eq(customers.id, own.booking.customerId));
+        await db
+          .update(customers)
+          .set({ phone })
+          .where(eq(customers.id, foreign.booking.customerId));
+        await db.insert(customers).values({
+          id: unrelatedCustomer,
+          tenantId: own.context.tenantId,
+          fullName: 'Other local customer',
+        });
+
+        const ownId = bookingId('61');
+        const localId = bookingId('62');
+        const foreignId = bookingId('63');
+        await insertBooking(own, ownId, 'CONFIRMED');
+        await insertClaim(own, ownId, at);
+        await insertBooking(
+          {
+            ...own,
+            booking: { ...own.booking, customerId: unrelatedCustomer },
+          },
+          localId,
+          'CONFIRMED',
+        );
+        await insertClaim(own, localId, late);
+        await insertBooking(foreign, foreignId, 'CONFIRMED');
+        await insertClaim(foreign, foreignId, at);
+
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(now));
+        try {
+          const result = await ownReads().listOwnBookings(requester(own));
+          expect(result.items.map(({ id }) => id)).toEqual([ownId]);
+          const otherResult = await ownReads().listOwnBookings(
+            requester(foreign),
+          );
+          expect(otherResult.items.map(({ id }) => id)).toEqual([foreignId]);
+          expect(
+            await ownReads().listOwnBookings({
+              ...requester(own),
+              customerId: foreign.booking.customerId,
+            }),
+          ).toEqual({ items: [] });
+        } finally {
+          clock.mockRestore();
+        }
+      });
+
+      it('uses the current booking claim and includes only future manageable states in scope', async () => {
+        const own = await fixture();
+        const otherResourceId = randomUUID();
+        await db.insert(resources).values({
+          id: otherResourceId,
+          tenantId: own.context.tenantId,
+          name: 'Other chair',
+          kind: 'PROFESSIONAL',
+        });
+        const otherResource = {
+          ...own,
+          booking: { ...own.booking, resourceId: otherResourceId },
+        };
+
+        const held = bookingId('64');
+        const pending = bookingId('65');
+        const confirmed = bookingId('66');
+        const outOfScope = bookingId('67');
+        await insertBooking(own, held, 'HOLD');
+        await insertClaim(own, held, early);
+        await insertBooking(own, pending, 'PENDING_PAYMENT_REVIEW');
+        await insertClaim(own, pending, at);
+        await insertBooking(own, confirmed, 'CONFIRMED');
+        await insertClaim(own, confirmed, late);
+        await insertBooking(own, outOfScope, 'CONFIRMED');
+        await insertClaim(own, outOfScope, early, now);
+        await insertClaim(otherResource, outOfScope, at);
+
+        for (const [id, start] of [
+          [bookingId('68'), '2031-06-10T15:00:00.000Z'],
+          [bookingId('69'), now],
+        ] as const) {
+          await insertBooking(own, id, 'CONFIRMED');
+          await insertClaim(own, id, start);
+        }
+        for (const [suffix, status] of [
+          ['70', 'COMPLETED'],
+          ['71', 'NO_SHOW'],
+          ['72', 'CANCELLED'],
+          ['73', 'EXPIRED'],
+        ] as const) {
+          const id = bookingId(suffix);
+          await insertBooking(own, id, status);
+          await insertClaim(own, id, late, now);
+        }
+
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(now));
+        try {
+          const input = requester(own);
+          const general = await ownReads().listOwnBookings(input);
+          expect(general.items.map(({ id, status }) => [id, status])).toEqual([
+            [held, 'HOLD'],
+            [pending, 'PENDING_PAYMENT_REVIEW'],
+            [outOfScope, 'CONFIRMED'],
+            [confirmed, 'CONFIRMED'],
+          ]);
+          const restricted = await ownReads().listOwnBookings({
+            ...input,
+            resourceIds: [own.booking.resourceId],
+          });
+          expect(restricted.items.map(({ id }) => id)).toEqual([
+            held,
+            pending,
+            confirmed,
+          ]);
+          expect(
+            await ownReads().listOwnBookings({ ...input, resourceIds: [] }),
+          ).toEqual({ items: [] });
+        } finally {
+          clock.mockRestore();
+        }
+      });
+
+      it('projects only I8 customer fields and resolves names for existing bookings on inactive catalog entries', async () => {
+        const own = await fixture();
+        const id = bookingId('74');
+        await insertBooking(own, id, 'CONFIRMED', {
+          attendeeName: 'Guest',
+          attendeePhone: '+5491100000093',
+          blockedException: true,
+        });
+        await insertClaim(own, id, at);
+        const blankAttendeeId = bookingId('75');
+        await insertBooking(own, blankAttendeeId, 'CONFIRMED', {
+          attendeeName: '   ',
+        });
+        await insertClaim(own, blankAttendeeId, late);
+        await db
+          .update(services)
+          .set({ isActive: false })
+          .where(eq(services.id, own.booking.serviceId));
+        await db
+          .update(resources)
+          .set({ isActive: false })
+          .where(eq(resources.id, own.booking.resourceId));
+
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(now));
+        try {
+          const output: ListOwnBookingsOutput =
+            await ownReads().listOwnBookings(requester(own));
+          expect(projectOwnBookings(output)).toEqual(output);
+          expect(output).toEqual({
+            items: [
+              {
+                id,
+                status: 'CONFIRMED',
+                serviceName: 'Haircut',
+                resourceName: 'Chair',
+                attendeeName: 'Guest',
+                startAt: at,
+                endAt: '2031-06-10T18:30:00.000Z',
+              },
+              {
+                id: blankAttendeeId,
+                status: 'CONFIRMED',
+                serviceName: 'Haircut',
+                resourceName: 'Chair',
+                startAt: late,
+                endAt: '2031-06-10T19:30:00.000Z',
+              },
+            ],
+          });
+        } finally {
+          clock.mockRestore();
+        }
+      });
+    });
 
     it('selects the current claim, or the latest closed booking claim for history', async () => {
       const data = await fixture();
