@@ -34,6 +34,7 @@ import { CatalogAdminService } from './application/use-cases/catalog-admin.servi
 import { ListActiveServices } from './application/use-cases/list-active-services.js';
 import { ReadEffectiveBookingPolicy } from './application/use-cases/read-effective-booking-policy.js';
 import { ReadEffectiveResourceWindows } from './application/use-cases/read-effective-resource-windows.js';
+import { CATALOG_AVAILABILITY_READER } from './contracts/catalog-availability-reader.js';
 import { EFFECTIVE_BOOKING_POLICY_READER } from './contracts/effective-booking-policy-reader.js';
 import {
   EFFECTIVE_RESOURCE_WINDOWS_READER,
@@ -70,6 +71,10 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
     DrizzleBookingPolicyRepository,
     DrizzleResourceScheduleReader,
     DrizzleServiceResourceRepository,
+    {
+      provide: CATALOG_AVAILABILITY_READER,
+      useExisting: DrizzleServiceResourceRepository,
+    },
     {
       provide: EFFECTIVE_RESOURCE_WINDOWS_READER,
       useFactory: (
@@ -110,6 +115,7 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
     },
   ],
   exports: [
+    CATALOG_AVAILABILITY_READER,
     EFFECTIVE_BOOKING_POLICY_READER,
     SERVICE_RESOURCE_COMPATIBILITY,
     EFFECTIVE_RESOURCE_WINDOWS_READER,
