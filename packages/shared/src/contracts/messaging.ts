@@ -343,6 +343,9 @@ export type RotateWebhookSecretResponse = z.infer<
   typeof rotateWebhookSecretResponseSchema
 >;
 export type ChannelQrChallenge = z.infer<typeof channelQrChallengeSchema>;
+export type PublicWhatsappResource = z.infer<
+  typeof publicWhatsappResourceSchema
+>;
 export type PublicWhatsappLink = z.infer<typeof publicWhatsappLinkSchema>;
 export type PublicWhatsappLinkList = z.infer<
   typeof publicWhatsappLinkListSchema

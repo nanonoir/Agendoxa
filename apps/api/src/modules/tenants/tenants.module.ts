@@ -25,7 +25,9 @@ import { DrizzlePublicTenantLookup } from './adapters/out/persistence/drizzle-pu
 import { DrizzleTenantResourceAssignment } from './adapters/out/persistence/drizzle-tenant-resource-assignment.js';
 import { DrizzleTenantGuard } from './adapters/out/persistence/drizzle-tenant-guard.js';
 import { DrizzleTenantTimezoneReader } from './adapters/out/persistence/drizzle-tenant-timezone-reader.js';
+import { DrizzlePublicTenantProfileReader } from './adapters/out/persistence/drizzle-public-tenant-profile-reader.js';
 import { PUBLIC_TENANT_LOOKUP } from './contracts/public-tenant-lookup.js';
+import { PUBLIC_TENANT_PROFILE_READER } from './contracts/public-tenant-profile.js';
 import { TENANT_DIRECTORY } from './contracts/tenant-directory.js';
 import { TENANT_RESOURCE_ASSIGNMENT } from './contracts/tenant-resource-assignment.js';
 import { TENANT_TIMEZONE_READER } from './contracts/tenant-timezone-reader.js';
@@ -63,6 +65,12 @@ export const tenantProfilesProvider: FactoryProvider<TenantProfiles> = {
       inject: [DATABASE_CONNECTION],
     },
     {
+      provide: PUBLIC_TENANT_PROFILE_READER,
+      useFactory: (connection: DatabaseConnection) =>
+        new DrizzlePublicTenantProfileReader(connection.db),
+      inject: [DATABASE_CONNECTION],
+    },
+    {
       provide: TENANT_DIRECTORY,
       useFactory: (connection: DatabaseConnection) =>
         new DrizzleTenantDirectory(connection.db),
@@ -83,6 +91,7 @@ export const tenantProfilesProvider: FactoryProvider<TenantProfiles> = {
   ],
   exports: [
     PUBLIC_TENANT_LOOKUP,
+    PUBLIC_TENANT_PROFILE_READER,
     TENANT_DIRECTORY,
     TENANT_GUARD,
     TENANT_TIMEZONE_READER,
