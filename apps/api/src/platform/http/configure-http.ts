@@ -1,6 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { INestApplication } from '@nestjs/common';
-import { ProblemDetailsFilter } from './problem-details.filter.js';
+import {
+  ProblemDetailsFilter,
+  resolveRequestId,
+} from './problem-details.filter.js';
 
 // Raw body ceiling above the adapter's maxBodyBytes (1 MiB) so webhook
 // verifiers enforce exact byte limits and return 413 deterministically.
@@ -37,6 +40,9 @@ function captureWebhookRawBody(
       res.statusCode = 413;
       res.setHeader('Content-Type', 'application/problem+json');
       res.setHeader('Cache-Control', 'no-store');
+      // Same request ID contract as ProblemDetailsFilter (body and header).
+      const requestId = resolveRequestId(req.headers['x-request-id']);
+      res.setHeader('X-Request-Id', requestId);
       res.end(
         JSON.stringify({
           type: 'urn:agendoxa:problem:validation',
@@ -44,7 +50,7 @@ function captureWebhookRawBody(
           status: 413,
           code: 'validation',
           reason: 'payload_too_large',
-          requestId: '00000000-0000-4000-8000-000000000000',
+          requestId,
         }),
       );
       req.destroy();
