@@ -9,6 +9,16 @@ export const EFFECTIVE_BOOKING_POLICY_READER = Symbol(
   'EFFECTIVE_BOOKING_POLICY_READER',
 );
 
+export const BOOKED_PAIR_POLICY_READER = Symbol('BOOKED_PAIR_POLICY_READER');
+
+export interface BookedPairPolicyReader {
+  /** Only for a booking whose same-tenant service and resource were already resolved. */
+  readBookedPair(
+    scope: TransactionScope,
+    pair: ServiceResourceSelection,
+  ): Promise<EffectiveBookingPolicy>;
+}
+
 export type EffectiveBookingPolicyResult =
   | { readonly kind: 'found'; readonly policy: EffectiveBookingPolicy }
   | {

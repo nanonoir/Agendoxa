@@ -14,6 +14,7 @@ export interface ActiveSlotClaimsReader {
       readonly tenantId: string;
       readonly resourceIds: readonly string[];
       readonly from: Date;
+      readonly excludeClaimId?: string;
       readonly to: Date;
     },
   ): Promise<readonly ActiveSlotClaimRange[]>;

@@ -51,6 +51,9 @@ describe('test-only CRM cancellation route', () => {
   const lock = vi.fn<BookingCancellation['lock']>(async () => ({
     id: bookingId,
     customerId: detail.booking.customer.id,
+    serviceId: detail.booking.service.id,
+    agreedPrice: detail.booking.agreedPrice,
+    depositException: false,
     status: 'CONFIRMED',
     holdExpiresAt: null,
     requiredDeposit: null,
@@ -60,6 +63,7 @@ describe('test-only CRM cancellation route', () => {
       id: bookingId,
       resourceId,
       startAt: new Date(detail.booking.startAt),
+      endAt: new Date(detail.booking.endAt),
       status: 'ACTIVE',
     },
   }));

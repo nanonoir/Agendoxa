@@ -7,6 +7,7 @@ import type { TenantResourceAssignment } from '../../../tenants/contracts/tenant
 import type { AvailabilityAuthority } from '../../contracts/availability-reader.js';
 import type {
   BookingClaimPreparation,
+  BookingClaimPreparationOptions,
   BookingClaimPreparer,
   BookingClaimSelection,
   PreparedBookingClaim,
@@ -56,7 +57,10 @@ export class PrepareBookingClaim implements BookingClaimPreparer {
     authority: AvailabilityAuthority,
     requesterId: string,
     selection: BookingClaimSelection,
-    { requireNoDeposit = false }: { readonly requireNoDeposit?: boolean } = {},
+    {
+      requireNoDeposit = false,
+      replacing,
+    }: BookingClaimPreparationOptions = {},
   ): Promise<BookingClaimPreparation> {
     const target = resolveResourceSelectionScope(authority, selection.resource);
     if (target.kind === 'refused') return target;
@@ -155,6 +159,7 @@ export class PrepareBookingClaim implements BookingClaimPreparer {
             resourceIds: [id],
             from,
             to,
+            ...(replacing && { excludeClaimId: replacing.claimId }),
           })
         ).length > 0;
       if (occupied && !resourceId) continue;
@@ -166,6 +171,7 @@ export class PrepareBookingClaim implements BookingClaimPreparer {
           tenantId,
           customerId,
           now,
+          ...(replacing && { excludeBookingId: replacing.bookingId }),
         });
         if (count >= policy.futureBookingLimit)
           return refuse('future_booking_limit_reached');
@@ -178,6 +184,7 @@ export class PrepareBookingClaim implements BookingClaimPreparer {
         policy,
         catalog.price,
         rotating,
+        replacing?.bookingId,
       );
     }
     return refuse('slot_unavailable');
@@ -203,6 +210,7 @@ export class PrepareBookingClaim implements BookingClaimPreparer {
     policy: EffectiveBookingPolicy,
     price: string,
     rotating: boolean,
+    replacingBookingId?: string,
   ): PreparedBookingClaim {
     const start = from.getTime();
     const end = to.getTime();
@@ -221,6 +229,10 @@ export class PrepareBookingClaim implements BookingClaimPreparer {
         if (acquisitionScope !== scope)
           throw new Error(
             'A prepared claim must use its original transaction scope',
+          );
+        if (replacingBookingId && bookingId !== replacingBookingId)
+          throw new Error(
+            'A prepared replacement must acquire for the locked booking',
           );
         // Lead is evaluated at preparation. A start can still pass before insertion.
         if (start < this.clock().getTime())

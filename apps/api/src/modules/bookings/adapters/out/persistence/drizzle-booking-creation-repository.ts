@@ -1,5 +1,5 @@
 import { bookingEvents, bookings, slotClaims } from '@agendoxa/database';
-import { and, count, eq, gt, inArray } from 'drizzle-orm';
+import { and, count, eq, gt, inArray, ne } from 'drizzle-orm';
 import {
   tenantTransactionOf,
   transactionOf,
@@ -17,11 +17,8 @@ export class DrizzleBookingCreationRepository implements BookingCreationReposito
       tenantId,
       customerId,
       now,
-    }: {
-      tenantId: string;
-      customerId: string;
-      now: Date;
-    },
+      excludeBookingId,
+    }: Parameters<BookingCreationRepository['countFutureBookings']>[1],
   ): Promise<number> {
     const [result] = await transactionOf(scope)
       .select({ total: count() })
@@ -45,6 +42,7 @@ export class DrizzleBookingCreationRepository implements BookingCreationReposito
           eq(slotClaims.kind, 'BOOKING'),
           eq(slotClaims.status, 'ACTIVE'),
           gt(slotClaims.startAt, now),
+          excludeBookingId ? ne(bookings.id, excludeBookingId) : undefined,
         ),
       );
     return result.total;
