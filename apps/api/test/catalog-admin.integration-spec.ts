@@ -29,23 +29,18 @@ import request, { type Test as HttpTest } from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
+import { PrivateCatalogModule } from '../src/composition/private-catalog.module.js';
+import { DATABASE_CONNECTION } from '../src/database/database.module.js';
+import type { CatalogRequestContext } from '../src/modules/catalog/adapters/in/http/catalog-admin.controller.js';
 import {
-  DATABASE_CONNECTION,
-  DatabaseModule,
-} from '../src/database/database.module.js';
-import {
-  CATALOG_REQUEST_CONTEXT,
-  CatalogAdminController,
-  type CatalogRequestContext,
-} from '../src/modules/catalog/adapters/in/http/catalog-admin.controller.js';
-import { catalogAdminServiceProvider } from '../src/modules/catalog/catalog.module.js';
-import { TenantsModule } from '../src/modules/tenants/index.js';
+  IdentityModule,
+  TENANT_REQUEST_CONTEXT,
+} from '../src/modules/identity/index.js';
 import {
   PERMISSION_CHECKER,
   type PermissionChecker,
 } from '../src/platform/context/tenant-context.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
-import { httpIdempotencyProvider } from '../src/platform/http/idempotency/index.js';
 import {
   FakePermissionChecker,
   memberContext,
@@ -155,15 +150,27 @@ describe('administrative catalog through NestJS and PostgreSQL', () => {
     );
     vi.stubEnv('DATABASE_URL', isolatedUrl.toString());
     const module = await Test.createTestingModule({
-      imports: [AppModule, DatabaseModule, TenantsModule],
-      controllers: [CatalogAdminController],
-      providers: [
-        catalogAdminServiceProvider,
-        httpIdempotencyProvider,
-        { provide: PERMISSION_CHECKER, useValue: permissions },
-        { provide: CATALOG_REQUEST_CONTEXT, useValue: auth },
+      // The real composition; only the authority is replaced by test doubles,
+      // so these tests exercise the catalog contract, not session handling.
+      imports: [
+        AppModule,
+        PrivateCatalogModule.register(
+          IdentityModule.register({
+            bcrypt: { concurrency: 1, queueSize: 1, waitMs: 1_000 },
+            admission: { maxKeys: 1, maxInflight: 1, maxWaitMs: 1_000 },
+            http: {
+              publicOrigin: 'http://crm.example.test',
+              cookieProfile: 'http',
+            },
+          }),
+        ),
       ],
-    }).compile();
+    })
+      .overrideProvider(PERMISSION_CHECKER)
+      .useValue(permissions)
+      .overrideProvider(TENANT_REQUEST_CONTEXT)
+      .useValue(auth)
+      .compile();
     app = module.createNestApplication();
     configureHttp(app);
     await app.init();

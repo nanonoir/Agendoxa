@@ -16,20 +16,9 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
-import {
-  DATABASE_CONNECTION,
-  DatabaseModule,
-} from '../src/database/database.module.js';
-import {
-  CATALOG_REQUEST_CONTEXT,
-  CatalogAdminController,
-} from '../src/modules/catalog/adapters/in/http/catalog-admin.controller.js';
-import { catalogAdminServiceProvider } from '../src/modules/catalog/catalog.module.js';
-import {
-  IdentityModule,
-  TENANT_REQUEST_CONTEXT,
-} from '../src/modules/identity/index.js';
-import { TenantsModule } from '../src/modules/tenants/index.js';
+import { DATABASE_CONNECTION } from '../src/database/database.module.js';
+import { PrivateCatalogModule } from '../src/composition/private-catalog.module.js';
+import { IdentityModule } from '../src/modules/identity/index.js';
 import {
   AdminOnlyError,
   PERMISSION_CHECKER,
@@ -37,7 +26,6 @@ import {
   type PermissionChecker,
 } from '../src/platform/context/tenant-context.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
-import { httpIdempotencyProvider } from '../src/platform/http/idempotency/index.js';
 import { memberContext } from './doubles/tenant-context.double.js';
 
 const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
@@ -202,23 +190,14 @@ describe('tenant authority over the private catalog (IAM-02)', () => {
     const module = await Test.createTestingModule({
       imports: [
         AppModule,
-        DatabaseModule,
-        TenantsModule,
-        IdentityModule.register({
-          bcrypt: { concurrency: 1, queueSize: 8, waitMs: 2_000 },
-          bcryptCost: 4,
-          admission: { maxKeys: 64, maxInflight: 8, maxWaitMs: 2_000 },
-          http: { publicOrigin: origin, cookieProfile: 'http' },
-        }),
-      ],
-      controllers: [CatalogAdminController],
-      providers: [
-        catalogAdminServiceProvider,
-        httpIdempotencyProvider,
-        {
-          provide: CATALOG_REQUEST_CONTEXT,
-          useExisting: TENANT_REQUEST_CONTEXT,
-        },
+        PrivateCatalogModule.register(
+          IdentityModule.register({
+            bcrypt: { concurrency: 1, queueSize: 8, waitMs: 2_000 },
+            bcryptCost: 4,
+            admission: { maxKeys: 64, maxInflight: 8, maxWaitMs: 2_000 },
+            http: { publicOrigin: origin, cookieProfile: 'http' },
+          }),
+        ),
       ],
     }).compile();
     app = module.createNestApplication();
