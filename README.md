@@ -60,7 +60,7 @@ En PowerShell, se puede usar `Copy-Item .env.example .env` en lugar de `cp`. Tur
 | Aplicación | Dirección |
 |---|---|
 | Web | http://localhost:3000; con el seed, http://localhost:3000/businesses/demo-barber y `/businesses/demo-club` muestran sus servicios |
-| API | http://localhost:3001; `GET /health` devuelve `{"status":"ok"}` y `GET /api/v1/public/businesses/{slug}/services`, los servicios activos |
+| API | http://localhost:3001; `GET /health` devuelve `{"status":"ok"}`, `GET /api/v1/public/businesses/{slug}`, el perfil público, y `…/{slug}/services`, los servicios activos |
 
 La API carga el `.env` de la raíz si existe, requiere DATABASE_URL y usa PORT o el puerto 3001. La web usa `apps/web/.env.local`; `API_BASE_URL` (solo del servidor) apunta a la API y vale `http://localhost:3001` por defecto. PostgreSQL se publica en loopback, puerto 5432 por defecto; cambiá POSTGRES_PORT y DATABASE_URL juntos si está ocupado. Las credenciales del ejemplo son solo para desarrollo local. El seed no crea contraseñas ni un login funcional. No subas credenciales reales al repositorio.
 
@@ -105,14 +105,16 @@ Los Server Components reenvían únicamente la cookie configurada por `SESSION_C
 
 #### Landing pública con datos de prueba (WEB-01)
 
-Con el mock levantado como arriba, agregá `WEB_01_MOCK_LANDING=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
+Con el mock levantado como arriba, poné `API_BASE_URL=http://127.0.0.1:3101` en `apps/web/.env.local` y reiniciá `pnpm --filter @agendoxa/web dev`.
 
 - [demo-barber](http://localhost:3000/businesses/demo-barber): un WhatsApp general y otro restringido a dos profesionales, ubicación con mapa, servicios y horarios cortados.
 - [demo-club](http://localhost:3000/businesses/demo-club): solo WhatsApp restringidos a canchas, sin número general ni ubicación, y sin servicios publicados.
 - [demo-studio](http://localhost:3000/businesses/demo-studio): sin WhatsApp disponible, sin horarios y con ubicación sin mapa.
 - [unknown-business](http://localhost:3000/businesses/unknown-business): negocio inexistente, responde 404.
 
-Ningún enlace de WhatsApp se elige como predeterminado: la página muestra cada uno con su alcance, en el orden de la API. La landing no tiene disponibilidad, formulario ni reserva. Sin la variable, la página muestra solo los servicios del catálogo, porque la API real todavía no sirve `GET /api/v1/public/businesses/{slug}`; los datos reales dependen de [IAM-05 #84](https://github.com/nanonoir/Agendoxa/issues/84), [CAT-01 #88](https://github.com/nanonoir/Agendoxa/issues/88) y las conexiones de MSG-01 ([#110](https://github.com/nanonoir/Agendoxa/issues/110)).
+Ningún enlace de WhatsApp se elige como predeterminado: la página muestra cada uno con su alcance, en el orden de la API. La landing no tiene disponibilidad, formulario ni reserva.
+
+Contra la API real no hace falta ninguna bandera: la landing lee `GET /api/v1/public/businesses/{slug}` (identidad, horario semanal y los WhatsApp activos, públicos y conectados) y los servicios del catálogo. La ubicación todavía es siempre `null`. Si el perfil no se puede leer, la página conserva los servicios y avisa que faltan el contacto y los horarios.
 
 #### Roles, permisos y membresías con datos de prueba (CFG-05)
 

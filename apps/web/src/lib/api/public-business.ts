@@ -6,7 +6,12 @@ import {
   weekdaySchema,
   type PublicBusinessProfile,
 } from "@agendoxa/shared";
-import { ApiHttpError, requestJson } from "./http-client";
+import {
+  ApiHttpError,
+  ApiInvalidJsonError,
+  ApiNetworkError,
+  requestJson,
+} from "./http-client";
 
 // PublicBusinessProfile from CON-02 (OpenAPI 0.5.0, MSG-01): the response
 // schema and types are the shared contract (IAM-05, #84).
@@ -20,15 +25,6 @@ export type {
   Weekday,
   WeeklyHours,
 } from "@agendoxa/shared";
-
-// The real endpoint is not mounted by default: only the local mock answers it.
-export function isPublicBusinessMockEnabled() {
-  return (
-    process.env.NODE_ENV === "development" &&
-    process.env.WEB_01_MOCK_LANDING === "1" &&
-    process.env.API_BASE_URL === "http://127.0.0.1:3101"
-  );
-}
 
 class InvalidPublicBusinessError extends Error {
   constructor(field: string) {
@@ -53,13 +49,13 @@ export type PublicBusinessResult =
 /**
  * Public landing profile of the business a slug names. The slug only selects
  * what to display; it never authorizes. `not-found` follows the contract's
- * 404; `unavailable` means the endpoint is not served outside the mock yet.
+ * 404; `unavailable` means the profile could not be read (network, error
+ * status or a response outside the contract), never that it is empty.
  */
 export async function getPublicBusiness(
   slug: string,
 ): Promise<PublicBusinessResult> {
   if (!slugSchema.safeParse(slug).success) return { status: "not-found" };
-  if (!isPublicBusinessMockEnabled()) return { status: "unavailable" };
 
   try {
     const data = await requestJson(
@@ -70,6 +66,15 @@ export async function getPublicBusiness(
   } catch (error) {
     if (error instanceof ApiHttpError && error.status === 404) {
       return { status: "not-found" };
+    }
+    if (
+      error instanceof ApiHttpError ||
+      error instanceof ApiNetworkError ||
+      error instanceof ApiInvalidJsonError ||
+      error instanceof InvalidPublicBusinessError
+    ) {
+      console.error(error);
+      return { status: "unavailable" };
     }
     throw error;
   }

@@ -205,7 +205,7 @@ Open `http://localhost:3000/businesses/demo-barber` or `…/demo-club`, or call 
 
 ## 13. Known limits
 
-- `GET /public/businesses/{slug}` (profile, hours and WhatsApp link) is not implemented; the page shows the slug as its heading. Its location is open ([API-Q-10](../design-docs/api-contracts.md#13-decisions-and-open-questions), D-6).
+- `GET /public/businesses/{slug}` is served by `composition/public-business-profile.module.ts`. Its `location` is always `null`: where the public address is stored is open ([API-Q-10](../design-docs/api-contracts.md#13-decisions-and-open-questions), D-6).
 - `PublicService` has no currency, so the page shows amounts without a symbol.
 - Rate limiting is not implemented: `429` / `rate_limited` is defined in the contract and the filter, but no operation declares it.
 - `/businesses/[slug]` is a provisional landing route: TEN-DM-07 leaves public routing open.
