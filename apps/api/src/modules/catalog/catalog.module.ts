@@ -18,6 +18,7 @@ import {
   type TenantTimezoneReader,
 } from '../tenants/contracts/tenant-timezone-reader.js';
 import { PublicServicesController } from './adapters/in/http/public-services.controller.js';
+import { DrizzleBookingCatalogNamesReader } from './adapters/out/persistence/drizzle-booking-catalog-names-reader.js';
 import { DrizzleBookingPolicyRepository } from './adapters/out/persistence/drizzle-booking-policy-repository.js';
 import { DrizzleCatalogAdminRepository } from './adapters/out/persistence/drizzle-catalog-admin-repository.js';
 import { DrizzleResourceScheduleReader } from './adapters/out/persistence/drizzle-resource-schedule-reader.js';
@@ -34,6 +35,7 @@ import { CatalogAdminService } from './application/use-cases/catalog-admin.servi
 import { ListActiveServices } from './application/use-cases/list-active-services.js';
 import { ReadEffectiveBookingPolicy } from './application/use-cases/read-effective-booking-policy.js';
 import { ReadEffectiveResourceWindows } from './application/use-cases/read-effective-resource-windows.js';
+import { BOOKING_CATALOG_NAMES_READER } from './contracts/booking-catalog-names-reader.js';
 import { EFFECTIVE_BOOKING_POLICY_READER } from './contracts/effective-booking-policy-reader.js';
 import {
   EFFECTIVE_RESOURCE_WINDOWS_READER,
@@ -67,6 +69,10 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
   imports: [DatabaseModule, TenantsModule],
   controllers: [PublicServicesController],
   providers: [
+    {
+      provide: BOOKING_CATALOG_NAMES_READER,
+      useClass: DrizzleBookingCatalogNamesReader,
+    },
     DrizzleBookingPolicyRepository,
     DrizzleResourceScheduleReader,
     DrizzleServiceResourceRepository,
@@ -110,6 +116,7 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
     },
   ],
   exports: [
+    BOOKING_CATALOG_NAMES_READER,
     EFFECTIVE_BOOKING_POLICY_READER,
     SERVICE_RESOURCE_COMPATIBILITY,
     EFFECTIVE_RESOURCE_WINDOWS_READER,
