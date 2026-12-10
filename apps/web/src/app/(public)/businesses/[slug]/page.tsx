@@ -44,7 +44,8 @@ export default async function BusinessLandingPage({
     loadBusiness(slug),
     listPublicServices(slug),
   ]);
-  if (business.status === "not-found" || !catalog) notFound();
+  if (business.status === "not-found" || catalog.status === "not-found")
+    notFound();
 
   // Without the profile the services stay visible and the page says what is
   // missing, instead of presenting it as empty.
@@ -81,7 +82,12 @@ export default async function BusinessLandingPage({
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <section aria-labelledby="services" className="flex flex-col gap-3">
           <SectionTitle id="services">Servicios</SectionTitle>
-          {catalog.items.length === 0 ? (
+          {catalog.status === "unavailable" ? (
+            <p className="text-muted">
+              No pudimos cargar los servicios del negocio. Volvé a intentar en
+              unos minutos.
+            </p>
+          ) : catalog.items.length === 0 ? (
             <p className="text-muted">
               Este negocio todavía no publicó servicios.
             </p>
