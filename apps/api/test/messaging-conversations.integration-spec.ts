@@ -31,6 +31,7 @@ import type {
 } from '@agendoxa/shared';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { hash } from 'bcrypt';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import request from 'supertest';
@@ -38,6 +39,8 @@ import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
+import { SessionLifecycle } from '../src/modules/identity/application/session-lifecycle.js';
+import { IdentityModule } from '../src/modules/identity/index.js';
 import {
   MESSAGING_TRANSPORT_PORT,
   type MessagingTransportPort,
@@ -63,8 +66,9 @@ const databasePackage = fileURLToPath(
 );
 
 function makeSession() {
-  const token = randomBytes(32).toString('base64url');
-  const tokenDigest = createHash('sha256').update(token, 'utf8').digest('hex');
+  const rawToken = randomBytes(32);
+  const token = rawToken.toString('base64url');
+  const tokenDigest = createHash('sha256').update(rawToken).digest('hex');
   const csrfToken = randomBytes(32).toString('base64url');
   return { token, tokenDigest, csrfToken };
 }
@@ -73,6 +77,7 @@ describe('MSG-06 conversations inbox, message history, cursor pagination & CRM m
   const adminPool = new pg.Pool({ connectionString: testUrl, max: 1 });
   let dbConn: DatabaseConnection;
   let app: INestApplication;
+  let identity: SessionLifecycle;
   let created = false;
   const sentCommands: SendTextCommand[] = [];
 
@@ -89,6 +94,8 @@ describe('MSG-06 conversations inbox, message history, cursor pagination & CRM m
   const adminA = makeSession();
   const readerStaffA = makeSession();
   const adminB = makeSession();
+  const adminEmail = 'admin-a6@test.local';
+  const adminPassword = 'synthetic-password';
 
   beforeAll(async () => {
     await adminPool.query(`CREATE DATABASE "${databaseName}"`);
@@ -174,7 +181,12 @@ describe('MSG-06 conversations inbox, message history, cursor pagination & CRM m
     const userReaderA = randomUUID();
     const userAdminB = randomUUID();
     await dbConn.db.insert(users).values([
-      { id: userAdminA, email: 'admin-a6@test.local', fullName: 'Admin A' },
+      {
+        id: userAdminA,
+        email: adminEmail,
+        fullName: 'Admin A',
+        credentialRef: await hash(adminPassword, 4),
+      },
       { id: userReaderA, email: 'reader-a6@test.local', fullName: 'Reader A' },
       { id: userAdminB, email: 'admin-b6@test.local', fullName: 'Admin B' },
     ]);
@@ -397,7 +409,16 @@ describe('MSG-06 conversations inbox, message history, cursor pagination & CRM m
       },
     };
     const moduleRef = await Test.createTestingModule({
-      imports: [AppModule],
+      imports: [
+        AppModule,
+        IdentityModule.register({
+          canonicalEmail: (email) => email.toLowerCase(),
+          bcrypt: { concurrency: 1, queueSize: 4, waitMs: 1_000 },
+          bcryptCost: 4,
+          admission: { maxKeys: 8, maxInflight: 4, maxWaitMs: 1_000 },
+          lockTimeoutMs: 200,
+        }),
+      ],
     })
       .overrideProvider(DATABASE_CONNECTION)
       .useValue(dbConn)
@@ -405,6 +426,7 @@ describe('MSG-06 conversations inbox, message history, cursor pagination & CRM m
       .useValue(recordingTransport)
       .compile();
 
+    identity = moduleRef.get(SessionLifecycle);
     app = moduleRef.createNestApplication();
     configureHttp(app);
     await app.init();
@@ -427,6 +449,24 @@ describe('MSG-06 conversations inbox, message history, cursor pagination & CRM m
     r
       .set('Cookie', `agendoxa_session=${s.token}`)
       .set('X-CSRF-Token', s.csrfToken);
+
+  it('accepts a session issued by Identity and rejects malformed cookies', async () => {
+    const session = await identity.signIn(adminEmail, adminPassword);
+    if (session.kind !== 'authenticated') throw new Error(session.kind);
+
+    const server = app.getHttpServer() as App;
+    const inbox = `/api/v1/tenants/${tenantA}/conversations`;
+    const read = (token: string) =>
+      request(server).get(inbox).set('Cookie', `agendoxa_session=${token}`);
+
+    await read(session.token).expect(200);
+    // Node can decode padded base64url to the same bytes, but the cookie
+    // must use the exact canonical encoding Identity issued.
+    for (const malformed of [`${session.token}=`, 'short', '']) {
+      const response = await read(malformed).expect(401);
+      expect(response.body).toMatchObject({ reason: 'session_invalid' });
+    }
+  });
 
   it('paginates tenant conversations and messages with keyset cursors and isolates tenants strictly', async () => {
     const server = app.getHttpServer() as App;

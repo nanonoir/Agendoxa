@@ -27,10 +27,6 @@ const TENANT_B_SLUG = "agendoxa-validacion-aislado-b";
 const ADMIN_EMAIL = "admin-validacion@agendoxa.local";
 const STAFF_EMAIL = "operador-validacion@agendoxa.local";
 
-function sha256Hex(value) {
-  return createHash("sha256").update(value, "utf8").digest("hex");
-}
-
 async function ensureTenant(client, { name, slug, aiEnabled }) {
   const existing = await client.query(
     "SELECT id FROM tenants WHERE slug = $1 LIMIT 1",
@@ -147,7 +143,9 @@ async function ensureUserAndSession(
     [randomUUID(), tenantId, userId, roleId],
   );
 
-  const sessionToken = randomBytes(32).toString("base64url");
+  const rawToken = randomBytes(32);
+  const sessionToken = rawToken.toString("base64url");
+  const tokenDigest = createHash("sha256").update(rawToken).digest("hex");
   const csrfToken = randomBytes(32).toString("base64url");
   const issuedAt = new Date();
   const expiresAt = new Date(issuedAt.getTime() + 24 * 60 * 60 * 1000);
@@ -155,7 +153,7 @@ async function ensureUserAndSession(
   await client.query(
     `INSERT INTO user_sessions (token_digest, user_id, csrf_token, issued_at, expires_at)
      VALUES ($1, $2, $3, $4, $5)`,
-    [sha256Hex(sessionToken), userId, csrfToken, issuedAt, expiresAt],
+    [tokenDigest, userId, csrfToken, issuedAt, expiresAt],
   );
 
   return {
