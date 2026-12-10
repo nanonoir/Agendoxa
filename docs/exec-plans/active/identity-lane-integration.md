@@ -6,10 +6,31 @@ Agotar el trabajo local verificable de IAM-01/02/03/04/05, PLT-01 y AUD-01, sin 
 
 ## Publicación y restricciones
 
-- Publicados y encadenados, sin merge: [#193](https://github.com/nanonoir/Agendoxa/pull/193) → [#194](https://github.com/nanonoir/Agendoxa/pull/194) → [#195](https://github.com/nanonoir/Agendoxa/pull/195) → [#196](https://github.com/nanonoir/Agendoxa/pull/196) → [#197](https://github.com/nanonoir/Agendoxa/pull/197) → [#198](https://github.com/nanonoir/Agendoxa/pull/198). El primero parte de `1a738e0`; el último apunta a `3a31bfe`. Ramas originales intactas. Los PRs usan `Refs`.
-- `develop` incorporó #188–#189 (diseño web y contrato/fixtures de agenda); no tocó la cadena Drizzle. `0007`–`0010` se publicaron byte por byte; no regenerar ni alterar archivos publicados. Controlar antes de cada nueva migración, con un solo dueño del journal. Si otro carril aún no integrado disputa un índice, coordinar secuencia, no reescribir retrospectivamente.
-- Revalidación antes de publicar: Node `24.23.0`, PostgreSQL `18.7`, instalación frozen, builds de shared/database/API, tipos web, 19 pruebas de contrato, 65 integraciones, `db:check`, `git diff --check`. Una advertencia de conexión ociosa en la suite PG no dejó pruebas fallidas. Validaciones previas de cada corte siguen referenciadas en sus PRs.
-- Todo cambio posterior es local y parte de la cadena publicada; no esperar aprobación para avanzar localmente. No modificar issues, Project, otros worktrees, CI o despliegues. Mantener objetivo 1.500, máximo 2.000 líneas por PR; docs, metadata y lockfiles por separado.
+- Publicados y encadenados, **sin merge** (pendiente aprobación humana): [#193](https://github.com/nanonoir/Agendoxa/pull/193) → [#194](https://github.com/nanonoir/Agendoxa/pull/194) → [#195](https://github.com/nanonoir/Agendoxa/pull/195) → [#196](https://github.com/nanonoir/Agendoxa/pull/196) → [#197](https://github.com/nanonoir/Agendoxa/pull/197) → [#198](https://github.com/nanonoir/Agendoxa/pull/198). Tras reconciliación D2 sobre `origin/develop` `488b539`, cabezas con commits nuevos únicamente: `d33c0be`, `63a65b4`, `8c2bc53`, `ffecdae`, `d863c19`, `2b83ea4`. Comentarios con evidencia publicados; revisiones re-solicitadas (Nuria en todos; Gonza en #194–#196). Revisión independiente de código **PASS**. La CI de GitHub no corre en PRs hacia `develop` ([DOC-02](../design-docs/doc-02-quality-ci.md)); la evidencia de cabezas reconciliadas incluye 715 unitarias, 23 E2E, 124 DB, 206 integraciones de API, format/lint/typecheck/build/`db:check` en `2b83ea4`.
+- `develop` en `488b539` integra Mensajería (#214–#225) hasta `0009_messaging-core`. Las migraciones integradas `0000`–`0009` no se alteran. La cadena local D2 añade `0010`–`0014` (permisos, idempotencia, auditoría, email canónico, `tenant.manage`). Un solo dueño del journal; coordinar índices con otros carriles sin reescribir retrospectivamente.
+- Condición previa: el responsable confirmó que nadie aplicó migraciones de Identidad publicadas a bases no descartables; bases locales comprobadas sin ellas.
+- Revalidación habitual antes de merge: Node `24.23.0`, PostgreSQL 18, instalación frozen, builds, checks y suites proporcionales al corte; `db:check` y `git diff --check` cuando haya esquema.
+- No modificar issues, Project ni despliegues desde este carril salvo instrucción explícita. Objetivo ~1.500, máximo 2.000 líneas manuales (código/pruebas/SQL) por PR; docs, metadata y lockfiles aparte.
+
+### Propuesta de publicación D2 (no autorizada)
+
+Stack encadenado: cada PR con base = cabeza del anterior; el primero parte de la rama de #198 (`feat/30-operator-cli-publish`). Conteos manuales = código, pruebas y SQL.
+
+| Id | Rama | Cabeza | ~Líneas | Ticket / nota |
+|---|---|---|---|---|
+| A | `docs/30-operator-pilot-runbook-d2` | `420ef65` | 746 | #81 / #85 / #30 — adopción Catalog, purga, runbook |
+| B | `feat/82-identity-runtime-d2` | `f3e01bc` | 582 | #82 |
+| C | `feat/83-staff-contracts-and-context-d2` | `0a32ce3` | 1053 | #83 |
+| D | `feat/83-audited-role-admin-d2` | `3d96cf8` | 1652 | #83 |
+| E | `feat/83-membership-http-d2` | `8842e58` | 910 | #83 |
+| F | `feat/83-staff-crm-d2` | `31aee30` | 1334 | #82 / #83 web |
+| G | `feat/84-tenant-profile-d2` | `34a40bd` | 1035 | #84 — migración `0014` |
+| H | `feat/84-public-regular-hours-d2` | `8e6763c` | 1048 | #84 |
+| I | `feat/84-public-profile-cta-d2` | punta de rama tras [cierre D2](../completed/identity-d2-reconciliation.md); código en `8305173` | 779 manual (código/pruebas/SQL, sin docs) | #84 — CTA y landing |
+
+Rama independiente recomendada **antes** del stack (base `develop`, no encadenada): `fix/115-messaging-session-digest` `bb9f8f0` (~84 líneas) — digest de sesión alineado con Identity; defecto preexistente en `develop`; re-revisión focal **PASS**; requiere revisión del carril Mensajería.
+
+La evidencia D1A en [identity-d1-reconciliation.md](../completed/identity-d1-reconciliation.md) no se modifica (numeración `0008`–`0012` y ramas `*-d1` / `*-ready`).
 
 ## Trabajo restante, criterios y orden
 
@@ -27,7 +48,9 @@ Agotar el trabajo local verificable de IAM-01/02/03/04/05, PLT-01 y AUD-01, sin 
 
 Por corte: Implementer, Reviewer independiente, corrección y revalidación cuando corresponda; Node 24, PG18 aislado, builds y checks afectados, HTTP y casos de autorización, rollback, concurrencia, redacción y contrato. Por cambio de esquema: `db:check`, desde vacío y upgrade poblado. Registrar evidencia y SHA exactos; los bloqueos de dueños no frenan los cortes independientes.
 
-Primer corte local: `feat/81-catalog-authority-adoption`, parte de `3a31bfe`. Reviewer **PASS** en Node `24.23.0` y PG `18.7`: 29 integraciones y 9 pruebas de grafo. La sonda de Nest comprobó una única instancia de Identity al compartir el mismo objeto de `IdentityModule.register()`, y rechazo de la composición si falta HTTP. No hay cambio de esquema ni activación por defecto. Ningún cambio posterior a #198 está autorizado para publicación.
+Primer corte local (historial pre-D2): `feat/81-catalog-authority-adoption`, parte de `3a31bfe`. Reviewer **PASS** en Node `24.23.0` y PG `18.7`: 29 integraciones y 9 pruebas de grafo. La sonda de Nest comprobó una única instancia de Identity al compartir el mismo objeto de `IdentityModule.register()`, y rechazo de la composición si falta HTTP.
+
+Cadena D2 local validada hasta IAM-05 CTA: autovalidación en `f18e2a8` (739 unit, 29 E2E, 124 DB, 264 API integration, 62 web; upgrade `0009`→`0014`) y revisión independiente con navegador real **PASS** tras remedación (`8305173` en `feat/84-public-profile-cta-d2`). La propuesta de publicación A–I arriba **no está autorizada** hasta aprobación explícita.
 
 D1A–D4A se preservan. Siguiente corte: purga TD-08 mediante mantenimiento de plataforma, por lotes con límite temporal y de filas, sin borrar replay vigente ni introducir un scheduler paralelo; proveer la invocación para planificación operativa externa, sin instalarla en un entorno real.
 
@@ -47,7 +70,7 @@ D1A–D4A se preservan. Siguiente corte: purga TD-08 mediante mantenimiento de p
 
 **IAM-04 roles:** endpoints reales de roles y permisos en la misma Identity. Reviewer **PASS** después de comprobar 22 integraciones y build API en Node `24.23.0`/PG `18.7`. Se corrigió el replay de `409 role_name_taken` para que no pueda producir una nueva escritura después de liberar el nombre, y se preservó el `403` de no-Admin antes de validar los inputs de mutación. D4A no cambia: resultado, efecto y evento se resuelven antes del commit; el estado transitorio no se memoriza.
 
-**D1A y cortes posteriores:** se aceptó localmente la cadena que une ACC-01, membresías, gestión de personal y CFG-01 con Identity real. Ver el [plan de reconciliación](../completed/identity-d1-reconciliation.md) para ramas, evidencia transversal y orden de migraciones. El perfil privado y el horario semanal usan PostgreSQL real. El perfil público completo sigue sin montarse hasta que MSG-04 entregue enlaces operativos. No se actualizaron #193–#198 ni se cerró ningún issue. Permanecen abiertas la integración remota, la validación del entorno piloto y las acciones que requieren escritores de otros dueños.
+**D1A y cortes posteriores:** se aceptó localmente la cadena que une ACC-01, membresías, gestión de personal y CFG-01 con Identity real. Ver el [plan de reconciliación D1A](../completed/identity-d1-reconciliation.md) para ramas, evidencia transversal y numeración histórica `0008`–`0012`. El cierre D2 está en [identity-d2-reconciliation.md](../completed/identity-d2-reconciliation.md). El perfil privado y el horario semanal usan PostgreSQL real. No se cerró ningún issue con estos planes.
 
 > Numeración D2: la deuda que este plan llama `TD-08` (retención de idempotencia) es hoy `TD-09`, porque `develop` ocupó `TD-08`. Los resultados fechados conservan el nombre original.
 
@@ -60,4 +83,8 @@ D1A–D4A se preservan. Siguiente corte: purga TD-08 mediante mantenimiento de p
 - **OPS-01 #126:** host, base y cuentas del piloto, ingreso/proxy, límite por IP, secretos y capacidad.
 - **Plataforma:** la validación en esos entornos reales y la planificación operativa quedan fuera de la aceptación local.
 
-**Convivencia con Mensajería (D2):** el runtime arranca con y sin Identity; las rutas de Mensajería conservan su contexto y su `PERMISSION_CHECKER` propios. Pendiente del dueño de Mensajería, presente ya en `develop`: Identity guarda el SHA-256 de los 32 bytes del token y Mensajería calcula el del texto de la cookie, así que sus rutas privadas responden `401 session_invalid` a una sesión emitida por el login real (sus pruebas siembran su propio formato). Tampoco se decidió adoptar la autoridad de Identity ni agregar claves `messaging.*` al catálogo. Con perfil `https`, Mensajería necesita además `SESSION_COOKIE_NAME` y `CRM_ALLOWED_ORIGIN` coherentes con la configuración de Identity.
+**Convivencia con Mensajería (D2):** el runtime arranca con y sin Identity; las rutas de Mensajería conservan su contexto y su `PERMISSION_CHECKER` propios (las claves `messaging.*` no están en el catálogo de Identity: roles personalizados no pueden otorgarlas y migrar el checker a Identity negaría incluso a Admin). Ese checker no considera el estado del usuario; membresía inactiva devuelve `403`, no `404`. Toma/devolución e IA siguen con `NoopMessagingAuditWriter` en Mensajería; `audit_actor_kind` no incluye actor IA.
+
+Digest de sesión: en `develop`, Identity hashea los 32 bytes del token y Mensajería el texto de la cookie → `401 session_invalid` tras login real. Corrección en `fix/115-messaging-session-digest` `bb9f8f0` (recomendada antes del stack de publicación); re-revisión focal **PASS** con login Identity y lectura/mutación de Mensajería.
+
+HTTPS y origen: con perfil `https`, Mensajería requiere `SESSION_COOKIE_NAME` y `CRM_ALLOWED_ORIGIN` alineados con Identity. Sin `CRM_ALLOWED_ORIGIN` en desarrollo, Mensajería puede aceptar un `Origin` incorrecto. Detalle en [TD-10](../tech-debt-tracker.md) y [TD-11](../tech-debt-tracker.md).
