@@ -21,7 +21,10 @@ import {
   createScheduledAction,
   type SchedulerPort,
 } from '../../../../platform/jobs/index.js';
-import type { TransactionRunner } from '../../../../platform/transactions/transaction-runner.js';
+import type {
+  TransactionRunner,
+  TransactionScope,
+} from '../../../../platform/transactions/transaction-runner.js';
 import type { ChannelConnectionRepository } from '../ports/channel-connection.repository.js';
 import type { MessagingAuditWriter } from '../ports/messaging-audit.port.js';
 import type {
@@ -39,6 +42,10 @@ import {
 } from './channel-connections.service.js';
 
 const MAX_ESCALATION_SUMMARY_LENGTH = 500;
+
+function isJobsDisabledError(error: unknown): boolean {
+  return error instanceof Error && error.message.includes('JOBS_ENABLED=false');
+}
 
 export type EscalationReason = 'REQUESTED' | 'UNRESOLVED' | 'TOOL_FAILURE';
 
@@ -137,6 +144,11 @@ export class HandoffControlsService {
           input.enabled,
           now,
         );
+        if (!input.enabled) {
+          await this.intake.suppressUnbatchedEligibleMessages(scope, {
+            tenantId: context.tenantId,
+          });
+        }
         await this.audit.record(scope, {
           tenantId: context.tenantId,
           action: 'tenant.ai_settings_updated',
@@ -208,6 +220,13 @@ export class HandoffControlsService {
           },
         );
 
+        if (input.aiEnabled === false) {
+          await this.intake.suppressUnbatchedEligibleMessages(scope, {
+            tenantId: context.tenantId,
+            connectionId,
+          });
+        }
+
         await this.audit.record(scope, {
           tenantId: context.tenantId,
           action: 'channel_connection.controls_updated',
@@ -272,6 +291,11 @@ export class HandoffControlsService {
         let aiReturnJobId: string | null = null;
         let handoffExpiresAt: Date | null = null;
 
+        await this.intake.suppressUnbatchedEligibleMessages(scope, {
+          tenantId: context.tenantId,
+          conversationId: conversation.id,
+        });
+
         try {
           if (conversation.aiReturnJobId) {
             await this.scheduler.cancel(scope, {
@@ -280,8 +304,10 @@ export class HandoffControlsService {
               jobId: conversation.aiReturnJobId,
             });
           }
-        } catch {
-          // Best-effort cancel when jobs are disabled in isolated HTTP tests.
+        } catch (error) {
+          if (!isJobsDisabledError(error)) {
+            throw error;
+          }
         }
 
         if (input.mode === 'TIMED') {
@@ -300,8 +326,10 @@ export class HandoffControlsService {
             );
             aiReturnJobId =
               scheduled.kind === 'scheduled' ? scheduled.jobId : null;
-          } catch {
-            // Persisted `handoffExpiresAt` remains authoritative for reconciler.
+          } catch (error) {
+            if (!isJobsDisabledError(error)) {
+              throw error;
+            }
           }
         }
 
@@ -380,8 +408,10 @@ export class HandoffControlsService {
               jobId: conversation.aiReturnJobId,
             });
           }
-        } catch {
-          // Best-effort cancel.
+        } catch (error) {
+          if (!isJobsDisabledError(error)) {
+            throw error;
+          }
         }
 
         const clearAmbiguity = input.clearAmbiguity;
@@ -396,6 +426,8 @@ export class HandoffControlsService {
             handoffGeneration: conversation.handoffGeneration + 1,
             takenOverByMembershipId: null,
             lastHandbackAt: now,
+            escalationReason: null,
+            escalationSummary: null,
             ...(clearAmbiguity
               ? {
                   ambiguitySuspended: false,
@@ -490,6 +522,90 @@ export class HandoffControlsService {
   }
 
   /**
+   * Executes escalation inside a caller-owned tenant transaction so workflow
+   * TX2 commits batch completion + indefinite handoff + audit atomically.
+   */
+  async escalateToHumanInScope(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly connectionId: string;
+      readonly conversationId: string;
+      readonly reason: EscalationReason;
+      readonly summary: string;
+      readonly now?: Date;
+    },
+  ): Promise<{ readonly handoffId: string }> {
+    const boundedSummary = input.summary
+      .trim()
+      .slice(0, MAX_ESCALATION_SUMMARY_LENGTH);
+    const summaryText =
+      boundedSummary.length > 0 ? boundedSummary : 'Escalado a atención humana';
+    const now = input.now ?? this.now();
+    const handoffId = randomUUID();
+
+    const conversation = await this.intake.findConversationForUpdate(
+      scope,
+      input.tenantId,
+      input.conversationId,
+    );
+    if (!conversation || conversation.connectionId !== input.connectionId) {
+      throw new ConversationNotFoundError();
+    }
+
+    await this.intake.suppressUnbatchedEligibleMessages(scope, {
+      tenantId: input.tenantId,
+      conversationId: conversation.id,
+    });
+
+    try {
+      if (conversation.aiReturnJobId) {
+        await this.scheduler.cancel(scope, {
+          tenantId: input.tenantId,
+          kind: 'conversation.ai-return.v1',
+          jobId: conversation.aiReturnJobId,
+        });
+      }
+    } catch (error) {
+      if (!isJobsDisabledError(error)) {
+        throw error;
+      }
+    }
+
+    await this.intake.updateConversationState(
+      scope,
+      input.tenantId,
+      conversation.id,
+      {
+        controlMode: 'HUMAN',
+        handoffKind: 'INDEFINITE',
+        handoffExpiresAt: null,
+        handoffGeneration: conversation.handoffGeneration + 1,
+        escalationReason: input.reason,
+        escalationSummary: summaryText,
+        controlRevision: conversation.controlRevision + 1,
+        aiReturnJobId: null,
+        now,
+      },
+    );
+
+    await this.audit.record(scope, {
+      tenantId: input.tenantId,
+      action: 'conversation.human_escalated',
+      targetType: 'conversation',
+      targetId: conversation.id,
+      actorKind: 'AI',
+      metadata: {
+        handoffId,
+        reason: input.reason,
+      },
+      occurredAt: now,
+    });
+
+    return { handoffId };
+  }
+
+  /**
    * Authorized internal escalation facade for LangGraph (`escalateToHuman`,
    * CON-03 §6, BR-HND-01). Validates tenant/connection/conversation ownership,
    * enforces bounded summary, transitions conversation to INDEFINITE handoff,
@@ -502,68 +618,9 @@ export class HandoffControlsService {
     readonly reason: EscalationReason;
     readonly summary: string;
   }): Promise<{ readonly handoffId: string }> {
-    const boundedSummary = input.summary
-      .trim()
-      .slice(0, MAX_ESCALATION_SUMMARY_LENGTH);
-    const summaryText =
-      boundedSummary.length > 0 ? boundedSummary : 'Escalado a atención humana';
-    const now = this.now();
-    const handoffId = randomUUID();
-
-    await this.transactions.runInTenant(input.tenantId, async (scope) => {
-      const conversation = await this.intake.findConversationForUpdate(
-        scope,
-        input.tenantId,
-        input.conversationId,
-      );
-      if (!conversation || conversation.connectionId !== input.connectionId) {
-        throw new ConversationNotFoundError();
-      }
-
-      try {
-        if (conversation.aiReturnJobId) {
-          await this.scheduler.cancel(scope, {
-            tenantId: input.tenantId,
-            kind: 'conversation.ai-return.v1',
-            jobId: conversation.aiReturnJobId,
-          });
-        }
-      } catch {
-        // Best-effort cancel.
-      }
-
-      await this.intake.updateConversationState(
-        scope,
-        input.tenantId,
-        conversation.id,
-        {
-          controlMode: 'HUMAN',
-          handoffKind: 'INDEFINITE',
-          handoffExpiresAt: null,
-          handoffGeneration: conversation.handoffGeneration + 1,
-          escalationReason: input.reason,
-          escalationSummary: summaryText,
-          controlRevision: conversation.controlRevision + 1,
-          aiReturnJobId: null,
-          now,
-        },
-      );
-
-      await this.audit.record(scope, {
-        tenantId: input.tenantId,
-        action: 'conversation.human_escalated',
-        targetType: 'conversation',
-        targetId: conversation.id,
-        actorKind: 'AI',
-        metadata: {
-          handoffId,
-          reason: input.reason,
-        },
-        occurredAt: now,
-      });
-    });
-
-    return { handoffId };
+    return this.transactions.runInTenant(input.tenantId, (scope) =>
+      this.escalateToHumanInScope(scope, input),
+    );
   }
 
   /**

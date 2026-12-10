@@ -109,7 +109,7 @@ export class WahaHttpClient {
   }
 
   async requestJson(params: {
-    readonly method: 'GET' | 'POST';
+    readonly method: 'GET' | 'POST' | 'PUT';
     readonly path: `/api/${string}`;
     readonly body?: unknown;
     readonly timeoutMs?: number;

@@ -107,10 +107,11 @@ function resolveCredentialCipher(): CredentialCipher {
   if (configured) {
     return new AesGcmCredentialCipher(configured);
   }
-  if (process.env.NODE_ENV === 'production') {
+  const env = process.env.NODE_ENV;
+  if (env !== 'development' && env !== 'test') {
     const missing = (): never => {
       throw new Error(
-        'MESSAGING_CREDENTIALS_KEY is required in production to encrypt webhook credentials',
+        'MESSAGING_CREDENTIALS_KEY is required outside development/test to encrypt webhook credentials',
       );
     };
     return { encrypt: missing, decrypt: missing };
@@ -246,6 +247,7 @@ function buildOptionalWahaBundle(
         CREDENTIAL_CIPHER,
         MESSAGING_AUDIT_WRITER,
         MESSAGING_SESSION_LIFECYCLE_PORT,
+        MESSAGING_INTAKE_REPOSITORY,
       ],
       useFactory: (
         transactions: TransactionRunner,
@@ -254,6 +256,7 @@ function buildOptionalWahaBundle(
         cipher: CredentialCipher,
         audit: MessagingAuditWriter,
         sessionLifecycle: MessagingSessionLifecyclePort | null,
+        intake: MessagingIntakeRepository,
       ) =>
         new ChannelConnectionsService(
           transactions,
@@ -262,6 +265,7 @@ function buildOptionalWahaBundle(
           cipher,
           audit,
           sessionLifecycle,
+          intake,
         ),
     },
     {

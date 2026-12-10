@@ -107,6 +107,8 @@ export interface OutboundDispatchRecord {
   readonly idempotencyKey: string | null;
   readonly submittedAt: Date | null;
   readonly lastStatusAt: Date | null;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
 }
 
 export type ClaimDispatchResult =
@@ -148,6 +150,12 @@ export interface DueHandoffExpiryTarget {
   readonly conversationId: string;
   readonly handoffGeneration: number;
   readonly dueAt: Date;
+}
+
+export interface DueBatchRecoveryTarget {
+  readonly tenantId: string;
+  readonly conversationId: string;
+  readonly batchId: string;
 }
 
 export interface MessagingIntakeRepository {
@@ -266,6 +274,26 @@ export interface MessagingIntakeRepository {
     batchId: string,
   ): Promise<ConversationBatchRecord | null>;
 
+  findNextReadyBatchForConversation(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+  ): Promise<ConversationBatchRecord | null>;
+
+  /**
+   * Atomically clears `eligible_for_ai = false` on unbatched messages so
+   * pre-takeover / pre-pause / pre-AI-disable messages can never be swept into
+   * an AI batch after handback or re-enable (ADR-0003 permanent suppression).
+   */
+  suppressUnbatchedEligibleMessages(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly conversationId?: string;
+      readonly connectionId?: string;
+    },
+  ): Promise<number>;
+
   updateBatchStatus(
     scope: TransactionScope,
     tenantId: string,
@@ -346,10 +374,30 @@ export interface MessagingIntakeRepository {
         | {
             readonly kind: 'unknown';
             readonly occurredAt: Date;
+          }
+        | {
+            readonly kind: 'failed_definitive';
+            readonly rejectionCode: string;
+            readonly occurredAt: Date;
           };
       readonly now: Date;
     },
   ): Promise<OutboundDispatchRecord>;
+
+  /**
+   * Bumps `updatedAt` on an unresolved `UNKNOWN` recovery attempt to pace
+   * retries fairly, or transitions to terminal `FAILED_UNCERTAIN` once past
+   * `terminalCutoff` (never triggering blind resends).
+   */
+  touchUnknownDispatchRecoveryAttempt(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly dispatchId: string;
+      readonly now: Date;
+      readonly terminalCutoff: Date;
+    },
+  ): Promise<OutboundDispatchRecord | null>;
 
   /** Monotonically reconciles a `message.ack` or `recoverStatus` observation. */
   applyDeliveryUpdate(
@@ -387,8 +435,13 @@ export interface MessagingIntakeRepository {
     limit?: number,
   ): Promise<DueRecoveryTarget[]>;
   listUnknownDispatchesForRecovery(
+    cooldownBefore: Date,
     limit?: number,
   ): Promise<DueRecoveryTarget[]>;
+  listStaleRunningBatches(
+    staleBefore: Date,
+    limit?: number,
+  ): Promise<DueBatchRecoveryTarget[]>;
   listDueHandoffExpiries(
     now: Date,
     limit?: number,

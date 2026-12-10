@@ -408,49 +408,69 @@ export class WebhookIntakeService {
             );
           } else {
             // Activate or extend timed handoff using connection's current preset (15/30/60m).
-            const nextHandoffGen = conversation.handoffGeneration + 1;
-            const nextControlRev = conversation.controlRevision + 1;
             const expiresAt = new Date(
               timelinessInstant.getTime() + conn.handoffPresetMinutes * 60_000,
             );
+            // Delayed historical `fromMe` events whose handoff window already expired
+            // stay in history without falsely entering HUMAN mode.
+            if (expiresAt.getTime() <= receivedAtDate.getTime()) {
+              await this.intake.updateConversationState(
+                scope,
+                msg.tenantId,
+                conversation.id,
+                {
+                  customerId: resolvedCustomer.customerId,
+                  lastMessageAt: nextLastMessageAt,
+                  now: receivedAtDate,
+                },
+              );
+            } else {
+              const nextHandoffGen = conversation.handoffGeneration + 1;
+              const nextControlRev = conversation.controlRevision + 1;
 
-            if (conversation.aiReturnJobId) {
-              await this.scheduler.cancel(scope, {
+              await this.intake.suppressUnbatchedEligibleMessages(scope, {
                 tenantId: msg.tenantId,
-                kind: 'conversation.ai-return.v1',
-                jobId: conversation.aiReturnJobId,
+                conversationId: conversation.id,
               });
+
+              if (conversation.aiReturnJobId) {
+                await this.scheduler.cancel(scope, {
+                  tenantId: msg.tenantId,
+                  kind: 'conversation.ai-return.v1',
+                  jobId: conversation.aiReturnJobId,
+                });
+              }
+
+              const scheduled = await this.scheduler.enqueue(
+                scope,
+                createScheduledAction({
+                  tenantId: msg.tenantId,
+                  kind: 'conversation.ai-return.v1',
+                  targetId: conversation.id,
+                  generation: String(nextHandoffGen),
+                  dueAt: expiresAt.toISOString(),
+                }),
+              );
+
+              await this.intake.updateConversationState(
+                scope,
+                msg.tenantId,
+                conversation.id,
+                {
+                  customerId: resolvedCustomer.customerId,
+                  controlMode: 'HUMAN',
+                  handoffKind: 'TIMED',
+                  handoffExpiresAt: expiresAt,
+                  handoffGeneration: nextHandoffGen,
+                  lastHumanReplyAt: timelinessInstant,
+                  controlRevision: nextControlRev,
+                  aiReturnJobId:
+                    scheduled.kind === 'scheduled' ? scheduled.jobId : null,
+                  lastMessageAt: nextLastMessageAt,
+                  now: receivedAtDate,
+                },
+              );
             }
-
-            const scheduled = await this.scheduler.enqueue(
-              scope,
-              createScheduledAction({
-                tenantId: msg.tenantId,
-                kind: 'conversation.ai-return.v1',
-                targetId: conversation.id,
-                generation: String(nextHandoffGen),
-                dueAt: expiresAt.toISOString(),
-              }),
-            );
-
-            await this.intake.updateConversationState(
-              scope,
-              msg.tenantId,
-              conversation.id,
-              {
-                customerId: resolvedCustomer.customerId,
-                controlMode: 'HUMAN',
-                handoffKind: 'TIMED',
-                handoffExpiresAt: expiresAt,
-                handoffGeneration: nextHandoffGen,
-                lastHumanReplyAt: timelinessInstant,
-                controlRevision: nextControlRev,
-                aiReturnJobId:
-                  scheduled.kind === 'scheduled' ? scheduled.jobId : null,
-                lastMessageAt: nextLastMessageAt,
-                now: receivedAtDate,
-              },
-            );
           }
 
           return { kind: 'stored' as const, messageId: inserted.message.id };

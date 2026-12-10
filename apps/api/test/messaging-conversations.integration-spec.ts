@@ -44,10 +44,7 @@ import {
   type SendTextCommand,
 } from '../src/modules/messaging/application/ports/index.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
-import { SCHEDULER_PORT } from '../src/platform/jobs/index.js';
 import { FakeMessagingTransportDouble } from './doubles/messaging-transport.double.js';
-import { DeterministicSchedulerDouble } from './doubles/scheduler.double.js';
-import { RecordingTransactionRunner } from './doubles/transaction-runner.double.js';
 
 const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
@@ -399,10 +396,6 @@ describe('MSG-06 conversations inbox, message history, cursor pagination & CRM m
         });
       },
     };
-    const schedulerDouble = new DeterministicSchedulerDouble({
-      runner: new RecordingTransactionRunner(),
-    });
-
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     })
@@ -410,8 +403,6 @@ describe('MSG-06 conversations inbox, message history, cursor pagination & CRM m
       .useValue(dbConn)
       .overrideProvider(MESSAGING_TRANSPORT_PORT)
       .useValue(recordingTransport)
-      .overrideProvider(SCHEDULER_PORT)
-      .useValue(schedulerDouble)
       .compile();
 
     app = moduleRef.createNestApplication();

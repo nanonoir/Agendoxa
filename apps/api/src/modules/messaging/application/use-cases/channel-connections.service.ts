@@ -26,6 +26,7 @@ import type {
   TrustedConnectionLookupResult,
 } from '../ports/channel-connection.repository.js';
 import type { MessagingAuditWriter } from '../ports/messaging-audit.port.js';
+import type { MessagingIntakeRepository } from '../ports/messaging-intake.repository.js';
 import type { MessagingSessionLifecyclePort } from '../ports/messaging-session-lifecycle.port.js';
 import {
   ChannelConnectionNotFoundError,
@@ -74,6 +75,7 @@ export class ChannelConnectionsService {
     private readonly cipher: CredentialCipher,
     private readonly audit: MessagingAuditWriter,
     private readonly sessionLifecycle: MessagingSessionLifecyclePort | null,
+    private readonly intake: MessagingIntakeRepository | null = null,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -288,6 +290,14 @@ export class ChannelConnectionsService {
           },
         );
 
+        if (this.intake) {
+          // Permanently suppress unbatched inbound messages queued prior to pause (ADR-0003).
+          await this.intake.suppressUnbatchedEligibleMessages(scope, {
+            tenantId: context.tenantId,
+            connectionId,
+          });
+        }
+
         await this.audit.record(scope, {
           tenantId: context.tenantId,
           action: 'channel_connection.paused',
@@ -399,6 +409,13 @@ export class ChannelConnectionsService {
           },
         );
 
+        if (this.intake) {
+          await this.intake.suppressUnbatchedEligibleMessages(scope, {
+            tenantId: context.tenantId,
+            connectionId,
+          });
+        }
+
         await this.audit.record(scope, {
           tenantId: context.tenantId,
           action: 'channel_connection.retired',
@@ -470,15 +487,29 @@ export class ChannelConnectionsService {
           occurredAt: timestamp,
         });
 
-        return result;
+        return {
+          rotated: result,
+          providerInstanceKey: existing.providerInstanceKey,
+        };
       },
     );
 
+    // Synchronize the rotated active HMAC secret to WAHA strictly outside the DB transaction.
+    // Previous secret stays valid during the bounded overlap window while WAHA updates.
+    if (this.sessionLifecycle) {
+      await this.sessionLifecycle.ensureInstance({
+        tenantId: context.tenantId,
+        connectionId,
+        providerInstanceKey: rotated.providerInstanceKey,
+        webhookCredentialRef: { credentialRef: rotated.rotated.credentialRef },
+      });
+    }
+
     return {
       connectionId,
-      credentialRef: rotated.credentialRef,
-      rotatedAt: rotated.rotatedAt,
-      previousKeyExpiresAt: rotated.previousKeyExpiresAt,
+      credentialRef: rotated.rotated.credentialRef,
+      rotatedAt: rotated.rotated.rotatedAt,
+      previousKeyExpiresAt: rotated.rotated.previousKeyExpiresAt,
     };
   }
 

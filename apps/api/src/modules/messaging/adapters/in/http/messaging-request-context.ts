@@ -4,7 +4,7 @@
 // reading `user_sessions`, `tenant_memberships`, `roles`, `role_permissions`,
 // and `permissions`.
 
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import {
   permissions,
@@ -60,6 +60,18 @@ function parseCookieHeader(
 
 function sha256Hex(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function timingSafeEqualsUtf8(a: string, b: string): boolean {
+  const digestA = createHash('sha256').update(a, 'utf8').digest();
+  const digestB = createHash('sha256').update(b, 'utf8').digest();
+  return timingSafeEqual(digestA, digestB);
+}
+
+function isLocalDevOrTestEnv(): boolean {
+  return (
+    process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test'
+  );
 }
 
 export interface DrizzleSessionContextConfig {
@@ -123,11 +135,16 @@ export class DrizzleSessionMessagingRequestContext implements MessagingRequestCo
 
     if (MUTATION_METHODS.has(request.method.toUpperCase())) {
       const origin = request.header('origin');
-      if (this.allowedOrigin && origin !== this.allowedOrigin) {
+      if (this.allowedOrigin) {
+        if (origin !== this.allowedOrigin) {
+          throw new DomainProblemException(403, 'origin_not_allowed');
+        }
+      } else if (!isLocalDevOrTestEnv()) {
+        // Fail closed outside explicit development/test when CRM_ALLOWED_ORIGIN is unset.
         throw new DomainProblemException(403, 'origin_not_allowed');
       }
       const csrfHeader = request.header('x-csrf-token');
-      if (!csrfHeader || csrfHeader !== session.csrfToken) {
+      if (!csrfHeader || !timingSafeEqualsUtf8(csrfHeader, session.csrfToken)) {
         throw new DomainProblemException(403, 'csrf_token_invalid');
       }
     }

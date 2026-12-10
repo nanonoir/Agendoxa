@@ -26,6 +26,8 @@ import type { OutboundDispatchService } from './outbound-dispatch.service.js';
 
 const DEFAULT_BATCH_DEADLINE_MS = 30_000;
 const STUCK_SUBMITTING_GRACE_MS = 30_000;
+const UNKNOWN_RECOVERY_COOLDOWN_MS = 30_000;
+const STALE_RUNNING_BATCH_MS = 120_000;
 
 export class MessagingWorkerService
   implements OnModuleInit, ReconciliationRunner
@@ -100,24 +102,29 @@ export class MessagingWorkerService
         action.tenantId,
         conversation.connectionId,
       );
-      if (!conn || conn.lifecycle !== 'ACTIVE' || !conn.aiEnabled) {
-        return;
-      }
-
       const tenantAi = await this.intake.readTenantAiState(
         scope,
         action.tenantId,
       );
-      if (
-        !tenantAi.aiEnabled ||
-        (tenantAi.aiDisabledUntil &&
-          tenantAi.aiDisabledUntil.getTime() > now.getTime())
-      ) {
-        return;
-      }
+      const tenantAiOn =
+        tenantAi.aiEnabled &&
+        (!tenantAi.aiDisabledUntil ||
+          tenantAi.aiDisabledUntil.getTime() <= now.getTime());
 
-      // Never start a batch during human handoff (ADR-0003).
-      if (conversation.controlMode === 'HUMAN') {
+      // Never start a batch when connection is paused/retired, AI is disabled,
+      // or human takeover is active; permanently suppress unbatched messages so
+      // they are never swept after a future handback/re-enable (ADR-0003).
+      if (
+        !conn ||
+        conn.lifecycle !== 'ACTIVE' ||
+        !conn.aiEnabled ||
+        !tenantAiOn ||
+        conversation.controlMode === 'HUMAN'
+      ) {
+        await this.intake.suppressUnbatchedEligibleMessages(scope, {
+          tenantId: action.tenantId,
+          conversationId: conversation.id,
+        });
         return;
       }
 
@@ -266,8 +273,11 @@ export class MessagingWorkerService
       });
     }
 
+    const unknownCooldownBefore = new Date(
+      now.getTime() - UNKNOWN_RECOVERY_COOLDOWN_MS,
+    );
     const unknownDispatches =
-      await this.intake.listUnknownDispatchesForRecovery();
+      await this.intake.listUnknownDispatchesForRecovery(unknownCooldownBefore);
     for (const target of unknownDispatches) {
       await this.transactions.runInTenant(target.tenantId, async (scope) => {
         const dispatch = await this.intake.findOutboundDispatchById(
@@ -275,7 +285,11 @@ export class MessagingWorkerService
           target.tenantId,
           target.dispatchId,
         );
-        if (!dispatch || dispatch.dispatchStatus !== 'UNKNOWN') {
+        if (
+          !dispatch ||
+          dispatch.dispatchStatus !== 'UNKNOWN' ||
+          dispatch.updatedAt.getTime() > unknownCooldownBefore.getTime()
+        ) {
           return;
         }
         await this.scheduler.enqueue(
@@ -284,7 +298,51 @@ export class MessagingWorkerService
             tenantId: target.tenantId,
             kind: 'conversation.status-recovery.v1',
             targetId: dispatch.id,
-            generation: `rec-${dispatch.attemptId}`,
+            generation: `rec-${dispatch.attemptId}-${Math.floor(now.getTime() / UNKNOWN_RECOVERY_COOLDOWN_MS)}`,
+            dueAt: now.toISOString(),
+          }),
+        );
+      });
+    }
+
+    // Recover crashed `RUNNING` batches so `conversations.activeBatchId` never wedges.
+    const staleBatchCutoff = new Date(now.getTime() - STALE_RUNNING_BATCH_MS);
+    const staleBatches =
+      await this.intake.listStaleRunningBatches(staleBatchCutoff);
+    for (const target of staleBatches) {
+      await this.transactions.runInTenant(target.tenantId, async (scope) => {
+        const conversation = await this.intake.findConversationForUpdate(
+          scope,
+          target.tenantId,
+          target.conversationId,
+        );
+        const batch = await this.intake.findBatchById(
+          scope,
+          target.tenantId,
+          target.batchId,
+        );
+        if (!conversation || !batch || batch.status !== 'RUNNING') {
+          return;
+        }
+        if (conversation.activeBatchId === batch.id) {
+          await this.intake.updateConversationState(
+            scope,
+            target.tenantId,
+            conversation.id,
+            { activeBatchId: null, now },
+          );
+        }
+        await this.intake.updateBatchStatus(scope, target.tenantId, batch.id, {
+          status: 'READY',
+          now,
+        });
+        await this.scheduler.enqueue(
+          scope,
+          createScheduledAction({
+            tenantId: target.tenantId,
+            kind: 'conversation.batch-ready.v1',
+            targetId: batch.id,
+            generation: `recover-${now.getTime()}`,
             dueAt: now.toISOString(),
           }),
         );
