@@ -1,3 +1,4 @@
+import type { EffectiveBookingPolicy } from '@agendoxa/shared';
 import { describe, expect, it, vi } from 'vitest';
 import {
   FakePermissionChecker,
@@ -6,41 +7,60 @@ import {
 import { RecordingTransactionRunner } from '../../../../test/doubles/transaction-runner.double.js';
 import type { BookingCreationRepository } from '../../../modules/bookings/application/ports/booking-creation-repository.js';
 import { CreateCrmBookingOccupancy } from '../../../modules/bookings/application/use-cases/create-crm-booking-occupancy.js';
-import type { PreparedNoDepositCrmBooking } from '../../../modules/bookings/contracts/crm-booking-occupancy.js';
 import type {
   ServiceResourceSelectionFacts,
   ServiceResourceSelectionReader,
 } from '../../../modules/catalog/application/ports/service-resource-selection-reader.js';
 import { CheckServiceResourceCompatibility } from '../../../modules/catalog/application/use-cases/check-service-resource-compatibility.js';
+import type { EffectiveBookingPolicyReader } from '../../../modules/catalog/contracts/effective-booking-policy-reader.js';
 import type { EffectiveResourceWindowsReader } from '../../../modules/catalog/contracts/effective-resource-windows-reader.js';
 import { PermissionDeniedError } from '../../../platform/context/tenant-context.js';
 import type { TransactionScope } from '../../../platform/transactions/transaction-runner.js';
-import { CreatePreparedCrmBooking } from './create-prepared-crm-booking.js';
+import {
+  CreatePreparedCrmBooking,
+  type CrmBookingPreparation,
+} from './create-prepared-crm-booking.js';
 
 const context = memberContext({
   tenantId: 'tenant-a',
   membershipId: 'membership-a',
 });
-const input: PreparedNoDepositCrmBooking = {
+const booking = {
   customerId: 'customer-a',
   serviceId: 'haircut',
   resourceId: 'chair-a',
   startAt: new Date('2026-12-10T18:00:00Z'),
-  endAt: new Date('2026-12-10T18:30:00Z'),
   agreedPrice: '7500.00',
-  noticeSnapshot: 600,
   collectionModeSnapshot: 'ALL_PROFESSIONAL',
-};
+} satisfies CrmBookingPreparation['booking'];
+const input = { ...booking, endAt: new Date('2026-12-10T18:30:00Z') };
 const now = new Date('2026-12-10T17:30:00Z');
 const preparedEndAt = new Date('2026-12-10T18:45:00Z');
-const preparation = {
-  booking: input,
-  depositRequired: false,
+const preparation: CrmBookingPreparation = {
+  booking,
   serviceDurationMinutes: 45,
-  customerRestriction: 'NONE' as 'NONE' | 'BLOCKED' | 'FULL_PREPAYMENT',
+  customerRestriction: 'NONE',
   acknowledgeBlockedCustomer: false,
+};
+const policy: EffectiveBookingPolicy = {
+  serviceId: booking.serviceId,
+  resourceId: booking.resourceId,
+  noticeMinutes: 75,
   bookingLeadMinutes: 30,
-  futureBookingLimit: null as number | null,
+  reminderLeadMinutes: null,
+  deposit: { mode: 'DISABLED', value: null },
+  depositRefundPolicy: 'REFUND_POSSIBLE',
+  rescheduleLimit: null,
+  futureBookingLimit: null,
+  sources: {
+    noticeMinutes: 'RESOURCE',
+    bookingLeadMinutes: 'TENANT',
+    reminderLeadMinutes: 'DEFAULT',
+    deposit: 'RESOURCE',
+    depositRefundPolicy: 'SERVICE',
+    rescheduleLimit: 'DEFAULT',
+    futureBookingLimit: 'DEFAULT',
+  },
 };
 
 const compatible: ServiceResourceSelectionFacts = {
@@ -52,14 +72,22 @@ const compatible: ServiceResourceSelectionFacts = {
 function setup(facts = compatible, granted = ['bookings.create']) {
   const runner = new RecordingTransactionRunner();
   const permissions = new FakePermissionChecker(granted);
-  const prepare = vi.fn((scope: TransactionScope) => {
-    runner.use(scope, 'prepare');
-    return Promise.resolve(preparation);
-  });
+  const prepare = vi.fn<Parameters<CreatePreparedCrmBooking['execute']>[1]>(
+    (scope) => {
+      runner.use(scope, 'prepare');
+      return Promise.resolve(preparation);
+    },
+  );
   const read = vi.fn<ServiceResourceSelectionReader['read']>((scope) => {
     runner.use(scope, 'catalog');
     return Promise.resolve(facts);
   });
+  const readPolicy = vi.fn<EffectiveBookingPolicyReader['read']>(
+    (scope, { tenantId }) => {
+      runner.use(scope, 'policy', tenantId);
+      return Promise.resolve({ kind: 'found', policy });
+    },
+  );
   const readWindows = vi.fn<EffectiveResourceWindowsReader['read']>(
     (scope, { tenantId }) => {
       runner.use(scope, 'windows', tenantId);
@@ -105,6 +133,7 @@ function setup(facts = compatible, granted = ['bookings.create']) {
     permissions,
     runner,
     occupancy,
+    { read: readPolicy },
     () => now,
   );
 
@@ -113,6 +142,7 @@ function setup(facts = compatible, granted = ['bookings.create']) {
     permissions,
     prepare,
     countFutureBookings,
+    readPolicy,
     read,
     readWindows,
     insertConfirmedCrmBooking,
@@ -128,6 +158,7 @@ describe('CreatePreparedCrmBooking', () => {
       runner,
       permissions,
       prepare,
+      readPolicy,
       read,
       readWindows,
       insertConfirmedCrmBooking,
@@ -148,6 +179,11 @@ describe('CreatePreparedCrmBooking', () => {
       },
     ]);
     expect(prepare).toHaveBeenCalledExactlyOnceWith(scope, context);
+    expect(readPolicy).toHaveBeenCalledExactlyOnceWith(scope, {
+      tenantId: context.tenantId,
+      serviceId: input.serviceId,
+      resourceId: input.resourceId,
+    });
     expect(read).toHaveBeenCalledExactlyOnceWith(scope, {
       tenantId: 'tenant-a',
       serviceId: input.serviceId,
@@ -164,7 +200,8 @@ describe('CreatePreparedCrmBooking', () => {
       customerId: input.customerId,
       serviceId: input.serviceId,
       agreedPrice: input.agreedPrice,
-      noticeSnapshot: input.noticeSnapshot,
+      noticeSnapshot: policy.noticeMinutes,
+      depositRefundPolicySnapshot: policy.depositRefundPolicy,
       collectionModeSnapshot: input.collectionModeSnapshot,
       blockedException: false,
       createdByMembershipId: 'membership-a',
@@ -184,6 +221,7 @@ describe('CreatePreparedCrmBooking', () => {
     expect(runner.events).toEqual([
       { type: 'lockTenant', tenantId: 'tenant-a', scope },
       { type: 'use', label: 'prepare', scope },
+      { type: 'use', label: 'policy', scope },
       { type: 'use', label: 'catalog', scope },
       { type: 'use', label: 'windows', scope },
       { type: 'use', label: 'booking', scope },
@@ -197,6 +235,7 @@ describe('CreatePreparedCrmBooking', () => {
     const {
       runner,
       prepare,
+      readPolicy,
       read,
       readWindows,
       insertConfirmedCrmBooking,
@@ -206,20 +245,79 @@ describe('CreatePreparedCrmBooking', () => {
     await expect(execute()).rejects.toBeInstanceOf(PermissionDeniedError);
     expect(runner.events).toEqual([]);
     expect(prepare).not.toHaveBeenCalled();
+    expect(readPolicy).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
     expect(readWindows).not.toHaveBeenCalled();
     expect(insertConfirmedCrmBooking).not.toHaveBeenCalled();
   });
 
-  it('refuses an effective deposit requirement before any booking write', async () => {
-    const { runner, prepare, insertConfirmedCrmBooking, execute } = setup();
-    prepare.mockResolvedValueOnce({ ...preparation, depositRequired: true });
+  it.each([
+    { mode: 'FIXED', value: '1500.00' },
+    { mode: 'PERCENTAGE', value: '15.00' },
+  ] as const)(
+    'refuses an effective $mode deposit before reading windows or writing',
+    async (deposit) => {
+      const {
+        runner,
+        readPolicy,
+        readWindows,
+        insertConfirmedCrmBooking,
+        execute,
+      } = setup();
+      readPolicy.mockResolvedValueOnce({
+        kind: 'found',
+        policy: { ...policy, deposit },
+      });
+
+      await expect(execute()).rejects.toMatchObject({
+        reason: 'deposit_required',
+      });
+      expect(readWindows).not.toHaveBeenCalled();
+      expect(insertConfirmedCrmBooking).not.toHaveBeenCalled();
+      expect(runner.events.at(-1)?.type).toBe('rollback');
+    },
+  );
+
+  it('rejects FULL_PREPAYMENT independently of the catalog policy', async () => {
+    const { prepare, readPolicy, insertConfirmedCrmBooking, execute } = setup();
+    prepare.mockResolvedValueOnce({
+      ...preparation,
+      customerRestriction: 'FULL_PREPAYMENT',
+    });
 
     await expect(execute()).rejects.toMatchObject({
       reason: 'deposit_required',
     });
+    expect(readPolicy).not.toHaveBeenCalled();
     expect(insertConfirmedCrmBooking).not.toHaveBeenCalled();
-    expect(runner.events.at(-1)?.type).toBe('rollback');
+  });
+
+  it('refuses a start one millisecond inside the effective lead time', async () => {
+    const { prepare, insertConfirmedCrmBooking, execute } = setup();
+    prepare.mockResolvedValueOnce({
+      ...preparation,
+      booking: { ...booking, startAt: new Date(booking.startAt.getTime() - 1) },
+    });
+
+    await expect(execute()).rejects.toMatchObject({
+      reason: 'booking_lead_not_met',
+    });
+    expect(insertConfirmedCrmBooking).not.toHaveBeenCalled();
+  });
+
+  it('maps a refused policy selection before calling the occupancy participant', async () => {
+    const { readPolicy, read, readWindows, execute } = setup();
+    readPolicy.mockResolvedValueOnce({
+      kind: 'selection_rejected',
+      reason: 'incompatible_resource',
+    });
+
+    await expect(execute()).rejects.toMatchObject({
+      name: 'BookingSelectionError',
+      reason: 'incompatible_resource',
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(readWindows).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -228,14 +326,9 @@ describe('CreatePreparedCrmBooking', () => {
       facts: { customerRestriction: 'BLOCKED' },
     },
     {
-      reason: 'deposit_required',
-      facts: { customerRestriction: 'FULL_PREPAYMENT' },
-    },
-    {
       reason: 'slot_in_past',
       facts: { booking: { ...input, startAt: new Date(now.getTime() - 1) } },
     },
-    { reason: 'booking_lead_not_met', facts: { bookingLeadMinutes: 31 } },
     {
       reason: 'outside_open_hours',
       facts: { serviceDurationMinutes: 0 },
@@ -282,12 +375,15 @@ describe('CreatePreparedCrmBooking', () => {
   it('checks the requester cap in the transaction and stops before writing at the limit', async () => {
     const {
       runner,
-      prepare,
+      readPolicy,
       countFutureBookings,
       insertConfirmedCrmBooking,
       execute,
     } = setup();
-    prepare.mockResolvedValueOnce({ ...preparation, futureBookingLimit: 2 });
+    readPolicy.mockResolvedValueOnce({
+      kind: 'found',
+      policy: { ...policy, futureBookingLimit: 2 },
+    });
     countFutureBookings.mockResolvedValueOnce(2);
 
     await expect(execute()).rejects.toMatchObject({
@@ -381,6 +477,7 @@ describe('CreatePreparedCrmBooking', () => {
       expect(appendBookingCreated).not.toHaveBeenCalled();
       expect(runner.events.map(({ type }) => type)).toEqual([
         'lockTenant',
+        'use',
         'use',
         'use',
         'rollback',

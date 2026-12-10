@@ -166,6 +166,17 @@ const internal: Category = { code: 'internal', title: 'Unexpected error' };
 const requestIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
+ * The request ID every problem carries: a well-formed incoming `X-Request-Id` is
+ * echoed, anything else is replaced by a fresh UUID. Shared with the HTTP
+ * middleware that answers before Nest routing (webhook raw-body capture).
+ */
+export function resolveRequestId(incoming: unknown): string {
+  return typeof incoming === 'string' && requestIdPattern.test(incoming)
+    ? incoming
+    : randomUUID();
+}
+
+/**
  * Writes every error as RFC 9457 problem details (API-DM-09). It never exposes
  * stack traces, SQL or another tenant's data: unexpected errors become a
  * generic `internal` problem and are only logged.
@@ -179,9 +190,7 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     const request = http.getRequest<Request>();
     const response = http.getResponse<Response>();
 
-    const incoming = request.header('x-request-id');
-    const requestId =
-      incoming && requestIdPattern.test(incoming) ? incoming : randomUUID();
+    const requestId = resolveRequestId(request.header('x-request-id'));
 
     const platform =
       exception instanceof HttpException

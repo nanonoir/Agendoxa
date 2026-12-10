@@ -25,7 +25,7 @@
 - `MessagingModule` **never** imports `AgentModule`, `BookingsModule`, or `workflows`.
 - Cross-module orchestration between `MessagingModule` and `AgentModule` (`conversation.batch-ready.v1` consumer, `MessagingAuthorityAdapter` implementing `CustomerAuthorityResolver`, `ArtifactProducer` persisting drafts/summaries, and `escalateToHuman` facade) lives in `apps/api/src/workflows/messaging/` (`MessagingAgentWorkflowModule`), keeping the NestJS module graph strictly acyclic with zero `forwardRef`.
 
-### 2.2 Persistence Schema (`packages/database/src/schema/messaging.ts` · Migration `0008_messaging-core.sql`)
+### 2.2 Persistence Schema (`packages/database/src/schema/messaging.ts` · Migration `0009_messaging-core.sql`)
 Designed once from MSG-04 to serve MSG-04, MSG-05, MSG-06, and MSG-07 without schema rework:
 1. **`channel_connections`**: tenant-owned, `label` (1..80 trimmed), `provider` (`WAHA`), `provider_instance_key`, `phone_number` (E.164), `scope_kind` (`GENERAL | RESOURCES`), `lifecycle` (`ACTIVE | PAUSED | RETIRED`), `connection_status` (`CONNECTED | AWAITING_QR | DISCONNECTED | FAILED`), `last_error_code`, `is_public`, `ai_enabled`, `handoff_preset_minutes` (`15 | 30 | 60`, default `30`), `ambiguity_suspension_enabled` (default `true`), `webhook_credential_ref`, timestamps.
    - Global installation-wide partial unique indexes `WHERE lifecycle IN ('ACTIVE', 'PAUSED')` on `(phone_number)` and `(provider, provider_instance_key)`. `RETIRED` frees both immediately while preserving history and retired-binding detection.
@@ -65,7 +65,7 @@ Designed once from MSG-04 to serve MSG-04, MSG-05, MSG-06, and MSG-07 without sc
 | Step | Local Branch | Ticket | Scope |
 |---|---|---|---|
 | 1 | `feat/112-waha-gows-adapter` | MSG-02/03 | Unified ExecPlan, normalizer fixes #1 & #2 + sanitized live-evidence regression tests, MSG-03 checkpoint doc update |
-| 2 | `feat/113a-messaging-schema-contracts` | MSG-04 | `packages/database` 8-table messaging schema + migration `0008_messaging-core.sql` (reconciled on top of `origin/develop`'s `0007_availability-history.sql`), PostgreSQL integration tests, `@agendoxa/shared` messaging contracts + fixtures |
+| 2 | `feat/113a-messaging-schema-contracts` | MSG-04 | `packages/database` 8-table messaging schema + migration `0009_messaging-core.sql` (reconciled on top of `origin/develop`'s `0008_booking-policy-deposit-rule.sql`), PostgreSQL integration tests, `@agendoxa/shared` messaging contracts + fixtures |
 | 3 | `feat/113b-messaging-connections-core` | MSG-04 | Domain errors, AES-256-GCM credential cipher, Drizzle connection/identity/webhook-secret repositories |
 | 4 | `feat/113c-messaging-connections-api` | MSG-04 | `ChannelConnectionsService`, HTTP controllers (`CFG-06`, `WEB-01`), `MessagingModule`, `AppModule` & module-graph wiring, PostgreSQL integration suite |
 | 5 | `feat/114a-messaging-intake-persistence` | MSG-05 | `JOB-01` external-send job kinds, raw-body capture, monotonic delivery-state engine, Drizzle intake/dispatch repository |
@@ -79,7 +79,7 @@ Designed once from MSG-04 to serve MSG-04, MSG-05, MSG-06, and MSG-07 without sc
 
 ## 4. Verification & Independent Review Status
 
-- **Reconciliation with `origin/develop` (`66e78d4`):** Clean forward-merges propagated across all 12 chained branches without rewriting history; messaging migration cleanly renumbered to `0008_messaging-core.sql` (`pnpm db:check` passes); `problem-details.filter.ts` preserves both `RequestValidationException` and `DomainProblemException`.
+- **Reconciliation with `origin/develop` (`1392549`):** Clean forward-merges propagated across all 12 chained branches without rewriting history; messaging migration rechained as `0009_messaging-core.sql` over develop's `0008_booking-policy-deposit-rule` (`1392549`; journal `idx` 9, snapshot `prevId` and `when` regenerated with drizzle-kit, `pnpm db:check` passes; upgrade test starts from the populated 0000..0008 chain); `problem-details.filter.ts` preserves both `RequestValidationException` and `DomainProblemException`.
 - **First independent review:** 15 findings (3 blockers, 5 majors, 7 minors) remediated in `fix/116-messaging-review-remediation` with dedicated PostgreSQL 18 + `pg-boss` regression tests.
 - **Unified live manual validation (`M-01`..`M-09`, 2026-12-09):** All 9 steps **PASS** with zero-PII sanitized evidence (`M-01` QR/WEB-01, `M-02/Q4` 31 real turns with 0% ambiguity / 0% FP / 0% FN, `M-03/Q9` 2 JPEG + 1 PDF + `maxBytes`, `M-04/Q11` visual + push, `M-05` 5s batch + 1 AI reply, `M-06` 15m takeover + permanent suppression after handback, `M-07` indefinite takeover + global AI independence + paused connection hiding WEB-01, `M-08/Q7/Q8/Q10` post-restart reconnect in 14s without QR + `recoverStatus: READ` + 0 duplicates + post-restart AI reply, `M-09` retire preserving history & freeing number). `capabilities.nativeHumanDetection` promoted to `'qualified'` upon explicit user approval (2026-12-09).
 - OpenAPI contract for `CFG-06`, `WEB-01`, and `OPE-05`: [messaging-api.openapi.yaml](../../design-docs/messaging-api.openapi.yaml).

@@ -29,7 +29,7 @@ El script realiza automáticamente:
 
 Estas pruebas ya pasaron con evidencia real o automatizada y **no necesitan repetirse**:
 - **MSG-03 en vivo (checkpoint previo):** **Q1** (imagen/digest `2026.11.1` + `GOWS`), **Q2** (HMAC-SHA512), **Q3** (`@lid` preservado), **Q5** (timestamps UTC, skew +186 ms), **Q6** (acks `2`/`3`), **Q7 pre-reinicio** (`recoverStatus` 200 OK), **Q8** (ack tardío `2` tras `READ` no degrada), **Q11 llamadas API** (`applied` en `@lid`).
-- **Automatizadas (874+ pruebas en verde):** Conformidad MSG-02, adaptador WAHA + regresiones del normalizador (`fromMe:false + source:"app"`, `fromMe:true + to:null`), persistencia PostgreSQL 18 + migración `0008_messaging-core.sql` (sobre `0007_availability-history.sql`), cifrado AES-256-GCM, aislamiento multitenant + RBAC, webhook HMAC raw-body, debouncing 5s + `pg-boss`, correlación `api_echo`, recuperación `UNKNOWN` sin reenvíos ciegos, paginación keyset, controles independientes ADR-0003, supresión definitiva, recuperación de comandos admitidos `AGT-02` y wiring completo de `MessagingAgentWorkflowModule`.
+- **Automatizadas (874+ pruebas en verde):** Conformidad MSG-02, adaptador WAHA + regresiones del normalizador (`fromMe:false + source:"app"`, `fromMe:true + to:null`), persistencia PostgreSQL 18 + migración `0009_messaging-core.sql` (sobre `0008_booking-policy-deposit-rule.sql`), cifrado AES-256-GCM, aislamiento multitenant + RBAC, webhook HMAC raw-body, debouncing 5s + `pg-boss`, correlación `api_echo`, recuperación `UNKNOWN` sin reenvíos ciegos, paginación keyset, controles independientes ADR-0003, supresión definitiva, recuperación de comandos admitidos `AGT-02` y wiring completo de `MessagingAgentWorkflowModule`.
 
 ---
 
