@@ -75,16 +75,14 @@ export function BookingCreateForm({
   const serviceRef = useRef<HTMLSelectElement>(null);
   const resources = services.find(({ id }) => id === serviceId)?.resources;
 
-  function loadSlots(next: {
-    serviceId: string;
-    resourceId: string;
-    date: string;
-  }) {
+  // Always every professional: slotStarts filters by the chosen one, so going
+  // back to "Cualquiera" needs no new read.
+  function loadSlots(next: { serviceId: string; date: string }) {
     const request = ++slotRequest.current;
     setSlots(null);
     setSlotsFailed(false);
     setStartAt("");
-    void freeSlotsAction(tenantId, next.serviceId, next.resourceId, next.date)
+    void freeSlotsAction(tenantId, next.serviceId, next.date)
       .catch(() => ({ ok: false as const }))
       .then((result) => {
         if (request !== slotRequest.current) return;
@@ -144,7 +142,7 @@ export function BookingCreateForm({
     if (action === "pick-service" || action === "fix")
       serviceRef.current?.focus();
     if (action === "pick-slot") {
-      loadSlots({ serviceId, resourceId, date });
+      loadSlots({ serviceId, date });
       slotsRef.current?.focus();
     }
   }
@@ -263,7 +261,7 @@ export function BookingCreateForm({
                 const next = event.target.value;
                 setServiceId(next);
                 setResourceId("");
-                loadSlots({ serviceId: next, resourceId: "", date });
+                loadSlots({ serviceId: next, date });
               }}
               className={fieldClass}
             >
@@ -301,11 +299,7 @@ export function BookingCreateForm({
               onChange={(event) => {
                 setDate(event.target.value);
                 if (event.target.value)
-                  loadSlots({
-                    serviceId,
-                    resourceId,
-                    date: event.target.value,
-                  });
+                  loadSlots({ serviceId, date: event.target.value });
               }}
               className={fieldClass}
             />
@@ -322,7 +316,7 @@ export function BookingCreateForm({
               <button
                 type="button"
                 className={buttonClass}
-                onClick={() => loadSlots({ serviceId, resourceId, date })}
+                onClick={() => loadSlots({ serviceId, date })}
               >
                 Reintentar
               </button>

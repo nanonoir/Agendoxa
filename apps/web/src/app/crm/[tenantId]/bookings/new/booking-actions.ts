@@ -21,19 +21,13 @@ export async function searchCustomersAction(
   return searchBookingCustomers(tenantId, query);
 }
 
-// One local day of one service, for any or one professional.
+// One local day of one service, for every compatible professional.
 export async function freeSlotsAction(
   tenantId: string,
   serviceId: string,
-  resourceId: string,
   date: string,
 ): Promise<BookingResult<FreeSlot[]>> {
-  return listFreeSlots(tenantId, {
-    serviceId,
-    resourceId: resourceId || undefined,
-    from: date,
-    to: date,
-  });
+  return listFreeSlots(tenantId, { serviceId, from: date, to: date });
 }
 
 // The form generates the key once per intended booking and sends the same one
