@@ -22,6 +22,8 @@ import { createCrmBookingWithoutDepositRequestSchema } from "@agendoxa/shared";
  * The POST /bookings body, or the fields to fix. The CRM never sends a HOLD:
  * the API creates the booking directly, without a deposit in this form.
  * @param {BookingFormInput} input
+ * @returns {{ ok: true, body: import("@agendoxa/shared").CreateCrmBookingWithoutDepositRequest }
+ *   | { ok: false, fields: string[] }}
  */
 export function bookingBody(input) {
   const attendeeName = input.attendeeName?.trim();
