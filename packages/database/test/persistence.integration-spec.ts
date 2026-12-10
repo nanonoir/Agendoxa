@@ -185,16 +185,17 @@ describe('versioned core persistence', () => {
     }
   });
 
-  it('creates 30 tables including audit_events, instance_audit_events and login_security_incidents from an empty database', async () => {
+  it('migrates an empty database including the booking operation store', async () => {
     const result = await pool.query<{ table_name: string }>(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
-    expect(result.rows).toHaveLength(30);
+    expect(result.rows).toHaveLength(31);
     expect(result.rows.map((row) => row.table_name)).toEqual(
       expect.arrayContaining([
         'audit_events',
         'instance_audit_events',
         'login_security_incidents',
+        'booking_operation_results',
       ]),
     );
   });
@@ -236,7 +237,7 @@ describe('versioned core persistence', () => {
     const result = await pool.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
-    expect(result.rows[0].count).toBe(30);
+    expect(result.rows[0].count).toBe(31);
   });
 
   it('provides a typed Drizzle connection and releases its pool', async () => {

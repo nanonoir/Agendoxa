@@ -3,10 +3,13 @@ import {
   boolean,
   check,
   foreignKey,
+  index,
   integer,
+  jsonb,
   numeric,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -64,6 +67,7 @@ export const bookings = pgTable(
       'collection_mode_snapshot',
     ).notNull(),
     holdExpiresAt: timestamp('hold_expires_at', { withTimezone: true }),
+    holdReleaseDueAt: timestamp('hold_release_due_at', { withTimezone: true }),
     correctionDeadlineAt: timestamp('correction_deadline_at', {
       withTimezone: true,
     }),
@@ -107,6 +111,10 @@ export const bookings = pgTable(
     check(
       'bookings_hold_has_deadline',
       sql`${t.status} <> 'HOLD' OR ${t.holdExpiresAt} IS NOT NULL`,
+    ),
+    check(
+      'bookings_hold_release_due_valid',
+      sql`${t.holdReleaseDueAt} IS NULL OR (${t.origin} = 'WHATSAPP' AND ${t.holdExpiresAt} IS NOT NULL AND ${t.holdReleaseDueAt} >= ${t.holdExpiresAt} AND isfinite(${t.holdReleaseDueAt}))`,
     ),
     check(
       'bookings_crm_author',
@@ -205,6 +213,58 @@ export const bookingEvents = pgTable(
     check(
       'booking_events_member_actor',
       sql`(${t.actorKind} = 'MEMBER' AND ${t.actorMembershipId} IS NOT NULL) OR (${t.actorKind} <> 'MEMBER' AND ${t.actorMembershipId} IS NULL)`,
+    ),
+  ],
+);
+
+export const bookingOperationCommand = pgEnum('booking_operation_command', [
+  'createHold',
+  'confirmHoldWithoutDeposit',
+  'cancelOwnBooking',
+  'rescheduleOwnBooking',
+]);
+
+export const bookingOperationState = pgEnum('booking_operation_state', [
+  'RESERVED',
+  'RECORDED',
+  'EXPIRED',
+]);
+
+export const bookingOperationResults = pgTable(
+  'booking_operation_results',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    requesterId: uuid('requester_id').notNull(),
+    command: bookingOperationCommand('command').notNull(),
+    operationId: uuid('operation_id').notNull(),
+    state: bookingOperationState('state').notNull().default('RESERVED'),
+    inputFingerprint: text('input_fingerprint'),
+    result: jsonb('result'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.tenantId, t.requesterId, t.command, t.operationId],
+    }),
+    foreignKey({
+      name: 'booking_operations_requester_same_tenant_fk',
+      columns: [t.tenantId, t.requesterId],
+      foreignColumns: [customers.tenantId, customers.id],
+    }).onDelete('restrict'),
+    index('booking_operations_due_results_idx')
+      .on(t.tenantId, t.expiresAt)
+      .where(sql`${t.state} = 'RECORDED'`),
+    check(
+      'booking_operations_fingerprint_format',
+      sql`${t.inputFingerprint} IS NULL OR ${t.inputFingerprint} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      'booking_operations_state_consistent',
+      sql`(
+        (${t.state} = 'RESERVED' AND ${t.inputFingerprint} IS NOT NULL AND ${t.result} IS NULL AND ${t.expiresAt} IS NULL)
+        OR (${t.state} = 'RECORDED' AND ${t.inputFingerprint} IS NOT NULL AND ${t.result} IS NOT NULL AND jsonb_typeof(${t.result}) = 'object' AND ${t.expiresAt} IS NOT NULL AND isfinite(${t.expiresAt}))
+        OR (${t.state} = 'EXPIRED' AND ${t.inputFingerprint} IS NULL AND ${t.result} IS NULL AND ${t.expiresAt} IS NULL)
+      )`,
     ),
   ],
 );

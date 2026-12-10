@@ -1,6 +1,6 @@
 # RES-05 — Internal conversational HOLD contract
 
-[RES-05 #95](https://github.com/nanonoir/Agendoxa/issues/95) publishes the in-process [workflow contract](../../apps/api/src/workflows/contracts/conversational-hold.ts) for [AGT-02](../../apps/api/src/modules/agent/tools/ports.ts) and [AGT-03a #120](https://github.com/nanonoir/Agendoxa/issues/120). This cut supplies TypeScript contracts and deterministic test examples. Live booking and queue writes belong to the next cuts. CON-02 §7.5 keeps the HOLD lifecycle internal. [CON-02](api-contracts.md#75-bookings-free-slots-agenda-and-lifecycle-commands) · [CON-03](integration-contracts.md#6-typed-tools-available-to-the-agent)
+[RES-05 #95](https://github.com/nanonoir/Agendoxa/issues/95) publishes the in-process [workflow contract](../../apps/api/src/workflows/contracts/conversational-hold.ts) for [AGT-02](../../apps/api/src/modules/agent/tools/ports.ts) and [AGT-03a #120](https://github.com/nanonoir/Agendoxa/issues/120). The contract cut supplies TypeScript contracts and deterministic test examples. PR 2 implements guarded booking and queue writes for acquisition. Live composition requires the expiry handler and the real owner bindings. CON-02 §7.5 keeps the HOLD lifecycle internal. [CON-02](api-contracts.md#75-bookings-free-slots-agenda-and-lifecycle-commands) · [CON-03](integration-contracts.md#6-typed-tools-available-to-the-agent)
 
 ## Adapter boundary
 
@@ -43,7 +43,7 @@ Use tenant, requester, command and stable `operationId` as the logical key. Seri
 | Commit is uncertain with matching fingerprint | `lookup` returns `uncertain`. `reconcile` may return `resolved` with the original result when supported by authoritative evidence, including during takeover. |
 | Outcome remains unknown, or retention has elapsed | Return `unresolved` or `retention_expired` as applicable. The executor reports `conflict / reconciliation_required`. A missing row or checkpoint alone cannot establish rollback. |
 
-The owner of real confirmation proof and admission remains open (INT-Q-03) before live integration. The durable result store and retention remain open (API-Q-06) before HOLD persistence. The [boundary tests](../../apps/api/test/conversational-hold-contract.spec.ts) exercise the real AGT-02 executor with scripted authority and workflow results. They show how the cases map across the boundary. The lifecycle and PostgreSQL evidence belongs to later cuts.
+Messaging owns admission, proof and confirmation artifacts (INT-Q-03). Bookings stores the result and effect atomically, retains the safe payload for a configurable 30 days by default and preserves an expired identity marker to prevent re-execution (API-Q-06). See the [ExecPlan](../exec-plans/active/res-05-conversational-hold.md) for the wiring and validation. The [boundary tests](../../apps/api/test/conversational-hold-contract.spec.ts) exercise the real AGT-02 executor with scripted authority and workflow results. They show how the cases map across the boundary. PR 2 verifies acquisition and transactional enqueue on PostgreSQL. Confirmation, expiry and real owner wiring follow in later cuts.
 
 ## NOT-01 confirmation fact
 
