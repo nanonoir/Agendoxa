@@ -38,6 +38,7 @@ const allowedImports: Readonly<Record<string, readonly string[]>> = {
   DurableAgentModule: [],
   IdentityModule: ['TenantsModule'],
   BookingsModule: ['CatalogModule', 'TenantsModule'],
+  NotificationsModule: [],
   MessagingModule: ['TenantsModule'],
 };
 

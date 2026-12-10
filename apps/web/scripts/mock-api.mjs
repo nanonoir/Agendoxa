@@ -9,6 +9,7 @@ import { handleMockCalendars } from "./mock-calendars.mjs";
 import { handleMockCatalog } from "./mock-catalog.mjs";
 import { handleMockBusinessProfile } from "./mock-business-profile.mjs";
 import { handleMockCustomers } from "./mock-customers.mjs";
+import { handleMockInternalNotices } from "./mock-internal-notices.mjs";
 import {
   handleMockPublicBusiness,
   publicBusinesses,
@@ -62,6 +63,7 @@ createServer(async (request, response) => {
   if (await handleMockCatalog(request, response)) return;
   if (await handleMockBusinessProfile(request, response)) return;
   if (await handleMockCustomers(request, response)) return;
+  if (handleMockInternalNotices(request, response)) return;
   if (handleMockPublicBusiness(request, response)) return;
   if (await handleMockSessionMeFallback(request, response)) return;
 

@@ -1,0 +1,35 @@
+{
+  "page": {
+    "items": [
+      {
+        "id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+        "operationId": "11111111-2222-4333-8444-555555555551",
+        "bookingId": "99999999-8888-4777-8666-555555555551",
+        "operation": "RESCHEDULE",
+        "confirmedAt": "2026-12-09T15:30:00Z",
+        "recordedAt": "2026-12-09T15:30:01Z"
+      },
+      {
+        "id": "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e",
+        "operationId": "11111111-2222-4333-8444-555555555552",
+        "bookingId": "99999999-8888-4777-8666-555555555552",
+        "operation": "CANCEL",
+        "confirmedAt": "2026-12-09T14:15:00Z",
+        "recordedAt": "2026-12-09T14:15:01Z"
+      },
+      {
+        "id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+        "operationId": "11111111-2222-4333-8444-555555555553",
+        "bookingId": "99999999-8888-4777-8666-555555555553",
+        "operation": "CREATE",
+        "confirmedAt": "2026-12-09T13:00:00Z",
+        "recordedAt": "2026-12-09T13:00:01Z"
+      }
+    ],
+    "nextCursor": null
+  },
+  "emptyPage": {
+    "items": [],
+    "nextCursor": null
+  }
+}
