@@ -1,4 +1,4 @@
-import type { SessionView } from '@agendoxa/shared';
+import type { SessionView, TenantContextView } from '@agendoxa/shared';
 import type { OperatorCommandAudit } from '../../../platform/audit/audit-event.js';
 import type { TenantContext } from '../../../platform/context/tenant-context.js';
 
@@ -53,6 +53,17 @@ export interface SessionViewReader {
  */
 export interface TenantMembershipReader {
   findActive(tenantId: string, userId: string): Promise<TenantContext | null>;
+}
+
+export const TENANT_CONTEXT_READER = Symbol('TENANT_CONTEXT_READER');
+
+/**
+ * The actor's role and effective permissions, read fresh in one statement
+ * under the same rule as the permission checker (API-DM-07). Null when the
+ * membership, role or user no longer counts; failed reads throw.
+ */
+export interface TenantContextReader {
+  describe(context: TenantContext): Promise<TenantContextView | null>;
 }
 
 export interface LoginIncidentSignal {

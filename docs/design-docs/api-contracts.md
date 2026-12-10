@@ -213,6 +213,8 @@ Any other framework `4xx` without a category of its own (for example `405` or `4
   - `400`, `422` and the other `409` reasons appear only on the operations whose inputs or rules can produce them. See the OpenAPI responses for the per-operation matrix.
 - **Example:** A Staff member cancels inside the notice window without the customer's acceptance. The API answers `422`, `rule_violation`, reason `late_change_requires_acceptance`, with a `lateChange` object holding the notice and the deposit policy so the CRM can state the consequence (BR-CAN-14). Sending again with `acceptLateConsequence: true` cancels. [§8](#8-representative-examples) shows the full body.
 
+IAM-04 also uses `409 conflict` for `protected_role`, `role_name_taken`, `membership_inactive` and `last_active_admin`; see the staff operations in [OpenAPI](./api-contracts.openapi.yaml).
+
 ## 6. Idempotency and concurrency
 
 ### API-DM-10: State-changing POSTs require an idempotency key
@@ -1452,11 +1454,11 @@ These CRM operations are needed by the MVP and identified here so that their con
 | `messaging` | `GET /conversations`; `GET /conversations/{conversationId}/messages` | Owner | CU-14 | Shared inbox |
 | `messaging` | `POST /conversations/{conversationId}/takeover`, `/handback`; `PUT /settings/ai` | Owner | CU-14, CU-15 | Global AI is Admin-only (BR-HND-04). Takeover does not cancel an admitted command and does not admit a new one ([API-DM-27](#api-dm-27-channel-scope-handoff-and-internal-notices-stay-outside-new-http-routes)). No preset, ambiguity or reply route is added |
 | `messaging` | `GET /channel-connections`; `POST /channel-connections`; `POST /channel-connections/{connectionId}/pause`, `/retire` | Owner | CU-18 | Several connections per tenant. Pause, retire and a technical outage are distinct (API-DM-27). Schemas are not fixed here |
-| `identity` | `GET /permissions`; `GET`, `POST`, `PATCH /roles`; `PUT /roles/{roleId}/permissions` | Owner | CU-15 | Admin-only role management |
-| `identity` | `GET`, `POST`, `PATCH /memberships` | Owner | CU-15 | Depends on [TEN-Q6](./tenancy.md#10-open-questions) |
 | `notifications` | No path in this increment | — | NOT-01 | The internal notice for a successful automatic booking change is not `GET /notifications?status=UNKNOWN`. Uncertain transport (`UNKNOWN`) remains for conversational WhatsApp and for deferred external notices (API-DM-27) |
 | `audit` | `GET /audit-events` | Owner | BR-AUD-02 | Personnel only |
 | — | `GET /overview` | Read composition (API-Q-10) | CU-15 step 3 | Daily overview composed from several owners; no single owner |
+
+**Staff access (IAM-04):** the seven operations for permissions, roles and memberships are now specified in [OpenAPI](./api-contracts.openapi.yaml) and the shared staff schemas. Role administration is Admin-only; `POST /roles` requires `Idempotency-Key`. Memberships support listing and `PATCH /memberships/{membershipId}` for exactly one of role reassignment or deactivation. There is no HTTP membership creation or invitation; onboarding remains with the instance operator and invitations are deferred ([TEN-Q6](./tenancy.md#10-open-questions)). The historical verification counts in §15–16 describe earlier versions.
 
 ## 12. Contract evolution
 

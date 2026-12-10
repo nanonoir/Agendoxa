@@ -402,6 +402,261 @@ paths:
                   $ref: '#/components/examples/ProblemNotFound'
         '503':
           $ref: '#/components/responses/SessionUnavailable'
+  /tenants/{tenantId}/permissions:
+    get:
+      tags: [identity]
+      operationId: listPermissions
+      summary: Permission catalog
+      description: |
+        Admin only; any other member gets `403` `admin_only`. The catalog is global
+        and read-only. `label` is display text. Every response is `no-store`.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+      responses:
+        '200':
+          description: Catalog.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffPermissionList'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/StaffAccessForbidden'
+        '404':
+          $ref: '#/components/responses/StaffAccessNotFound'
+        '503':
+          $ref: '#/components/responses/SessionUnavailable'
+  /tenants/{tenantId}/roles:
+    get:
+      tags: [identity]
+      operationId: listRoles
+      summary: Roles of the business with their permission keys
+      description: Admin only. Every response is `no-store`.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+      responses:
+        '200':
+          description: Roles.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffRoleList'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/StaffAccessForbidden'
+        '404':
+          $ref: '#/components/responses/StaffAccessNotFound'
+        '503':
+          $ref: '#/components/responses/SessionUnavailable'
+    post:
+      tags: [identity]
+      operationId: createRole
+      summary: Create a custom role without permissions
+      description: |
+        Admin only. The role is not protected and has no system key; permissions are
+        set afterwards with `PUT .../permissions`. Names are trimmed and unique per
+        business (case-insensitive); a duplicate is `409` `role_name_taken`.
+        Replays a completed request with the same `Idempotency-Key` (API-DM-10).
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStaffRoleRequest'
+      responses:
+        '201':
+          description: Created.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffRole'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/StaffAccessForbidden'
+        '404':
+          $ref: '#/components/responses/StaffAccessNotFound'
+        '409':
+          $ref: '#/components/responses/StaffAccessConflict'
+        '503':
+          $ref: '#/components/responses/SessionUnavailable'
+  /tenants/{tenantId}/roles/{roleId}:
+    patch:
+      tags: [identity]
+      operationId: renameRole
+      summary: Rename a custom role
+      description: |
+        Admin only. Protected roles (`isProtected`, including ADMIN) are `409`
+        `protected_role`. A role of another business is `404`.
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/RoleId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateStaffRoleRequest'
+      responses:
+        '200':
+          description: Updated.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffRole'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/StaffAccessForbidden'
+        '404':
+          $ref: '#/components/responses/StaffAccessNotFound'
+        '409':
+          $ref: '#/components/responses/StaffAccessConflict'
+        '503':
+          $ref: '#/components/responses/SessionUnavailable'
+  /tenants/{tenantId}/roles/{roleId}/permissions:
+    put:
+      tags: [identity]
+      operationId: replaceRolePermissions
+      summary: Replace the full permission set of a custom role
+      description: |
+        Admin only. The body is the complete set; unknown or repeated keys are `400`.
+        Protected roles are `409` `protected_role`.
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/RoleId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReplaceStaffRolePermissionsRequest'
+      responses:
+        '200':
+          description: Updated.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffRole'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/StaffAccessForbidden'
+        '404':
+          $ref: '#/components/responses/StaffAccessNotFound'
+        '409':
+          $ref: '#/components/responses/StaffAccessConflict'
+        '503':
+          $ref: '#/components/responses/SessionUnavailable'
+  /tenants/{tenantId}/memberships:
+    get:
+      tags: [identity]
+      operationId: listMemberships
+      summary: Memberships of the business
+      description: |
+        Admin only. Lists active and deactivated memberships. There is no HTTP
+        operation to invite or create a membership: the operator attaches accounts.
+        `displayName` is the person's display name; no email or credential is exposed.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+      responses:
+        '200':
+          description: Memberships.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffMembershipList'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/StaffAccessForbidden'
+        '404':
+          $ref: '#/components/responses/StaffAccessNotFound'
+        '503':
+          $ref: '#/components/responses/SessionUnavailable'
+  /tenants/{tenantId}/memberships/{membershipId}:
+    patch:
+      tags: [identity]
+      operationId: updateMembership
+      summary: Reassign the role of a membership, or deactivate it
+      description: |
+        Admin only. The body is exactly one of `{ roleId }` or
+        `{ status: DEACTIVATED }`. A deactivated membership cannot be reassigned
+        (`409` `membership_inactive`) and is never reactivated; deactivating it again
+        is idempotent. Removing the last active Admin by either form is `409`
+        `last_active_admin`.
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/MembershipId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateStaffMembershipRequest'
+      responses:
+        '200':
+          description: Updated.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffMembership'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/SessionRequired'
+        '403':
+          $ref: '#/components/responses/StaffAccessForbidden'
+        '404':
+          $ref: '#/components/responses/StaffAccessNotFound'
+        '409':
+          $ref: '#/components/responses/StaffAccessConflict'
+        '503':
+          $ref: '#/components/responses/SessionUnavailable'
   /tenants/{tenantId}:
     get:
       tags: [tenants]
@@ -3294,6 +3549,18 @@ components:
       required: true
       schema:
         $ref: '#/components/schemas/Uuid'
+    RoleId:
+      name: roleId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    MembershipId:
+      name: membershipId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -3405,6 +3672,43 @@ components:
           examples:
             adminOnly:
               $ref: '#/components/examples/ProblemForbidden'
+    StaffAccessForbidden:
+      description: |
+        The caller is not an active Admin of the business. Reason `admin_only`.
+        A mutation may also return `origin_not_allowed` or `csrf_token_invalid`.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCacheControl'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    StaffAccessNotFound:
+      description: |
+        The business, role or membership does not exist for this caller, including
+        records of another business and a caller without an active membership.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCacheControl'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            otherTenant:
+              $ref: '#/components/examples/ProblemNotFound'
+    StaffAccessConflict:
+      description: |
+        Code `conflict`. Reason is one of `protected_role`, `role_name_taken`,
+        `membership_inactive`, `last_active_admin`, or a replay conflict of
+        `Idempotency-Key` on `createRole`.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateCacheControl'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     NotFound:
       description: Not found, including records of another tenant and tenants without an active membership.
       content:
@@ -3707,11 +4011,132 @@ components:
               enum: [ADMIN, STAFF, null]
           additionalProperties: false
         permissions:
-          description: Effective permission keys; the catalog is defined with identity (API-Q-02).
+          description: |
+            Effective permission keys, read fresh on each request. ADMIN holds the
+            whole catalog; any other role only its granted, delegable keys. Sorted.
+            The catalog is defined with identity (API-Q-02).
           type: array
           items:
             type: string
       additionalProperties: false
+    StaffPermission:
+      type: object
+      required: [key, label]
+      properties:
+        key:
+          type: string
+          minLength: 1
+        label:
+          type: string
+      additionalProperties: false
+    StaffPermissionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/StaffPermission'
+      additionalProperties: false
+    StaffRole:
+      type: object
+      required: [id, name, systemKey, isProtected, permissions]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        systemKey:
+          type: [string, 'null']
+          enum: [ADMIN, STAFF, null]
+        isProtected:
+          type: boolean
+        permissions:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+      additionalProperties: false
+    StaffRoleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/StaffRole'
+      additionalProperties: false
+    CreateStaffRoleRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          description: Trimmed; 1–120 characters after trimming.
+          type: string
+          minLength: 1
+          maxLength: 120
+      additionalProperties: false
+    UpdateStaffRoleRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          description: Trimmed; 1–120 characters after trimming.
+          type: string
+          minLength: 1
+          maxLength: 120
+      additionalProperties: false
+    ReplaceStaffRolePermissionsRequest:
+      type: object
+      required: [permissions]
+      properties:
+        permissions:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+      additionalProperties: false
+    StaffMembership:
+      type: object
+      required: [id, displayName, roleId, status]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        displayName:
+          type: string
+        roleId:
+          $ref: '#/components/schemas/Uuid'
+        status:
+          type: string
+          enum: [ACTIVE, DEACTIVATED]
+      additionalProperties: false
+    StaffMembershipList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/StaffMembership'
+      additionalProperties: false
+    UpdateStaffMembershipRequest:
+      description: Exactly one form. There is no reactivation.
+      oneOf:
+        - type: object
+          required: [roleId]
+          properties:
+            roleId:
+              $ref: '#/components/schemas/Uuid'
+          additionalProperties: false
+        - type: object
+          required: [status]
+          properties:
+            status:
+              type: string
+              const: DEACTIVATED
+          additionalProperties: false
     TenantProfile:
       type: object
       required: [id, name, slug, timezone, currency, branding]
