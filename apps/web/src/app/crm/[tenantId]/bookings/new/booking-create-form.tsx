@@ -19,6 +19,7 @@ import {
   CUSTOMER_SEARCH_HINT,
   createFailureCopy,
   customerSearch,
+  fieldsCopy,
   slotStarts,
   type Attempt,
 } from "./booking-create.mjs";
@@ -59,6 +60,10 @@ export function BookingCreateForm({
   const [query, setQuery] = useState("");
   const [customers, setCustomers] = useState<CustomerSummary[] | null>(null);
   const [customer, setCustomer] = useState<CustomerSummary | null>(null);
+  // A new customer is created by POST /bookings itself (bookings.create).
+  const [isNew, setIsNew] = useState(false);
+  const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("");
   const [searchNotice, setSearchNotice] = useState<string | null>(null);
   const [serviceId, setServiceId] = useState(services[0]?.id ?? "");
   const [resourceId, setResourceId] = useState("");
@@ -75,6 +80,7 @@ export function BookingCreateForm({
   const slotRequest = useRef(0);
   const slotsRef = useRef<HTMLFieldSetElement>(null);
   const serviceRef = useRef<HTMLSelectElement>(null);
+  const queryRef = useRef<HTMLInputElement>(null);
   const resources = services.find(({ id }) => id === serviceId)?.resources;
 
   // Always every professional: slotStarts filters by the chosen one, so going
@@ -93,9 +99,8 @@ export function BookingCreateForm({
       });
   }
 
-  function search(event: React.FormEvent) {
-    event.preventDefault();
-    const checked = customerSearch(query);
+  function search(text: string) {
+    const checked = customerSearch(text);
     if (!checked.ok) {
       setCustomers(null);
       setSearchNotice(checked.message);
@@ -112,7 +117,9 @@ export function BookingCreateForm({
 
   function submit(acknowledgeBlockedCustomer = false) {
     const input = {
-      customerId: customer?.id ?? "",
+      ...(isNew
+        ? { newCustomer: { fullName, phone } }
+        : { customerId: customer?.id ?? "" }),
       serviceId,
       resourceId,
       startAt,
@@ -122,7 +129,7 @@ export function BookingCreateForm({
     const built = bookingBody(input);
     if (!built.ok) {
       setNotice({
-        message: "Elegí el cliente, el servicio y un horario libre.",
+        message: fieldsCopy(built.fields),
         action: "none",
         label: "",
       });
@@ -147,6 +154,15 @@ export function BookingCreateForm({
     if (action === "acknowledge") submit(true);
     if (action === "retry") submit();
     if (action === "reload") window.location.reload();
+    // The phone belongs to a customer already: find that record by it.
+    if (action === "use-existing") {
+      setIsNew(false);
+      setCustomer(null);
+      setNotice(null);
+      setQuery(phone.trim());
+      if (phone.trim()) search(phone.trim());
+      queryRef.current?.focus();
+    }
     if (action === "pick-service" || action === "fix")
       serviceRef.current?.focus();
     if (action === "pick-slot") {
@@ -163,7 +179,63 @@ export function BookingCreateForm({
         <h2 id="booking-customer" className="font-semibold">
           Cliente
         </h2>
-        {customer ? (
+        <fieldset className="grid grid-cols-2 gap-2">
+          <legend className="sr-only">Tipo de cliente</legend>
+          {(
+            [
+              [false, "Cliente existente"],
+              [true, "Cliente nuevo"],
+            ] as const
+          ).map(([value, label]) => (
+            <label key={String(value)} className={choiceClass}>
+              <input
+                type="radio"
+                name="customerKind"
+                checked={isNew === value}
+                onChange={() => {
+                  setIsNew(value);
+                  setNotice(null);
+                }}
+                className="sr-only"
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+        {isNew ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              Nombre
+              <input
+                value={fullName}
+                onChange={(event) => setFullName(event.target.value)}
+                required
+                maxLength={120}
+                autoComplete="off"
+                className={fieldClass}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              Teléfono (opcional)
+              <input
+                type="tel"
+                inputMode="tel"
+                value={phone}
+                onChange={(event) => setPhone(event.target.value)}
+                placeholder="+5491122334455"
+                autoComplete="off"
+                aria-describedby="booking-new-phone-hint"
+                className={fieldClass}
+              />
+              <span
+                id="booking-new-phone-hint"
+                className="text-xs font-normal text-muted"
+              >
+                Con código de país, sin espacios.
+              </span>
+            </label>
+          </div>
+        ) : customer ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="wrap-break-word">
               <span className="font-medium">
@@ -191,12 +263,20 @@ export function BookingCreateForm({
           </div>
         ) : (
           <>
-            <form role="search" onSubmit={search} className="flex gap-2">
+            <form
+              role="search"
+              onSubmit={(event) => {
+                event.preventDefault();
+                search(query);
+              }}
+              className="flex gap-2"
+            >
               <label className="sr-only" htmlFor="booking-customer-query">
                 Nombre o teléfono
               </label>
               <input
                 id="booking-customer-query"
+                ref={queryRef}
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -250,8 +330,6 @@ export function BookingCreateForm({
                 ))}
               </ul>
             ) : null}
-            {/* TODO(OPE-02 PR 4b): offer `newCustomer` here once the backend
-                answers how POST /bookings creates a customer. */}
           </>
         )}
       </section>

@@ -26,7 +26,7 @@ export default async function NewBookingPage({ params }: Props) {
   const header = (
     <SectionHeader
       title="Nuevo turno"
-      description="Para un cliente que ya está registrado. Queda confirmado al guardarlo."
+      description="Para un cliente registrado o uno nuevo. Queda confirmado al guardarlo."
     />
   );
   const failure = (
