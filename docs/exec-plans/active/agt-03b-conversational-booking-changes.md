@@ -1,12 +1,12 @@
 # AGT-03b — Cancelar y reprogramar por conversación
 
-**Estado:** F0, pendiente de aprobación del ExecPlan. Base `origin/develop` `1a1906f`; sin comandos reales para el agente.
+**Estado:** F0 aprobado; base `origin/develop` `97c0d0b`; sin comandos reales para el agente.
 
 ## Objetivo y contexto
 
 Completar [#121](https://github.com/nanonoir/Agendoxa/issues/121) sobre el mismo grafo de [AGT-03a](agt-03a-conversational-booking.md). Limitarse a reservas propias gestionables desde la conexión; requiere confirmación fresca y aceptación explícita de consecuencias tardías. Una reprogramación rechazada conserva el turno original; ante un resultado incierto, recuperar antes de afirmar qué horario quedó.
 
-[RES-04a](res-04a-cancel-reschedule.md) ya tiene [fachada y fixtures](../../design-docs/res-04a-booking-change-contract.md) (#241) y un primer corte de cancelación (#242). Eso no equivale a cancelar o reprogramar por WhatsApp con prueba, admisión y recuperación. Reusar puertos y defensas I6–I7 de [AGT-02](agt-02-authorized-agent-tools.md); RES-04b/outcomes (#94) no concede herramientas de personal al agente.
+[RES-04a](res-04a-cancel-reschedule.md) ya tiene [fachada y fixtures](../../design-docs/res-04a-booking-change-contract.md) (#241), cancelación (#242) y reprogramación atómica (#246). Eso no equivale a cancelar o reprogramar por WhatsApp con prueba, admisión y recuperación. Reusar I6–I7 y el protocolo Q3/Q4 de [AGT-02](agt-02-authorized-agent-tools.md); RES-04b/outcomes (#94) no concede herramientas de personal al agente.
 
 ## Ejecución y aceptación
 
@@ -23,6 +23,7 @@ D1/D2 se aplican al cambio igual que a una confirmación: Mensajería acredita r
 ## Progreso, validación y resultado
 
 - [x] F0: contrastar #121, RES-04a y la cobertura simulada de I6–I7.
-- [ ] Aprobación; diálogo y regresiones focalizadas; integración real y aceptación.
+- [x] Aprobación y actualización de dependencias.
+- [ ] Diálogo y regresiones focalizadas; integración real y aceptación.
 
 Validación prevista: tests de herramientas y del grafo, carreras reproducibles en PostgreSQL 18 descartable, conteos de efectos/avisos por `operationId`, lint, tipos y controles de composición afectados. **Resultado:** pendiente; no se ejecutaron pruebas de comportamiento en F0.

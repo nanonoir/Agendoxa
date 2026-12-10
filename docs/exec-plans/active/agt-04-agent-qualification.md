@@ -1,6 +1,6 @@
 # AGT-04 — Proveedores, costos, seguridad y calificación
 
-**Estado:** F0, pendiente de aprobación del ExecPlan. Base `origin/develop` `1a1906f`. Ninguna credencial, llamada externa ni ejecución paga autorizada por este plan.
+**Estado:** F0 aprobado; base `origin/develop` `97c0d0b`. Ninguna credencial, llamada externa ni ejecución paga autorizada por este plan.
 
 ## Objetivo y contexto
 
@@ -27,7 +27,8 @@ Completar [#122](https://github.com/nanonoir/Agendoxa/issues/122) con [AGT-01](.
 ## Activación, progreso y resultado
 
 - [x] F0: identificar criterios de #122, límites y gates; no hay evidencia de calificación.
-- [ ] Aprobar plan; validar offline; revisar integración; obtener autorizaciones explícitas para calificación paga y WhatsApp manual.
+- [x] Aprobación para ejecutar los cortes locales.
+- [ ] Validar offline; revisar integración; obtener autorizaciones explícitas para calificación paga y WhatsApp manual.
 
 Antes de clientes reales: [TD-06/TD-07](../tech-debt-tracker.md) (mitigar o aceptar explícitamente riesgo TD-06; un único ejecutor durable activo y sin solapamiento mientras TD-07 siga abierto), provisión y roles de checkpoints/jobs, evidencia MSG-03/INT-Q-04/05 y controles de activación de MSG-07, política de datos y procedimiento auditado de DAT-01. Coordinar con OPS-03 y DOC-03: el adaptador y los tests se pueden preparar localmente; la incorporación de proveedores externos al stack y el procesamiento real requieren registrar su alcance/decisión transversal y acuerdo de equipo según [DOC-03 §§1 y 6](../../design-docs/governance.md), sin reabrir la elección D6.
 

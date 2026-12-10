@@ -1,6 +1,6 @@
 # AGT-03a — Consultar y reservar por conversación
 
-**Estado:** F0, pendiente de aprobación del ExecPlan. Base `origin/develop` `1a1906f`. Este plan no declara integración ni habilita tráfico real.
+**Estado:** F0 aprobado; base `origin/develop` `97c0d0b`. Este plan no declara integración ni habilita tráfico real.
 
 ## Objetivo y contexto
 
@@ -29,6 +29,7 @@ No extrapolar el flujo sin seña a cobros, comprobantes, preferencias, lista de 
 ## Progreso, validación y resultado
 
 - [x] F0: revisar alcance de #120 y separar los contratos integrados de las capacidades faltantes.
-- [ ] Aprobación del plan; F1/F3 locales; integración y aceptación real.
+- [x] Aprobación del plan y actualización Q3/Q4 vía [AGT-02](agt-02-authorized-agent-tools.md).
+- [ ] F1/F3 locales; integración y aceptación real.
 
 Validación prevista: pruebas focalizadas del grafo y políticas, regresión de checkpoints en PostgreSQL 18 descartable, `module-graph.spec.ts`, lint, tipos y build según impacto. Las evaluaciones con dobles etiquetan el modo y no acreditan fachadas reales. **Resultado:** pendiente; esta fase solo documenta.
