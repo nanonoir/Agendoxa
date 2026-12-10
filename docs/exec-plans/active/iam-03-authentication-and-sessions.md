@@ -1,6 +1,6 @@
 # ExecPlan — IAM-03 authentication and sessions
 
-**State:** Deliveries 1, 1B and 2 are integrated into `develop`. Delivery 3 is implemented; the owner has authorized publication after validating reconciliation. No merge, default runtime activation or delivery 4 is authorized.
+**State:** Deliveries 1, 1B, 2 and 3 are integrated into `develop`. Delivery 4 is authorized locally. Its configured API composition has passed independent runtime review; ACC-01 browser acceptance and the OPS-01 production trust boundary are still pending. Delivery 4 is not published or complete.
 
 ## Objective
 
@@ -185,7 +185,7 @@ Carry forward PR #145. Require coordination across all affected businesses in th
 - [x] 3G.2 login, current session and logout accepted after independent HTTP-to-PostgreSQL revalidation; no default activation.
 - [x] 3H revoke-others accepted after independent HTTP-to-PostgreSQL revalidation; no default activation.
 - [x] Delivery 3 (3A–3H) independently reviewed and accepted locally with real PostgreSQL/HTTP integration.
-- [ ] Delivery 4 remains pending: ACC-01/browser integration and the outstanding IAM-01, OPS-01, shared-contract and consumer coordination gates are not cleared. Do not register Identity in the default `AppModule` or begin delivery 4.
+- [ ] Delivery 4 is authorized for local implementation by the lane owner. The configured API composition is in review; ACC-01/browser acceptance and the production OPS-01 trust boundary are still open. See the [current lane integration plan](identity-lane-integration.md).
 
 **Delivery 1 evidence:** independent initial review found four contract gaps. Fix preserved `session_required` for absent, expired or revoked sessions, declared `no-store` across all 13 session responses, aligned schema metadata, and removed non-wire public exports. Re-review passed with no blockers. Shared build, shared/API lint and typecheck, and 15 focused session/catalog tests passed. Functional scope: 435 lines including fixtures and tests; no runtime or real writes. ACC-01 confirmation of `origin_not_allowed` remains a coordination item, not a new authentication decision.
 
@@ -317,4 +317,4 @@ Independent review on PostgreSQL 18.7 passed 56 API integration tests, 125 unit 
 
 #### Follow-up
 
-Do not start delivery 4. Default `AppModule` registration and consumer/browser integration remain blocked pending IAM-01 credential/email decisions, OPS-01 Origin/proxy/IP configuration, Agus's shared-boundary coordination, and Nuria's contract confirmation. Delivery 4 is not authorized or started; IAM-03 and Issue #82 are not complete. The historical collision with CAT-01 #165 was resolved in the publication reconciliation; the operator timestamp-before-lock behavior and external last-Admin writer protocol remain documented above.
+Delivery 4 has since been authorized for local implementation, on the published non-merged IAM-01 chain. The canonical email/credential work no longer gates local runtime composition. ACC-01 transport and layout coordination with Nuria/Agus and production OPS-01 Origin/proxy/IP configuration remain external acceptance, not reasons to block the local reference flow. This authorization does not publish delivery 4 or close #82. The operator timestamp-before-lock behavior and external last-Admin writer protocol remain documented above.
