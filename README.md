@@ -147,6 +147,18 @@ Con el mock levantado, agregá `OPE_01_MOCK_AGENDA=1` a `apps/web/.env.local` ju
 
 La pantalla llega en un PR posterior de OPE-01. El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92), y la integración con el backend depende de ese issue.
 
+##### Pruebas de navegador de la agenda (Playwright)
+
+Las pruebas de [`apps/web/e2e`](apps/web/e2e) inician sesión como Admin con la cuenta demo del mock y recorren la agenda en Chromium con dos tamaños: mobile (390×844) y desktop (1280×800). Playwright levanta `mock:api` (3101) y `next dev` (3210) con los flags que necesitan y los cierra al terminar; no usan `apps/web/.env.local`.
+
+```bash
+pnpm --filter @agendoxa/web exec playwright install chromium   # una vez por máquina y por versión de Playwright
+pnpm --filter @agendoxa/shared build                           # si falta packages/shared/dist
+pnpm --filter @agendoxa/web test:e2e
+```
+
+Antes de correrlas cerrá `mock:api` y `next dev` de `apps/web`: el web solo usa los mocks con `API_BASE_URL=http://127.0.0.1:3101`, y Next.js no permite dos `next dev` sobre el mismo proyecto. Si alguno sigue abierto, la corrida falla de inmediato en lugar de reutilizarlo. `pnpm test:e2e` desde la raíz corre por Turbo estas pruebas y las E2E de la API. Ante un fallo, la traza queda en `apps/web/test-results/` (`pnpm --filter @agendoxa/web exec playwright show-trace <ruta>`).
+
 #### Reservas con datos de prueba (OPE-02)
 
 Con el mock levantado, agregá `OPE_02_MOCK_BOOKINGS=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`. Sin el flag, el adaptador de reservas responde `not_found` sin llamar a la API.
