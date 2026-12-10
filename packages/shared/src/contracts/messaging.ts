@@ -359,6 +359,12 @@ export type ConversationControlState = z.infer<
 export type ConversationSummary = z.infer<typeof conversationSummarySchema>;
 export type ConversationListQuery = z.infer<typeof conversationListQuerySchema>;
 export type ConversationPage = z.infer<typeof conversationPageSchema>;
+export type MessageDirection = z.infer<typeof messageDirectionSchema>;
+export type MessageAuthorKind = z.infer<typeof messageAuthorKindSchema>;
+export type MessageContentKind = z.infer<typeof messageContentKindSchema>;
+export type OutboundDispatchStatus = z.infer<
+  typeof outboundDispatchStatusSchema
+>;
 export type MessageDeliveryProjection = z.infer<
   typeof messageDeliveryProjectionSchema
 >;
