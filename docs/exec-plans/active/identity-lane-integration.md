@@ -51,4 +51,13 @@ D1A–D4A se preservan. Siguiente corte: purga TD-08 mediante mantenimiento de p
 
 > Numeración D2: la deuda que este plan llama `TD-08` (retención de idempotencia) es hoy `TD-09`, porque `develop` ocupó `TD-08`. Los resultados fechados conservan el nombre original.
 
+**IAM-05 completo (D2):** `GET /api/v1/public/businesses/{slug}` está montado en la aplicación por defecto, sin depender de la configuración de Identity, WAHA ni jobs. Los enlaces salen del lector de MSG-04 (`listPublicWhatsappLinks`) por la superficie exportada de Mensajería, y la landing lo consume con el contrato compartido. Reemplaza lo dicho arriba sobre el perfil sin montar. La ubicación sigue `null` (API-Q-10).
+
+**Pendientes externos vigentes (D2):**
+
+- **AUD-01 #87:** los escritores de toma/devolución e IA ya existen en `develop`, pero Mensajería usa `NoopMessagingAuditWriter`; adoptar la auditoría sigue siendo de su dueño. Siguen igual las restricciones de clientes #96, el precio acordado y DAT-01 #131.
+- **PLT-01 #85:** programar la purga, otorgar su credencial de mantenimiento y alertar por backlog; no hay consumidor HTTP poscommit materializado.
+- **OPS-01 #126:** host, base y cuentas del piloto, ingreso/proxy, límite por IP, secretos y capacidad.
+- **Plataforma:** la validación en esos entornos reales y la planificación operativa quedan fuera de la aceptación local.
+
 **Convivencia con Mensajería (D2):** el runtime arranca con y sin Identity; las rutas de Mensajería conservan su contexto y su `PERMISSION_CHECKER` propios. Pendiente del dueño de Mensajería, presente ya en `develop`: Identity guarda el SHA-256 de los 32 bytes del token y Mensajería calcula el del texto de la cookie, así que sus rutas privadas responden `401 session_invalid` a una sesión emitida por el login real (sus pruebas siembran su propio formato). Tampoco se decidió adoptar la autoridad de Identity ni agregar claves `messaging.*` al catálogo. Con perfil `https`, Mensajería necesita además `SESSION_COOKIE_NAME` y `CRM_ALLOWED_ORIGIN` coherentes con la configuración de Identity.

@@ -9,10 +9,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import {
-  PUBLIC_WHATSAPP_LINKS_SOURCE,
-  PublicBusinessProfileModule,
-} from '../src/composition/public-business-profile.module.js';
+import { AppModule } from '../src/app.module.js';
 import { DrizzlePublicTenantProfileReader } from '../src/modules/tenants/adapters/out/persistence/drizzle-public-tenant-profile-reader.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
 
@@ -43,8 +40,49 @@ describe('public business base lookup on PostgreSQL (IAM-05 #84)', () => {
   const calendarB = randomUUID();
   const resourceCalendarA = randomUUID();
   const resourceA = randomUUID();
+  const sofia = randomUUID();
+  const martin = randomUUID();
+  const retiredResource = randomUUID();
   let created = false;
   let app: INestApplication<App>;
+
+  async function connection(
+    tenantId: string,
+    phoneNumber: string,
+    options: {
+      createdAt?: string;
+      lifecycle?: 'ACTIVE' | 'PAUSED' | 'RETIRED';
+      status?: string;
+      isPublic?: boolean;
+      resources?: string[];
+    },
+  ): Promise<void> {
+    const id = randomUUID();
+    const lifecycle = options.lifecycle ?? 'ACTIVE';
+    await observer.pool.query(
+      `INSERT INTO channel_connections (id, tenant_id, label, provider_instance_key, phone_number, scope_kind, lifecycle, connection_status, is_public, webhook_credential_ref, paused_at, retired_at, created_at)
+       VALUES ($1, $2, 'Etiqueta privada', $3, $4, $5, $6, $7, $8, 'ref-privada', $9, $10, $11)`,
+      [
+        id,
+        tenantId,
+        `instancia-${id}`,
+        phoneNumber,
+        options.resources ? 'RESOURCES' : 'GENERAL',
+        lifecycle,
+        options.status ?? 'CONNECTED',
+        options.isPublic ?? true,
+        lifecycle === 'PAUSED' ? new Date() : null,
+        lifecycle === 'RETIRED' ? new Date() : null,
+        options.createdAt ?? '2026-01-03',
+      ],
+    );
+    for (const resourceId of options.resources ?? []) {
+      await observer.pool.query(
+        'INSERT INTO channel_connection_resources (tenant_id, connection_id, resource_id) VALUES ($1, $2, $3)',
+        [tenantId, id, resourceId],
+      );
+    }
+  }
 
   beforeAll(async () => {
     for (const level of ['warn', 'error', 'log'] as const) {
@@ -96,20 +134,35 @@ describe('public business base lookup on PostgreSQL (IAM-05 #84)', () => {
       );
     }
 
+    // WhatsApp connections as MSG-04 persists them. Only the first two of
+    // tenant A and the one of tenant B are publicly operational.
+    await observer.pool.query(
+      "INSERT INTO resources (id, tenant_id, name, kind, is_active) VALUES ($1, $3, 'Sofía', 'PROFESSIONAL', true), ($2, $3, 'Martín', 'PROFESSIONAL', true), ($4, $3, 'Inactivo', 'PROFESSIONAL', false)",
+      [sofia, martin, tenantA, retiredResource],
+    );
+    await connection(tenantA, '+5493794000002', {
+      createdAt: '2026-01-02',
+      resources: [sofia, martin, retiredResource],
+    });
+    await connection(tenantA, '+5493794000001', { createdAt: '2026-01-01' });
+    await connection(tenantA, '+5493794000003', { lifecycle: 'PAUSED' });
+    await connection(tenantA, '+5493794000004', { lifecycle: 'RETIRED' });
+    await connection(tenantA, '+5493794000005', { status: 'DISCONNECTED' });
+    await connection(tenantA, '+5493794000006', { status: 'AWAITING_QR' });
+    await connection(tenantA, '+5493794000007', { status: 'FAILED' });
+    await connection(tenantA, '+5493794000008', { isPublic: false });
+    await connection(tenantA, '+5493794000009', {
+      resources: [retiredResource],
+    });
+    await connection(tenantB, '+5493794000010', {});
+
+    // The default application with its real readers: no WAHA, no jobs.
     vi.stubEnv('DATABASE_URL', isolatedUrl.toString());
-    // Regular hours use the REAL Catalog projection (default). Only the
-    // WhatsApp source is SYNTHETIC (MSG-04 has no operational reader yet).
+    vi.stubEnv('JOBS_ENABLED', 'false');
+    vi.stubEnv('WAHA_BASE_URL', '');
+    vi.stubEnv('WAHA_API_KEY', '');
     const module = await Test.createTestingModule({
-      imports: [
-        PublicBusinessProfileModule.register({
-          providers: [
-            {
-              provide: PUBLIC_WHATSAPP_LINKS_SOURCE,
-              useValue: { findPublicLinks: () => Promise.resolve([]) },
-            },
-          ],
-        }),
-      ],
+      imports: [AppModule],
     }).compile();
     app = module.createNestApplication<INestApplication<App>>();
     configureHttp(app);
@@ -165,6 +218,50 @@ describe('public business base lookup on PostgreSQL (IAM-05 #84)', () => {
     await request(app.getHttpServer())
       .get('/api/v1/public/businesses/negocio-inexistente')
       .expect(404);
+  });
+
+  it('lists only the publicly operational connections of each tenant', async () => {
+    const [a, b, c] = await Promise.all(
+      ['negocio-a', 'negocio-b', 'negocio-c'].map((slug) =>
+        request(app.getHttpServer())
+          .get(`/api/v1/public/businesses/${slug}`)
+          .expect(200)
+          .expect('Cache-Control', 'public, max-age=300'),
+      ),
+    );
+    // Connection order is creation order; resources are ordered by name.
+    expect(a.body.whatsappLinks).toEqual([
+      {
+        url: 'https://wa.me/5493794000001',
+        scope: 'GENERAL',
+        resources: [],
+      },
+      {
+        url: 'https://wa.me/5493794000002',
+        scope: 'RESOURCE',
+        resources: [
+          { id: martin, name: 'Martín' },
+          { id: sofia, name: 'Sofía' },
+        ],
+      },
+    ]);
+    expect(b.body.whatsappLinks).toEqual([
+      {
+        url: 'https://wa.me/5493794000010',
+        scope: 'GENERAL',
+        resources: [],
+      },
+    ]);
+    expect(c.body.whatsappLinks).toEqual([]);
+    expect(JSON.stringify(a.body)).not.toMatch(
+      /Etiqueta privada|ref-privada|instancia-|Inactivo|connectionId/,
+    );
+
+    // The MSG-04 route stays and agrees with the composed profile.
+    const links = await request(app.getHttpServer())
+      .get('/api/v1/public/businesses/negocio-a/whatsapp-links')
+      .expect(200);
+    expect(links.body).toEqual({ items: a.body.whatsappLinks });
   });
 
   it('serves real tenant base hours: canonical 24:00, isolated, no leaks', async () => {

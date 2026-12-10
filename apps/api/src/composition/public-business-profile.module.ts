@@ -93,11 +93,10 @@ export class PublicBusinessProfileController {
 }
 
 /**
- * `getPublicBusiness` composition. `AppModule` does not register it: it
- * needs the operational WhatsApp projection (MSG-04), so `register` throws
- * unless that source is supplied. Regular hours default to the real Catalog
- * projection (a supplied provider overrides it); no source defaults to an
- * empty list, and no default route is exposed.
+ * `getPublicBusiness` composition. The WhatsApp source is required, so
+ * `register` throws without it and no wiring can publish a silently empty
+ * list; `AppModule` supplies the MSG-04 reader. Regular hours default to the
+ * real Catalog projection (a supplied provider overrides it).
  */
 @Module({})
 export class PublicBusinessProfileModule {

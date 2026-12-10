@@ -46,8 +46,8 @@ export default async function BusinessLandingPage({
   ]);
   if (business.status === "not-found" || !catalog) notFound();
 
-  // Until the profile endpoint is served outside the mock (IAM-05 #84), the
-  // landing falls back to the services the catalog already publishes.
+  // Without the profile the services stay visible and the page says what is
+  // missing, instead of presenting it as empty.
   const profile = business.status === "found" ? business.profile : null;
 
   return (
@@ -71,7 +71,12 @@ export default async function BusinessLandingPage({
           </div>
           <WhatsappLinks links={profile.whatsappLinks} />
         </section>
-      ) : null}
+      ) : (
+        <p className="rounded-lg border border-border bg-surface p-4 text-sm text-muted">
+          No pudimos cargar el WhatsApp ni los horarios del negocio. Volvé a
+          intentar en unos minutos.
+        </p>
+      )}
 
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <section aria-labelledby="services" className="flex flex-col gap-3">

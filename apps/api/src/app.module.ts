@@ -1,7 +1,9 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import { AppController } from './app.controller.js';
+import { messagingPublicWhatsappLinks } from './composition/messaging-public-whatsapp-links.js';
 import { PrivateCatalogModule } from './composition/private-catalog.module.js';
 import { PrivateTenantProfileModule } from './composition/private-tenant-profile.module.js';
+import { PublicBusinessProfileModule } from './composition/public-business-profile.module.js';
 import { DatabaseModule } from './database/database.module.js';
 import { AgentModule } from './modules/agent/index.js';
 import { BookingsModule } from './modules/bookings/index.js';
@@ -23,6 +25,11 @@ import { MessagingAgentWorkflowModule } from './workflows/messaging/messaging-ag
     BookingsModule,
     MessagingModule,
     MessagingAgentWorkflowModule,
+    // Public landing read: it never depends on the Identity runtime config.
+    PublicBusinessProfileModule.register({
+      imports: [MessagingModule],
+      providers: [messagingPublicWhatsappLinks],
+    }),
   ],
   controllers: [AppController],
 })
