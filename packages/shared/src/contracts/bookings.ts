@@ -178,6 +178,57 @@ export const bookingDetailSchema = z.strictObject({
   updatedAt: instantSchema,
 });
 
+const bookingChangeCauseSchema = z.enum([
+  "CUSTOMER_REQUEST",
+  "BUSINESS_OPERATIONAL",
+]);
+const bookingChangeReasonSchema = z.string().min(1).max(500);
+const bookingChangeFields = {
+  cause: bookingChangeCauseSchema,
+  acceptLateConsequence: z.boolean().optional(),
+  adminException: z
+    .strictObject({ reason: bookingChangeReasonSchema })
+    .optional(),
+  expectedSourceSlot: z
+    .strictObject({
+      startAt: instantSchema,
+      resourceId: uuidSchema,
+    })
+    .optional(),
+};
+
+export const cancelBookingRequestSchema = z.strictObject({
+  ...bookingChangeFields,
+  reason: bookingChangeReasonSchema.nullable().optional(),
+});
+
+export const rescheduleBookingRequestSchema = z.strictObject({
+  ...bookingChangeFields,
+  startAt: instantSchema,
+  resourceId: uuidSchema.optional(),
+  serviceId: uuidSchema.optional(),
+});
+
+const supplementalDepositSchema = z.strictObject({
+  changeRequestId: uuidSchema,
+  required: moneySchema.refine((amount) => amount !== "0.00"),
+  allocated: moneySchema,
+  missing: moneySchema,
+  state: supplementalDepositStateSchema,
+  requestedAt: instantSchema,
+});
+
+export const rescheduleResultSchema = z.strictObject({
+  booking: bookingDetailSchema,
+  previousSlot: z.strictObject({
+    resourceId: uuidSchema,
+    startAt: instantSchema,
+    endAt: instantSchema,
+  }),
+  lateChange: z.boolean(),
+  supplementalDeposit: supplementalDepositSchema.nullable(),
+});
+
 export const bookingActorKindSchema = z.enum([
   "CUSTOMER",
   "MEMBER",
@@ -289,6 +340,11 @@ export type BookingSummary = z.infer<typeof bookingSummarySchema>;
 export type BookingListQuery = z.infer<typeof bookingListQuerySchema>;
 export type BookingPage = z.infer<typeof bookingPageSchema>;
 export type BookingDetail = z.infer<typeof bookingDetailSchema>;
+export type CancelBookingRequest = z.infer<typeof cancelBookingRequestSchema>;
+export type RescheduleBookingRequest = z.infer<
+  typeof rescheduleBookingRequestSchema
+>;
+export type RescheduleResult = z.infer<typeof rescheduleResultSchema>;
 export type BookingActorKind = z.infer<typeof bookingActorKindSchema>;
 export type BookingEvent = z.infer<typeof bookingEventSchema>;
 export type BookingEventList = z.infer<typeof bookingEventListSchema>;

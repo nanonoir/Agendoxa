@@ -4733,6 +4733,8 @@ components:
           description: The customer accepted the stated late consequence (BR-CAN-14).
           type: boolean
           default: false
+        expectedSourceSlot:
+          $ref: '#/components/schemas/ExpectedBookingSourceSlot'
         adminException:
           $ref: '#/components/schemas/AdminException'
       additionalProperties: false
@@ -4754,9 +4756,23 @@ components:
         acceptLateConsequence:
           type: boolean
           default: false
+        expectedSourceSlot:
+          $ref: '#/components/schemas/ExpectedBookingSourceSlot'
         adminException:
           description: For a late consequence or the reschedule limit (BR-CAN-03, CU-09 A1b).
           $ref: '#/components/schemas/AdminException'
+      additionalProperties: false
+    ExpectedBookingSourceSlot:
+      description: |
+        Optional CRM precondition for cancel and reschedule. Both fields must match the
+        source booking claim at execution. A mismatch returns 409 state_changed.
+      type: object
+      required: [startAt, resourceId]
+      properties:
+        startAt:
+          $ref: '#/components/schemas/Instant'
+        resourceId:
+          $ref: '#/components/schemas/Uuid'
       additionalProperties: false
     RescheduleResult:
       description: |
