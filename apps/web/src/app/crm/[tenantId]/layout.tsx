@@ -6,6 +6,7 @@ import {
   CrmTenantForbidden,
 } from "@/features/access/crm-access-gate";
 import { agendaMockEnabled } from "@/lib/api/agenda";
+import { bookingsMockEnabled } from "@/lib/api/bookings";
 import { customersMockEnabled } from "@/lib/api/customers";
 import {
   getCurrentSession,
@@ -37,6 +38,12 @@ function canShowAgendaNav(context: TenantContextView | null): boolean {
   return context === null || context.permissions.includes("schedule.view");
 }
 
+// Same rule for OPE-02's bookings until RES-03 (#92) ships GET /bookings.
+function canShowBookingsNav(context: TenantContextView | null): boolean {
+  if (!bookingsMockEnabled()) return false;
+  return context === null || context.permissions.includes("schedule.view");
+}
+
 function canShowCustomersNav(context: TenantContextView | null): boolean {
   if (!customersMockEnabled()) return false;
   return context === null || context.permissions.includes("schedule.view");
@@ -61,6 +68,7 @@ export default async function CrmLayout({
         <CrmNav
           base={base}
           showAgenda={canShowAgendaNav(null)}
+          showBookings={canShowBookingsNav(null)}
           showCustomers={canShowCustomersNav(null)}
         />
         <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-8">
@@ -104,6 +112,7 @@ export default async function CrmLayout({
       <CrmNav
         base={base}
         showAgenda={canShowAgendaNav(context)}
+        showBookings={canShowBookingsNav(context)}
         showCustomers={canShowCustomersNav(context)}
         showSettings={canShowSettingsNav(context)}
         session={{
