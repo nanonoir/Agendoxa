@@ -42,6 +42,8 @@ Progreso de base (inicio de carril): fetch, inspección del historial, verificac
 
 **Validación transversal final (punta `94c5890`):** revisión independiente **PASS**; Node `24.23.0`, PostgreSQL `18.7`; siete archivos focalizados, **87** pruebas correctas; `pnpm db:check` correcto; migración desde vacío y upgrade poblado **`0006` → `0010`** con preservación de sesión, tenant, membresía e historial; colisión de unicidad sanitizada (`23505`) con rollback de lote pendiente completo frente a migraciones ya comprometidas. Composición sobre la misma base: onboarding en base → login real → repetición con clave de idempotencia en Catalog con un solo efecto → auditoría de precio de lista → revocación de operador y cookie obsoleta → `401`; sin credenciales ni tokens CSRF en cuerpos almacenados ni en registros de auditoría revisados.
 
+**Reconciliación con `develop` `488b539` (2026-12-10):** la cadena publicada integró `develop` con merges. Las migraciones del carril se regeneraron, con el mismo SQL, detrás de `0007`–`0009` de `develop`: `0010_permission-catalog`, `0011_http-idempotency`, `0012_administrative-audit` y `0013_users-email-case-insensitive`. Los números `0007`–`0010` y los SHA de la evidencia anterior son los de la cadena local previa.
+
 ## Decisiones y resultado
 
 Decisiones aprobadas en el checkpoint de este carril (2026-12-09):
@@ -61,7 +63,7 @@ La aprobación de este plan no sustituyó la coordinación y revisión del repos
 - **IAM-03 entrega 4, IAM-04, IAM-05 y CRM** integrado (p. ej. `/me`, selección de negocio, pantallas y contratos de front).
 - **Integraciones HTTP de dueños posteriores** inactivas en el runtime por defecto, incluida composición post-commit y acciones externas de **AUD / #87** no entregadas en este carril.
 - **Mapeo y credenciales de operador en producción** (la consola local no certifica identidad nominada ni permisos de despliegue reales).
-- **[TD-08](../tech-debt-tracker.md)** — retención y purga acotada de registros de idempotencia HTTP (PLT-01); no bloquea este cierre local del carril pero sigue abierto para volumen/compliance.
+- **[TD-09](../tech-debt-tracker.md)** — retención y purga acotada de registros de idempotencia HTTP (PLT-01); no bloquea este cierre local del carril pero sigue abierto para volumen/compliance.
 - **Ningún issue** de los cuatro tickets del carril se cerró con este plan.
 
 ## Implementation Outcome
@@ -90,5 +92,5 @@ Sin publicación GitHub ni merges con este archivo de cierre.
 
 - Publicar la cadena de PRs encadenados y reconciliar `develop` cuando el repositorio lo autorice.
 - Activar Identity y consumidores HTTP reales en `AppModule` solo con decisión explícita del carril/issue; completar IAM-03/4, IAM-04/05, CRM y acciones AUD #87 en sus dueños.
-- Producción: identidad nominada del operador, credenciales y permisos de despliegue; purga acotada idempotencia ([TD-08](../tech-debt-tracker.md)) cuando volumen o compliance lo exijan.
+- Producción: identidad nominada del operador, credenciales y permisos de despliegue; purga acotada idempotencia ([TD-09](../tech-debt-tracker.md)) cuando volumen o compliance lo exijan.
 - Cerrar issues #81, #85, #87 y #30 solo cuando cada alcance total del ticket esté entregado y aceptado en remoto; este plan no equivale a cierre de issue.

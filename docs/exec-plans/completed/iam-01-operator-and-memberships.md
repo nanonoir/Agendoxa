@@ -35,7 +35,7 @@ Revalidación independiente **PASS** en Node `24.23.0`: builds y 23 pruebas foca
 
 ### Implemented
 
-- Alta transaccional de negocio, rol ADMIN de sistema y primera membresía activa con auditoría administrativa; política D3A de email compartida y migración `0009` → `0010` con unicidad case-insensitive (plegado ASCII en aplicación y SQL).
+- Alta transaccional de negocio, rol ADMIN de sistema y primera membresía activa con auditoría administrativa; política D3A de email compartida y migración `0013_users-email-case-insensitive` con unicidad case-insensitive (plegado ASCII en aplicación y SQL; generada como `0010` y regenerada tras integrar `develop`, por lo que la evidencia fechada la nombra `0010`).
 - Cuentas globales y sesión sin enlazar cuentas preexistentes por coincidencia de email; `credential_ref` con bcrypt acotado sin truncar contraseñas.
 - Comandos de membresía por operador (alta/attach) y por Admin de tenant (reasignación/desactivación) con locks ordenados, permisos reales dentro del guard, historial preservado y criterio de Admin elegible (membresía activa + rol ADMIN + usuario activo).
 - Reset por operador, revocación global de sesiones sin cambio de contraseña y desactivación global con auditoría atómica, reutilizando primitivas de IAM-03 y respetando TEN-Q1/G-5.

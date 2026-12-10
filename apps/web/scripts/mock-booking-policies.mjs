@@ -1,16 +1,19 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 import {
+  bookingPolicyListSchema,
+  effectiveBookingPolicySchema,
+  overridePolicyFieldsSchema,
   problemSchema,
+  resourceAssignmentSchema,
+  tenantPolicyFieldsSchema,
   resourceListSchema,
   serviceListSchema,
   tenantContextViewSchema,
 } from "@agendoxa/shared";
 import {
   emptyPolicyFields,
-  isAssignmentMode,
-  isPolicyFields,
-  isPolicyObject,
   policyKeys,
 } from "../src/lib/api/policy-contract.mjs";
 
@@ -74,30 +77,41 @@ function policy(scope, id, fields, policyId = randomUUID()) {
   };
 }
 
+const fixtures = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../packages/shared/fixtures/booking-policies.examples.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
+const seedPolicies = bookingPolicyListSchema.parse(fixtures.policyList).items;
+const defaultAssignment = resourceAssignmentSchema.parse(
+  fixtures.assignmentPreference,
+).mode;
+const baseFields = seedPolicies.find(({ scope }) => scope === "TENANT").fields;
+
 function createDemo() {
   return {
-    assignment: "PREFERENCE_ORDER",
-    tenant: policy("TENANT", null, emptyPolicyFields(true)),
-    services: new Map([
-      [
-        haircut,
-        policy("SERVICE", haircut, {
-          ...emptyPolicyFields(false),
-          noticeMinutes: 480,
-          deposit: { mode: "FIXED", value: "1500.00" },
-        }),
-      ],
-    ]),
-    resources: new Map([
-      [
-        north,
-        policy("RESOURCE", north, {
-          ...emptyPolicyFields(false),
-          noticeMinutes: 120,
-          rescheduleLimit: 2,
-        }),
-      ],
-    ]),
+    assignment: defaultAssignment,
+    tenant: policy("TENANT", null, baseFields),
+    services: new Map(
+      seedPolicies
+        .filter(({ scope }) => scope === "SERVICE")
+        .map(({ serviceId, fields }) => [
+          serviceId,
+          policy("SERVICE", serviceId, fields),
+        ]),
+    ),
+    resources: new Map(
+      seedPolicies
+        .filter(({ scope }) => scope === "RESOURCE")
+        .map(({ resourceId, fields }) => [
+          resourceId,
+          policy("RESOURCE", resourceId, fields),
+        ]),
+    ),
   };
 }
 
@@ -125,7 +139,12 @@ function effectivePolicy(demo, serviceId, resourceId) {
     values[key] = source ? source.fields[key] : defaults[key];
     sources[key] = source?.scope ?? "DEFAULT";
   }
-  return { serviceId, resourceId, ...values, sources };
+  return effectiveBookingPolicySchema.parse({
+    serviceId,
+    resourceId,
+    ...values,
+    sources,
+  });
 }
 
 function send(response, status, body, headers = {}) {
@@ -237,13 +256,9 @@ export async function handleMockBookingPolicies(request, response) {
   if (method === "PUT" && endpoint === "/settings/resource-assignment") {
     if (!canEdit) return forbidden();
     const body = await readBody(request).catch(() => null);
-    if (
-      !isPolicyObject(body) ||
-      Object.keys(body).length !== 1 ||
-      !isAssignmentMode(body.mode)
-    )
-      return invalid();
-    demo.assignment = body.mode;
+    const assignment = resourceAssignmentSchema.safeParse(body);
+    if (!assignment.success) return invalid();
+    demo.assignment = assignment.data.mode;
     return send(response, 200, { mode: demo.assignment });
   }
 
@@ -277,14 +292,17 @@ export async function handleMockBookingPolicies(request, response) {
   if (!tenant && !catalog.some((item) => item.id === id)) return missing();
 
   const body = await readBody(request).catch(() => null);
-  if (!isPolicyFields(body, tenant)) return invalid();
+  const schema = tenant ? tenantPolicyFieldsSchema : overridePolicyFieldsSchema;
+  const replacement = schema.safeParse(body);
+  if (!replacement.success) return invalid();
+  const fields = replacement.data;
   const current = tenant ? demo.tenant : stored.get(id);
   const { deposit, depositRefundPolicy } =
     current?.fields ?? emptyPolicyFields(tenant);
   if (
-    body.deposit?.mode !== deposit?.mode ||
-    body.deposit?.value !== deposit?.value ||
-    body.depositRefundPolicy !== depositRefundPolicy
+    fields.deposit?.mode !== deposit?.mode ||
+    fields.deposit?.value !== deposit?.value ||
+    fields.depositRefundPolicy !== depositRefundPolicy
   ) {
     return problem(
       response,
@@ -294,7 +312,7 @@ export async function handleMockBookingPolicies(request, response) {
       "state_changed",
     );
   }
-  const saved = policy(scope, id, body, current?.id);
+  const saved = policy(scope, id, fields, current?.id);
   if (tenant) demo.tenant = saved;
   else stored.set(id, saved);
   return send(response, 200, saved);

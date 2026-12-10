@@ -4,7 +4,7 @@
 
 Construir el puerto append-only y persistencia del `AuditEvent` conceptual del [ERD](../../design-docs/erd.md#auditevent), que no tiene tabla física en el baseline. Registrar acciones administrativas y resolver [TEN-Q2](../../design-docs/tenancy.md#10-open-questions). El incidente de login es otro registro (BR-IAM-12); no crear pantallas ni endpoints de consulta.
 
-Este plan cierra el **tercer PR (PR3)** de AUD-01 en la rama `feat/87-administrative-audit`: migración y esquema `0009`, infraestructura `platform/audit`, composición explícita del `LoginIncidentSink` y el primer consumidor real de dueño (Catalog: cambio de precio de lista en `PATCH`). **No cierra el issue [#87](https://github.com/nanonoir/Agendoxa/issues/87)**; las acciones de IAM-01 y el resto de dueños de BR-AUD-01 pendientes del siguiente cuadro, consulta HTTP de auditoría y activación por defecto en `AppModule` quedan fuera de este corte.
+Este plan cierra el **tercer PR (PR3)** de AUD-01 en la rama `feat/87-administrative-audit`: migración y esquema `0012`, infraestructura `platform/audit`, composición explícita del `LoginIncidentSink` y el primer consumidor real de dueño (Catalog: cambio de precio de lista en `PATCH`). **No cierra el issue [#87](https://github.com/nanonoir/Agendoxa/issues/87)**; las acciones de IAM-01 y el resto de dueños de BR-AUD-01 pendientes del siguiente cuadro, consulta HTTP de auditoría y activación por defecto en `AppModule` quedan fuera de este corte.
 
 ## Ejecución y aceptación
 
@@ -46,7 +46,7 @@ No se actualizó GitHub, no se cerró el issue #87 ni se autorizó publicación 
 
 ### Implemented
 
-- Esquema y migración `0009_administrative-audit`: `audit_events` (tenant), `instance_audit_events` (operador global), enums de actor/canal, triggers append-only y restricciones sin payload libre.
+- Esquema y migración `0012_administrative-audit` (generada como `0009` y regenerada, con el mismo SQL, tras integrar `develop`; la evidencia fechada de este plan la nombra `0009`): `audit_events` (tenant), `instance_audit_events` (operador global), enums de actor/canal, triggers append-only y restricciones sin payload libre.
 - Módulo `platform/audit` (`AuditTrail`, escritura en `TransactionScope`, pruebas de contrato).
 - Frontera de operador reutilizando el executor transaccional de IAM-03 sin commits independientes.
 - `LoginIncidentSink` cableado en composición explícita de Identity: persistencia separada, deduplicación por episodio, escritura acotada fuera de la ruta de respuesta; sin endpoint HTTP de consulta ni vista frontend en este PR.
