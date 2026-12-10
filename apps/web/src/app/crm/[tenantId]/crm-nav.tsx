@@ -20,12 +20,14 @@ export type CrmNavSession = {
 export function CrmNav({
   base,
   showAgenda = false,
+  showBookings = false,
   showCustomers = false,
   showSettings = true,
   session,
 }: {
   base: string;
   showAgenda?: boolean;
+  showBookings?: boolean;
   showCustomers?: boolean;
   showSettings?: boolean;
   session?: CrmNavSession;
@@ -64,7 +66,7 @@ export function CrmNav({
         </div>
       ) : null}
       <nav aria-label="Secciones del CRM">
-        <ul className="mx-auto flex w-full max-w-3xl gap-1 px-2">
+        <ul className="mx-auto flex w-full max-w-3xl flex-wrap gap-x-1 px-2">
           <li>
             <NavLink href={base} active={segment === null}>
               Operación
@@ -74,6 +76,16 @@ export function CrmNav({
             <li>
               <NavLink href={`${base}/agenda`} active={segment === "agenda"}>
                 Agenda
+              </NavLink>
+            </li>
+          ) : null}
+          {showBookings ? (
+            <li>
+              <NavLink
+                href={`${base}/bookings`}
+                active={segment === "bookings"}
+              >
+                Reservas
               </NavLink>
             </li>
           ) : null}

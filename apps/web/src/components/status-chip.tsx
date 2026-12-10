@@ -24,6 +24,9 @@ const statuses: Record<
   EXPIRED: { label: "Vencido", className: "bg-status-completed" },
 };
 
+// The full label, for places that name a status without its chip.
+export const statusLabel = (status: BookingStatus) => statuses[status].label;
+
 export function StatusChip({
   status,
   compact = false,
