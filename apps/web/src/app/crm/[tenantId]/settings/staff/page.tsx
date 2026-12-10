@@ -1,14 +1,16 @@
-import { Suspense } from "react";
+import { Fragment, Suspense } from "react";
 import { notFound } from "next/navigation";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
+import { getIdentityStaffAccess } from "@/lib/api/identity-staff-access";
 import { getStaffAccess, staffMockEnabled } from "@/lib/api/mock-staff-access";
-import { updateStaffAccess } from "./staff-actions";
+import { isLegacyUnauthenticatedDemo } from "@/lib/api/session";
 import {
   DeactivateMembershipForm,
   MembershipRoleForm,
   RoleNameForm,
   RolePermissionsForm,
+  type StaffTarget,
 } from "./staff-forms";
 
 type Props = PageProps<"/crm/[tenantId]/settings/staff">;
@@ -16,7 +18,9 @@ const panel = "space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
 const item = "space-y-2 rounded-md border border-border bg-background p-3";
 
 export default function StaffPage({ params }: Props) {
-  if (!staffMockEnabled()) notFound();
+  // The explicit CFG-05 mock, or the real API behind the ACC-01 session. The
+  // other standalone demos have no session, so they have no staff screen.
+  if (!staffMockEnabled() && isLegacyUnauthenticatedDemo()) notFound();
   return (
     <>
       <SectionHeader title="Roles, permisos y membresías" />
@@ -37,7 +41,9 @@ async function StaffDetails({ params }: Pick<Props, "params">) {
   const { tenantId } = await params;
   let data;
   try {
-    data = await getStaffAccess(tenantId);
+    data = staffMockEnabled()
+      ? { ...(await getStaffAccess(tenantId)), expectedUserId: null }
+      : await getIdentityStaffAccess(tenantId);
   } catch (error) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
     if (status === 401 || status === 403) {
@@ -64,7 +70,13 @@ async function StaffDetails({ params }: Pick<Props, "params">) {
     );
   }
 
-  const { roles, permissions, memberships } = data;
+  const { roles, permissions, memberships, expectedUserId } = data;
+  const target = (command: StaffTarget["command"], id = ""): StaffTarget => ({
+    tenantId,
+    command,
+    id,
+    expectedUserId,
+  });
   const rolesById = new Map(roles.map((role) => [role.id, role]));
   const activeAdmins = memberships.filter(
     (member) =>
@@ -74,14 +86,12 @@ async function StaffDetails({ params }: Pick<Props, "params">) {
   const lastAdmin = activeAdmins.length === 1 ? activeAdmins[0].id : undefined;
 
   return (
-    <>
+    <Fragment key={expectedUserId ?? "mock"}>
       <section aria-labelledby="staff-roles" className={panel}>
         <h2 id="staff-roles" className="text-lg font-semibold">
           Roles
         </h2>
-        <RoleNameForm
-          action={updateStaffAccess.bind(null, tenantId, "createRole", "")}
-        />
+        <RoleNameForm target={target("createRole")} />
         <div className="grid gap-3">
           {roles.map((role) => {
             const protectedRole =
@@ -131,22 +141,12 @@ async function StaffDetails({ params }: Pick<Props, "params">) {
                     <div className="mt-2 grid gap-4">
                       <RoleNameForm
                         initialName={role.name}
-                        action={updateStaffAccess.bind(
-                          null,
-                          tenantId,
-                          "renameRole",
-                          role.id,
-                        )}
+                        target={target("renameRole", role.id)}
                       />
                       <RolePermissionsForm
                         catalog={permissions}
                         initialPermissions={role.permissions}
-                        action={updateStaffAccess.bind(
-                          null,
-                          tenantId,
-                          "savePermissions",
-                          role.id,
-                        )}
+                        target={target("savePermissions", role.id)}
                       />
                     </div>
                   </details>
@@ -196,20 +196,10 @@ async function StaffDetails({ params }: Pick<Props, "params">) {
                       <MembershipRoleForm
                         roleId={member.roleId}
                         roles={roles}
-                        action={updateStaffAccess.bind(
-                          null,
-                          tenantId,
-                          "setMemberRole",
-                          member.id,
-                        )}
+                        target={target("setMemberRole", member.id)}
                       />
                       <DeactivateMembershipForm
-                        action={updateStaffAccess.bind(
-                          null,
-                          tenantId,
-                          "deactivateMember",
-                          member.id,
-                        )}
+                        target={target("deactivateMember", member.id)}
                       />
                     </div>
                   </details>
@@ -219,6 +209,6 @@ async function StaffDetails({ params }: Pick<Props, "params">) {
           })}
         </div>
       </section>
-    </>
+    </Fragment>
   );
 }
