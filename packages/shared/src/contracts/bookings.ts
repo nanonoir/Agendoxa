@@ -254,12 +254,16 @@ const bookingChangeCauseSchema = z.enum([
   "CUSTOMER_REQUEST",
   "BUSINESS_OPERATIONAL",
 ]);
-const bookingChangeReasonSchema = z.string().min(1).max(500);
+const bookingChangeReasonSchema = boundedText(1, 500);
+const nonblankBookingChangeReasonSchema = boundedText(0, 500).refine(
+  (reason) => reason.trim().length > 0,
+  "A reason must contain at least one non-whitespace character",
+);
 const bookingChangeFields = {
   cause: bookingChangeCauseSchema,
   acceptLateConsequence: z.boolean().optional(),
   adminException: z
-    .strictObject({ reason: bookingChangeReasonSchema })
+    .strictObject({ reason: nonblankBookingChangeReasonSchema })
     .optional(),
   expectedSourceSlot: z
     .strictObject({
@@ -278,10 +282,7 @@ export const cancelBookingRequestSchema = z.discriminatedUnion("cause", [
   z.strictObject({
     ...bookingChangeFields,
     cause: z.literal("BUSINESS_OPERATIONAL"),
-    reason: bookingChangeReasonSchema.refine(
-      (reason) => reason.trim().length > 0,
-      "An operational cancellation requires a nonblank reason",
-    ),
+    reason: nonblankBookingChangeReasonSchema,
   }),
 ]);
 

@@ -244,17 +244,15 @@ export class ProblemDetailsFilter implements ExceptionFilter {
       exception instanceof SessionProblemException
         ? exception.problem
         : undefined;
-    const domainReason =
-      exception instanceof DomainProblemException
-        ? exception.reason
-        : undefined;
+    const domain =
+      exception instanceof DomainProblemException ? exception : undefined;
     const reason =
       (session && 'reason' in session ? session.reason : undefined) ??
       (exception instanceof RequestValidationException ||
       exception instanceof IdempotencyConflictException
         ? exception.reason
         : undefined) ??
-      domainReason ??
+      domain?.reason ??
       category.reason;
     if (session?.status === 429) {
       response.setHeader('Retry-After', session.retryAfterSeconds);
@@ -269,6 +267,10 @@ export class ProblemDetailsFilter implements ExceptionFilter {
       code: category.code,
       ...(reason ? { reason } : {}),
       requestId,
+      ...(domain?.reason === 'late_change_requires_acceptance' &&
+      domain.lateChange
+        ? { lateChange: domain.lateChange }
+        : {}),
       ...(exception instanceof RequestValidationException
         ? { errors: exception.issues }
         : {}),
