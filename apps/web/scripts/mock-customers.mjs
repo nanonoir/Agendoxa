@@ -11,6 +11,8 @@ import {
   removeRestrictionRequestSchema,
   restrictionListSchema,
   restrictionSchema,
+  SESSION_COOKIE_PROFILES,
+  tenantContextViewSchema,
   updateCustomerRequestSchema,
 } from "@agendoxa/shared";
 
@@ -25,6 +27,47 @@ const fixture = JSON.parse(
 );
 const customerPath =
   /^\/api\/v1\/tenants\/([^/]+)\/customers(?:\/([^/]+)(\/restrictions(?:\/current\/removal)?)?)?$/;
+const emptyTenantMePath = /^\/api\/v1\/tenants\/([^/]+)\/me$/;
+const NO_PERMISSION_TENANT_ID = "00000000-0000-4000-8000-000000000097";
+const CLUB_NORTE_TENANT_ID = "7e5d3c1b-9a8f-4e6d-8c4b-2a0f1e3d5c7b";
+const sessionCookiePrefix = `${SESSION_COOKIE_PROFILES.http.name}=`;
+const hasSessionCookie = (request) =>
+  (request.headers.cookie ?? "")
+    .split(";")
+    .some((pair) => pair.trim().startsWith(sessionCookiePrefix));
+
+// Second demo business from ACC-01 (`Club Norte`, Staff read-only). Shares
+// Lucía's phone to illustrate BR-CLI-02 tenant isolation with its own clean
+// customer record and history.
+const clubNorteCustomer = customerDetailSchema.parse({
+  id: "9d7e5c3a-1b2f-4a8c-9e0d-3c5a7b9e1f2d",
+  fullName: "Martín Sosa",
+  phone: fixture.customer.phone,
+  reminderPreference: "UNSET",
+  waitlistPreference: "UNSET",
+  deletionStatus: "NONE",
+  deletionDueAt: null,
+  currentRestriction: null,
+  indicators: {
+    noShowCount: 0,
+    lateCancellationCount: 0,
+    lateRescheduleCount: 0,
+    problematic: false,
+  },
+  createdAt: "2026-10-15T12:00:00Z",
+});
+
+const emptyTenantContext = tenantContextViewSchema.parse({
+  tenantId: fixture.emptyTenantId,
+  membershipId: "00000000-0000-4000-8000-000000001001",
+  role: {
+    id: "00000000-0000-4000-8000-000000001002",
+    name: "Admin",
+    systemKey: "ADMIN",
+  },
+  permissions: ["schedule.view", "customers.manage", "customers.restrict"],
+});
+
 const tenants = new Map([
   [
     fixture.tenantId,
@@ -49,6 +92,12 @@ const tenants = new Map([
     ),
   ],
   [fixture.emptyTenantId, new Map()],
+  [
+    CLUB_NORTE_TENANT_ID,
+    new Map([
+      [clubNorteCustomer.id, { customer: clubNorteCustomer, history: [] }],
+    ]),
+  ],
 ]);
 
 function send(response, status, body, isProblem = false) {
@@ -200,10 +249,24 @@ async function changeRestriction(request, response, entry, removing) {
 
 export async function handleMockCustomers(request, response) {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
+
+  const meMatch = emptyTenantMePath.exec(url.pathname);
+  if (
+    meMatch &&
+    request.method === "GET" &&
+    meMatch[1] === fixture.emptyTenantId &&
+    !hasSessionCookie(request)
+  ) {
+    return send(response, 200, emptyTenantContext);
+  }
+
   const match = customerPath.exec(url.pathname);
   if (!match) return false;
 
   const [, tenantId, customerId, restrictionPath] = match;
+  if (tenantId === NO_PERMISSION_TENANT_ID) {
+    return sendProblem(response, "missingPermission");
+  }
   const entries = tenants.get(tenantId);
   if (!entries) return sendProblem(response, "notFound");
 
