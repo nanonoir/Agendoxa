@@ -6,10 +6,11 @@ import {
 } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import type { BookingCreationRepository } from '../../../application/ports/booking-creation-repository.js';
+import type { ConversationalHoldWriter } from '../../../contracts/conversational-hold-writer.js';
 import { BookingChangeError } from '../../../contracts/booking-change-error.js';
 import { BookingSelectionError } from '../../../contracts/crm-booking-occupancy.js';
 
-export class DrizzleBookingCreationRepository implements BookingCreationRepository {
+export class DrizzleBookingCreationRepository implements BookingCreationRepository, ConversationalHoldWriter {
   async countFutureBookings(
     scope: TransactionScope,
     {
@@ -60,6 +61,36 @@ export class DrizzleBookingCreationRepository implements BookingCreationReposito
       .values({ ...input, status: 'CONFIRMED', origin: 'CRM' })
       .returning({ id: bookings.id });
     return booking.id;
+  }
+
+  async insertHold(
+    scope: TransactionScope,
+    { acquiredAt, ...input }: Parameters<ConversationalHoldWriter['insertHold']>[1],
+  ): Promise<string> {
+    const [booking] = await tenantTransactionOf(scope, input.tenantId)
+      .insert(bookings)
+      .values({
+        ...input,
+        status: 'HOLD',
+        origin: 'WHATSAPP',
+        requiredDeposit: '0.00',
+        createdAt: acquiredAt,
+        updatedAt: acquiredAt,
+      })
+      .returning({ id: bookings.id });
+    return booking.id;
+  }
+
+  async appendHoldCreated(
+    scope: TransactionScope,
+    input: Parameters<ConversationalHoldWriter['appendHoldCreated']>[1],
+  ): Promise<void> {
+    await tenantTransactionOf(scope, input.tenantId).insert(bookingEvents).values({
+      ...input,
+      eventType: 'CREATED',
+      toStatus: 'HOLD',
+      actorKind: 'CUSTOMER',
+    });
   }
 
   async insertBookingClaim(
