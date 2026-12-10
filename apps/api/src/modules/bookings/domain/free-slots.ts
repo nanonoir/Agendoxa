@@ -2,6 +2,25 @@ import { Temporal } from 'temporal-polyfill/implementation';
 
 const SLOT_STEP_MINUTES = 15;
 const MILLISECONDS_PER_MINUTE = 60_000;
+
+export function minutesToMilliseconds(minutes: number): number {
+  return minutes * MILLISECONDS_PER_MINUTE;
+}
+
+export function earliestBookingStart(now: number, leadMinutes: number): number {
+  return now + minutesToMilliseconds(leadMinutes);
+}
+
+export function bookingTimingRefusal(
+  start: number,
+  now: number,
+  leadMinutes: number,
+) {
+  if (start < now) return 'slot_in_past';
+  if (start < earliestBookingStart(now, leadMinutes))
+    return 'booking_lead_not_met';
+  return null;
+}
 const EARLIEST_QUERY_INSTANT = Date.parse('0001-01-01T00:00:00Z');
 const LATEST_QUERY_INSTANT = Date.parse('9999-12-31T23:59:59.999Z');
 
@@ -50,6 +69,30 @@ interface Interval {
   readonly endAt: Date;
 }
 
+export function coversOpenHours(
+  start: number,
+  end: number,
+  windows: readonly Interval[],
+  first = 0,
+): boolean {
+  let coveredUntil = start;
+  for (let index = first; index < windows.length; index++) {
+    const window = windows[index];
+    if (window.startAt.getTime() > coveredUntil) break;
+    coveredUntil = Math.max(coveredUntil, window.endAt.getTime());
+    if (coveredUntil >= end) return true;
+  }
+  return false;
+}
+
+export function intervalOverlaps(
+  start: number,
+  end: number,
+  interval: Interval,
+): boolean {
+  return interval.startAt.getTime() < end && interval.endAt.getTime() > start;
+}
+
 export function findResourceSlots({
   starts,
   windows,
@@ -78,8 +121,7 @@ export function findResourceSlots({
     const window = windows[windowIndex];
     if (!window) break;
     const endAt = startAt + duration;
-    if (startAt < window.startAt.getTime() || endAt > window.endAt.getTime())
-      continue;
+    if (!coversOpenHours(startAt, endAt, windows, windowIndex)) continue;
 
     while (
       claims[claimIndex] &&
@@ -88,7 +130,7 @@ export function findResourceSlots({
       claimIndex++;
     }
     const claim = claims[claimIndex];
-    if (claim && claim.startAt.getTime() < endAt) continue;
+    if (claim && intervalOverlaps(startAt, endAt, claim)) continue;
     result.push({ startAt, endAt });
   }
   return result;

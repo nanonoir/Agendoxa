@@ -1,10 +1,10 @@
+import type { BookingClaimPreparer } from '../../../modules/bookings/contracts/booking-claim-preparer.js';
+import { BookingChangeError } from '../../../modules/bookings/contracts/booking-change-error.js';
 import {
   BookingSelectionError,
+  type ConfirmedCrmBookingTerms,
   type CrmBookingOccupancy,
-  type PreparedNoDepositCrmBooking,
 } from '../../../modules/bookings/contracts/crm-booking-occupancy.js';
-import { BookingChangeError } from '../../../modules/bookings/contracts/booking-change-error.js';
-import type { EffectiveBookingPolicyReader } from '../../../modules/catalog/contracts/effective-booking-policy-reader.js';
 import type {
   PermissionChecker,
   TenantContext,
@@ -16,26 +16,22 @@ import type {
 
 export interface CrmBookingPreparation {
   booking: Omit<
-    PreparedNoDepositCrmBooking,
-    | 'endAt'
-    | 'blockedException'
-    | 'noticeSnapshot'
-    | 'depositRefundPolicySnapshot'
-  >;
-  serviceDurationMinutes: number;
+    ConfirmedCrmBookingTerms,
+    'blockedException' | 'noticeSnapshot' | 'depositRefundPolicySnapshot'
+  > & {
+    resourceId: string | null;
+    startAt: Date;
+  };
   customerRestriction: 'NONE' | 'BLOCKED' | 'FULL_PREPAYMENT';
   acknowledgeBlockedCustomer?: boolean;
 }
-
-const minuteInMs = 60_000;
 
 export class CreatePreparedCrmBooking {
   constructor(
     private readonly permissions: PermissionChecker,
     private readonly transactions: TransactionRunner,
     private readonly occupancy: CrmBookingOccupancy,
-    private readonly policies: EffectiveBookingPolicyReader,
-    private readonly clock: () => Date = () => new Date(),
+    private readonly claims: BookingClaimPreparer,
   ) {}
 
   /** The trusted caller resolves business facts on the supplied transaction scope. */
@@ -59,43 +55,45 @@ export class CreatePreparedCrmBooking {
         throw new BookingChangeError('deposit_required');
       }
 
-      const { booking } = facts;
-      const result = await this.policies.read(scope, {
-        tenantId: context.tenantId,
-        serviceId: booking.serviceId,
-        resourceId: booking.resourceId,
-      });
-      if (result.kind === 'selection_rejected') {
-        throw new BookingSelectionError(result.reason);
-      }
-      const { policy } = result;
-      if (policy.deposit.mode !== 'DISABLED') {
-        throw new BookingChangeError('deposit_required');
+      const { resourceId, startAt, ...terms } = facts.booking;
+      const claim = await this.claims.prepare(
+        scope,
+        { kind: 'crm', context },
+        terms.customerId,
+        {
+          serviceId: terms.serviceId,
+          resource:
+            resourceId === null
+              ? { mode: 'ANY' }
+              : { mode: 'SPECIFIC', resourceId },
+          startAt,
+        },
+        { requireNoDeposit: true },
+      );
+      if (claim.kind === 'refused') {
+        switch (claim.reason) {
+          case 'inactive_service':
+          case 'inactive_resource':
+          case 'incompatible_resource':
+          case 'not_found':
+            throw new BookingSelectionError(claim.reason);
+          case 'invalid_query':
+            throw new BookingSelectionError('not_found');
+          default:
+            throw new BookingChangeError(claim.reason);
+        }
       }
 
-      const now = this.clock();
-      const start = booking.startAt.getTime();
-      if (start < now.getTime()) throw new BookingChangeError('slot_in_past');
-      if (start < now.getTime() + policy.bookingLeadMinutes * minuteInMs) {
-        throw new BookingChangeError('booking_lead_not_met');
-      }
-      const endAt = new Date(start + facts.serviceDurationMinutes * minuteInMs);
       return this.occupancy.execute(
         scope,
         context,
         {
-          ...booking,
-          endAt,
+          ...terms,
           blockedException: blocked,
-          noticeSnapshot: policy.noticeMinutes,
-          depositRefundPolicySnapshot: policy.depositRefundPolicy,
+          noticeSnapshot: claim.terms.noticeSnapshot,
+          depositRefundPolicySnapshot: claim.terms.depositRefundPolicySnapshot,
         },
-        {
-          futureBookings:
-            policy.futureBookingLimit === null
-              ? null
-              : { limit: policy.futureBookingLimit, now },
-        },
+        claim,
       );
     });
   }
