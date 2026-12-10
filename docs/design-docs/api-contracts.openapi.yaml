@@ -4720,6 +4720,16 @@ components:
     CancelBookingRequest:
       type: object
       required: [cause]
+      if:
+        properties:
+          cause:
+            const: BUSINESS_OPERATIONAL
+      then:
+        required: [reason]
+        properties:
+          reason:
+            type: string
+            pattern: '\S'
       properties:
         cause:
           type: string

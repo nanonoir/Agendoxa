@@ -197,10 +197,21 @@ const bookingChangeFields = {
     .optional(),
 };
 
-export const cancelBookingRequestSchema = z.strictObject({
-  ...bookingChangeFields,
-  reason: bookingChangeReasonSchema.nullable().optional(),
-});
+export const cancelBookingRequestSchema = z.discriminatedUnion("cause", [
+  z.strictObject({
+    ...bookingChangeFields,
+    cause: z.literal("CUSTOMER_REQUEST"),
+    reason: bookingChangeReasonSchema.nullable().optional(),
+  }),
+  z.strictObject({
+    ...bookingChangeFields,
+    cause: z.literal("BUSINESS_OPERATIONAL"),
+    reason: bookingChangeReasonSchema.refine(
+      (reason) => reason.trim().length > 0,
+      "An operational cancellation requires a nonblank reason",
+    ),
+  }),
+]);
 
 export const rescheduleBookingRequestSchema = z.strictObject({
   ...bookingChangeFields,

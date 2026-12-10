@@ -568,6 +568,33 @@
           "requestedAt": "2026-12-15T12:30:00Z"
         }
       }
+    },
+    "operationalMissingReason": {
+      "schema": "CancelBookingRequest",
+      "value": {
+        "cause": "BUSINESS_OPERATIONAL"
+      }
+    },
+    "operationalEmptyReason": {
+      "schema": "CancelBookingRequest",
+      "value": {
+        "cause": "BUSINESS_OPERATIONAL",
+        "reason": ""
+      }
+    },
+    "operationalBlankReason": {
+      "schema": "CancelBookingRequest",
+      "value": {
+        "cause": "BUSINESS_OPERATIONAL",
+        "reason": " \t  "
+      }
+    },
+    "operationalNullReason": {
+      "schema": "CancelBookingRequest",
+      "value": {
+        "cause": "BUSINESS_OPERATIONAL",
+        "reason": null
+      }
     }
   }
 }

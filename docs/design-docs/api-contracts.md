@@ -514,7 +514,7 @@ CRM access requires an active tenant membership and `schedule.view`. A missing/f
 
 **`POST /bookings/{id}/cancel` — CU-08.**
 
-- **Input:** `cause` (`CUSTOMER_REQUEST` or `BUSINESS_OPERATIONAL`); `reason`, required for a business cause (`400` otherwise, BR-CAN-06); `acceptLateConsequence`; optional `adminException`.
+- **Input:** `cause` (`CUSTOMER_REQUEST` or `BUSINESS_OPERATIONAL`); `reason`, required for a business cause and must contain at least one non-whitespace character (`400` otherwise, BR-CAN-06); `acceptLateConsequence`; optional `adminException`.
 - **Allowed from** `HOLD`, `PENDING_PAYMENT_REVIEW` and `CONFIRMED`, including partial-deposit waiting; any other status returns `409 state_changed`. Cancelling a `HOLD` from the CRM follows the proposal in [INV §2.1](../product-specs/uc-03/invariants.md#21-allowed-transitions).
 - **Late changes:** a customer-requested cancellation inside the notice window needs `acceptLateConsequence: true` or an Admin exception; otherwise `422 late_change_requires_acceptance` with the `lateChange` details. The executed change records one late cancellation (BR-CLI-12). A business-caused cancellation never counts as a late change.
 - **Effects:** releases the slot at once and suppresses reminders, while any review or refund continues separately (BR-CAN-04); never moves money. The response is the cancelled `BookingDetail`, composed after the commit because its deposit fields need `payments` facts ([API-DM-25](#api-dm-25-a-response-carries-another-owners-facts-only-if-it-is-composed-above-the-owners)).
