@@ -8,11 +8,16 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
+import {
+  HTTP_IDEMPOTENCY,
+  type IdempotentCommand,
+} from '../src/platform/http/idempotency/index.js';
 import { CANCELLATION_REQUEST_CONTEXT } from '../src/workflows/adapters/in/http/booking-cancellation.controller.js';
 import { BookingRescheduleController } from '../src/workflows/adapters/in/http/booking-reschedule.controller.js';
 import { BookingMutationRefused } from '../src/workflows/application/use-cases/recorded-booking-change.js';
 import { RescheduleBooking } from '../src/workflows/application/use-cases/reschedule-booking.js';
 import { memberContext } from './doubles/tenant-context.double.js';
+import { RecordingTransactionRunner } from './doubles/transaction-runner.double.js';
 
 const fixtures = JSON.parse(
   readFileSync(
@@ -38,14 +43,38 @@ const command = {
   expectedSourceSlot,
 };
 
-describe('test-only CRM reschedule route', () => {
+describe('CRM reschedule HTTP contract', () => {
   let app: INestApplication<App>;
-  const executeCrm = vi.fn<RescheduleBooking['executeCrm']>();
+  const executeCrm = vi.fn<RescheduleBooking['executeCrmInScope']>();
+  const transactions = new RecordingTransactionRunner();
   beforeAll(async () => {
     const module = await Test.createTestingModule({
       controllers: [BookingRescheduleController],
       providers: [
-        { provide: RescheduleBooking, useValue: { executeCrm } },
+        {
+          provide: RescheduleBooking,
+          useValue: {
+            executeCrmInScope: executeCrm,
+            requireCrmReschedule: () => Promise.resolve(),
+            requireCrmRescheduleInScope: () => Promise.resolve(),
+          },
+        },
+        {
+          provide: HTTP_IDEMPOTENCY,
+          useValue: {
+            async execute(command: IdempotentCommand) {
+              await command.authorize();
+              expect(command.request.key).toBe('reschedule-test-example');
+              return transactions.runInTenant(
+                command.context.tenantId,
+                async (scope) => {
+                  await command.authorizeInScope(scope);
+                  return command.run(scope);
+                },
+              );
+            },
+          },
+        },
         {
           provide: CANCELLATION_REQUEST_CONTEXT,
           useValue: { resolve: async () => member },
@@ -71,6 +100,7 @@ describe('test-only CRM reschedule route', () => {
       .expect('Cache-Control', 'no-store');
     expect(response.body).toEqual(result);
     expect(executeCrm).toHaveBeenLastCalledWith(
+      expect.any(Object),
       member,
       result.booking.booking.id,
       command,
@@ -114,8 +144,10 @@ describe('test-only CRM reschedule route', () => {
     expect(executeCrm).not.toHaveBeenCalled();
   });
 
-  it('leaves the production AppModule route unavailable', async () => {
-    const module = await Test.createTestingModule({ imports: [AppModule] })
+  it('keeps reschedule disabled without runtime Identity configuration', async () => {
+    const module = await Test.createTestingModule({
+      imports: [AppModule.register(null)],
+    })
       .overrideProvider(DATABASE_CONNECTION)
       .useValue({ close: () => Promise.resolve() })
       .compile();

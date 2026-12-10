@@ -82,8 +82,12 @@ export class ReadBookings implements BookingReads {
     return { items: items.map(({ record }) => record), nextCursor };
   }
 
-  get(context: TenantContext, id: string, scope?: TransactionScope) {
-    return this.repository.find(context.tenantId, id, scope);
+  get(context: TenantContext, id: string) {
+    return this.repository.find(context.tenantId, id);
+  }
+
+  getInScope(scope: TransactionScope, tenantId: string, id: string) {
+    return this.repository.find(tenantId, id, scope);
   }
 
   listForAgenda(context: TenantContext, selection: AgendaBookingSelection) {

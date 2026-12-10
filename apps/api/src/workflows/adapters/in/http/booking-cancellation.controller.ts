@@ -16,10 +16,10 @@ import {
   type BookingDetail,
 } from '@agendoxa/shared';
 import type { Request } from 'express';
+import { describeBookingMutation } from '../../../../modules/bookings/adapters/in/http/describe-booking-mutation.js';
 import type { TenantContext } from '../../../../platform/context/tenant-context.js';
 import { DomainProblemException } from '../../../../platform/http/domain-problem.js';
 import {
-  describeRequest,
   HTTP_IDEMPOTENCY,
   type HttpIdempotency,
 } from '../../../../platform/http/idempotency/index.js';
@@ -96,9 +96,7 @@ export class BookingCancellationController {
         context,
         operation: 'bookings.cancel',
         get request() {
-          const { key, target } = describeRequest(request);
-          // The route template is shared by all bookings.
-          return { key, target: JSON.stringify([target, bookingId]) };
+          return describeBookingMutation(request, bookingId);
         },
         payload: body,
         authorize: () => this.command.requireCrmCancellation(context),

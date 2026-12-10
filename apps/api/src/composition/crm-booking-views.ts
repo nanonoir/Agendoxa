@@ -1,4 +1,8 @@
-import { customers, type DatabaseConnection } from '@agendoxa/database';
+import {
+  customers,
+  tenants,
+  type DatabaseConnection,
+} from '@agendoxa/database';
 import type {
   BookingDetail,
   BookingListQuery,
@@ -40,9 +44,31 @@ export class CrmBookingViews {
     bookingId: string,
     scope?: TransactionScope,
   ): Promise<BookingDetail> {
-    const record = await this.bookings.get(context, bookingId, scope);
+    const { tenantId } = context;
+    const record = scope
+      ? await this.bookings.getInScope(scope, tenantId, bookingId)
+      : await this.bookings.get(context, bookingId);
+    return this.detail(tenantId, record, scope);
+  }
+
+  async read(scope: TransactionScope, tenantId: string, bookingId: string) {
+    const record = await this.bookings.getInScope(scope, tenantId, bookingId);
+    const booking = await this.detail(tenantId, record, scope);
+    const [tenant] = await tenantTransactionOf(scope, tenantId)
+      .select({ currency: tenants.currency })
+      .from(tenants)
+      .where(eq(tenants.id, tenantId));
+    if (!tenant) throw new Error('Booking tenant is missing');
+    return { booking, currency: tenant.currency };
+  }
+
+  private async detail(
+    tenantId: string,
+    record: BookingReadRecord | null,
+    scope?: TransactionScope,
+  ): Promise<BookingDetail> {
     if (!record) throw new NotFoundException();
-    const [booking] = await this.summaries(context.tenantId, [record], scope);
+    const [booking] = await this.summaries(tenantId, [record], scope);
     return {
       booking: booking!,
       attendeePhone: record.attendeePhone,

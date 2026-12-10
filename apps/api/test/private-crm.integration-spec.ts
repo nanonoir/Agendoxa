@@ -21,6 +21,7 @@ import {
   bookingEventListSchema,
   bookingPageSchema,
   freeSlotListSchema,
+  rescheduleResultSchema,
   resourceWindowsSchema,
   sessionViewSchema,
 } from '@agendoxa/shared';
@@ -77,6 +78,18 @@ const base = (tenantId: string) => `/api/v1/tenants/${tenantId}`;
 const detail = (data: typeof a) =>
   `${base(data.tenantId)}/bookings/${data.bookingId}`;
 const cancel = (data: typeof a) => `${detail(data)}/cancel`;
+const changeRoutes = [
+  ['cancel', cancelBody],
+  [
+    'reschedule',
+    { cause: 'CUSTOMER_REQUEST', startAt: at('11:00').toISOString() },
+  ],
+  ['outcome', { outcome: 'COMPLETED' }],
+  [
+    'outcome-correction',
+    { outcome: 'NO_SHOW', reason: 'Asistencia verificada' },
+  ],
+] as const;
 const reads = [
   [
     `${base(a.tenantId)}/free-slots`,
@@ -114,7 +127,6 @@ describe('private CRM routes through the runtime composition', () => {
       serviceId,
       resourceId,
       customerId,
-      bookingId,
       label,
     } = data;
     await db.insert(tenants).values({
@@ -167,6 +179,18 @@ describe('private CRM routes through the runtime composition', () => {
     await db
       .insert(customers)
       .values({ id: customerId, tenantId, fullName: `Customer ${label}` });
+    await seedBooking(data, at('10:00'), at('10:30'));
+  }
+
+  async function seedBooking(data: typeof a, startAt: Date, endAt: Date) {
+    const {
+      tenantId,
+      bookingId,
+      customerId,
+      serviceId,
+      resourceId,
+      membershipId,
+    } = data;
     await db.insert(bookings).values({
       id: bookingId,
       tenantId,
@@ -183,8 +207,8 @@ describe('private CRM routes through the runtime composition', () => {
       tenantId,
       bookingId,
       resourceId,
-      startAt: at('10:00'),
-      endAt: at('10:30'),
+      startAt,
+      endAt,
     });
     await db.insert(bookingEvents).values({
       tenantId,
@@ -211,10 +235,6 @@ describe('private CRM routes through the runtime composition', () => {
     await admin.pool.query(`CREATE DATABASE "${databaseName}"`);
     created = true;
     await migrate(db, { migrationsFolder });
-    // RES-05 owns 0015. Seed the pending reference row in this disposable DB.
-    await pool.query(
-      "INSERT INTO permissions (key, description, is_delegable) VALUES ('bookings.cancel', 'Cancel bookings', true) ON CONFLICT (key) DO NOTHING",
-    );
     const credentialRef = await hash(password, 12);
     await seed(a, credentialRef);
     await seed(b, credentialRef);
@@ -340,34 +360,38 @@ describe('private CRM routes through the runtime composition', () => {
     ).toEqual([b.bookingId]);
   });
 
-  it('checks Origin, cookie session, CSRF, permission and key before cancellation', async () => {
-    const key = randomUUID();
-    const mutate = () =>
-      api().post(cancel(a)).set('Idempotency-Key', key).send(cancelBody);
-    const badOrigin = await mutate()
-      .set(sessionA)
-      .set('Origin', 'http://other.example.test')
-      .expect(403);
-    expect(badOrigin.body).toMatchObject({ reason: 'origin_not_allowed' });
-    const anonymous = await mutate().set('Origin', origin).expect(401);
-    expect(anonymous.body).toMatchObject({ reason: 'session_required' });
-    const badCsrf = await mutate()
-      .set('Cookie', sessionA.Cookie)
-      .set('Origin', origin)
-      .expect(403);
-    expect(badCsrf.body).toMatchObject({ reason: 'csrf_token_invalid' });
-    const limited = await mutate()
-      .set(sessionB)
-      .set('Origin', origin)
-      .expect(403);
-    expect(limited.body).toMatchObject({ reason: 'missing_permission' });
-    await api()
-      .post(cancel(a))
-      .set(sessionA)
-      .set('Origin', origin)
-      .send(cancelBody)
-      .expect(400);
-  });
+  it.each(changeRoutes)(
+    'checks Origin, session, CSRF, role grant and key for %s',
+    async (action, body) => {
+      const path = `${detail(a)}/${action}`;
+      const key = randomUUID();
+      const mutate = () =>
+        api().post(path).set('Idempotency-Key', key).send(body);
+      const badOrigin = await mutate()
+        .set(sessionA)
+        .set('Origin', 'http://other.example.test')
+        .expect(403);
+      expect(badOrigin.body).toMatchObject({ reason: 'origin_not_allowed' });
+      const anonymous = await mutate().set('Origin', origin).expect(401);
+      expect(anonymous.body).toMatchObject({ reason: 'session_required' });
+      const badCsrf = await mutate()
+        .set('Cookie', sessionA.Cookie)
+        .set('Origin', origin)
+        .expect(403);
+      expect(badCsrf.body).toMatchObject({ reason: 'csrf_token_invalid' });
+      const limited = await mutate()
+        .set(sessionB)
+        .set('Origin', origin)
+        .expect(403);
+      expect(limited.body).toMatchObject({ reason: 'missing_permission' });
+      await api()
+        .post(path)
+        .set(sessionA)
+        .set('Origin', origin)
+        .send(body)
+        .expect(400);
+    },
+  );
 
   it('preserves the booking problem on each refused cancellation', async () => {
     const key = randomUUID();
@@ -387,6 +411,46 @@ describe('private CRM routes through the runtime composition', () => {
         .expect(409);
       expect(response.body).toMatchObject({ reason: 'state_changed' });
     }
+  });
+
+  it('delegates rescheduling while keeping Admin exceptions and replay authorization separate', async () => {
+    const grant = await pool.query(
+      `INSERT INTO role_permissions (tenant_id, role_id, permission_id)
+       SELECT m.tenant_id, m.role_id, p.id
+       FROM tenant_memberships m CROSS JOIN permissions p
+       WHERE m.id = $1 AND p.key = 'bookings.reschedule'`,
+      [viewerMembership],
+    );
+    expect(grant.rowCount).toBe(1);
+    const headers = {
+      ...sessionB,
+      Origin: origin,
+      'Idempotency-Key': randomUUID(),
+    };
+    const body = {
+      cause: 'CUSTOMER_REQUEST',
+      startAt: at('10:00').toISOString(),
+    };
+    const submit = () =>
+      api()
+        .post(`${detail(a)}/reschedule`)
+        .set(headers);
+    try {
+      const denied = await submit()
+        .send({ ...body, adminException: { reason: 'Excepción solicitada' } })
+        .expect(403);
+      expect(denied.body).toMatchObject({ reason: 'admin_only' });
+      await submit().send(body).expect(200);
+    } finally {
+      await pool.query(
+        `DELETE FROM role_permissions rp USING tenant_memberships m, permissions p
+         WHERE m.id = $1 AND p.key = 'bookings.reschedule'
+           AND (rp.tenant_id, rp.role_id, rp.permission_id) = (m.tenant_id, m.role_id, p.id)`,
+        [viewerMembership],
+      );
+    }
+    const revoked = await submit().send(body).expect(403);
+    expect(revoked.body).toMatchObject({ reason: 'missing_permission' });
   });
 
   it('preserves the late-change notice before accepting a cancellation', async () => {
@@ -423,12 +487,18 @@ describe('private CRM routes through the runtime composition', () => {
     }
   });
 
-  it('commits the cancellation, replays the same body and binds the key to the booking', async () => {
+  it('denies cancellation without a role grant and replays the migrated ADMIN cancellation', async () => {
     const headers = {
       ...sessionA,
       Origin: origin,
       'Idempotency-Key': randomUUID(),
     };
+    const denied = await api()
+      .post(cancel(a))
+      .set({ ...headers, ...sessionB })
+      .send(cancelBody)
+      .expect(403);
+    expect(denied.body).toMatchObject({ reason: 'missing_permission' });
     const response = await api()
       .post(cancel(a))
       .set(headers)
@@ -466,6 +536,83 @@ describe('private CRM routes through the runtime composition', () => {
       .from(slotClaims)
       .where(eq(slotClaims.bookingId, a.bookingId));
     expect(claim?.status).toBe('CLOSED');
+  });
+
+  it('reschedules for ADMIN and replays the original source and destination', async () => {
+    const headers = {
+      ...sessionB,
+      Origin: origin,
+      'Idempotency-Key': randomUUID(),
+    };
+    const path = `${detail(b)}/reschedule`;
+    const body = {
+      cause: 'CUSTOMER_REQUEST',
+      expectedSourceSlot: {
+        resourceId: b.resourceId,
+        startAt: at('10:00').toISOString(),
+      },
+      startAt: at('11:00').toISOString(),
+    };
+    const submit = () => api().post(path).set(headers).send(body);
+    const first = await submit()
+      .expect(200)
+      .expect('Cache-Control', 'no-store');
+    const result = rescheduleResultSchema.parse(first.body);
+    expect(result.previousSlot.startAt).toBe(at('10:00').toISOString());
+    expect(result.booking.booking.startAt).toBe(body.startAt);
+    expect((await submit().expect(200)).body).toEqual(result);
+    const events = await db
+      .select()
+      .from(bookingEvents)
+      .where(eq(bookingEvents.bookingId, b.bookingId));
+    expect(
+      events.filter(({ eventType }) => eventType === 'RESCHEDULED'),
+    ).toHaveLength(1);
+  });
+
+  it('records and corrects an outcome for ADMIN, replaying each original result', async () => {
+    const match = { ...b, bookingId: randomUUID() };
+    const start = new Date(Date.now() - 2 * 60 * 60_000);
+    await seedBooking(match, start, new Date(start.getTime() + 30 * 60_000));
+    // The two endpoints have different permissions and operation identities.
+    const headers = {
+      ...sessionB,
+      Origin: origin,
+      'Idempotency-Key': randomUUID(),
+    };
+    const record = () =>
+      api()
+        .post(`${detail(match)}/outcome`)
+        .set(headers)
+        .send({ outcome: 'COMPLETED' });
+    const correct = () =>
+      api()
+        .post(`${detail(match)}/outcome-correction`)
+        .set(headers)
+        .send({ outcome: 'NO_SHOW', reason: 'Asistencia verificada' });
+    const recorded = bookingDetailSchema.parse(
+      (await record().expect(200)).body,
+    );
+    expect(recorded.booking.status).toBe('COMPLETED');
+    const corrected = bookingDetailSchema.parse(
+      (await correct().expect(200)).body,
+    );
+    expect(corrected.booking.status).toBe('NO_SHOW');
+    expect((await record().expect(200)).body).toEqual(recorded);
+    expect((await correct().expect(200)).body).toEqual(corrected);
+    const events = await db
+      .select()
+      .from(bookingEvents)
+      .where(eq(bookingEvents.bookingId, match.bookingId));
+    expect(events).toHaveLength(3);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        fromStatus: 'COMPLETED',
+        toStatus: 'NO_SHOW',
+        reason: 'Asistencia verificada',
+        actorMembershipId: b.membershipId,
+      }),
+    );
   });
 
   it('rejects a revoked membership with an otherwise valid session', async () => {

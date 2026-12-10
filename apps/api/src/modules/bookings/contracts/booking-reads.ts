@@ -54,10 +54,11 @@ export interface BookingReads {
     items: readonly BookingReadRecord[];
     nextCursor: string | null;
   }>;
-  get(
-    context: TenantContext,
+  get(context: TenantContext, id: string): Promise<BookingReadRecord | null>;
+  getInScope(
+    scope: TransactionScope,
+    tenantId: string,
     id: string,
-    scope?: TransactionScope,
   ): Promise<BookingReadRecord | null>;
   listForAgenda(
     context: TenantContext,
