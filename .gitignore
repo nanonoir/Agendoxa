@@ -30,3 +30,8 @@ next-env.d.ts
 
 # Artefactos locales de la sesión manual de validación de mensajería (sesión y evidencias)
 scripts/messaging-validation/.runtime/
+
+# Playwright (apps/web/e2e): resultados, trazas y sesión demo guardada
+test-results/
+playwright-report/
+apps/web/playwright/.auth/
