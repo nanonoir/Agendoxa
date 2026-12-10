@@ -108,8 +108,8 @@ async function BookingsContent({ params, searchParams }: Props) {
         <h2 id="bookings-results" className="sr-only">
           Resultados
         </h2>
-        <BookingCards items={items} />
-        <BookingTable items={items} />
+        <BookingCards items={items} base={base} />
+        <BookingTable items={items} base={base} />
         {filters.cursor || nextCursor ? (
           <nav
             aria-label="Páginas de reservas"
@@ -269,15 +269,22 @@ function Attendee({ booking }: { booking: BookingSummary }) {
   ) : null;
 }
 
-// Mobile: one card per booking.
-// TODO(OPE-02 PR 3b): link the card to its detail again once the detail
-// route exists; until then nothing here looks or acts clickable.
-function BookingCards({ items }: { items: BookingSummary[] }) {
+// Mobile: one card per booking, the whole card links to its detail.
+function BookingCards({
+  items,
+  base,
+}: {
+  items: BookingSummary[];
+  base: string;
+}) {
   return (
     <ul className="space-y-2 md:hidden">
       {items.map((booking) => (
         <li key={booking.id}>
-          <div className="space-y-1 rounded-lg border border-border bg-surface p-4">
+          <Link
+            href={`${base}/${booking.id}`}
+            className="press block space-y-1 rounded-lg border border-border bg-surface p-4 hover:border-accent"
+          >
             <span className="flex items-start justify-between gap-2">
               <span className="font-mono text-sm">
                 {bookingDay(booking.startAt, BOOKINGS_TIMEZONE)} ·{" "}
@@ -294,17 +301,21 @@ function BookingCards({ items }: { items: BookingSummary[] }) {
             <span className="block text-sm text-muted wrap-break-word">
               {booking.service.name} · {booking.resource.name}
             </span>
-          </div>
+          </Link>
         </li>
       ))}
     </ul>
   );
 }
 
-// Desktop: a table.
-// TODO(OPE-02 PR 3b): link the date and time cell to the detail again once
-// the detail route exists.
-function BookingTable({ items }: { items: BookingSummary[] }) {
+// Desktop: a table; the date and time cell links to the detail.
+function BookingTable({
+  items,
+  base,
+}: {
+  items: BookingSummary[];
+  base: string;
+}) {
   const head = "px-3 py-2 text-left text-xs font-medium text-muted";
   const cell = "px-3 py-3 align-top wrap-break-word";
   return (
@@ -333,14 +344,20 @@ function BookingTable({ items }: { items: BookingSummary[] }) {
       </thead>
       <tbody>
         {items.map((booking) => (
-          <tr key={booking.id} className="border-b border-border last:border-0">
+          <tr
+            key={booking.id}
+            className="border-b border-border last:border-0 hover:bg-background"
+          >
             <td className={cell}>
-              <span className="font-mono font-medium">
+              <Link
+                href={`${base}/${booking.id}`}
+                className="font-mono font-medium underline-offset-4 hover:underline"
+              >
                 {bookingDay(booking.startAt, BOOKINGS_TIMEZONE)}
                 <span className="block whitespace-nowrap">
                   {bookingTimes(booking, BOOKINGS_TIMEZONE)}
                 </span>
-              </span>
+              </Link>
             </td>
             <td className={cell}>
               {who(booking)}
