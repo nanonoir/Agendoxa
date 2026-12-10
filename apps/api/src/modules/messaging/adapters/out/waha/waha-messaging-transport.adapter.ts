@@ -3,8 +3,8 @@
 // so outbound adapters never import `authenticated-webhook-ingress.factory.js`.
 //
 // Invariants:
-// - `capabilities.nativeHumanDetection` stays `'unqualified'` until live
-//   INT-Q-05 evidence is explicitly approved (D5-A).
+// - `capabilities.nativeHumanDetection` is `'qualified'` after live INT-Q-05 Q4
+//   qualification (31/31 turns, 0% ambiguity/FP/FN) and explicit approval (2026-12-09).
 // - Zero automatic retries, zero rerouting across connections/providers, and
 //   zero reply suppression inside transport.
 // - Conservative `rejected` vs `unknown` classification on `sendText`: never
@@ -205,8 +205,9 @@ export class WahaMessagingTransportAdapter implements MessagingTransportPort {
       sessionLifecycle: 'qr_managed',
       inboundMediaDownload: options.config.inboundMediaDownload,
       statusRecovery: options.config.statusRecovery,
-      // Mandatory D5-A / ADR-0002 gate: never 'qualified' without approved live INT-Q-05.
-      nativeHumanDetection: 'unqualified',
+      // Promoted to 'qualified' after live INT-Q-05 Q4 PASS (31/31 turns, 0% ambiguity/FP/FN)
+      // and explicit product approval (2026-12-09, see docs/references/waha-gows-qualification-report.md).
+      nativeHumanDetection: 'qualified',
       webhookAuthenticationKind: 'cryptographic_signature',
       supportedMediaMimeTypes: SUPPORTED_MEDIA_MIMES,
     });

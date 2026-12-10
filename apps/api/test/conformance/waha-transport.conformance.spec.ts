@@ -807,14 +807,14 @@ const wahaGowsConformanceHarness: MessagingTransportConformanceHarness = {
 runMessagingTransportConformanceSuite(wahaGowsConformanceHarness);
 
 describe('WahaMessagingTransportAdapter capability gates (MSG-03 D5-A)', () => {
-  it('declares cryptographic_signature and keeps nativeHumanDetection unqualified offline', () => {
+  it('declares cryptographic_signature and qualified nativeHumanDetection after approved live Q4', () => {
     const ctx = wahaGowsConformanceHarness.createContext();
     expect(ctx.port.capabilities).toEqual({
       provider: WAHA_PROVIDER_ID,
       sessionLifecycle: 'qr_managed',
       inboundMediaDownload: true,
       statusRecovery: true,
-      nativeHumanDetection: 'unqualified',
+      nativeHumanDetection: 'qualified',
       webhookAuthenticationKind: 'cryptographic_signature',
       supportedMediaMimeTypes: [
         'image/jpeg',

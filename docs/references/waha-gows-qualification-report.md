@@ -1,7 +1,7 @@
 # WAHA 2026.11.1 / GOWS Live Technical Qualification Report (`INT-Q-05`)
 
 > **Status:** Complete sanitized live evidence captured (`2026-12-08` & `2026-12-09`) on non-commercial authorized test devices only.
-> **Product Gate:** `capabilities.nativeHumanDetection` **remains `'unqualified'`** in [waha-messaging-transport.adapter.ts](../../apps/api/src/modules/messaging/adapters/out/waha/waha-messaging-transport.adapter.ts) until explicit product approval is granted to promote it to `'qualified'`.
+> **Product Gate:** `capabilities.nativeHumanDetection` **promoted to `'qualified'`** in [waha-messaging-transport.adapter.ts](../../apps/api/src/modules/messaging/adapters/out/waha/waha-messaging-transport.adapter.ts) following live **Q4 PASS** (`31/31` real turns, `0%` ambiguity/FP/FN) and explicit product approval (`2026-12-09`).
 > **Privacy & Security:** Zero PII, zero phone numbers, zero raw tokens, zero customer numbers, and zero commercial operations enabled.
 
 ---

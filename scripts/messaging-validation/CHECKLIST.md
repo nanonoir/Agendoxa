@@ -77,7 +77,7 @@ Para cada paso, registrá el resultado en la sección **3. Captura Automatizada 
 | MSG-03 **Q4** (31 turnos alternados: 0% ambigüedad, 0% FP, 0% FN), **Q9** (2 JPEG + 1 PDF + `maxBytes`), **Q11** (visual/push sin interferencia WAHA), **Q7/Q8/Q10** post-reinicio (`14s`, `READ`, 0 dup.) | **APROBADA (En vivo 2026-12-09)** | Evidencia sanitizada `.runtime/evidence-report.md` y [waha-gows-qualification-report.md](../../docs/references/waha-gows-qualification-report.md) |
 | MSG-04..07 QR físico (`M-01`) + flujo real punta a punta WhatsApp <-> API <-> Harness (`M-05..M-09`) | **APROBADA (En vivo 2026-12-09)** | Pasos **M-01** a **M-09** (`9/9 PASS`, 38 mensajes preservados tras retiro) |
 | Integración con módulos aún no implementados en `develop` (`IAM-02`, `CLI-01`, `AUD-01`, LLM real `AGT-03`) | **BLOQUEADA POR DEPENDENCIAS EXTERNAS** | Puertos reales implementados y listos para conectar; adaptadores temporales documentados en informe final |
-| Promoción de `capabilities.nativeHumanDetection` a `'qualified'` y activación comercial | **BLOQUEADA (Gate de producto)** | Q4 técnicamente `PASS` (31/31); requiere aprobación expresa del usuario para promover la capacidad |
+| Promoción de `capabilities.nativeHumanDetection` a `'qualified'` | **APROBADA (2026-12-09)** | Promovida tras Q4 `PASS` (31/31) y aprobación expresa del usuario (activación comercial sigue deshabilitada por fuera de alcance) |
 
 ---
 
