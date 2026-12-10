@@ -37,6 +37,7 @@ import { observed } from './adapters/out/persistence/session-store-error.js';
 import { AdmissionLimiter } from './application/admission-limiter.js';
 import { AuthenticationCore } from './application/authentication-core.js';
 import { MembershipCommands } from './application/membership-commands.js';
+import { OperatorCommands } from './application/operator-commands.js';
 import { OperatorOnboarding } from './application/operator-onboarding.js';
 import {
   createPasswordVerifier,
@@ -207,6 +208,7 @@ export class IdentityModule {
       exports: [
         PERMISSION_CHECKER,
         OperatorOnboarding,
+        OperatorCommands,
         MembershipCommands,
         ...(http ? [TENANT_REQUEST_CONTEXT] : []),
       ],
@@ -300,6 +302,43 @@ export class IdentityModule {
               ),
             ),
           inject: [DATABASE_CONNECTION, TENANT_GUARD],
+        },
+        {
+          // Operator ingress only (IAM-01 PR6); mandatory audit, no HTTP route.
+          provide: OperatorCommands,
+          useFactory: (
+            connection: DatabaseConnection,
+            guard: TenantGuard,
+            passwords: PasswordVerifier,
+          ) => {
+            const writer = new DrizzleSessionWriter(
+              connection.pool,
+              guard,
+              config.lockTimeoutMs,
+            );
+            return new OperatorCommands(
+              {
+                resetCredential: observed(
+                  report,
+                  'operatorReset',
+                  writer.resetCredential.bind(writer),
+                ),
+                revokeSessions: observed(
+                  report,
+                  'operatorRevoke',
+                  writer.revokeSessions.bind(writer),
+                ),
+                disable: observed(
+                  report,
+                  'operatorDisable',
+                  writer.disable.bind(writer),
+                ),
+              },
+              passwords,
+              config.clock ?? systemClock,
+            );
+          },
+          inject: [DATABASE_CONNECTION, TENANT_GUARD, PasswordVerifier],
         },
         {
           provide: SESSION_VIEW_READER,

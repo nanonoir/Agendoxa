@@ -2,7 +2,7 @@
 
 ## Objetivo y contexto
 
-Reemplazar los dobles BEF-04 en la composición real opt-in, conservándolos en pruebas unitarias. Referencias: [coordinación](../active/identity-lane-coordination.md), [CON-02 DM-07/08/09](../../design-docs/api-contracts.md), [BR-IAM](../../product-specs/uc-03/business-rules.md) y [guía backend](../../references/backend-module-reference.md). No publicar `/me`, roles o pantallas de IAM-04/05 ni registrar Identity en `AppModule`.
+Reemplazar los dobles BEF-04 en la composición real opt-in, conservándolos en pruebas unitarias. Referencias: [coordinación](identity-lane-coordination.md), [CON-02 DM-07/08/09](../../design-docs/api-contracts.md), [BR-IAM](../../product-specs/uc-03/business-rules.md) y [guía backend](../../references/backend-module-reference.md). No publicar `/me`, roles o pantallas de IAM-04/05 ni registrar Identity en `AppModule`.
 
 Este plan cierra el **primer PR (PR1)** de IAM-02 en la rama `feat/81-tenant-authorization`: autoridad real demostrada en composición explícita de integración. No cierra el issue [#81](https://github.com/nanonoir/Agendoxa/issues/81); activación por defecto en producción y HTTP privado de Catalog/CRM en `AppModule` quedan fuera o diferidas.
 
@@ -15,7 +15,7 @@ Este plan cierra el **primer PR (PR1)** de IAM-02 en la rama `feat/81-tenant-aut
 
 ## Progreso, validación y resultado
 
-Implementación autorizada e iniciada en `feat/81-tenant-authorization`. Un PR estimado para este corte; migración de datos del catálogo `0007_permission-catalog`, sin cambio estructural de sesiones. Validación: [matriz común](../active/identity-lane-coordination.md#validación), pruebas de composición sin ciclos y E2E contra PostgreSQL; no atribuir a IAM-02 el cierre de IAM-03/04.
+Implementación autorizada e iniciada en `feat/81-tenant-authorization`. Un PR estimado para este corte; migración de datos del catálogo `0007_permission-catalog`, sin cambio estructural de sesiones. Validación: [matriz común](identity-lane-coordination.md#validación), pruebas de composición sin ciclos y E2E contra PostgreSQL; no atribuir a IAM-02 el cierre de IAM-03/04.
 
 **Implementer (entrega inicial):** Node `24.23.0` — 259 pruebas unitarias API, 6 E2E, 72 integración PostgreSQL; `pnpm format:check`, lint, typecheck, build de dependencias y `pnpm db:check` correctos. Autoridad real en composición explícita y `0007_permission-catalog`, sin registrar Identity ni Catalog privado en `AppModule`.
 
@@ -55,5 +55,5 @@ No se actualizó GitHub ni se publicaron merges con este archivo de cierre.
 ### Follow-up
 
 - Completar el resto de IAM-02 / #81 fuera de PR1: registrar Identity y Catalog privado en `AppModule` cuando el carril lo autorice, activación en producción y pruebas HTTP/E2E de consumidores reales (Catalog, CRM) con sesión integrada.
-- Actualizar enlaces en [identity-lane-coordination](../active/identity-lane-coordination.md) y planes dependientes (`iam-01`, `plt-01`, etc.) al path `../completed/iam-02-tenant-authorization.md` (orquestador).
+- Los resultados transversales y los próximos consumidores se registran en el [plan coordinador](identity-lane-coordination.md).
 - Cerrar el issue #81 solo cuando el alcance total del ticket esté entregado y aceptado; este plan no equivale a cierre de issue.

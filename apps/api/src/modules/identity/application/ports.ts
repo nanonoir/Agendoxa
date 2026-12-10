@@ -139,3 +139,34 @@ export interface SessionLifecycleStore {
   /** Check presence, revocation and expiry using the clock under the user lock. */
   revokePresented(tokenDigest: string, clock: Clock): Promise<boolean>;
 }
+
+/** Why a global disable wrote nothing. Retry needs a new transaction. */
+export type DisableResult =
+  'committed' | 'user_not_found' | 'last_admin' | 'membership_changed';
+
+/**
+ * Operator-only global writes (IAM-01). Same transactions as the lifecycle
+ * store, but the instance audit record is mandatory: it commits with the change
+ * or nothing does. `rejected` means the user does not exist. No session is
+ * ever issued.
+ */
+export interface OperatorSessionStore {
+  resetCredential(input: {
+    userId: string;
+    credentialRef: string;
+    at: Date;
+    audit: OperatorCommandAudit;
+  }): Promise<CommitResult>;
+  /** Revoke every live session; credential and status stay as they were. */
+  revokeSessions(input: {
+    userId: string;
+    at: Date;
+    audit: OperatorCommandAudit;
+  }): Promise<CommitResult>;
+  /** Same guards and last-Admin protection as `deactivate`, with the reason. */
+  disable(input: {
+    userId: string;
+    at: Date;
+    audit: OperatorCommandAudit;
+  }): Promise<DisableResult>;
+}
