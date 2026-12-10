@@ -297,3 +297,71 @@ test("creation validates the key and the body", async (t) => {
   );
   assert.equal(unknown.status, 404);
 });
+
+const customers = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../packages/shared/fixtures/customers.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
+const withNew = (newCustomer) => ({
+  ...createRequests.anyResource.value,
+  customer: { newCustomer },
+});
+
+test("a new customer gets a minimal record, with or without phone", async (t) => {
+  const get = await serve(t);
+  for (const newCustomer of [
+    { fullName: "Juan Pérez" },
+    { fullName: "Ana Nueva", phone: "+5491122334455" },
+  ]) {
+    const created = await get(...post(withNew(newCustomer)));
+    assert.equal(created.status, 201);
+    assert.equal(created.body.booking.status, "CONFIRMED");
+    assert.equal(created.body.booking.customer.fullName, newCustomer.fullName);
+    assert.notEqual(
+      created.body.booking.customer.id,
+      createResponses.anyResource.value.booking.customer.id,
+    );
+  }
+});
+
+test("a registered phone answers 409 and is stored for its key", async (t) => {
+  const get = await serve(t);
+  const problem = customers.problems.phoneAlreadyRegistered;
+  const key = newKey();
+  const body = withNew({ fullName: "Otra", phone: customers.customer.phone });
+  const taken = await get(...post(body, key));
+  assert.equal(taken.status, 409);
+  assert.deepEqual(taken.body, problem);
+  assert.deepEqual((await get(...post(body, key))).body, problem);
+  const { body: page } = await get(list({ limit: "100" }));
+  assert.ok(page.items.every(({ customer }) => customer.fullName !== "Otra"));
+
+  const phone = "+5491100000001";
+  const first = await get(...post(withNew({ fullName: "Uno", phone })));
+  assert.equal(first.status, 201);
+  const again = await get(...post(withNew({ fullName: "Dos", phone })));
+  assert.equal(again.status, 409);
+  assert.equal(again.body.reason, "phone_already_registered");
+});
+
+test("customerId and newCustomer together answer 400 validation", async (t) => {
+  const get = await serve(t);
+  const { customerId } = createRequests.anyResource.value.customer;
+  const newCustomer = { fullName: "Juan Pérez" };
+  for (const body of [
+    {
+      ...createRequests.anyResource.value,
+      customer: { customerId, newCustomer },
+    },
+    { ...createRequests.anyResource.value, newCustomer },
+  ]) {
+    const refused = await get(...post(body));
+    assert.equal(refused.status, 400);
+    assert.equal(problemSchema.parse(refused.body).code, "validation");
+  }
+});
