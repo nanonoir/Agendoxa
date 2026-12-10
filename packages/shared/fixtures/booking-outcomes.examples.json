@@ -1,0 +1,423 @@
+{
+  "bookingId": "c4e6a8b0-2d4f-4a6c-8e0b-2d4f6a8c0e2a",
+  "recordRequests": {
+    "complete": {
+      "value": {
+        "outcome": "COMPLETED"
+      }
+    },
+    "noShow": {
+      "value": {
+        "outcome": "NO_SHOW"
+      }
+    }
+  },
+  "correctionRequests": {
+    "correctToCompleted": {
+      "value": {
+        "outcome": "COMPLETED",
+        "reason": "El asistente sí se presentó."
+      }
+    },
+    "correctToNoShow": {
+      "value": {
+        "outcome": "NO_SHOW",
+        "reason": "Se registró la finalización por error."
+      }
+    }
+  },
+  "walkInRequests": {
+    "newCustomerWithoutPhone": {
+      "value": {
+        "customer": {
+          "newCustomer": {
+            "fullName": "Ana García"
+          }
+        },
+        "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "startAt": "2026-12-12T13:25:00Z"
+      }
+    },
+    "acknowledgedBlockedCustomer": {
+      "value": {
+        "customer": {
+          "customerId": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d"
+        },
+        "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "startAt": "2026-12-12T13:25:00Z",
+        "acknowledgeBlockedCustomer": true,
+        "attendeeName": null
+      }
+    }
+  },
+  "walkInPaymentContractExamples": {
+    "allocations": {
+      "value": {
+        "customer": {
+          "newCustomer": {
+            "fullName": "Ana García"
+          }
+        },
+        "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "startAt": "2026-12-12T13:25:00Z",
+        "deposit": {
+          "allocations": [
+            {
+              "paymentId": "6cab6374-8c5f-4aeb-b780-2da9700340a9",
+              "amount": "2000.00"
+            }
+          ]
+        }
+      }
+    },
+    "evidence": {
+      "value": {
+        "customer": {
+          "newCustomer": {
+            "fullName": "Ana García"
+          }
+        },
+        "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "startAt": "2026-12-12T13:25:00Z",
+        "deposit": {
+          "evidence": {
+            "text": "Transferencia informada por el cliente."
+          },
+          "declaredAmount": null
+        }
+      }
+    },
+    "allocationsAndEvidence": {
+      "value": {
+        "customer": {
+          "newCustomer": {
+            "fullName": "Ana García"
+          }
+        },
+        "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "startAt": "2026-12-12T13:25:00Z",
+        "deposit": {
+          "allocations": [
+            {
+              "paymentId": "6cab6374-8c5f-4aeb-b780-2da9700340a9",
+              "amount": "2000.00"
+            }
+          ],
+          "evidence": {
+            "uploadId": "3f915263-1e42-4918-8d5a-4457ac8525fe"
+          },
+          "declaredAmount": "2000.00"
+        }
+      }
+    },
+    "adminException": {
+      "value": {
+        "customer": {
+          "newCustomer": {
+            "fullName": "Ana García"
+          }
+        },
+        "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "startAt": "2026-12-12T13:25:00Z",
+        "depositException": {
+          "reason": null
+        }
+      }
+    }
+  },
+  "responses": {
+    "completed": {
+      "value": {
+        "booking": {
+          "id": "c4e6a8b0-2d4f-4a6c-8e0b-2d4f6a8c0e2a",
+          "status": "COMPLETED",
+          "origin": "CRM",
+          "customer": {
+            "id": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d",
+            "fullName": "Juan Pérez"
+          },
+          "attendeeName": null,
+          "service": {
+            "id": "7d4212bf-96bc-460a-8a43-e7e05228787f",
+            "name": "Corte y barba"
+          },
+          "resource": {
+            "id": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+            "name": "Martín"
+          },
+          "startAt": "2026-12-12T13:00:00Z",
+          "endAt": "2026-12-12T14:00:00Z",
+          "agreedPrice": "8000.00",
+          "requiredDeposit": null,
+          "depositState": "NOT_REQUIRED",
+          "supplementalDepositState": null,
+          "pendingOperationalClose": false,
+          "holdExpiresAt": null
+        },
+        "attendeePhone": null,
+        "noticeMinutes": 600,
+        "depositRefundPolicy": null,
+        "blockedException": false,
+        "depositException": false,
+        "createdByMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+        "cancelReason": null,
+        "createdAt": "2026-12-12T12:00:00Z",
+        "updatedAt": "2026-12-12T13:10:00Z"
+      }
+    },
+    "noShow": {
+      "value": {
+        "booking": {
+          "id": "c4e6a8b0-2d4f-4a6c-8e0b-2d4f6a8c0e2a",
+          "status": "NO_SHOW",
+          "origin": "CRM",
+          "customer": {
+            "id": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d",
+            "fullName": "Juan Pérez"
+          },
+          "attendeeName": null,
+          "service": {
+            "id": "7d4212bf-96bc-460a-8a43-e7e05228787f",
+            "name": "Corte y barba"
+          },
+          "resource": {
+            "id": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+            "name": "Martín"
+          },
+          "startAt": "2026-12-12T13:00:00Z",
+          "endAt": "2026-12-12T14:00:00Z",
+          "agreedPrice": "8000.00",
+          "requiredDeposit": null,
+          "depositState": "NOT_REQUIRED",
+          "supplementalDepositState": null,
+          "pendingOperationalClose": false,
+          "holdExpiresAt": null
+        },
+        "attendeePhone": null,
+        "noticeMinutes": 600,
+        "depositRefundPolicy": null,
+        "blockedException": false,
+        "depositException": false,
+        "createdByMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+        "cancelReason": null,
+        "createdAt": "2026-12-12T12:00:00Z",
+        "updatedAt": "2026-12-12T13:15:00Z"
+      }
+    },
+    "correctedToCompleted": {
+      "value": {
+        "booking": {
+          "id": "c4e6a8b0-2d4f-4a6c-8e0b-2d4f6a8c0e2a",
+          "status": "COMPLETED",
+          "origin": "CRM",
+          "customer": {
+            "id": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d",
+            "fullName": "Juan Pérez"
+          },
+          "attendeeName": null,
+          "service": {
+            "id": "7d4212bf-96bc-460a-8a43-e7e05228787f",
+            "name": "Corte y barba"
+          },
+          "resource": {
+            "id": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+            "name": "Martín"
+          },
+          "startAt": "2026-12-12T13:00:00Z",
+          "endAt": "2026-12-12T14:00:00Z",
+          "agreedPrice": "8000.00",
+          "requiredDeposit": null,
+          "depositState": "NOT_REQUIRED",
+          "supplementalDepositState": null,
+          "pendingOperationalClose": false,
+          "holdExpiresAt": null
+        },
+        "attendeePhone": null,
+        "noticeMinutes": 600,
+        "depositRefundPolicy": null,
+        "blockedException": false,
+        "depositException": false,
+        "createdByMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+        "cancelReason": null,
+        "createdAt": "2026-12-12T12:00:00Z",
+        "updatedAt": "2026-12-12T13:40:00Z"
+      }
+    },
+    "correctedToNoShow": {
+      "value": {
+        "booking": {
+          "id": "c4e6a8b0-2d4f-4a6c-8e0b-2d4f6a8c0e2a",
+          "status": "NO_SHOW",
+          "origin": "CRM",
+          "customer": {
+            "id": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d",
+            "fullName": "Juan Pérez"
+          },
+          "attendeeName": null,
+          "service": {
+            "id": "7d4212bf-96bc-460a-8a43-e7e05228787f",
+            "name": "Corte y barba"
+          },
+          "resource": {
+            "id": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+            "name": "Martín"
+          },
+          "startAt": "2026-12-12T13:00:00Z",
+          "endAt": "2026-12-12T14:00:00Z",
+          "agreedPrice": "8000.00",
+          "requiredDeposit": null,
+          "depositState": "NOT_REQUIRED",
+          "supplementalDepositState": null,
+          "pendingOperationalClose": false,
+          "holdExpiresAt": null
+        },
+        "attendeePhone": null,
+        "noticeMinutes": 600,
+        "depositRefundPolicy": null,
+        "blockedException": false,
+        "depositException": false,
+        "createdByMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+        "cancelReason": null,
+        "createdAt": "2026-12-12T12:00:00Z",
+        "updatedAt": "2026-12-12T13:40:00Z"
+      }
+    },
+    "walkIn": {
+      "value": {
+        "booking": {
+          "id": "ac449ec7-d93b-446c-b9a4-9d72c04d73a7",
+          "status": "CONFIRMED",
+          "origin": "CRM",
+          "customer": {
+            "id": "d40a7a42-595a-4ffa-983b-26fc2cddec77",
+            "fullName": "Ana García"
+          },
+          "attendeeName": null,
+          "service": {
+            "id": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+            "name": "Corte"
+          },
+          "resource": {
+            "id": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+            "name": "Martín"
+          },
+          "startAt": "2026-12-12T13:25:00Z",
+          "endAt": "2026-12-12T13:55:00Z",
+          "agreedPrice": "8000.00",
+          "requiredDeposit": null,
+          "depositState": "NOT_REQUIRED",
+          "supplementalDepositState": null,
+          "pendingOperationalClose": false,
+          "holdExpiresAt": null
+        },
+        "attendeePhone": null,
+        "noticeMinutes": 600,
+        "depositRefundPolicy": null,
+        "blockedException": false,
+        "depositException": false,
+        "createdByMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+        "cancelReason": null,
+        "createdAt": "2026-12-12T13:20:00Z",
+        "updatedAt": "2026-12-12T13:20:00Z"
+      }
+    }
+  },
+  "history": {
+    "noShowCorrected": {
+      "value": {
+        "items": [
+          {
+            "id": "41473cc6-94fe-4a97-9566-29b8bdcf96c7",
+            "eventType": "CREATED",
+            "fromStatus": null,
+            "toStatus": "CONFIRMED",
+            "actorKind": "MEMBER",
+            "actorMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+            "reason": null,
+            "lateChangeKind": null,
+            "occurredAt": "2026-12-12T12:00:00Z"
+          },
+          {
+            "id": "6dd0a34d-99d3-4c0f-abc0-d0b43f8a8b32",
+            "eventType": "OUTCOME_RECORDED",
+            "fromStatus": "CONFIRMED",
+            "toStatus": "NO_SHOW",
+            "actorKind": "MEMBER",
+            "actorMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+            "reason": null,
+            "lateChangeKind": null,
+            "occurredAt": "2026-12-12T13:15:00Z"
+          },
+          {
+            "id": "105432f2-5295-41e0-b9f8-77464a675ad1",
+            "eventType": "OUTCOME_CORRECTED",
+            "fromStatus": "NO_SHOW",
+            "toStatus": "COMPLETED",
+            "actorKind": "MEMBER",
+            "actorMembershipId": "0b6f1e3c-2a9d-4c51-8e3f-7a1b2c3d4e5f",
+            "reason": "El asistente sí se presentó.",
+            "lateChangeKind": null,
+            "occurredAt": "2026-12-12T13:40:00Z"
+          }
+        ]
+      }
+    }
+  },
+  "problems": {
+    "reasonRequired": {
+      "value": {
+        "type": "urn:agendoxa:problem:validation",
+        "title": "The request does not match the contract",
+        "status": 400,
+        "code": "validation",
+        "errors": [
+          {
+            "path": "/reason",
+            "message": "Reason is required"
+          }
+        ],
+        "requestId": "res-04b-validation"
+      }
+    },
+    "missingPermission": {
+      "value": {
+        "type": "urn:agendoxa:problem:forbidden",
+        "title": "Forbidden",
+        "status": 403,
+        "code": "forbidden",
+        "reason": "missing_permission",
+        "requestId": "res-04b-missing_permission"
+      }
+    },
+    "outcomeAlreadyRecorded": {
+      "value": {
+        "type": "urn:agendoxa:problem:conflict",
+        "title": "Conflict",
+        "status": 409,
+        "code": "conflict",
+        "reason": "state_changed",
+        "requestId": "res-04b-state_changed"
+      }
+    },
+    "tooEarly": {
+      "value": {
+        "type": "urn:agendoxa:problem:rule-violation",
+        "title": "Rule violation",
+        "status": 422,
+        "code": "rule_violation",
+        "reason": "too_early_for_outcome",
+        "requestId": "res-04b-too_early_for_outcome"
+      }
+    },
+    "outsideRemainder": {
+      "value": {
+        "type": "urn:agendoxa:problem:rule-violation",
+        "title": "Rule violation",
+        "status": 422,
+        "code": "rule_violation",
+        "reason": "not_in_private_remainder",
+        "requestId": "res-04b-not_in_private_remainder"
+      }
+    }
+  }
+}
