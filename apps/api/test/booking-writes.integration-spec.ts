@@ -30,6 +30,7 @@ import { AppModule } from '../src/app.module.js';
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
 import type { ListOwnBookingsOutput } from '../src/modules/agent/tools/contracts.js';
 import { projectOwnBookings } from '../src/modules/agent/tools/projections.js';
+import { DrizzleBookingCancellationRepository } from '../src/modules/bookings/adapters/out/persistence/drizzle-booking-cancellation-repository.js';
 import { DrizzleBookingCreationRepository } from '../src/modules/bookings/adapters/out/persistence/drizzle-booking-creation-repository.js';
 import {
   CRM_BOOKING_OCCUPANCY,
@@ -58,6 +59,10 @@ import {
   TRANSACTION_RUNNER,
   type TransactionRunner,
 } from '../src/platform/transactions/transaction-runner.js';
+import {
+  CancelBooking,
+  type ConversationalCancellation,
+} from '../src/workflows/application/use-cases/cancel-booking.js';
 import {
   CreatePreparedCrmBooking,
   type CrmBookingPreparation,
@@ -1005,6 +1010,517 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
         expect.objectContaining({ id: guestBooking, attendeeName: 'Guest' }),
       ]),
     });
+  });
+
+  describe('RES-04a cancellation', () => {
+    const repository = new DrizzleBookingCancellationRepository(observer);
+    const early = '2031-06-10T08:00:00Z';
+    const late = '2031-06-10T17:00:00Z';
+    const holdDeadline = new Date('2031-06-10T17:10:00Z');
+    const consumer = (
+      at = early,
+      transactions = runner,
+      adminAllowed = false,
+    ) =>
+      new CancelBooking(
+        new FakePermissionChecker(['bookings.cancel']),
+        transactions,
+        repository,
+        async () => adminAllowed,
+        () => new Date(at),
+      );
+
+    async function seedOccupying(
+      data: Fixture,
+      status: 'HOLD' | 'PENDING_PAYMENT_REVIEW',
+    ) {
+      const { tenantId } = data.context;
+      const { resourceId, startAt, endAt, ...terms } = data.booking;
+      const id = randomUUID();
+      await db.insert(bookings).values({
+        ...terms,
+        id,
+        tenantId,
+        status,
+        origin: 'WHATSAPP',
+        requiredDeposit: status === 'HOLD' ? null : '1000.00',
+        holdExpiresAt: status === 'HOLD' ? holdDeadline : null,
+        noticeSnapshot: 600,
+        depositRefundPolicySnapshot: 'NO_MONEY_BACK',
+      });
+      await db
+        .insert(slotClaims)
+        .values({ tenantId, bookingId: id, resourceId, startAt, endAt });
+      await db.insert(bookingEvents).values({
+        tenantId,
+        bookingId: id,
+        eventType: 'CREATED',
+        toStatus: status,
+        actorKind: 'CUSTOMER',
+      });
+      return id;
+    }
+
+    function ownInput(data: Fixture, bookingId: string) {
+      const context = {
+        customer: {
+          tenantId: data.context.tenantId,
+          requesterId: data.booking.customerId,
+          connectionId: randomUUID(),
+          conversationId: randomUUID(),
+          sourceMessageIds: [randomUUID()],
+          controlRevision: '1',
+        },
+        scope: {
+          kind: 'RESTRICTED',
+          resourceIds: [data.booking.resourceId],
+        } as const,
+        requestId: randomUUID(),
+      };
+      const identity = {
+        operationId: randomUUID(),
+        inputFingerprint: 'admitted-arguments',
+      };
+      return {
+        context,
+        identity,
+        input: { bookingId, confirmationId: randomUUID() },
+      };
+    }
+
+    function conversation(expectedStatus: BookingStatus, lateAccepted = false) {
+      type Outcome = Parameters<ConversationalCancellation['record']>[3];
+      let recorded: { inputFingerprint: string; outcome: Outcome } | undefined;
+      return {
+        verifyConfirmation: vi.fn<
+          ConversationalCancellation['verifyConfirmation']
+        >(async (_scope, _context, _input, _identity, source) =>
+          source.status === expectedStatus
+            ? { kind: 'verified', lateAccepted }
+            : { kind: 'stale' },
+        ),
+        lookup: vi.fn<ConversationalCancellation['lookup']>(async () =>
+          recorded ? { kind: 'recorded', ...recorded } : { kind: 'none' },
+        ),
+        record: vi.fn<ConversationalCancellation['record']>(
+          async (_scope, _context, identity, outcome) => {
+            recorded = { inputFingerprint: identity.inputFingerprint, outcome };
+          },
+        ),
+      };
+    }
+
+    it('cancels the booking at exactly the notice boundary and frees the slot for a new booking', async () => {
+      const data = await fixture();
+      const bookingId = await create(data);
+      await consumer().executeCrm(data.context, bookingId, {
+        cause: 'CUSTOMER_REQUEST',
+      });
+      const { records, claims, events } = await bookingState(data);
+      expect(records[0]?.status).toBe('CANCELLED');
+      expect(claims[0]?.status).toBe('CLOSED');
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          eventType: 'CANCELLED',
+          fromStatus: 'CONFIRMED',
+          toStatus: 'CANCELLED',
+          actorMembershipId: data.context.actor.membershipId,
+          lateChangeKind: null,
+        }),
+      );
+      await expect(create(data)).resolves.not.toBe(bookingId);
+    });
+
+    it('rejects a blank business reason in the workflow and retains occupancy', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      await expect(
+        consumer().executeCrm(data.context, id, {
+          cause: 'BUSINESS_OPERATIONAL',
+          reason: '    ',
+        }),
+      ).rejects.toMatchObject({ code: 'validation' });
+      expect((await bookingState(data)).claims[0]?.status).toBe('ACTIVE');
+    });
+
+    it('releases an occupying review booking while preserving deposit facts', async () => {
+      const data = await fixture();
+      const id = await seedOccupying(data, 'PENDING_PAYMENT_REVIEW');
+      await expect(
+        consumer().executeCrm(data.context, id, {
+          cause: 'BUSINESS_OPERATIONAL',
+          reason: ' Broken chair ',
+        }),
+      ).resolves.toMatchObject({
+        result: { financialHandling: 'PERSONNEL_REQUIRED' },
+        notice: null,
+      });
+      const { records, claims, events } = await bookingState(data);
+      expect(records[0]).toMatchObject({
+        status: 'CANCELLED',
+        requiredDeposit: '1000.00',
+        cancelReason: 'Broken chair',
+      });
+      expect(claims[0]).toMatchObject({
+        status: 'CLOSED',
+        closeReason: 'BUSINESS_OPERATIONAL',
+      });
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          fromStatus: 'PENDING_PAYMENT_REVIEW',
+          lateChangeKind: null,
+        }),
+      );
+      expect(
+        await repository.listLateChanges(
+          data.context.tenantId,
+          data.booking.customerId,
+        ),
+      ).toEqual([]);
+    });
+
+    it('requires acceptance and writes one late fact for the tenant requester on success', async () => {
+      const data = await fixture();
+      const foreign = await fixture();
+      const id = await create(data);
+      const command = consumer(late);
+      await expect(
+        command.executeCrm(data.context, id, { cause: 'CUSTOMER_REQUEST' }),
+      ).rejects.toMatchObject({
+        code: 'rule_violation',
+        reason: 'late_change_requires_acceptance',
+        lateChange: {
+          noticeMinutes: 600,
+          startAt: data.booking.startAt.toISOString(),
+        },
+      });
+      expect((await bookingState(data)).claims[0]?.status).toBe('ACTIVE');
+      await command.executeCrm(data.context, id, {
+        cause: 'CUSTOMER_REQUEST',
+        acceptLateConsequence: true,
+      });
+      await expect(
+        command.executeCrm(data.context, id, {
+          cause: 'CUSTOMER_REQUEST',
+          acceptLateConsequence: true,
+        }),
+      ).rejects.toMatchObject({ reason: 'state_changed' });
+      expect(
+        await repository.listLateChanges(
+          data.context.tenantId,
+          data.booking.customerId,
+        ),
+      ).toEqual([
+        expect.objectContaining({ bookingId: id, kind: 'LATE_CANCELLATION' }),
+      ]);
+      expect(
+        await repository.listLateChanges(
+          foreign.context.tenantId,
+          data.booking.customerId,
+        ),
+      ).toEqual([]);
+      expect(
+        await repository.listLateChanges(
+          data.context.tenantId,
+          foreign.booking.customerId,
+        ),
+      ).toEqual([]);
+      expect((await bookingState(data)).records[0]?.status).toBe('CANCELLED');
+    });
+
+    it('requires verified Admin authority and audits the exception separately from the late fact', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      const input = {
+        cause: 'CUSTOMER_REQUEST',
+        adminException: { reason: 'Policy waived' },
+      } as const;
+      await expect(
+        consumer(late).executeCrm(data.context, id, input),
+      ).rejects.toMatchObject({ code: 'forbidden', reason: 'admin_only' });
+      expect((await bookingState(data)).claims[0]?.status).toBe('ACTIVE');
+      await consumer(late, runner, true).executeCrm(data.context, id, input);
+      const { events } = await bookingState(data);
+      expect(events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            eventType: 'CANCELLED',
+            lateChangeKind: 'LATE_CANCELLATION',
+          }),
+          expect.objectContaining({
+            eventType: 'LATE_CHANGE_ADMIN_EXCEPTION',
+            reason: 'Policy waived',
+            actorMembershipId: data.context.actor.membershipId,
+            lateChangeKind: null,
+          }),
+        ]),
+      );
+      expect(
+        await repository.listLateChanges(
+          data.context.tenantId,
+          data.booking.customerId,
+        ),
+      ).toHaveLength(1);
+    });
+
+    it.each(['resource', 'start', 'started'] as const)(
+      'keeps occupancy when the source is %s',
+      async (change) => {
+        const data = await fixture();
+        const id = await create(data);
+        const when =
+          change === 'started' ? data.booking.startAt.toISOString() : early;
+        await expect(
+          consumer(when).executeCrm(data.context, id, {
+            cause: 'CUSTOMER_REQUEST',
+            expectedSourceSlot: {
+              resourceId:
+                change === 'resource' ? randomUUID() : data.booking.resourceId,
+              startAt:
+                change === 'start' ? late : data.booking.startAt.toISOString(),
+            },
+            acceptLateConsequence: true,
+          }),
+        ).rejects.toMatchObject({ reason: 'state_changed' });
+        const { claims, events } = await bookingState(data);
+        expect(claims[0]?.status).toBe('ACTIVE');
+        expect(events).toHaveLength(1);
+      },
+    );
+
+    it('rolls back occupancy, status and history if the operation result write fails', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      const { context, input, identity } = ownInput(data, id);
+      const support = conversation('CONFIRMED', true);
+      support.record.mockRejectedValueOnce(new Error('result write failed'));
+      await expect(
+        consumer(late).executeOwn(
+          context,
+          { ...input, lateAcceptanceId: randomUUID() },
+          identity,
+          support,
+        ),
+      ).rejects.toThrow('result write failed');
+      const { records, claims, events } = await bookingState(data);
+      expect(records[0]?.status).toBe('CONFIRMED');
+      expect(claims[0]?.status).toBe('ACTIVE');
+      expect(events).toHaveLength(1);
+      expect(
+        await repository.listLateChanges(
+          data.context.tenantId,
+          data.booking.customerId,
+        ),
+      ).toEqual([]);
+    });
+
+    it('uses recorded acceptance and returns the original notice on a technical replay', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      const { context, input, identity } = ownInput(data, id);
+      const refused = await consumer(late).executeOwn(
+        context,
+        input,
+        {
+          operationId: randomUUID(),
+          inputFingerprint: 'no-late-proof',
+        },
+        conversation('CONFIRMED'),
+      );
+      expect(refused).toMatchObject({
+        result: {
+          kind: 'refused',
+          error: { reason: 'late_change_requires_acceptance' },
+        },
+        notice: null,
+      });
+      const proof = { ...input, lateAcceptanceId: randomUUID() };
+      const support = conversation('CONFIRMED', true);
+      const accepted = await consumer(late).executeOwn(
+        context,
+        proof,
+        identity,
+        support,
+      );
+      expect(accepted.notice).toMatchObject({
+        version: '1.0',
+        operation: 'CANCEL',
+        operationId: identity.operationId,
+      });
+      await expect(
+        consumer(late).executeOwn(context, proof, identity, support),
+      ).resolves.toEqual(accepted);
+      expect(support.record).toHaveBeenCalledTimes(1);
+      expect(
+        await repository.listLateChanges(
+          data.context.tenantId,
+          data.booking.customerId,
+        ),
+      ).toHaveLength(1);
+    });
+
+    it('refuses a HOLD at its deadline while expiry still owns its active claim', async () => {
+      const data = await fixture();
+      const id = await seedOccupying(data, 'HOLD');
+      await expect(
+        consumer(holdDeadline.toISOString()).executeCrm(data.context, id, {
+          cause: 'CUSTOMER_REQUEST',
+        }),
+      ).rejects.toMatchObject({ reason: 'state_changed' });
+      const { records, claims, events } = await bookingState(data);
+      expect(records[0]?.status).toBe('HOLD');
+      expect(claims[0]?.status).toBe('ACTIVE');
+      expect(events).toHaveLength(1);
+    });
+
+    it('hides a booking outside the connection scope before checking confirmation', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      const { context, input, identity } = ownInput(data, id);
+      const support = conversation('CONFIRMED');
+      await expect(
+        consumer().executeOwn(
+          {
+            ...context,
+            scope: { kind: 'RESTRICTED', resourceIds: [randomUUID()] },
+          },
+          input,
+          identity,
+          support,
+        ),
+      ).resolves.toMatchObject({
+        result: { kind: 'refused', error: { code: 'not_found' } },
+        notice: null,
+      });
+      expect(support.verifyConfirmation).not.toHaveBeenCalled();
+      expect((await bookingState(data)).claims[0]?.status).toBe('ACTIVE');
+    });
+
+    it('reports a CRM HOLD withdrawal as abandoned, with no late change', async () => {
+      const data = await fixture();
+      const id = await seedOccupying(data, 'HOLD');
+      await expect(
+        consumer(late).executeCrm(data.context, id, {
+          cause: 'CUSTOMER_REQUEST',
+        }),
+      ).resolves.toMatchObject({
+        notice: { kind: 'hold_abandoned', bookingId: id },
+      });
+      const { claims, events } = await bookingState(data);
+      expect(claims[0]?.status).toBe('CLOSED');
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          eventType: 'CANCELLED',
+          fromStatus: 'HOLD',
+          lateChangeKind: null,
+        }),
+      );
+      expect(
+        await repository.listLateChanges(
+          data.context.tenantId,
+          data.booking.customerId,
+        ),
+      ).toEqual([]);
+    });
+
+    it.each([
+      ['CONFIRMED', true],
+      ['CONFIRMED', false],
+      ['EXPIRED', true],
+      ['EXPIRED', false],
+    ] as const)(
+      'serializes HOLD cancellation vs %s (cancel first: %s)',
+      async (next, cancelFirst) => {
+        const data = await fixture();
+        const id = await seedOccupying(data, 'HOLD');
+        const { context, input, identity } = ownInput(data, id);
+        const support = conversation('HOLD');
+        const cancel = (transactions = runner) =>
+          consumer(
+            next === 'EXPIRED' && !cancelFirst ? '2031-06-10T17:10:15Z' : late,
+            transactions,
+          ).executeOwn(context, input, identity, support);
+        // Simulate the RES-05 participant using the same locks and PostgreSQL writes.
+        const transition = (transactions = runner) =>
+          transactions.runInTenant(data.context.tenantId, async (scope) => {
+            const { tenantId } = data.context;
+            const target = await repository.lock(scope, tenantId, id);
+            if (target?.status !== 'HOLD' || target.claim?.status !== 'ACTIVE')
+              return false;
+            const tx = tenantTransactionOf(scope, tenantId);
+            const at =
+              next === 'EXPIRED'
+                ? new Date('2031-06-10T17:10:15Z')
+                : new Date(late);
+            if (next === 'EXPIRED') {
+              await tx
+                .update(slotClaims)
+                .set({
+                  status: 'CLOSED',
+                  closedAt: at,
+                  closeReason: 'HOLD_EXPIRED',
+                })
+                .where(
+                  and(
+                    eq(slotClaims.tenantId, tenantId),
+                    eq(slotClaims.id, target.claim.id),
+                  ),
+                );
+            }
+            await tx
+              .update(bookings)
+              .set({ status: next, updatedAt: at })
+              .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, id)));
+            await tx.insert(bookingEvents).values({
+              tenantId,
+              bookingId: id,
+              eventType: next,
+              fromStatus: 'HOLD',
+              toStatus: next,
+              actorKind: next === 'EXPIRED' ? 'SYSTEM' : 'CUSTOMER',
+              occurredAt: at,
+            });
+            return true;
+          });
+
+        if (cancelFirst) {
+          const [first, second] = await compete(cancel, transition);
+          expect(first).toMatchObject({
+            status: 'fulfilled',
+            value: {
+              result: { kind: 'ok' },
+              notice: {
+                kind: 'hold_abandoned',
+                operationId: identity.operationId,
+              },
+            },
+          });
+          expect(second).toEqual({ status: 'fulfilled', value: false });
+        } else {
+          const [first, second] = await compete(transition, cancel);
+          expect(first).toEqual({ status: 'fulfilled', value: true });
+          expect(second).toMatchObject({
+            status: 'fulfilled',
+            value: {
+              result: { kind: 'refused', error: { reason: 'state_changed' } },
+              notice: null,
+            },
+          });
+        }
+        const { records, claims, events } = await bookingState(data);
+        expect(records[0]?.status).toBe(cancelFirst ? 'CANCELLED' : next);
+        expect(claims[0]?.status).toBe(
+          !cancelFirst && next === 'CONFIRMED' ? 'ACTIVE' : 'CLOSED',
+        );
+        expect(events).toHaveLength(2);
+        expect(
+          await repository.listLateChanges(
+            data.context.tenantId,
+            data.booking.customerId,
+          ),
+        ).toEqual([]);
+      },
+    );
   });
 
   describe('booking owner reads', () => {

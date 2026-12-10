@@ -1,3 +1,4 @@
+import type { LateChangeNotice } from '@agendoxa/shared';
 import { HttpException } from '@nestjs/common';
 
 const REASON_PATTERN = /^[a-z][a-z0-9_]*$/;
@@ -11,7 +12,11 @@ export type DomainProblemStatus = 400 | 401 | 403 | 404 | 409 | 413 | 422 | 503;
 export class DomainProblemException extends HttpException {
   readonly reason?: string;
 
-  constructor(status: DomainProblemStatus, reason?: string) {
+  constructor(
+    status: DomainProblemStatus,
+    reason?: string,
+    readonly lateChange?: LateChangeNotice,
+  ) {
     super('Domain request refused', status);
     if (reason !== undefined) {
       if (!REASON_PATTERN.test(reason)) {
