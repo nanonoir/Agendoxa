@@ -36,7 +36,13 @@ export const recordOutcomeRequestSchema = z.strictObject({
 });
 
 export const correctOutcomeRequestSchema = recordOutcomeRequestSchema.extend({
-  reason: boundedText(1, 500),
+  reason: boundedText(1, 500)
+    .refine((value) => /\S/.test(value), {
+      error: "Reason must contain a non-whitespace character",
+    })
+    .refine((value) => !value.includes("\u0000"), {
+      error: "Reason must not contain a null character",
+    }),
 });
 
 const depositAllocationSchema = z.strictObject({

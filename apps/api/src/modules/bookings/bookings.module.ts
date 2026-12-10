@@ -41,7 +41,10 @@ import { ReadAvailability } from './application/use-cases/read-availability.js';
 import { ReadBookings } from './application/use-cases/read-bookings.js';
 import { AVAILABILITY_READER } from './contracts/availability-reader.js';
 import { BOOKING_CLAIM_PREPARER } from './contracts/booking-claim-preparer.js';
-import { BOOKING_READS } from './contracts/booking-reads.js';
+import {
+  BOOKING_NO_SHOW_COUNTS,
+  BOOKING_READS,
+} from './contracts/booking-reads.js';
 import { OWN_BOOKINGS_READER } from './contracts/own-bookings.js';
 import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
 
@@ -78,6 +81,10 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
     },
     DrizzleBookingCreationRepository,
     DrizzleBookingReadRepository,
+    {
+      provide: BOOKING_NO_SHOW_COUNTS,
+      useExisting: DrizzleBookingReadRepository,
+    },
     {
       provide: BOOKING_CLAIM_PREPARER,
       useFactory: (
@@ -131,6 +138,7 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
     BOOKING_CLAIM_PREPARER,
     CRM_BOOKING_OCCUPANCY,
     BOOKING_READS,
+    BOOKING_NO_SHOW_COUNTS,
     OWN_BOOKINGS_READER,
   ],
 })

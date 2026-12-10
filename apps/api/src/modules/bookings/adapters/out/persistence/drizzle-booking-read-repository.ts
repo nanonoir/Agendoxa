@@ -5,7 +5,19 @@ import {
   type DatabaseConnection,
 } from '@agendoxa/database';
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, gt, gte, inArray, lt, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  lt,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { DATABASE_CONNECTION } from '../../../../../database/database.module.js';
 import type {
   BookingFilters,
@@ -13,7 +25,10 @@ import type {
   BookingReadRepository,
   OwnBookingRow,
 } from '../../../application/ports/booking-read-repository.js';
-import type { AgendaBookingSelection } from '../../../contracts/booking-reads.js';
+import type {
+  AgendaBookingSelection,
+  BookingNoShowCounts,
+} from '../../../contracts/booking-reads.js';
 
 import type { OwnBookingsQuery } from '../../../contracts/own-bookings.js';
 
@@ -24,7 +39,9 @@ const occupyingBookingStatuses = [
 ] as const satisfies readonly OwnBookingRow['status'][];
 
 @Injectable()
-export class DrizzleBookingReadRepository implements BookingReadRepository {
+export class DrizzleBookingReadRepository
+  implements BookingReadRepository, BookingNoShowCounts
+{
   constructor(
     @Inject(DATABASE_CONNECTION)
     private readonly connection: DatabaseConnection,
@@ -188,6 +205,20 @@ export class DrizzleBookingReadRepository implements BookingReadRepository {
         ),
       )
       .orderBy(asc(claim.startAt), asc(bookings.id));
+  }
+
+  async countNoShows(tenantId: string, requesterId: string) {
+    const [row] = await this.connection.db
+      .select({ total: count() })
+      .from(bookings)
+      .where(
+        and(
+          eq(bookings.tenantId, tenantId),
+          eq(bookings.customerId, requesterId),
+          eq(bookings.status, 'NO_SHOW'),
+        ),
+      );
+    return row?.total ?? 0;
   }
 
   async findEvents(tenantId: string, id: string) {

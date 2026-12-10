@@ -5266,7 +5266,12 @@ components:
           type: string
           enum: [COMPLETED, NO_SHOW]
         reason:
-          $ref: '#/components/schemas/Reason'
+          type: string
+          allOf:
+            - $ref: '#/components/schemas/Reason'
+            - pattern: '\S'
+              not:
+                pattern: '\u0000'
       additionalProperties: false
     RemainderWalkInRequest:
       description: '`deposit` and `depositException` are mutually exclusive, as in CreateCrmBookingRequest.'

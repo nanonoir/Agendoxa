@@ -46,6 +46,8 @@ import {
 import type { ListOwnBookingsOutput } from '../src/modules/agent/tools/contracts.js';
 import { projectOwnBookings } from '../src/modules/agent/tools/projections.js';
 import { DrizzleBookingCancellationRepository } from '../src/modules/bookings/adapters/out/persistence/drizzle-booking-cancellation-repository.js';
+import { BookingOutcomes } from '../src/modules/bookings/application/use-cases/booking-outcomes.js';
+import { DrizzleBookingOutcomeRepository } from '../src/modules/bookings/adapters/out/persistence/drizzle-booking-outcome-repository.js';
 import { DrizzleBookingCreationRepository } from '../src/modules/bookings/adapters/out/persistence/drizzle-booking-creation-repository.js';
 import {
   CRM_BOOKING_OCCUPANCY,
@@ -53,7 +55,9 @@ import {
 } from '../src/modules/bookings/contracts/crm-booking-occupancy.js';
 import { DrizzleTenantAuditTrail } from '../src/platform/audit/drizzle-audit-trail.js';
 import {
+  BOOKING_NO_SHOW_COUNTS,
   BOOKING_READS,
+  type BookingNoShowCounts,
   InvalidBookingCursorError,
   type BookingReads,
 } from '../src/modules/bookings/contracts/booking-reads.js';
@@ -3260,6 +3264,516 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
       await expect(reads().listEvents(context, missingHistory)).rejects.toThrow(
         'Booking history is empty',
       );
+    });
+  });
+
+  describe('RES-04b booking outcomes', () => {
+    const repository = new DrizzleBookingOutcomeRepository();
+    const grants = new FakePermissionChecker([
+      'bookings.record_outcome',
+      'bookings.correct_outcome',
+    ]);
+    const start = '2031-06-10T18:00:00Z';
+    const grace = '2031-06-10T18:15:00Z';
+    const commands = (at: string, transactions = runner) =>
+      new BookingOutcomes(grants, transactions, repository, () => new Date(at));
+    const cancellation = (transactions = runner) =>
+      new CancelBooking(
+        new FakePermissionChecker(['bookings.cancel']),
+        transactions,
+        new DrizzleBookingCancellationRepository(observer),
+        async () => false,
+        () => new Date(start),
+      );
+    const operationalCancellation = {
+      cause: 'BUSINESS_OPERATIONAL',
+      reason: 'Service unavailable',
+    } as const;
+
+    it.each([
+      ['COMPLETED', '2031-06-10T17:59:59.999Z', start],
+      ['NO_SHOW', '2031-06-10T18:14:59.999Z', grace],
+    ] as const)(
+      'records %s exactly at its boundary and keeps the remainder private',
+      async (outcome, before, at) => {
+        const data = await fixture();
+        const id = await create(data);
+        const initial = await bookingState(data);
+        await expect(
+          commands(before).recordOutcome(data.context, id, { outcome }),
+        ).rejects.toMatchObject({ reason: 'too_early_for_outcome' });
+        expect(await bookingState(data)).toEqual(initial);
+
+        await commands(at).recordOutcome(data.context, id, { outcome });
+        const { records, claims, events } = await bookingState(data);
+        expect(records).toMatchObject([
+          { id, status: outcome, updatedAt: new Date(at) },
+        ]);
+        expect(claims).toEqual(
+          expect.arrayContaining([
+            {
+              ...initial.claims[0],
+              status: 'CLOSED',
+              closedAt: new Date(at),
+              closeReason: outcome,
+            },
+            expect.objectContaining({
+              bookingId: id,
+              resourceId: data.link.resourceId,
+              kind: 'PRIVATE_REMAINDER',
+              status: 'ACTIVE',
+              startAt: new Date(at),
+              endAt: data.booking.endAt,
+            }),
+          ]),
+        );
+        expect(claims).toHaveLength(2);
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            eventType: 'OUTCOME_RECORDED',
+            fromStatus: 'CONFIRMED',
+            toStatus: outcome,
+            actorKind: 'MEMBER',
+            actorMembershipId: data.context.actor.membershipId,
+            occurredAt: new Date(at),
+            reason: null,
+          }),
+        );
+        const reads = moduleRef!.get<BookingReads>(BOOKING_READS);
+        expect(await reads.get(data.context, id)).toMatchObject({
+          startAt: data.booking.startAt,
+          endAt: data.booking.endAt,
+        });
+        expect(await reads.listEvents(data.context, id)).toContainEqual(
+          expect.objectContaining({ eventType: 'OUTCOME_RECORDED' }),
+        );
+        await expect(create(data)).rejects.toMatchObject({
+          reason: 'slot_unavailable',
+        });
+      },
+    );
+
+    it.each([
+      ['COMPLETED', '2031-06-10T18:30:00Z', 30],
+      ['COMPLETED', '2031-06-10T18:30:00.001Z', 30],
+      ['NO_SHOW', grace, 10],
+    ] as const)(
+      'records %s at %s with no remaining occupancy for a %s-minute turn',
+      async (outcome, at, duration) => {
+        const data = await fixture();
+        await db
+          .update(services)
+          .set({ duration })
+          .where(eq(services.id, data.link.serviceId));
+        const id = await create(data);
+        await commands(at).recordOutcome(data.context, id, { outcome });
+        expect((await bookingState(data)).claims).toMatchObject([
+          { kind: 'BOOKING', status: 'CLOSED' },
+        ]);
+      },
+    );
+
+    it('samples its clock after waiting for the booking row lock', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      const client = await observer.pool.connect();
+      let now = new Date('2031-06-10T17:59:59.999Z');
+      const command = new BookingOutcomes(
+        grants,
+        runner,
+        repository,
+        () => now,
+      );
+      await client.query('BEGIN');
+      let done: Promise<PromiseSettledResult<void>[]> | undefined;
+      try {
+        await client.query('SELECT id FROM bookings WHERE id = $1 FOR UPDATE', [
+          id,
+        ]);
+        done = Promise.allSettled([
+          command.recordOutcome(data.context, id, { outcome: 'COMPLETED' }),
+        ]);
+        await waitForBlockedWriter();
+        now = new Date(start);
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+        await done;
+      }
+      expect(await done).toEqual([{ status: 'fulfilled', value: undefined }]);
+    });
+
+    it('admits only one of two simultaneous recordings', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      const [winner, loser] = await compete(
+        (tx) =>
+          commands(grace, tx).recordOutcome(data.context, id, {
+            outcome: 'NO_SHOW',
+          }),
+        () =>
+          commands(grace).recordOutcome(data.context, id, {
+            outcome: 'COMPLETED',
+          }),
+      );
+      expect(winner.status).toBe('fulfilled');
+      expect(loser).toMatchObject({
+        status: 'rejected',
+        reason: { reason: 'state_changed' },
+      });
+      const state = await bookingState(data);
+      expect(state.records).toMatchObject([{ status: 'NO_SHOW' }]);
+      expect(
+        state.events.filter(
+          ({ eventType }) => eventType === 'OUTCOME_RECORDED',
+        ),
+      ).toHaveLength(1);
+    });
+
+    it.each(['outcome', 'cancellation'])(
+      'serializes with operational cancellation winning order %s',
+      async (first) => {
+        const data = await fixture();
+        const id = await create(data);
+        const record = (tx = runner) =>
+          commands(start, tx).recordOutcome(data.context, id, {
+            outcome: 'COMPLETED',
+          });
+        const cancel = (tx = runner) =>
+          cancellation(tx).executeCrm(
+            data.context,
+            id,
+            operationalCancellation,
+          );
+        const [winner, loser] =
+          first === 'outcome'
+            ? await compete(record, cancel)
+            : await compete(cancel, record);
+        expect(winner.status).toBe('fulfilled');
+        expect(loser).toMatchObject({
+          status: 'rejected',
+          reason: { reason: 'state_changed' },
+        });
+        const state = await bookingState(data);
+        expect(state.records).toMatchObject([
+          { status: first === 'outcome' ? 'COMPLETED' : 'CANCELLED' },
+        ]);
+        expect(state.events).toHaveLength(2);
+        expect(
+          state.claims.filter(({ status }) => status === 'ACTIVE'),
+        ).toHaveLength(first === 'outcome' ? 1 : 0);
+      },
+    );
+
+    it('rechecks the replacement claim after a concurrent reschedule commits', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      const { tenantId } = data.context;
+      const moved = startingAt(data, '2031-06-10T19:00:00Z').booking;
+      const [winner, loser] = await compete(
+        (tx) =>
+          tx.runInTenant(tenantId, async (scope) => {
+            // RES-04a rescheduling is pending. Stage the guarded slot replacement.
+            const original = await repository.lock(scope, tenantId, id);
+            expect(original?.claim).not.toBeNull();
+            const active = tenantTransactionOf(scope, tenantId);
+            await active
+              .update(slotClaims)
+              .set({
+                status: 'CLOSED',
+                closedAt: new Date(start),
+                closeReason: 'RESCHEDULED',
+              })
+              .where(eq(slotClaims.id, original!.claim!.id));
+            await active.insert(slotClaims).values({
+              tenantId,
+              bookingId: id,
+              resourceId: moved.resourceId,
+              startAt: moved.startAt,
+              endAt: moved.endAt,
+            });
+          }),
+        () =>
+          commands(start).recordOutcome(data.context, id, {
+            outcome: 'COMPLETED',
+          }),
+      );
+      expect(winner.status).toBe('fulfilled');
+      expect(loser).toMatchObject({
+        status: 'rejected',
+        reason: { reason: 'too_early_for_outcome' },
+      });
+      const state = await bookingState(data);
+      expect(state.records).toMatchObject([{ status: 'CONFIRMED' }]);
+      expect(state.events).toMatchObject([{ eventType: 'CREATED' }]);
+      expect(
+        state.claims.filter(({ status }) => status === 'ACTIVE'),
+      ).toMatchObject([{ startAt: moved.startAt, kind: 'BOOKING' }]);
+    });
+
+    it('counts only current no-shows by requester and preserves an existing walk-in on both corrections', async () => {
+      const data = await fixture({ closingTime: '18:00' });
+      const foreign = await fixture();
+      const { tenantId, actor } = data.context;
+      const { customerId, serviceId, resourceId } = data.booking;
+      const firstId = await create(data);
+      const secondId = await create(
+        startingAt(
+          {
+            ...data,
+            booking: { ...data.booking, attendeeName: 'Different attendee' },
+          },
+          '2031-06-10T19:00:00Z',
+        ),
+      );
+      const cancelled = await create(startingAt(data, '2031-06-10T20:00:00Z'));
+      await cancellation().executeCrm(
+        data.context,
+        cancelled,
+        operationalCancellation,
+      );
+      await db.insert(bookings).values({
+        tenantId,
+        customerId,
+        serviceId,
+        status: 'EXPIRED',
+        origin: 'WHATSAPP',
+        agreedPrice: '7500.00',
+        collectionModeSnapshot: 'ALL_PROFESSIONAL',
+        noticeSnapshot: 0,
+      });
+      const read = moduleRef!.get<BookingNoShowCounts>(BOOKING_NO_SHOW_COUNTS);
+      const count = () => read.countNoShows(tenantId, customerId);
+      expect(await count()).toBe(0);
+      await expect(
+        commands(grace).recordOutcome(foreign.context, firstId, {
+          outcome: 'NO_SHOW',
+        }),
+      ).rejects.toMatchObject({ reason: 'not_found' });
+      await commands(grace).recordOutcome(data.context, firstId, {
+        outcome: 'NO_SHOW',
+      });
+      await commands('2031-06-10T19:15:00Z').recordOutcome(
+        data.context,
+        secondId,
+        { outcome: 'NO_SHOW' },
+      );
+      expect(await count()).toBe(2);
+      expect(
+        await read.countNoShows(foreign.context.tenantId, customerId),
+      ).toBe(0);
+
+      // Seed the state left by future walk-in reuse: a separate BOOKING and a private tail.
+      const split = new Date('2031-06-10T19:25:00Z');
+      const walkInStart = new Date('2031-06-10T19:15:00Z');
+      await runner.runInTenant(tenantId, async (scope) => {
+        const tx = tenantTransactionOf(scope, tenantId);
+        await tx
+          .update(slotClaims)
+          .set({
+            status: 'CLOSED',
+            closedAt: walkInStart,
+            closeReason: 'REUSED',
+          })
+          .where(
+            and(
+              eq(slotClaims.tenantId, tenantId),
+              eq(slotClaims.bookingId, secondId),
+              eq(slotClaims.kind, 'PRIVATE_REMAINDER'),
+              eq(slotClaims.status, 'ACTIVE'),
+            ),
+          );
+        const walkInId = await bookingRepository.insertConfirmedCrmBooking(
+          scope,
+          {
+            tenantId,
+            customerId,
+            serviceId,
+            agreedPrice: '7500.00',
+            collectionModeSnapshot: 'ALL_PROFESSIONAL',
+            createdByMembershipId: actor.membershipId,
+            blockedException: false,
+            noticeSnapshot: 0,
+            depositRefundPolicySnapshot: 'NO_MONEY_BACK',
+          },
+        );
+        await bookingRepository.insertBookingClaim(scope, {
+          tenantId,
+          bookingId: walkInId,
+          customerId,
+          serviceId,
+          resourceId,
+          startAt: walkInStart,
+          endAt: split,
+        });
+        await bookingRepository.appendBookingCreated(scope, {
+          tenantId,
+          bookingId: walkInId,
+          actorMembershipId: actor.membershipId,
+        });
+        await tx.insert(slotClaims).values({
+          tenantId,
+          bookingId: secondId,
+          resourceId,
+          kind: 'PRIVATE_REMAINDER',
+          startAt: split,
+          endAt: new Date('2031-06-10T19:30:00Z'),
+        });
+      });
+      const before = await bookingState(data);
+      const correct = commands('2031-06-10T19:26:00Z');
+      await correct.correctOutcome(data.context, secondId, {
+        outcome: 'COMPLETED',
+        reason: 'Attendee verified',
+      });
+      expect(await count()).toBe(1);
+      await expect(
+        correct.correctOutcome(data.context, secondId, {
+          outcome: 'COMPLETED',
+          reason: 'Old tab',
+        }),
+      ).rejects.toMatchObject({ reason: 'state_changed' });
+      await correct.correctOutcome(data.context, secondId, {
+        outcome: 'NO_SHOW',
+        reason: 'Confirmed absence',
+      });
+      expect(await count()).toBe(2);
+      const after = await bookingState(data);
+      expect(after.claims).toEqual(expect.arrayContaining(before.claims));
+      expect(after.claims).toHaveLength(before.claims.length);
+      expect(after.records.filter(({ id }) => id !== secondId)).toEqual(
+        before.records.filter(({ id }) => id !== secondId),
+      );
+      expect(
+        after.events.filter(
+          ({ eventType }) => eventType === 'OUTCOME_CORRECTED',
+        ),
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            fromStatus: 'NO_SHOW',
+            toStatus: 'COMPLETED',
+            reason: 'Attendee verified',
+            actorMembershipId: actor.membershipId,
+          }),
+          expect.objectContaining({
+            fromStatus: 'COMPLETED',
+            toStatus: 'NO_SHOW',
+            reason: 'Confirmed absence',
+            actorMembershipId: actor.membershipId,
+          }),
+        ]),
+      );
+      expect(after.events).toHaveLength(before.events.length + 2);
+    });
+
+    it('applies the destination guard to a correction', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      await commands(start).recordOutcome(data.context, id, {
+        outcome: 'COMPLETED',
+      });
+      const recorded = await bookingState(data);
+      await expect(
+        commands('2031-06-10T18:14:59.999Z').correctOutcome(data.context, id, {
+          outcome: 'NO_SHOW',
+          reason: 'Confirmed absence',
+        }),
+      ).rejects.toMatchObject({ reason: 'too_early_for_outcome' });
+      expect(await bookingState(data)).toEqual(recorded);
+      await commands(grace).correctOutcome(data.context, id, {
+        outcome: 'NO_SHOW',
+        reason: 'Confirmed absence',
+      });
+      expect((await bookingState(data)).records).toMatchObject([
+        { status: 'NO_SHOW' },
+      ]);
+    });
+
+    it('records only one of two concurrent corrections to the same destination', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      await commands(grace).recordOutcome(data.context, id, {
+        outcome: 'NO_SHOW',
+      });
+      const before = await bookingState(data);
+      const correct = (tx = runner) =>
+        commands(grace, tx).correctOutcome(data.context, id, {
+          outcome: 'COMPLETED',
+          reason: 'Attendance verified',
+        });
+      const [winner, loser] = await compete(correct, correct);
+      expect(winner.status).toBe('fulfilled');
+      expect(loser).toMatchObject({
+        status: 'rejected',
+        reason: { reason: 'state_changed' },
+      });
+      const after = await bookingState(data);
+      expect(after.records).toMatchObject([{ status: 'COMPLETED' }]);
+      expect(after.events).toHaveLength(before.events.length + 1);
+      expect(after.claims).toEqual(before.claims);
+    });
+
+    it('rolls back outcome and remainder creation when writing the event fails', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      const before = await bookingState(data);
+      const nonMember = memberContext({
+        tenantId: data.context.tenantId,
+        membershipId: randomUUID(),
+      });
+      await expect(
+        commands(grace).recordOutcome(nonMember, id, { outcome: 'NO_SHOW' }),
+      ).rejects.toMatchObject({ cause: { code: '23503' } });
+      expect(await bookingState(data)).toEqual(before);
+      await commands(grace).recordOutcome(data.context, id, {
+        outcome: 'NO_SHOW',
+      });
+      const recorded = await bookingState(data);
+      await expect(
+        commands(grace).correctOutcome(nonMember, id, {
+          outcome: 'COMPLETED',
+          reason: 'Attendance verified',
+        }),
+      ).rejects.toMatchObject({ cause: { code: '23503' } });
+      expect(await bookingState(data)).toEqual(recorded);
+    });
+
+    it('preserves a remainder end stored at sub-millisecond precision', async () => {
+      const data = await fixture();
+      const { resourceId, startAt, endAt, ...terms } = data.booking;
+      const { tenantId } = data.context;
+      const id = randomUUID();
+      await db.insert(bookings).values({
+        ...terms,
+        id,
+        tenantId,
+        status: 'CONFIRMED',
+        origin: 'CRM',
+        noticeSnapshot: 0,
+        createdByMembershipId: data.context.actor.membershipId,
+      });
+      await db.insert(slotClaims).values({
+        tenantId,
+        bookingId: id,
+        resourceId,
+        startAt: sql`${startAt.toISOString()}::timestamptz + interval '1 microsecond'`,
+        endAt: sql`${endAt.toISOString()}::timestamptz + interval '1 microsecond'`,
+      });
+
+      await expect(
+        commands(start).recordOutcome(data.context, id, {
+          outcome: 'COMPLETED',
+        }),
+      ).rejects.toMatchObject({ reason: 'too_early_for_outcome' });
+      await commands(endAt.toISOString()).recordOutcome(data.context, id, {
+        outcome: 'COMPLETED',
+      });
+      const { rows } = await observer.pool.query<{ duration: string }>(
+        "SELECT (end_at - start_at)::text AS duration FROM slot_claims WHERE booking_id = $1 AND kind = 'PRIVATE_REMAINDER'",
+        [id],
+      );
+      expect(rows).toEqual([{ duration: '00:00:00.000001' }]);
     });
   });
 });

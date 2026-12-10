@@ -7,6 +7,12 @@ import type {
 } from '@agendoxa/shared';
 import type { TenantContext } from '../../../platform/context/tenant-context.js';
 
+export const BOOKING_NO_SHOW_COUNTS = Symbol('BOOKING_NO_SHOW_COUNTS');
+
+export interface BookingNoShowCounts {
+  countNoShows(tenantId: string, requesterId: string): Promise<number>;
+}
+
 export const BOOKING_READS = Symbol('BOOKING_READS');
 
 export interface BookingReadRecord {
