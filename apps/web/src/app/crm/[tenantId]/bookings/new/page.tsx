@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SectionHeader } from "@/components/section-header";
 import {
@@ -12,6 +13,8 @@ import { BookingCreateForm, type ServiceOption } from "./booking-create-form";
 
 type Props = PageProps<"/crm/[tenantId]/bookings/new">;
 
+const linkClass =
+  "press inline-flex min-h-11 items-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:border-accent";
 // The only day with free slots in the RES-02 fixture the mock serves.
 // TODO(RES-03 #92): start on the business's today once the real API answers.
 const FIXTURE_DAY = "2026-12-14";
@@ -42,8 +45,21 @@ export default async function NewBookingPage({ params }: Props) {
 
   const permissions = await getBookingPermissions(tenantId);
   if (!permissions.ok) return failure(permissions.failure);
-  // TODO(OPE-02 PR 4a-3): show the no-permission notice here instead.
-  if (!permissions.value.canCreate) notFound();
+  if (!permissions.value.canCreate)
+    return (
+      <>
+        {header}
+        <div
+          role="alert"
+          className="space-y-3 rounded-xl border border-border bg-surface p-4 sm:p-6"
+        >
+          <p>Tu rol no tiene permiso para dar turnos.</p>
+          <Link href={base} className={linkClass}>
+            Volver a Reservas
+          </Link>
+        </div>
+      </>
+    );
 
   const services = await listBookableServices(tenantId);
   if (!services.ok) return failure(services.failure);
