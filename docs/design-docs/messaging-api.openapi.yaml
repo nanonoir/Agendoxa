@@ -1,0 +1,842 @@
+openapi: 3.1.0
+info:
+  title: Agendoxa Messaging API (MSG-04 to MSG-07)
+  version: 0.7.0
+  summary: Messaging channel connections, webhook ingress, conversations inbox, manual replies, and AI/handoff controls.
+  description: |
+    Implemented HTTP contract for the Messaging lane (MSG-04 #113, MSG-05 #114,
+    MSG-06 #115, MSG-07 #116), aligned with `@agendoxa/shared/src/contracts/messaging.ts`,
+    ADR-0002 (Accepted), and ADR-0003 (Accepted).
+    Consumed by CFG-06 (channel and AI settings), WEB-01 (public WhatsApp links),
+    and OPE-05 (CRM conversations inbox and human intervention).
+    Private endpoints require an authenticated CRM session cookie and RBAC permission
+    and always respond with `Cache-Control: no-store`.
+servers:
+  - url: /api/v1
+tags:
+  - name: public-messaging
+    description: Read-only public WhatsApp links for active, operational, public connections (WEB-01).
+  - name: messaging-webhooks
+    description: Authenticated provider webhook ingress with HMAC-SHA512 over raw request body (MSG-05).
+  - name: channel-connections
+    description: Multi-tenant WhatsApp connection administration and QR pairing (MSG-04, CFG-06).
+  - name: conversations
+    description: Conversations inbox, message history cursor pagination, and manual CRM replies (MSG-06, OPE-05).
+  - name: ai-handoff-controls
+    description: Global tenant AI, per-connection AI/preset/ambiguity controls, takeover, and handback (MSG-07, CFG-06, OPE-05).
+security:
+  - sessionCookie: []
+paths:
+  /public/businesses/{slug}/whatsapp-links:
+    get:
+      tags: [public-messaging]
+      operationId: listPublicWhatsappLinks
+      security: []
+      summary: List public operational WhatsApp links for a business landing
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: resourceId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Public WhatsApp links (omits paused, retired, non-public, and non-operational connections).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicWhatsappLinkList"
+        "400":
+          description: Invalid slug or resourceId format (`application/problem+json`).
+        "404":
+          description: Business not found.
+  /webhooks/waha/{connectionId}:
+    post:
+      tags: [messaging-webhooks]
+      operationId: receiveWahaWebhook
+      security: []
+      summary: Receive authenticated WAHA webhook event over raw request body
+      parameters:
+        - $ref: "#/components/parameters/ConnectionId"
+        - name: X-Webhook-Hmac
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: X-Webhook-Hmac-Algorithm
+          in: header
+          required: false
+          description: Optional WAHA HMAC algorithm header; when present it must equal `sha512`.
+          schema:
+            type: string
+            enum: [sha512]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Event persisted, deduplicated, or safely ignored after HMAC verification.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, outcome]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  outcome:
+                    type: object
+                    additionalProperties: true
+        "400":
+          description: Malformed JSON or structurally invalid webhook envelope.
+        "401":
+          description: Unknown connection or invalid/missing HMAC signature.
+        "413":
+          description: Payload exceeds configured webhook byte cap.
+        "503":
+          description: Durable persistence temporarily unavailable.
+  /tenants/{tenantId}/channel-connections:
+    get:
+      tags: [channel-connections]
+      operationId: listChannelConnections
+      summary: List channel connections owned by tenant
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+      responses:
+        "200":
+          description: Connection list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelConnectionList"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [channel-connections]
+      operationId: createChannelConnection
+      summary: Create a WhatsApp channel connection (general or resource-restricted)
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateChannelConnectionRequest"
+      responses:
+        "201":
+          description: Created connection (credentials are never returned).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelConnection"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422":
+          description: Referenced resource IDs are invalid or belong to another tenant (`invalid_resources`).
+  /tenants/{tenantId}/channel-connections/{connectionId}:
+    get:
+      tags: [channel-connections]
+      operationId: getChannelConnection
+      summary: Get channel connection details
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/ConnectionId"
+      responses:
+        "200":
+          description: Connection details.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelConnection"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [channel-connections]
+      operationId: updateChannelConnection
+      summary: Update connection label, resource scope, or public visibility
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/ConnectionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateChannelConnectionRequest"
+      responses:
+        "200":
+          description: Updated connection.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelConnection"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422":
+          description: Referenced resource IDs are invalid or belong to another tenant (`invalid_resources`).
+  /tenants/{tenantId}/channel-connections/{connectionId}/pause:
+    post:
+      tags: [channel-connections]
+      operationId: pauseChannelConnection
+      summary: Pause a channel connection (keeps inbound intake without automatic replies)
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/ConnectionId"
+      responses:
+        "200":
+          description: Paused connection.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelConnection"
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /tenants/{tenantId}/channel-connections/{connectionId}/resume:
+    post:
+      tags: [channel-connections]
+      operationId: resumeChannelConnection
+      summary: Resume a paused channel connection
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/ConnectionId"
+      responses:
+        "200":
+          description: Resumed active connection.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelConnection"
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /tenants/{tenantId}/channel-connections/{connectionId}/retire:
+    post:
+      tags: [channel-connections]
+      operationId: retireChannelConnection
+      summary: Permanently retire a connection and release its phone/instance uniqueness
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/ConnectionId"
+      responses:
+        "200":
+          description: Retired connection.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelConnection"
+        "404": { $ref: "#/components/responses/NotFound" }
+  /tenants/{tenantId}/channel-connections/{connectionId}/qr:
+    post:
+      tags: [channel-connections]
+      operationId: requestChannelQr
+      summary: Request a QR pairing challenge for an active or paused connection
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/ConnectionId"
+      responses:
+        "200":
+          description: QR pairing challenge.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelQrChallenge"
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503":
+          description: Provider temporarily unavailable.
+  /tenants/{tenantId}/channel-connections/{connectionId}/rotate-webhook-secret:
+    post:
+      tags: [channel-connections]
+      operationId: rotateChannelWebhookSecret
+      summary: Rotate encrypted webhook HMAC secret with bounded overlap window
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/ConnectionId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                overlapMinutes:
+                  type: integer
+                  minimum: 1
+                  maximum: 1440
+      responses:
+        "200":
+          description: Rotation metadata (secret value is never returned).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotateWebhookSecretResponse"
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /tenants/{tenantId}/conversations:
+    get:
+      tags: [conversations]
+      operationId: listConversations
+      summary: List conversations ordered by latest activity with cursor pagination
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - name: connectionId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: controlMode
+          in: query
+          schema: { type: string, enum: [AI, HUMAN] }
+        - name: ambiguitySuspended
+          in: query
+          schema: { type: string, enum: ["true", "false"] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - name: cursor
+          in: query
+          schema: { type: string, maxLength: 512 }
+      responses:
+        "200":
+          description: Paginated conversation summaries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationPage"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /tenants/{tenantId}/conversations/{conversationId}:
+    get:
+      tags: [conversations]
+      operationId: getConversation
+      summary: Get conversation summary and handoff control state
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/ConversationId"
+      responses:
+        "200":
+          description: Conversation summary.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationSummary"
+        "404": { $ref: "#/components/responses/NotFound" }
+  /tenants/{tenantId}/conversations/{conversationId}/messages:
+    get:
+      tags: [conversations]
+      operationId: listConversationMessages
+      summary: List persisted messages and outbound delivery projections with cursor pagination
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/ConversationId"
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - name: cursor
+          in: query
+          schema: { type: string, maxLength: 512 }
+      responses:
+        "200":
+          description: Paginated messages.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessagePage"
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [conversations]
+      operationId: sendManualConversationMessage
+      summary: Send a manual CRM reply on the conversation's originating connection
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/ConversationId"
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 16
+            maxLength: 128
+            pattern: "^[A-Za-z0-9_-]+$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+      responses:
+        "201":
+          description: Persisted manual message and dispatch outcome (including ACCEPTED, REJECTED, or UNKNOWN).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SendManualMessageResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503":
+          description: Provider temporarily unavailable (`provider_unavailable`).
+  /tenants/{tenantId}/settings/ai:
+    get:
+      tags: [ai-handoff-controls]
+      operationId: getTenantAiSettings
+      summary: Read global tenant AI toggle
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+      responses:
+        "200":
+          description: Global AI settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantAiSettings"
+    put:
+      tags: [ai-handoff-controls]
+      operationId: updateTenantAiSettings
+      summary: Toggle global AI for tenant without erasing per-connection or handoff state
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: Updated global AI settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantAiSettings"
+  /tenants/{tenantId}/channel-connections/{connectionId}/controls:
+    patch:
+      tags: [ai-handoff-controls]
+      operationId: updateChannelConnectionControls
+      summary: Update per-connection AI switch, timed handoff preset (15/30/60m), or ambiguity suspension toggle
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/ConnectionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                aiEnabled: { type: boolean }
+                handoffPresetMinutes: { type: integer, enum: [15, 30, 60] }
+                ambiguitySuspensionEnabled: { type: boolean }
+      responses:
+        "200":
+          description: Updated channel connection.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelConnection"
+        "404": { $ref: "#/components/responses/NotFound" }
+  /tenants/{tenantId}/conversations/{conversationId}/takeover:
+    post:
+      tags: [ai-handoff-controls]
+      operationId: takeoverConversation
+      summary: Start indefinite or timed (15/30/60m) human intervention on a conversation
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/ConversationId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                mode:
+                  {
+                    type: string,
+                    enum: [INDEFINITE, TIMED],
+                    default: INDEFINITE,
+                  }
+                durationMinutes: { type: integer, enum: [15, 30, 60] }
+      responses:
+        "200":
+          description: Updated conversation control state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationControlState"
+        "404": { $ref: "#/components/responses/NotFound" }
+  /tenants/{tenantId}/conversations/{conversationId}/handback:
+    post:
+      tags: [ai-handoff-controls]
+      operationId: handbackConversation
+      summary: Return conversation control from human to AI (never revives suppressed replies)
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/ConversationId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                clearAmbiguity: { type: boolean, default: true }
+      responses:
+        "200":
+          description: Updated conversation control state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationControlState"
+        "404": { $ref: "#/components/responses/NotFound" }
+  /tenants/{tenantId}/conversations/{conversationId}/ambiguity/clear:
+    post:
+      tags: [ai-handoff-controls]
+      operationId: clearConversationAmbiguity
+      summary: Explicitly lift ambiguity suspension after human review
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - $ref: "#/components/parameters/ConversationId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                note: { type: string, minLength: 1, maxLength: 240 }
+      responses:
+        "200":
+          description: Updated conversation control state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationControlState"
+        "404": { $ref: "#/components/responses/NotFound" }
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-agendoxa_session
+  parameters:
+    TenantId:
+      name: tenantId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ConnectionId:
+      name: connectionId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ConversationId:
+      name: conversationId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    BadRequest:
+      description: Validation error (`application/problem+json`).
+    Unauthorized:
+      description: Missing or invalid CRM session (`application/problem+json`).
+    Forbidden:
+      description: Insufficient tenant permission or scope (`application/problem+json`).
+    NotFound:
+      description: Resource not found in tenant (`application/problem+json`).
+    Conflict:
+      description: State, idempotency, or uniqueness conflict (`application/problem+json`).
+  schemas:
+    ChannelScope:
+      oneOf:
+        - type: object
+          required: [kind]
+          additionalProperties: false
+          properties:
+            kind: { const: GENERAL }
+        - type: object
+          required: [kind, resourceIds]
+          additionalProperties: false
+          properties:
+            kind: { const: RESOURCES }
+            resourceIds:
+              type: array
+              minItems: 1
+              uniqueItems: true
+              items: { type: string, format: uuid }
+    ChannelConnection:
+      type: object
+      required:
+        - id
+        - label
+        - number
+        - provider
+        - scope
+        - lifecycle
+        - status
+        - error
+        - isPublic
+        - aiEnabled
+        - handoffPresetMinutes
+        - ambiguitySuspensionEnabled
+        - createdAt
+        - updatedAt
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string, minLength: 1, maxLength: 80 }
+        number: { type: string, description: E.164 phone number }
+        provider: { const: WAHA }
+        scope: { $ref: "#/components/schemas/ChannelScope" }
+        lifecycle: { type: string, enum: [ACTIVE, PAUSED, RETIRED] }
+        status:
+          { type: string, enum: [CONNECTED, AWAITING_QR, DISCONNECTED, FAILED] }
+        error: { type: [string, "null"], enum: [PROVIDER_UNAVAILABLE, null] }
+        isPublic: { type: boolean }
+        aiEnabled: { type: boolean }
+        handoffPresetMinutes: { type: integer, enum: [15, 30, 60] }
+        ambiguitySuspensionEnabled: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ChannelConnectionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ChannelConnection" }
+    CreateChannelConnectionRequest:
+      type: object
+      additionalProperties: false
+      required: [label, number, scope]
+      properties:
+        label: { type: string, minLength: 1, maxLength: 80 }
+        number: { type: string }
+        scope: { $ref: "#/components/schemas/ChannelScope" }
+        isPublic: { type: boolean }
+        aiEnabled: { type: boolean }
+        handoffPresetMinutes: { type: integer, enum: [15, 30, 60] }
+    UpdateChannelConnectionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        label: { type: string, minLength: 1, maxLength: 80 }
+        scope: { $ref: "#/components/schemas/ChannelScope" }
+        isPublic: { type: boolean }
+    ChannelQrChallenge:
+      type: object
+      required: [qrData, observedAt, expiresAt]
+      properties:
+        qrData: { type: string }
+        observedAt: { type: string, format: date-time }
+        expiresAt: { type: [string, "null"], format: date-time }
+    RotateWebhookSecretResponse:
+      type: object
+      required: [connectionId, credentialRef, rotatedAt, previousKeyExpiresAt]
+      properties:
+        connectionId: { type: string, format: uuid }
+        credentialRef: { type: string }
+        rotatedAt: { type: string, format: date-time }
+        previousKeyExpiresAt: { type: string, format: date-time }
+    PublicWhatsappLinkList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [url, scope, resources]
+            properties:
+              url: { type: string, pattern: '^https://wa\.me/[0-9]{8,15}$' }
+              scope: { type: string, enum: [GENERAL, RESOURCE] }
+              resources:
+                type: array
+                items:
+                  type: object
+                  required: [id, name]
+                  properties:
+                    id: { type: string, format: uuid }
+                    name: { type: string }
+    ConversationControlState:
+      type: object
+      required:
+        - controlMode
+        - handoffKind
+        - handoffExpiresAt
+        - takenOverByMembershipId
+        - ambiguitySuspended
+        - ambiguitySuspendedAt
+        - escalationReason
+        - escalationSummary
+        - controlRevision
+      properties:
+        controlMode: { type: string, enum: [AI, HUMAN] }
+        handoffKind: { type: string, enum: [NONE, TIMED, INDEFINITE] }
+        handoffExpiresAt: { type: [string, "null"], format: date-time }
+        takenOverByMembershipId: { type: [string, "null"], format: uuid }
+        ambiguitySuspended: { type: boolean }
+        ambiguitySuspendedAt: { type: [string, "null"], format: date-time }
+        escalationReason: { type: [string, "null"] }
+        escalationSummary: { type: [string, "null"] }
+        controlRevision: { type: string }
+    ConversationSummary:
+      type: object
+      required:
+        - id
+        - connectionId
+        - connectionLabel
+        - connectionLifecycle
+        - connectionStatus
+        - externalSenderId
+        - verifiedPhoneE164
+        - customerId
+        - control
+        - lastMessageAt
+        - createdAt
+        - updatedAt
+      properties:
+        id: { type: string, format: uuid }
+        connectionId: { type: string, format: uuid }
+        connectionLabel: { type: string }
+        connectionLifecycle: { type: string, enum: [ACTIVE, PAUSED, RETIRED] }
+        connectionStatus:
+          { type: string, enum: [CONNECTED, AWAITING_QR, DISCONNECTED, FAILED] }
+        externalSenderId: { type: string }
+        verifiedPhoneE164: { type: [string, "null"] }
+        customerId: { type: [string, "null"], format: uuid }
+        control: { $ref: "#/components/schemas/ConversationControlState" }
+        lastMessageAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ConversationPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ConversationSummary" }
+        nextCursor: { type: [string, "null"] }
+    MessageDeliveryProjection:
+      type: object
+      required:
+        - dispatchId
+        - status
+        - suppressionReason
+        - rejectionCode
+        - needsAttention
+        - deliveryContradiction
+        - submittedAt
+        - lastStatusAt
+      properties:
+        dispatchId: { type: string, format: uuid }
+        status:
+          type: string
+          enum:
+            - PENDING_SEND
+            - SUBMITTING
+            - ACCEPTED
+            - DELIVERED
+            - READ
+            - REJECTED
+            - FAILED_DEFINITIVE
+            - FAILED_UNCERTAIN
+            - UNKNOWN
+            - SUPPRESSED
+        suppressionReason: { type: [string, "null"] }
+        rejectionCode: { type: [string, "null"] }
+        needsAttention: { type: boolean }
+        deliveryContradiction: { type: boolean }
+        submittedAt: { type: [string, "null"], format: date-time }
+        lastStatusAt: { type: [string, "null"], format: date-time }
+    MessageItem:
+      type: object
+      required:
+        - id
+        - conversationId
+        - connectionId
+        - direction
+        - authorKind
+        - authorMembershipId
+        - contentKind
+        - body
+        - declaredMimeType
+        - providerContentType
+        - quotedProviderMessageId
+        - occurredAt
+        - receivedAt
+        - delivery
+      properties:
+        id: { type: string, format: uuid }
+        conversationId: { type: string, format: uuid }
+        connectionId: { type: string, format: uuid }
+        direction: { type: string, enum: [INBOUND, OUTBOUND] }
+        authorKind:
+          {
+            type: string,
+            enum: [CUSTOMER, AI, HUMAN, AMBIGUOUS, UNRESOLVED, SYSTEM],
+          }
+        authorMembershipId: { type: [string, "null"], format: uuid }
+        contentKind: { type: string, enum: [TEXT, IMAGE, PDF, UNSUPPORTED] }
+        body: { type: [string, "null"] }
+        declaredMimeType: { type: [string, "null"] }
+        providerContentType: { type: [string, "null"] }
+        quotedProviderMessageId: { type: [string, "null"] }
+        occurredAt: { type: string, format: date-time }
+        receivedAt: { type: string, format: date-time }
+        delivery:
+          oneOf:
+            - { $ref: "#/components/schemas/MessageDeliveryProjection" }
+            - { type: "null" }
+    MessagePage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MessageItem" }
+        nextCursor: { type: [string, "null"] }
+    SendManualMessageResponse:
+      type: object
+      required: [message, dispatch]
+      properties:
+        message: { $ref: "#/components/schemas/MessageItem" }
+        dispatch: { $ref: "#/components/schemas/MessageDeliveryProjection" }
+    TenantAiSettings:
+      type: object
+      required: [enabled, disabledUntil]
+      properties:
+        enabled: { type: boolean }
+        disabledUntil: { type: [string, "null"], format: date-time }

@@ -45,6 +45,7 @@ export const availabilityCalendars = pgTable(
       .references(() => tenants.id, { onDelete: 'restrict' }),
     scope: calendarScope('scope').notNull(),
     resourceId: uuid('resource_id'),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -63,12 +64,16 @@ export const availabilityCalendars = pgTable(
       'availability_calendars_scope_target',
       sql`(${t.scope} = 'TENANT' AND ${t.resourceId} IS NULL) OR (${t.scope} = 'RESOURCE' AND ${t.resourceId} IS NOT NULL)`,
     ),
+    check(
+      'availability_calendars_archive_resource_only',
+      sql`${t.scope} = 'RESOURCE' OR ${t.archivedAt} IS NULL`,
+    ),
     uniqueIndex('availability_calendars_tenant_scope_key')
       .on(t.tenantId)
       .where(sql`${t.scope} = 'TENANT'`),
     uniqueIndex('availability_calendars_resource_scope_key')
       .on(t.tenantId, t.resourceId)
-      .where(sql`${t.scope} = 'RESOURCE'`),
+      .where(sql`${t.scope} = 'RESOURCE' AND ${t.archivedAt} IS NULL`),
   ],
 );
 
@@ -121,6 +126,8 @@ export const availabilityExceptions = pgTable(
     endAt: timestamp('end_at', { withTimezone: true }).notNull(),
     reason: text('reason'),
     createdByMembershipId: uuid('created_by_membership_id').notNull(),
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+    removedByMembershipId: uuid('removed_by_membership_id'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -143,9 +150,18 @@ export const availabilityExceptions = pgTable(
       columns: [t.tenantId, t.createdByMembershipId],
       foreignColumns: [tenantMemberships.tenantId, tenantMemberships.id],
     }).onDelete('restrict'),
+    foreignKey({
+      name: 'availability_exceptions_remover_same_tenant_fk',
+      columns: [t.tenantId, t.removedByMembershipId],
+      foreignColumns: [tenantMemberships.tenantId, tenantMemberships.id],
+    }).onDelete('restrict'),
     check(
       'availability_exceptions_interval',
       sql`isfinite(${t.startAt}) AND isfinite(${t.endAt}) AND ${t.startAt} < ${t.endAt}`,
+    ),
+    check(
+      'availability_exceptions_removal_attribution',
+      sql`(${t.removedAt} IS NULL) = (${t.removedByMembershipId} IS NULL)`,
     ),
   ],
 );
@@ -197,11 +213,16 @@ export const bookingPolicies = pgTable(
     ),
     check(
       'booking_policies_nonnegative_values',
-      sql`(${t.notice} IS NULL OR ${t.notice} >= 0) AND (${t.bookingLead} IS NULL OR ${t.bookingLead} >= 0) AND (${t.reminderLead} IS NULL OR ${t.reminderLead} >= 0) AND (${t.rescheduleLimit} IS NULL OR ${t.rescheduleLimit} >= 0) AND (${t.futureBookingLimit} IS NULL OR ${t.futureBookingLimit} > 0) AND (${t.depositValue} IS NULL OR ${t.depositValue} >= 0)`,
+      sql`(${t.notice} IS NULL OR ${t.notice} >= 0) AND (${t.bookingLead} IS NULL OR ${t.bookingLead} >= 0) AND (${t.reminderLead} IS NULL OR ${t.reminderLead} >= 0) AND (${t.rescheduleLimit} IS NULL OR ${t.rescheduleLimit} >= 0) AND (${t.futureBookingLimit} IS NULL OR ${t.futureBookingLimit} > 0)`,
     ),
     check(
-      'booking_policies_percentage_range',
-      sql`${t.depositMode} IS DISTINCT FROM 'PERCENTAGE' OR ${t.depositValue} IS NULL OR ${t.depositValue} <= 100`,
+      'booking_policies_deposit_rule',
+      sql`CASE ${t.depositMode}
+        WHEN 'DISABLED' THEN ${t.depositValue} IS NULL
+        WHEN 'FIXED' THEN ${t.depositValue} IS NOT NULL AND ${t.depositValue} > 0 AND ${t.depositValue} < 'Infinity'::numeric
+        WHEN 'PERCENTAGE' THEN ${t.depositValue} IS NOT NULL AND ${t.depositValue} > 0 AND ${t.depositValue} <= 100
+        ELSE ${t.depositMode} IS NULL AND ${t.depositValue} IS NULL
+      END`,
     ),
     check(
       'booking_policies_deposit_finite',

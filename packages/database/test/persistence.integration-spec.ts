@@ -185,11 +185,43 @@ describe('versioned core persistence', () => {
     }
   });
 
-  it('creates the 17 core tables and sessions from an empty database', async () => {
+  it('creates the 17 core tables, sessions, and 8 messaging tables from an empty database', async () => {
     const result = await pool.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
-    expect(result.rows[0].count).toBe(18);
+    expect(result.rows[0].count).toBe(26);
+  });
+
+  it('creates nullable calendar archival and exception removal columns from an empty database', async () => {
+    const result = await pool.query(`
+      SELECT table_name, column_name, data_type, is_nullable
+      FROM information_schema.columns
+      WHERE table_schema = 'public' AND (
+        (table_name = 'availability_calendars' AND column_name = 'archived_at')
+        OR (table_name = 'availability_exceptions' AND column_name IN ('removed_at', 'removed_by_membership_id'))
+      )
+      ORDER BY table_name, column_name
+    `);
+    expect(result.rows).toEqual([
+      {
+        table_name: 'availability_calendars',
+        column_name: 'archived_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'YES',
+      },
+      {
+        table_name: 'availability_exceptions',
+        column_name: 'removed_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'YES',
+      },
+      {
+        table_name: 'availability_exceptions',
+        column_name: 'removed_by_membership_id',
+        data_type: 'uuid',
+        is_nullable: 'YES',
+      },
+    ]);
   });
 
   it('can apply the same migration chain twice without changing the schema', async () => {
@@ -197,7 +229,7 @@ describe('versioned core persistence', () => {
     const result = await pool.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
-    expect(result.rows[0].count).toBe(18);
+    expect(result.rows[0].count).toBe(26);
   });
 
   it('provides a typed Drizzle connection and releases its pool', async () => {
@@ -841,6 +873,90 @@ describe('versioned core persistence', () => {
         { scope: 'TENANT', deposit_mode: 'DISABLED' },
         { scope: 'SERVICE', deposit_mode: null },
       ]);
+    });
+  });
+
+  it.each([
+    [null, null],
+    ['DISABLED', null],
+    ['FIXED', '0.01'],
+    ['FIXED', '9999999999.99'],
+    ['PERCENTAGE', '0.01'],
+    ['PERCENTAGE', '100.00'],
+  ])('stores a valid deposit rule (%s, %s)', async (mode, value) => {
+    await inTransaction(async (client) => {
+      const result = await client.query(
+        `INSERT INTO booking_policies (tenant_id, scope, deposit_mode, deposit_value)
+         VALUES ($1, 'TENANT', $2, $3) RETURNING deposit_mode, deposit_value`,
+        [first.tenant, mode, value],
+      );
+      expect(result.rows).toEqual([
+        { deposit_mode: mode, deposit_value: value },
+      ]);
+    });
+  });
+
+  it.each([
+    [null, '0.00'],
+    [null, '5.00'],
+    ['DISABLED', '0.00'],
+    ['DISABLED', '5.00'],
+    ['FIXED', null],
+    ['FIXED', '0.00'],
+    ['FIXED', '-0.01'],
+    ['PERCENTAGE', null],
+    ['PERCENTAGE', '0.00'],
+    ['PERCENTAGE', '-0.01'],
+    ['PERCENTAGE', '100.01'],
+  ])('rejects an invalid deposit rule (%s, %s)', async (mode, value) => {
+    await inTransaction(async (client) => {
+      await expect(
+        client.query(
+          `INSERT INTO booking_policies (tenant_id, scope, deposit_mode, deposit_value)
+           VALUES ($1, 'TENANT', $2, $3)`,
+          [first.tenant, mode, value],
+        ),
+      ).rejects.toMatchObject({
+        code: '23514',
+        constraint: 'booking_policies_deposit_rule',
+      });
+    });
+  });
+
+  it.each(['FIXED', 'PERCENTAGE'])(
+    'rejects non-finite %s deposits',
+    async (mode) => {
+      for (const [value, code] of [
+        ['NaN', '23514'],
+        ['Infinity', '22003'],
+        ['-Infinity', '22003'],
+      ]) {
+        await inTransaction(async (client) => {
+          await expect(
+            client.query(
+              `INSERT INTO booking_policies (tenant_id, scope, deposit_mode, deposit_value)
+               VALUES ($1, 'TENANT', $2, $3)`,
+              [first.tenant, mode, value],
+            ),
+          ).rejects.toMatchObject({ code });
+        });
+      }
+    },
+  );
+
+  it('rejects clearing a required amount on update', async () => {
+    await inTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO booking_policies (tenant_id, scope, deposit_mode, deposit_value)
+         VALUES ($1, 'TENANT', 'FIXED', 12.50)`,
+        [first.tenant],
+      );
+      await expect(
+        client.query(
+          'UPDATE booking_policies SET deposit_value = NULL WHERE tenant_id = $1',
+          [first.tenant],
+        ),
+      ).rejects.toMatchObject({ constraint: 'booking_policies_deposit_rule' });
     });
   });
 

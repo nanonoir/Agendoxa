@@ -32,7 +32,7 @@ Implementación autorizada e iniciada en `feat/81-tenant-authorization`. Un PR e
 - Resolución de contexto de tenant en la frontera HTTP (`tenant-request-context`) sobre sesión existente: `tenantId` de path como selector, membresía y rol activos del mismo tenant, sin autoridad desde el body.
 - Adaptador de persistencia `DrizzleTenantAuthority` y puertos en Identity; export de `PERMISSION_CHECKER` real.
 - `CatalogAdminContextResolver` y flujos de Catalog admin adaptados a permisos derivados del catálogo y del rol (ADMIN por `systemKey`).
-- Migración `0007_permission-catalog` con claves D1A para consumidores reales, incluida `bookings.create`.
+- Migración `0010_permission-catalog` con claves D1A para consumidores reales, incluida `bookings.create`. Se generó como `0007_permission-catalog` y se regeneró, con el mismo SQL, detrás de las migraciones `0007`–`0009` de `develop`; la evidencia fechada de este plan la nombra `0007`.
 - Composición de integración explícita que demuestra autoridad real (multi-tenant, permisos, CSRF y mapeos 401/403/404/503/409 acordados para el alcance probado).
 - Ajustes en `problem-details.filter` para distinguir `resource_busy` (`409`) de fallos transitorios de sesión (`503`).
 - `AppModule` y rutas públicas sin cambios funcionales de activación; Identity no registrado por defecto en la aplicación de producción.
