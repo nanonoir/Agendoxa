@@ -876,6 +876,90 @@ describe('versioned core persistence', () => {
     });
   });
 
+  it.each([
+    [null, null],
+    ['DISABLED', null],
+    ['FIXED', '0.01'],
+    ['FIXED', '9999999999.99'],
+    ['PERCENTAGE', '0.01'],
+    ['PERCENTAGE', '100.00'],
+  ])('stores a valid deposit rule (%s, %s)', async (mode, value) => {
+    await inTransaction(async (client) => {
+      const result = await client.query(
+        `INSERT INTO booking_policies (tenant_id, scope, deposit_mode, deposit_value)
+         VALUES ($1, 'TENANT', $2, $3) RETURNING deposit_mode, deposit_value`,
+        [first.tenant, mode, value],
+      );
+      expect(result.rows).toEqual([
+        { deposit_mode: mode, deposit_value: value },
+      ]);
+    });
+  });
+
+  it.each([
+    [null, '0.00'],
+    [null, '5.00'],
+    ['DISABLED', '0.00'],
+    ['DISABLED', '5.00'],
+    ['FIXED', null],
+    ['FIXED', '0.00'],
+    ['FIXED', '-0.01'],
+    ['PERCENTAGE', null],
+    ['PERCENTAGE', '0.00'],
+    ['PERCENTAGE', '-0.01'],
+    ['PERCENTAGE', '100.01'],
+  ])('rejects an invalid deposit rule (%s, %s)', async (mode, value) => {
+    await inTransaction(async (client) => {
+      await expect(
+        client.query(
+          `INSERT INTO booking_policies (tenant_id, scope, deposit_mode, deposit_value)
+           VALUES ($1, 'TENANT', $2, $3)`,
+          [first.tenant, mode, value],
+        ),
+      ).rejects.toMatchObject({
+        code: '23514',
+        constraint: 'booking_policies_deposit_rule',
+      });
+    });
+  });
+
+  it.each(['FIXED', 'PERCENTAGE'])(
+    'rejects non-finite %s deposits',
+    async (mode) => {
+      for (const [value, code] of [
+        ['NaN', '23514'],
+        ['Infinity', '22003'],
+        ['-Infinity', '22003'],
+      ]) {
+        await inTransaction(async (client) => {
+          await expect(
+            client.query(
+              `INSERT INTO booking_policies (tenant_id, scope, deposit_mode, deposit_value)
+               VALUES ($1, 'TENANT', $2, $3)`,
+              [first.tenant, mode, value],
+            ),
+          ).rejects.toMatchObject({ code });
+        });
+      }
+    },
+  );
+
+  it('rejects clearing a required amount on update', async () => {
+    await inTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO booking_policies (tenant_id, scope, deposit_mode, deposit_value)
+         VALUES ($1, 'TENANT', 'FIXED', 12.50)`,
+        [first.tenant],
+      );
+      await expect(
+        client.query(
+          'UPDATE booking_policies SET deposit_value = NULL WHERE tenant_id = $1',
+          [first.tenant],
+        ),
+      ).rejects.toMatchObject({ constraint: 'booking_policies_deposit_rule' });
+    });
+  });
+
   it('rejects recurring hours with an invalid weekday', async () => {
     await inTransaction(async (client) => {
       const calendar = await client.query(

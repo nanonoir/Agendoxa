@@ -55,7 +55,7 @@ Reject zero in shared schemas, in domain writes and when decoding legacy records
 
 Preflight existing policies for zero or inconsistent mode/value pairs on a populated database. Healthy databases require no data backfill. If invalid rows exist, agree on a correction that preserves the owner's policy intent before validating the migration. Zero must never be converted silently to `DISABLED` or inheritance. Exercise both a fresh install and an upgrade, including a legacy invalid row and a valid disabled/inherited pair. Update TD-03 when the storage constraint is verified.
 
-The current journal ends at `0006_user-sessions`. The agreed sequence is CAT-02 `0007` for calendars and exceptions, then CAT-03 `0008` for TD-03. Reconfirm the numbers when generating the migrations and check [T-5](../../references/roadmap.md), PLT-01 and CLI-01 under the [parallel schema guide](../../../packages/database/README.md#cambios-de-esquema-en-paralelo). Refresh `origin/develop` before preparing SQL, snapshot and journal. Check next `idx`, strictly increasing `when` and the snapshot's `prevId`. Regenerate only unpublished work on a discardable database. Keep published migrations immutable. The contracts and scoped reader can proceed while the migration order is settled.
+Develop includes CAT-02 `0007_availability-history` ([#199](https://github.com/nanonoir/Agendoxa/pull/199)). [TD-03 #203](https://github.com/nanonoir/Agendoxa/pull/203) and [PLT-01 #194](https://github.com/nanonoir/Agendoxa/pull/194) both propose `0008`. Reconfirm the numbers when generating the migrations and check [T-5](../../references/roadmap.md), PLT-01 and CLI-01 under the [parallel schema guide](../../../packages/database/README.md#cambios-de-esquema-en-paralelo). Refresh `origin/develop` before preparing SQL, snapshot and journal. Check next `idx`, strictly increasing `when` and the snapshot's `prevId`. Regenerate only unpublished work on a discardable database. Keep published migrations immutable. The contracts and scoped reader can proceed while the migration order is settled.
 
 ## Execution plan
 
@@ -83,7 +83,9 @@ Review these differences with Nuria during the CFG-04 handoff.
 
 ### PR 2 — Scoped policy reader and RES-01 handoff
 
-Add the pure resolver, catalog port, scoped persistence adapter and injected facade. Replace the three callback-supplied facts and source the applicable booking snapshots from it. Use real policies and claims in PostgreSQL tests. Reuse CAT-01's selection checks and fit the addition beside CAT-02's scoped windows reader in the existing `CatalogModule` composition. Give RES-02, RES-05 and AGT-02 owners the contract and the refusal cases for their integration cuts.
+This cut builds on the merged [policy contracts #192](https://github.com/nanonoir/Agendoxa/pull/192) and [CRM windows wiring #202](https://github.com/nanonoir/Agendoxa/pull/202). `CatalogModule` exports the [reader token](../../../apps/api/src/modules/catalog/contracts/effective-booking-policy-reader.ts). The reader checks the concrete service and resource through CAT-01, reads only those policy layers on the caller's tenant scope, and resolves the seven fields with their sources. The adapter rejects an invalid stored deposit pair before it can become an effective value.
+
+The [CRM coordinator](../../../apps/api/src/workflows/application/use-cases/create-prepared-crm-booking.ts) reads the effective policy within its existing transaction, applies the deposit, lead time and requester cap, and supplies the notice and refund snapshots to Bookings. `FULL_PREPAYMENT` remains an independent refusal. The contract is available to RES-02, RES-05 and AGT-02 as those owners wire their use cases.
 
 ### PR 3 — Deposit constraint
 
@@ -111,9 +113,10 @@ Treat shared HTTP and in-process contracts, catalog composition and migration or
 
 - [x] Review #90, its required sources, the current repository delivery workflow and the adjacent merged and parallel work.
 - [x] Approve the plan and record the decisions on permissions, CFG-04 replacement writes, HOLD confirmation, assignment and migration order.
-- [x] Prepare the T-6 contracts, shared fixtures and CFG-04 mock alignment for draft review.
+- [x] Publish the T-6 contracts, shared fixtures and CFG-04 mock alignment in [#192](https://github.com/nanonoir/Agendoxa/pull/192).
 - [ ] Coordinate live CFG-04 integration with Nuria.
-- [ ] Deliver the scoped reader, CRM policy integration and TD-03 constraint.
+- [x] Implement the scoped reader and connect it to CRM booking creation for draft review.
+- [ ] Land the TD-03 constraint from [#203](https://github.com/nanonoir/Agendoxa/pull/203) after migration coordination.
 - [ ] Deliver the administrative operations and verify real IAM and booking consumers.
 
 ## Validation
@@ -121,6 +124,8 @@ Treat shared HTTP and in-process contracts, catalog composition and migration or
 The planning stage verified UTF-8/LF, relative links and anchors, repository commands, acceptance coverage and the staged diff.
 
 PR 1 passed shared lint, typecheck and build, API lint and typecheck, and 519 API unit tests. The CFG-04 mock test passed after the shared build. Zod and OpenAPI agreed on all 12 fixture entries and 47 total checks (27 accepted and 20 rejected). Redocly 2.78.0 reported zero errors and the existing info-license warning. Scoped Prettier and git diff --check passed. PostgreSQL, live HTTP and browser integration belong to the subsequent cuts.
+
+PR 2 passed shared, database and API lint, typecheck and build, plus 575 API unit tests, 16 HTTP E2E tests, 97 database tests and 123 API PostgreSQL integration tests in isolated Compose. PostgreSQL verified stored fixed and percentage refusals, exact lead time, the requester cap and both lock orders between a policy edit and booking creation. It also checked invalid tenant scopes and preservation of the winning booking's snapshots. Scoped Prettier included the outbound persistence adapters. Live HTTP authorization and CFG-04 integration are pending.
 
 | Cut | Checks planned |
 | --- | --- |
@@ -131,4 +136,4 @@ PR 1 passed shared lint, typecheck and build, API lint and typecheck, and 519 AP
 
 ## Final implementation outcome
 
-The first cut delivers contracts and fixtures for CFG-04. The effective reader, writes, migration and real integrations are pending. Record the final behavior and evidence before moving this plan to `completed/`.
+The first cut delivers contracts and fixtures for CFG-04. The second cut adds the effective reader and its internal CRM booking consumer. Administrative writes, assignment settings, TD-03 rollout and live integrations remain open. Record the final behavior and evidence before moving this plan to `completed/`.

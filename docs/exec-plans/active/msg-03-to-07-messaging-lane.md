@@ -25,7 +25,7 @@
 - `MessagingModule` **never** imports `AgentModule`, `BookingsModule`, or `workflows`.
 - Cross-module orchestration between `MessagingModule` and `AgentModule` (`conversation.batch-ready.v1` consumer, `MessagingAuthorityAdapter` implementing `CustomerAuthorityResolver`, `ArtifactProducer` persisting drafts/summaries, and `escalateToHuman` facade) lives in `apps/api/src/workflows/messaging/` (`MessagingAgentWorkflowModule`), keeping the NestJS module graph strictly acyclic with zero `forwardRef`.
 
-### 2.2 Persistence Schema (`packages/database/src/schema/messaging.ts` · Migration `0007_messaging-core.sql`)
+### 2.2 Persistence Schema (`packages/database/src/schema/messaging.ts` · Migration `0009_messaging-core.sql`)
 Designed once from MSG-04 to serve MSG-04, MSG-05, MSG-06, and MSG-07 without schema rework:
 1. **`channel_connections`**: tenant-owned, `label` (1..80 trimmed), `provider` (`WAHA`), `provider_instance_key`, `phone_number` (E.164), `scope_kind` (`GENERAL | RESOURCES`), `lifecycle` (`ACTIVE | PAUSED | RETIRED`), `connection_status` (`CONNECTED | AWAITING_QR | DISCONNECTED | FAILED`), `last_error_code`, `is_public`, `ai_enabled`, `handoff_preset_minutes` (`15 | 30 | 60`, default `30`), `ambiguity_suspension_enabled` (default `true`), `webhook_credential_ref`, timestamps.
    - Global installation-wide partial unique indexes `WHERE lifecycle IN ('ACTIVE', 'PAUSED')` on `(phone_number)` and `(provider, provider_instance_key)`. `RETIRED` frees both immediately while preserving history and retired-binding detection.
@@ -65,7 +65,7 @@ Designed once from MSG-04 to serve MSG-04, MSG-05, MSG-06, and MSG-07 without sc
 | Step | Local Branch | Ticket | Scope |
 |---|---|---|---|
 | 1 | `feat/112-waha-gows-adapter` | MSG-02/03 | Unified ExecPlan, normalizer fixes #1 & #2 + sanitized live-evidence regression tests, MSG-03 checkpoint doc update |
-| 2 | `feat/113a-messaging-schema-contracts` | MSG-04 | `packages/database` 8-table messaging schema + migration `0007`, PostgreSQL integration tests, `@agendoxa/shared` messaging contracts + fixtures |
+| 2 | `feat/113a-messaging-schema-contracts` | MSG-04 | `packages/database` 8-table messaging schema + migration `0009`, PostgreSQL integration tests, `@agendoxa/shared` messaging contracts + fixtures |
 | 3 | `feat/113b-messaging-connections-core` | MSG-04 | Domain errors, AES-256-GCM credential cipher, Drizzle connection/identity/webhook-secret repositories |
 | 4 | `feat/113c-messaging-connections-api` | MSG-04 | `ChannelConnectionsService`, HTTP controllers (`CFG-06`, `WEB-01`), `MessagingModule`, `AppModule` & module-graph wiring, PostgreSQL integration suite |
 | 5 | `feat/114a-messaging-intake-persistence` | MSG-05 | `JOB-01` external-send job kinds, raw-body capture, monotonic delivery-state engine, Drizzle intake/dispatch repository |
