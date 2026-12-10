@@ -76,6 +76,10 @@ function setup(permissions: string[] = ['catalog.manage', 'schedule.view']) {
     listServices: vi.fn().mockResolvedValue([service]),
     getService: vi.fn().mockResolvedValue(service),
     createService: write('createService', service),
+    lockServicePrice: write<string | undefined>(
+      'lockServicePrice',
+      service.price,
+    ),
     updateService: write<Service | undefined>('updateService', service),
     listResources: vi.fn().mockResolvedValue([resource]),
     getResource: vi.fn().mockResolvedValue(resource),
@@ -86,8 +90,10 @@ function setup(permissions: string[] = ['catalog.manage', 'schedule.view']) {
     unlinkServiceResource: write('unlinkServiceResource', true),
   } satisfies CatalogAdminRepository;
   const checker = new FakePermissionChecker(permissions);
+  const audit = { append: vi.fn().mockResolvedValue(undefined) };
   return {
-    catalog: new CatalogAdminService(repository, checker, transactions),
+    catalog: new CatalogAdminService(repository, checker, transactions, audit),
+    audit,
     checker,
     repository,
     transactions,
@@ -208,6 +214,35 @@ describe('CatalogAdminService', () => {
       context.tenantId,
       resourceInput,
     );
+  });
+
+  it('audits only an actual price change, attributed to the acting membership', async () => {
+    const { catalog, audit, repository } = setup();
+    repository.updateService.mockResolvedValue({ ...service, price: '9.00' });
+    await catalog.updateService(context, service.id, { price: '9.00' });
+    expect(audit.append).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      tenantId: context.tenantId,
+      action: 'service.price_changed',
+      actor: { kind: 'MEMBER', membershipId: context.actor.membershipId },
+      target: { type: 'SERVICE', id: service.id },
+      channel: 'CRM',
+    });
+
+    audit.append.mockClear();
+    repository.updateService.mockResolvedValue(service);
+    await catalog.updateService(context, service.id, { price: service.price });
+    await catalog.updateService(context, service.id, { isActive: false });
+    expect(audit.append).not.toHaveBeenCalled();
+  });
+
+  it('fails the update when the price audit cannot be appended', async () => {
+    const { catalog, audit, repository, transactions } = setup();
+    repository.updateService.mockResolvedValue({ ...service, price: '9.00' });
+    audit.append.mockRejectedValueOnce(new Error('append failed'));
+    await expect(
+      catalog.updateService(context, service.id, { price: '9.00' }),
+    ).rejects.toThrow('append failed');
+    expect(transactions.events.at(-1)?.type).toBe('rollback');
   });
 
   it.each(writes)(

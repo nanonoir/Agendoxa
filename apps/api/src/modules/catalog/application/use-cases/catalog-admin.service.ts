@@ -6,6 +6,7 @@ import type {
   UpdateResourceRequest,
   UpdateServiceRequest,
 } from '@agendoxa/shared';
+import type { TenantAuditTrail } from '../../../../platform/audit/audit-event.js';
 import type {
   PermissionChecker,
   TenantContext,
@@ -33,6 +34,7 @@ export class CatalogAdminService {
     private readonly repository: CatalogAdminRepository,
     private readonly permissions: PermissionChecker,
     private readonly transactions: TransactionRunner,
+    private readonly audit: TenantAuditTrail,
   ) {}
 
   async listServices(
@@ -82,16 +84,37 @@ export class CatalogAdminService {
     serviceId: string,
     patch: UpdateServiceRequest,
   ) {
-    return this.write(context, async (scope) =>
-      requireItem(
+    return this.write(context, async (scope) => {
+      // Only a price patch reads the stored price, under the row lock.
+      const previous =
+        patch.price === undefined
+          ? undefined
+          : await this.repository.lockServicePrice(
+              scope,
+              context.tenantId,
+              serviceId,
+            );
+      const service = requireItem(
         await this.repository.updateService(
           scope,
           context.tenantId,
           serviceId,
           patch,
         ),
-      ),
-    );
+      );
+      // An actual change only: a repeated or equal price emits nothing. A
+      // failed append rejects here and rolls the price back with it.
+      if (previous !== undefined && previous !== service.price) {
+        await this.audit.append(scope, {
+          tenantId: context.tenantId,
+          action: 'service.price_changed',
+          actor: { kind: 'MEMBER', membershipId: context.actor.membershipId },
+          target: { type: 'SERVICE', id: service.id },
+          channel: 'CRM',
+        });
+      }
+      return service;
+    });
   }
 
   async listResources(

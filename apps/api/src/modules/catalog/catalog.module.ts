@@ -4,6 +4,7 @@ import {
   DATABASE_CONNECTION,
   DatabaseModule,
 } from '../../database/database.module.js';
+import { DrizzleTenantAuditTrail } from '../../platform/audit/drizzle-audit-trail.js';
 import {
   PERMISSION_CHECKER,
   type PermissionChecker,
@@ -63,6 +64,7 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
         new DrizzleCatalogAdminRepository(connection),
         permissions,
         transactions,
+        new DrizzleTenantAuditTrail(),
       ),
     inject: [DATABASE_CONNECTION, PERMISSION_CHECKER, TRANSACTION_RUNNER],
   };

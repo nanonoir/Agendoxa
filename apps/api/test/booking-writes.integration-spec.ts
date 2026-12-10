@@ -39,6 +39,7 @@ import {
   CRM_BOOKING_OCCUPANCY,
   type CrmBookingOccupancy,
 } from '../src/modules/bookings/contracts/crm-booking-occupancy.js';
+import { DrizzleTenantAuditTrail } from '../src/platform/audit/drizzle-audit-trail.js';
 import {
   BOOKING_READS,
   InvalidBookingCursorError,
@@ -283,7 +284,12 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
   };
 
   const catalogAdmin = (transactions = runner) =>
-    new CatalogAdminService(catalogRepository, permissions, transactions);
+    new CatalogAdminService(
+      catalogRepository,
+      permissions,
+      transactions,
+      new DrizzleTenantAuditTrail(),
+    );
 
   async function bookingState({ context: { tenantId } }: Fixture) {
     const [records, claims, events] = await Promise.all([

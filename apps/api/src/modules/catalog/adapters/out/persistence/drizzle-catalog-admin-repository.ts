@@ -80,6 +80,19 @@ export class DrizzleCatalogAdminRepository implements CatalogAdminRepository {
     return service;
   }
 
+  async lockServicePrice(
+    scope: TransactionScope,
+    tenantId: string,
+    serviceId: string,
+  ) {
+    const [row] = await transactionOf(scope)
+      .select({ price: services.price })
+      .from(services)
+      .where(and(eq(services.tenantId, tenantId), eq(services.id, serviceId)))
+      .for('update');
+    return row?.price;
+  }
+
   async updateService(
     scope: TransactionScope,
     tenantId: string,
