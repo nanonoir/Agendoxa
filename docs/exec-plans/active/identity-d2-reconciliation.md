@@ -36,8 +36,17 @@ En esta máquina, las bases `agendoxa` y `agendoxa_test` no tienen ninguna migra
 ## Progreso
 
 - [x] Relevamiento: ramas remotas, revisiones y bases locales.
-- [ ] Pasos 1–6.
+- [x] Paso 1: seis ramas publicadas reconciliadas solo con commits nuevos, sin publicar. Cabezas `d33c0be`, `63a65b4`, `8c2bc53`, `ffecdae`, `d863c19`, `2b83ea4`.
+- [x] Paso 2: trece cortes `*-d2` sobre `2b83ea4`, hasta `8e4ceac`; cada cabeza compila, tipa y pasa `db:check`.
+- [x] Paso 3: `feat/84-public-profile-cta-d2` monta el perfil público con el lector de MSG-04 y la landing consume el endpoint real.
+- [ ] Paso 4: ver Validación; falta el navegador real.
+- [ ] Pasos 5–6.
 
 ## Validación
 
-Pendiente.
+Autovalidación del 2026-12-10 sobre `f18e2a8`, Node `24.23.0` y PostgreSQL 18 aislado; la revisión independiente está pendiente.
+
+- Instalación frozen, formato, lint, tipos, build y `db:check`; `db:generate` sin cambios.
+- 739 unitarias, 29 E2E, 124 integraciones de base, 264 integraciones de API (incluida Mensajería) y 62 pruebas web.
+- Migraciones desde vacío; upgrade poblado desde `0009` a `0014` con los datos conservados; aborto por emails que colisionan sin cambios parciales.
+- API compilada arrancada con Identity apagado y encendido, y landing compilada contra ella, con perfil disponible y fallando. Sin navegador real.
