@@ -11,8 +11,17 @@ import type {
   BookingFilters,
   BookingPosition,
   BookingReadRepository,
+  OwnBookingRow,
 } from '../../../application/ports/booking-read-repository.js';
 import type { AgendaBookingSelection } from '../../../contracts/booking-reads.js';
+
+import type { OwnBookingsQuery } from '../../../contracts/own-bookings.js';
+
+const occupyingBookingStatuses = [
+  'HOLD',
+  'PENDING_PAYMENT_REVIEW',
+  'CONFIRMED',
+] as const satisfies readonly OwnBookingRow['status'][];
 
 @Injectable()
 export class DrizzleBookingReadRepository implements BookingReadRepository {
@@ -141,13 +150,41 @@ export class DrizzleBookingReadRepository implements BookingReadRepository {
             inArray(bookings.status, ['COMPLETED', 'NO_SHOW']),
             and(
               eq(claim.status, 'ACTIVE'),
-              inArray(bookings.status, [
-                'HOLD',
-                'PENDING_PAYMENT_REVIEW',
-                'CONFIRMED',
-              ]),
+              inArray(bookings.status, occupyingBookingStatuses),
             ),
           ),
+        ),
+      )
+      .orderBy(asc(claim.startAt), asc(bookings.id));
+  }
+
+  async findOwnBookings(
+    { tenantId, customerId, resourceIds }: OwnBookingsQuery,
+    now: Date,
+  ) {
+    const { db, claim, record } = this.bookingWithClaim(tenantId);
+    return db
+      .select({
+        id: record.id,
+        serviceId: record.serviceId,
+        resourceId: record.resourceId,
+        startAt: record.startAt,
+        endAt: record.endAt,
+        attendeeName: record.attendeeName,
+        status: sql<OwnBookingRow['status']>`${record.status}`,
+      })
+      .from(bookings)
+      .innerJoin(claim, eq(claim.bookingId, bookings.id))
+      .where(
+        and(
+          eq(bookings.tenantId, tenantId),
+          eq(bookings.customerId, customerId),
+          eq(claim.status, 'ACTIVE'),
+          inArray(bookings.status, occupyingBookingStatuses),
+          gt(claim.startAt, now),
+          resourceIds === undefined
+            ? undefined
+            : inArray(claim.resourceId, resourceIds),
         ),
       )
       .orderBy(asc(claim.startAt), asc(bookings.id));
