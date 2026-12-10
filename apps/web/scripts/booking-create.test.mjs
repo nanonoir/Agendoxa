@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { test } from "node:test";
+import { idempotencyKeySchema } from "@agendoxa/shared";
+import { bookingFailure } from "../src/lib/api/bookings-contract.mjs";
+import {
+  attemptAfter,
+  attemptFor,
+  bookingBody,
+  createFailureCopy,
+  slotStarts,
+} from "../src/app/crm/[tenantId]/bookings/new/booking-create.mjs";
+import { createMockBookings } from "./mock-bookings.mjs";
+
+// Manual booking form of OPE-02 (CON-02 §7.5, API-DM-10), over the shared
+// fixtures and the bookings mock.
+const read = (name) =>
+  JSON.parse(
+    readFileSync(
+      new URL(`../../../packages/shared/fixtures/${name}`, import.meta.url),
+      "utf8",
+    ),
+  );
+const { tenantId, createRequests, problems } = read("bookings.examples.json");
+const freeSlots = read("free-slots.examples.json").responses;
+const anyResource = createRequests.anyResource.value;
+const blocked = createRequests.blockedCustomer.value;
+
+const input = (request, extra = {}) => ({
+  customerId: request.customer.customerId,
+  serviceId: request.serviceId,
+  resourceId: request.resourceId ?? "",
+  startAt: request.startAt,
+  ...extra,
+});
+
+test("the body matches the fixture requests, any professional as null", () => {
+  assert.deepEqual(bookingBody(input(anyResource)), {
+    ok: true,
+    body: anyResource,
+  });
+  assert.deepEqual(
+    bookingBody(input(blocked, { acknowledgeBlockedCustomer: true })),
+    { ok: true, body: createRequests.blockedAcknowledged.value },
+  );
+  const named = bookingBody(input(anyResource, { attendeeName: "  Ana " }));
+  assert.equal(named.ok && named.body.attendeeName, "Ana");
+  const blank = bookingBody(input(anyResource, { attendeeName: "  " }));
+  assert.equal(blank.ok && "attendeeName" in blank.body, false);
+});
+
+test("an incomplete form names the fields to fix", () => {
+  assert.deepEqual(
+    bookingBody({ customerId: "", serviceId: "", resourceId: "", startAt: "" }),
+    { ok: false, fields: ["customer", "serviceId", "startAt"] },
+  );
+});
+
+test("one key per intended booking, a new one for a changed request", () => {
+  let n = 0;
+  const makeKey = () => `ope-02-attempt-${++n}`.padEnd(16, "0");
+  const first = attemptFor(null, anyResource, makeKey);
+  assert.ok(idempotencyKeySchema.safeParse(first.key).success);
+  assert.equal(attemptFor(first, { ...anyResource }, makeKey), first);
+  const moved = attemptFor(first, { ...anyResource, startAt: "x" }, makeKey);
+  assert.notEqual(moved.key, first.key);
+  const real = attemptFor(null, anyResource);
+  assert.ok(idempotencyKeySchema.safeParse(real.key).success);
+});
+
+test("only unstored failures keep the key", () => {
+  const attempt = attemptFor(null, anyResource);
+  const busy = bookingFailure(409, problems.resourceBusy.value);
+  assert.equal(attemptAfter(attempt, busy), attempt);
+  assert.equal(
+    attemptAfter(attempt, { kind: "unavailable", retryWithSameKey: true }),
+    attempt,
+  );
+  for (const name of [
+    "slotUnavailable",
+    "depositRequired",
+    "customerBlocked",
+  ]) {
+    const { status } = problems[name].value;
+    const failure = bookingFailure(status, problems[name].value);
+    assert.equal(attemptAfter(attempt, failure), null, name);
+  }
+});
+
+test("each create problem has Spanish copy and an action", () => {
+  const expected = {
+    customerBlocked: "acknowledge",
+    depositRequired: "pick-service",
+    bookingLeadNotMet: "pick-slot",
+    outsideOpenHours: "pick-slot",
+    slotUnavailable: "pick-slot",
+    resourceBusy: "retry",
+  };
+  for (const [name, action] of Object.entries(expected)) {
+    const problem = problems[name].value;
+    const copy = createFailureCopy(bookingFailure(problem.status, problem));
+    assert.equal(copy.action, action, name);
+    assert.ok(copy.label && /[áéíóúñ]|turno|horario/i.test(copy.message));
+  }
+  const unknown = createFailureCopy(
+    bookingFailure(422, { ...problems.depositRequired.value, reason: "nuevo" }),
+  );
+  assert.equal(unknown.action, "none");
+  assert.match(unknown.message, /nuevo/);
+  assert.equal(createFailureCopy({ kind: "forbidden" }).action, "none");
+  assert.equal(createFailureCopy({ kind: "not_found" }).action, "reload");
+});
+
+test("slots of a professional, or each start once for any", () => {
+  const { items } = freeSlots.crossMidnight.value;
+  assert.deepEqual(slotStarts(items, ""), [
+    "2026-12-14T16:30:00Z",
+    "2026-12-15T02:45:00Z",
+  ]);
+  assert.deepEqual(slotStarts(items, "51520da3-df5a-4b96-8310-aaedf568be9f"), [
+    "2026-12-14T16:30:00Z",
+  ]);
+});
+
+test("against the mock, resource_busy retries with the same key", async (t) => {
+  const handle = createMockBookings();
+  const server = createServer((request, response) => handle(request, response));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/api/v1/tenants/${tenantId}/bookings`;
+  const post = async (attempt) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": attempt.key,
+      },
+      body: attempt.body,
+    });
+    return { status: response.status, body: await response.json() };
+  };
+
+  const built = bookingBody(
+    input(anyResource, { attendeeName: "resource_busy" }),
+  );
+  assert.ok(built.ok);
+  const attempt = attemptFor(null, built.body);
+  const busy = await post(attempt);
+  assert.equal(busy.status, 409);
+  const kept = attemptAfter(attempt, bookingFailure(busy.status, busy.body));
+  assert.equal(attemptFor(kept, built.body), attempt);
+  assert.equal((await post(attempt)).status, 201);
+
+  // A blocked customer: the acknowledged request is new, so is its key.
+  const refused = attemptFor(null, bookingBody(input(blocked)).body);
+  const first = await post(refused);
+  assert.equal(first.status, 422);
+  const after = attemptAfter(refused, bookingFailure(first.status, first.body));
+  const acknowledged = bookingBody(
+    input(blocked, { acknowledgeBlockedCustomer: true }),
+  ).body;
+  const retry = attemptFor(after, acknowledged);
+  assert.notEqual(retry.key, refused.key);
+  const created = await post(retry);
+  assert.equal(created.status, 201);
+  assert.equal(created.body.blockedException, true);
+});

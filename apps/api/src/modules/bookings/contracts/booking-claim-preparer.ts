@@ -39,6 +39,12 @@ export type BookingClaimPreparation =
         | BookingChangeError['reason'];
     };
 
+export interface BookingClaimPreparationOptions {
+  readonly requireNoDeposit?: boolean;
+  /** The caller holds both the booking and this exact active claim in scope. */
+  readonly replacing?: { readonly bookingId: string; readonly claimId: string };
+}
+
 export interface BookingClaimPreparer {
   /** The workflow supplies current authority and the verified tenant customer ID of the requester. */
   prepare(
@@ -46,6 +52,6 @@ export interface BookingClaimPreparer {
     authority: AvailabilityAuthority,
     requesterId: string,
     selection: BookingClaimSelection,
-    options?: { readonly requireNoDeposit: boolean },
+    options?: BookingClaimPreparationOptions,
   ): Promise<BookingClaimPreparation>;
 }

@@ -3,6 +3,7 @@ import {
   bookings,
   slotClaims,
   type DatabaseConnection,
+  type DatabaseTransaction,
 } from '@agendoxa/database';
 import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import { tenantTransactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
@@ -23,6 +24,9 @@ export class DrizzleBookingCancellationRepository implements BookingCancellation
       .select({
         id: bookings.id,
         customerId: bookings.customerId,
+        serviceId: bookings.serviceId,
+        agreedPrice: bookings.agreedPrice,
+        depositException: bookings.depositException,
         status: bookings.status,
         holdExpiresAt: bookings.holdExpiresAt,
         requiredDeposit: bookings.requiredDeposit,
@@ -39,6 +43,7 @@ export class DrizzleBookingCancellationRepository implements BookingCancellation
         id: slotClaims.id,
         resourceId: slotClaims.resourceId,
         startAt: slotClaims.startAt,
+        endAt: slotClaims.endAt,
         status: slotClaims.status,
       })
       .from(slotClaims)
@@ -56,17 +61,7 @@ export class DrizzleBookingCancellationRepository implements BookingCancellation
   async cancel(scope: TransactionScope, input: CancelBookingWrite) {
     const { tenantId, target, now, cause, reason, memberId, late, adminExceptionReason } = input;
     const tx = tenantTransactionOf(scope, tenantId);
-    const [closed] = await tx.update(slotClaims)
-      .set({ status: 'CLOSED', closedAt: now, closeReason: cause })
-      .where(and(
-        eq(slotClaims.tenantId, tenantId),
-        eq(slotClaims.id, target.claim.id),
-        eq(slotClaims.bookingId, target.id),
-        eq(slotClaims.kind, 'BOOKING'),
-        eq(slotClaims.status, 'ACTIVE'),
-      ))
-      .returning({ id: slotClaims.id });
-    if (!closed) throw new Error('Cancellation requires the locked active booking claim');
+    await closeBookingClaim(tx, tenantId, target.id, target.claim.id, now, cause);
 
     const [cancelled] = await tx.update(bookings)
       .set({ status: 'CANCELLED', updatedAt: now, cancelReason: reason })
@@ -117,4 +112,18 @@ export class DrizzleBookingCancellationRepository implements BookingCancellation
       .orderBy(desc(bookingEvents.occurredAt), desc(bookingEvents.id));
     return rows.flatMap(({ kind, ...row }) => kind === null ? [] : [{ ...row, kind }]);
   }
+}
+
+export async function closeBookingClaim(tx: DatabaseTransaction, tenantId: string, bookingId: string, claimId: string, now: Date, closeReason: string) {
+    const [closed] = await tx.update(slotClaims)
+      .set({ status: 'CLOSED', closedAt: now, closeReason })
+      .where(and(
+        eq(slotClaims.tenantId, tenantId),
+        eq(slotClaims.id, claimId),
+        eq(slotClaims.bookingId, bookingId),
+        eq(slotClaims.kind, 'BOOKING'),
+        eq(slotClaims.status, 'ACTIVE'),
+      ))
+      .returning({ id: slotClaims.id });
+    if (!closed) throw new Error('The booking change requires the locked active booking claim');
 }

@@ -10,6 +10,7 @@ import { handleMockCatalog } from "./mock-catalog.mjs";
 import { handleMockBusinessProfile } from "./mock-business-profile.mjs";
 import { handleMockCustomers } from "./mock-customers.mjs";
 import { handleMockInternalNotices } from "./mock-internal-notices.mjs";
+import { handleMockFreeSlots } from "./mock-free-slots.mjs";
 import {
   handleMockPublicBusiness,
   publicBusinesses,
@@ -55,6 +56,8 @@ createServer(async (request, response) => {
   )
     return;
   if (await handleMockBookings(request, response)) return;
+  // OPE-02 form reads: free slots, services and their compatible resources.
+  if (handleMockFreeSlots(request, response)) return;
   if (await handleMockSession(request, response)) return;
   if (await handleMockWhatsAppSettings(request, response)) return;
   if (await handleMockStaffAccess(request, response)) return;
