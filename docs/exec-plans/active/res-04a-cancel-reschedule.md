@@ -126,6 +126,10 @@ PostgreSQL 18.6 ran in Compose project `agendoxa-res04a-pr2` on loopback port 55
 
 PR 2 passed shared/API lint, typecheck and build, 717 API unit tests, 37 HTTP E2E tests and 52 booking-write PostgreSQL tests (17 cancellation cases). Repository Prettier and the documentation/diff checks passed. Confirmation and operation-result persistence still use doubles pending #95.
 
+The #242 review update merged develop at db3814a, including #241. The cancellation contract and test store now reserve an operation ID through commit or rollback, recover a recorded outcome after state_changed, and preserve the original notice during replay. Admin and operational reasons share the same Unicode length and nonblank validation.
+
+Review verification passed shared/API lint, typecheck and build, 737 unit tests, 41 HTTP E2E tests and all 180 API PostgreSQL integration tests with one worker. Zod and OpenAPI agreed on 37 fixtures. Redocly found only the existing info-license warning and Prettier passed. The initial parallel integration run hit timeouts in pg-boss and agent subprocess tests. Both runs were logged under the isolated agendoxa-review242 Compose project on port 55494.
+
 ## Final implementation outcome
 
 Implementation and acceptance evidence are pending. This plan records the reviewed sources, approved behavior and remaining integration gates.

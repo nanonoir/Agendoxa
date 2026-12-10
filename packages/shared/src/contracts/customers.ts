@@ -1,15 +1,10 @@
 import { z } from "zod";
-import { instantSchema, phoneE164Schema, uuidSchema } from "./common.js";
-
-function boundedText(min: number, max: number) {
-  return z.string().refine(
-    (value) => {
-      const length = Array.from(value).length;
-      return length >= min && length <= max;
-    },
-    { error: "Must contain between " + min + " and " + max + " characters" },
-  );
-}
+import {
+  boundedText,
+  instantSchema,
+  phoneE164Schema,
+  uuidSchema,
+} from "./common.js";
 
 const fullNameSchema = boundedText(1, 120);
 const reasonSchema = boundedText(1, 500);

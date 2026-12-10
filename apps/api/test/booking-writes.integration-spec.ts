@@ -1495,9 +1495,42 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
       };
     }
 
+    beforeAll(async () => {
+      await observer.pool.query(`
+        CREATE TABLE test_cancellation_results (
+          tenant_id uuid NOT NULL,
+          requester_id uuid NOT NULL,
+          operation_id uuid NOT NULL,
+          fingerprint text NOT NULL,
+          outcome jsonb,
+          PRIMARY KEY (tenant_id, requester_id, operation_id)
+        )
+      `);
+    });
+
     function conversation(expectedStatus: BookingStatus, lateAccepted = false) {
       type Outcome = Parameters<ConversationalCancellation['record']>[3];
-      let recorded: { inputFingerprint: string; outcome: Outcome } | undefined;
+      const lookup = vi.fn<ConversationalCancellation['lookup']>(
+        async (scope, { customer: { tenantId, requesterId } }, operationId) => {
+          const {
+            rows: [row],
+          } = await tenantTransactionOf(scope, tenantId).execute<{
+            fingerprint: string;
+            outcome: Outcome | null;
+          }>(sql`
+            SELECT fingerprint, outcome FROM test_cancellation_results
+            WHERE tenant_id = ${tenantId} AND requester_id = ${requesterId}
+              AND operation_id = ${operationId}
+          `);
+          return row?.outcome
+            ? {
+                kind: 'recorded',
+                inputFingerprint: row.fingerprint,
+                outcome: row.outcome,
+              }
+            : { kind: 'none' };
+        },
+      );
       return {
         verifyConfirmation: vi.fn<
           ConversationalCancellation['verifyConfirmation']
@@ -1506,15 +1539,43 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
             ? { kind: 'verified', lateAccepted }
             : { kind: 'stale' },
         ),
-        lookup: vi.fn<ConversationalCancellation['lookup']>(async () =>
-          recorded ? { kind: 'recorded', ...recorded } : { kind: 'none' },
-        ),
-        record: vi.fn<ConversationalCancellation['record']>(
-          async (_scope, _context, identity, outcome) => {
-            recorded = { inputFingerprint: identity.inputFingerprint, outcome };
+        lookup,
+        reserve: vi.fn<ConversationalCancellation['reserve']>(
+          async (scope, context, { operationId, inputFingerprint }) => {
+            const { tenantId, requesterId } = context.customer;
+            const inserted = await tenantTransactionOf(scope, tenantId)
+              .execute(sql`
+              INSERT INTO test_cancellation_results
+                (tenant_id, requester_id, operation_id, fingerprint)
+              VALUES (${tenantId}, ${requesterId}, ${operationId}, ${inputFingerprint})
+              ON CONFLICT (tenant_id, requester_id, operation_id) DO NOTHING
+              RETURNING operation_id
+            `);
+            if (inserted.rows.length === 1) return { kind: 'reserved' };
+            const previous = await lookup(scope, context, operationId);
+            return previous.kind === 'none' ? { kind: 'uncertain' } : previous;
           },
         ),
-      };
+        record: vi.fn<ConversationalCancellation['record']>(
+          async (
+            scope,
+            { customer: { tenantId, requesterId } },
+            identity,
+            outcome,
+          ) => {
+            const result = await tenantTransactionOf(scope, tenantId)
+              .execute(sql`
+              UPDATE test_cancellation_results SET outcome = ${JSON.stringify(outcome)}::jsonb
+              WHERE tenant_id = ${tenantId} AND requester_id = ${requesterId}
+                AND operation_id = ${identity.operationId}
+                AND fingerprint = ${identity.inputFingerprint} AND outcome IS NULL
+              RETURNING operation_id
+            `);
+            if (result.rows.length !== 1)
+              throw new Error('Missing pending cancellation reservation');
+          },
+        ),
+      } satisfies ConversationalCancellation;
     }
 
     it('cancels the booking at exactly the notice boundary and frees the slot for a new booking', async () => {
@@ -1764,6 +1825,125 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
           data.booking.customerId,
         ),
       ).toHaveLength(1);
+    });
+
+    it('executes concurrent requests with the same operation identity only once', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      const { context, input, identity } = ownInput(data, id);
+      const support = conversation('CONFIRMED');
+      const cancel = (transactions = runner) =>
+        consumer(early, transactions).executeOwn(
+          context,
+          input,
+          identity,
+          support,
+        );
+      const [first, second] = await compete(cancel, cancel);
+      expect(first).toMatchObject({
+        status: 'fulfilled',
+        value: {
+          result: { kind: 'ok' },
+          notice: { operationId: identity.operationId },
+        },
+      });
+      expect(second).toEqual(first);
+      await expect(cancel()).resolves.toEqual(
+        first.status === 'fulfilled' ? first.value : null,
+      );
+      expect(support.verifyConfirmation).toHaveBeenCalledTimes(1);
+      expect(support.record).toHaveBeenCalledTimes(1);
+      expect((await bookingState(data)).events).toHaveLength(2);
+    });
+
+    it('refuses a queued operation with the same ID and a different fingerprint', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      const { context, input, identity } = ownInput(data, id);
+      const support = conversation('CONFIRMED');
+      const [first, conflicting] = await compete(
+        (transactions) =>
+          consumer(early, transactions).executeOwn(
+            context,
+            input,
+            identity,
+            support,
+          ),
+        () =>
+          consumer().executeOwn(
+            context,
+            input,
+            { ...identity, inputFingerprint: 'different' },
+            support,
+          ),
+      );
+      expect(first).toMatchObject({
+        status: 'fulfilled',
+        value: { result: { kind: 'ok' } },
+      });
+      expect(conflicting).toMatchObject({
+        status: 'fulfilled',
+        value: {
+          result: {
+            kind: 'refused',
+            error: { reason: 'operation_id_conflict' },
+          },
+          notice: null,
+        },
+      });
+      expect(support.verifyConfirmation).toHaveBeenCalledTimes(1);
+      expect(support.record).toHaveBeenCalledTimes(1);
+      expect((await bookingState(data)).events).toHaveLength(2);
+    });
+
+    it('releases a staged reservation and result on rollback so the same identity can retry', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      const { context, input, identity } = ownInput(data, id);
+      const support = conversation('CONFIRMED');
+      const rollback: TransactionRunner = {
+        runInTenant: (tenant, work) =>
+          runner.runInTenant(tenant, async (scope) => {
+            await work(scope);
+            throw new Error('rollback after storing result');
+          }),
+      };
+      await expect(
+        consumer(early, rollback).executeOwn(context, input, identity, support),
+      ).rejects.toThrow('rollback after storing result');
+      expect((await bookingState(data)).claims[0]?.status).toBe('ACTIVE');
+      await expect(
+        consumer().executeOwn(context, input, identity, support),
+      ).resolves.toMatchObject({
+        result: { kind: 'ok' },
+        notice: { operationId: identity.operationId },
+      });
+      expect(support.verifyConfirmation).toHaveBeenCalledTimes(2);
+      expect((await bookingState(data)).events).toHaveLength(2);
+    });
+
+    it('re-reads an existing success on state_changed and keeps the recorded notice', async () => {
+      const data = await fixture();
+      const id = await create(data);
+      const { context, input, identity } = ownInput(data, id);
+      const support = conversation('CONFIRMED');
+      const original = await consumer().executeOwn(
+        context,
+        input,
+        identity,
+        support,
+      );
+      expect(original.notice).toMatchObject({
+        operationId: identity.operationId,
+      });
+      // Exercise the defensive re-read after a misleading admission response.
+      support.reserve.mockResolvedValueOnce({ kind: 'reserved' });
+      await expect(
+        consumer().executeOwn(context, input, identity, support),
+      ).resolves.toEqual(original);
+      expect(support.lookup).toHaveBeenCalledTimes(1);
+      expect(support.record).toHaveBeenCalledTimes(1);
+      expect((await bookingState(data)).events).toHaveLength(2);
     });
 
     it('refuses a HOLD at its deadline while expiry still owns its active claim', async () => {

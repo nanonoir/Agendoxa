@@ -13,6 +13,12 @@ AGT-02 passes authenticated tenant, requester, connection, conversation, message
 
 The backend supplies the stable admitted `operationId` and normalized input fingerprint. A committed replay returns the same outcome. An uncertain commit is reconciled before retry, including after takeover. A different fingerprint returns `operation_id_conflict`. Unresolved evidence or expired retention returns `reconciliation_required`. Confirmation recording, admission and physical result persistence depend on the shared [#95 decisions](https://github.com/nanonoir/Agendoxa/issues/95#issuecomment-7584382395).
 
+### Cancellation result reservation (#95 Q4)
+
+The cancel workflow uses the result-store admission method to atomically read or reserve the key `(tenantId, requesterId, command, operationId)` with its input fingerprint inside the booking transaction. An absent key acquires an exclusive pending reservation for that transaction. A concurrent attempt waits for settlement, then returns the committed outcome and notice for the same fingerprint or `operation_id_conflict` for a different fingerprint. If the owning transaction rolls back, the reservation and staged result disappear and a retry can obtain the key. If the outcome is uncertain or retention has elapsed, stop admission for reconciliation.
+
+Only the reservation owner may finalize the pending row. Commit the result and notice fact together with the booking, claim and event. A read-only lookup after `state_changed` returns any already committed outcome for the same fingerprint, including its notice, without writing the rejection over it. A lookup never acquires a reservation. The binding and physical store remain open in #95.
+
 ## Internal notices
 
 An eligible committed automatic cancellation or reschedule exposes `BookingChangeNoticeFact` with `version: '1.0'`, `tenantId`, `operationId`, `bookingId`, `operation` and `confirmedAt`. The two operation values are `CANCEL` and `RESCHEDULE`. Adopt `InternalOperationNotice` when [NOT-01 #208](https://github.com/nanonoir/Agendoxa/pull/208) lands. Project after commit and recover by tenant and operation ID. Reply suppression, WAHA availability and projection failure do not affect the booking. Manual operations, failures and no-op moves yield zero eligible notice facts.

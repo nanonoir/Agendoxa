@@ -39,6 +39,16 @@ export const slugSchema = z
     "Must be lowercase letters and digits separated by single hyphens",
   );
 
+export function boundedText(min: number, max: number) {
+  return z.string().refine(
+    (value) => {
+      const length = Array.from(value).length;
+      return length >= min && length <= max;
+    },
+    { error: "Must contain between " + min + " and " + max + " characters" },
+  );
+}
+
 export type Uuid = z.infer<typeof uuidSchema>;
 export type LocalDate = z.infer<typeof localDateSchema>;
 export type Money = z.infer<typeof moneySchema>;

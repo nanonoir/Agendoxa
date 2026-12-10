@@ -165,6 +165,27 @@ describe('test-only CRM cancellation route', () => {
     expect(lock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['', false],
+    ['', true],
+    [' \t ', false],
+    [' \t ', true],
+  ])(
+    'rejects Admin reason %j with acceptLateConsequence=%s before writing',
+    async (reason, acceptLateConsequence) => {
+      const invalid = await submit({
+        cause: 'CUSTOMER_REQUEST',
+        adminException: { reason },
+        acceptLateConsequence,
+      }).expect(400);
+      expect(invalid.body).toMatchObject({
+        code: 'validation',
+        errors: [{ path: '/adminException/reason' }],
+      });
+      expect(lock).not.toHaveBeenCalled();
+    },
+  );
+
   it('keeps cancellation out of AppModule', async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(DATABASE_CONNECTION)

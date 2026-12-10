@@ -595,6 +595,74 @@
         "cause": "BUSINESS_OPERATIONAL",
         "reason": null
       }
+    },
+    "cancelAdminEmptyUnaccepted": {
+      "schema": "CancelBookingRequest",
+      "value": {
+        "cause": "CUSTOMER_REQUEST",
+        "acceptLateConsequence": false,
+        "adminException": {
+          "reason": ""
+        }
+      }
+    },
+    "cancelAdminEmptyAccepted": {
+      "schema": "CancelBookingRequest",
+      "value": {
+        "cause": "CUSTOMER_REQUEST",
+        "acceptLateConsequence": true,
+        "adminException": {
+          "reason": ""
+        }
+      }
+    },
+    "rescheduleAdminEmpty": {
+      "schema": "RescheduleBookingRequest",
+      "value": {
+        "cause": "CUSTOMER_REQUEST",
+        "startAt": "2026-12-16T14:00:00Z",
+        "expectedSourceSlot": {
+          "startAt": "2026-12-15T14:00:00Z",
+          "resourceId": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f"
+        },
+        "adminException": {
+          "reason": ""
+        }
+      }
+    },
+    "cancelAdminBlankUnaccepted": {
+      "schema": "CancelBookingRequest",
+      "value": {
+        "cause": "CUSTOMER_REQUEST",
+        "acceptLateConsequence": false,
+        "adminException": {
+          "reason": " \t  "
+        }
+      }
+    },
+    "cancelAdminBlankAccepted": {
+      "schema": "CancelBookingRequest",
+      "value": {
+        "cause": "CUSTOMER_REQUEST",
+        "acceptLateConsequence": true,
+        "adminException": {
+          "reason": " \t  "
+        }
+      }
+    },
+    "rescheduleAdminBlank": {
+      "schema": "RescheduleBookingRequest",
+      "value": {
+        "cause": "CUSTOMER_REQUEST",
+        "startAt": "2026-12-16T14:00:00Z",
+        "expectedSourceSlot": {
+          "startAt": "2026-12-15T14:00:00Z",
+          "resourceId": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f"
+        },
+        "adminException": {
+          "reason": " \t  "
+        }
+      }
     }
   }
 }

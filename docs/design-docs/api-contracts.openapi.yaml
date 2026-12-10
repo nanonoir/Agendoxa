@@ -4630,7 +4630,10 @@ components:
       required: [reason]
       properties:
         reason:
-          $ref: '#/components/schemas/Reason'
+          type: string
+          allOf:
+            - $ref: '#/components/schemas/Reason'
+          pattern: '\S'
       additionalProperties: false
     CreateCrmBookingRequest:
       description: '`deposit` and `depositException` are mutually exclusive; sending both is a validation error.'
