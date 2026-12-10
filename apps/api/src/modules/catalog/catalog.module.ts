@@ -47,7 +47,8 @@ import {
   type ServiceResourceCompatibility,
 } from './contracts/service-resource-compatibility.js';
 
-// Integration tests supply permissions until IAM-02 provides the production implementation.
+// Not registered here: the explicit composition binds `PERMISSION_CHECKER` and
+// `CATALOG_REQUEST_CONTEXT` from `identity` (IAM-02) and picks the routes.
 export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
   {
     provide: CatalogAdminService,

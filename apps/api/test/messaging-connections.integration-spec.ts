@@ -35,6 +35,7 @@ import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
+import { DrizzleMessagingPermissionChecker } from '../src/modules/messaging/adapters/in/http/messaging-request-context.js';
 import {
   CHANNEL_CONNECTION_REPOSITORY,
   type ChannelConnectionRepository,
@@ -46,6 +47,10 @@ import {
 import { MESSAGING_SESSION_LIFECYCLE_PORT } from '../src/modules/messaging/application/ports/index.js';
 import { WAHA_WEBHOOK_SECRET_RESOLVER } from '../src/modules/messaging/messaging.module.js';
 import type { WebhookSecretResolver } from '../src/modules/messaging/adapters/out/waha/waha-config.js';
+import {
+  PermissionDeniedError,
+  verifiedTenantContext,
+} from '../src/platform/context/tenant-context.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
 import {
   TRANSACTION_RUNNER,
@@ -271,6 +276,33 @@ describe('MSG-04 channel connections, credentials, identity & public links (Post
       .set('Cookie', `agendoxa_session=${creds.token}`)
       .set('X-CSRF-Token', creds.csrfToken);
 
+  it('applies the same permission rule inside a guarded tenant transaction', async () => {
+    const [staff] = await dbConn.db
+      .select({
+        membershipId: tenantMemberships.id,
+        userId: tenantMemberships.userId,
+      })
+      .from(tenantMemberships)
+      .innerJoin(users, eq(users.id, tenantMemberships.userId))
+      .where(eq(users.email, 'staff-a@test.local'));
+    const context = verifiedTenantContext({
+      tenantId: tenantA,
+      actor: { kind: 'member', ...staff! },
+    });
+    const checker = new DrizzleMessagingPermissionChecker(dbConn.db);
+    const transactions = app.get<TransactionRunner>(TRANSACTION_RUNNER);
+    const inScope = (permission: string) =>
+      transactions.runInTenant(tenantA, (scope) =>
+        checker.requireInScope(scope, context, permission),
+      );
+
+    await expect(
+      inScope('messaging.connections.read'),
+    ).resolves.toBeUndefined();
+    await expect(
+      inScope('messaging.connections.manage'),
+    ).rejects.toBeInstanceOf(PermissionDeniedError);
+  });
   it('enforces multi-tenant RBAC, global active/paused uniqueness, encrypted secret rotation, QR pairing, and WEB-01 public links', async () => {
     const server = app.getHttpServer() as App;
 

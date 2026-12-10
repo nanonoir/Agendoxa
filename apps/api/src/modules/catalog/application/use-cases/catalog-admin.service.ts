@@ -170,6 +170,10 @@ export class CatalogAdminService {
     work: (scope: TransactionScope) => Promise<T>,
   ): Promise<T> {
     await this.permissions.require(context, 'catalog.manage');
-    return this.transactions.runInTenant(context.tenantId, work);
+    return this.transactions.runInTenant(context.tenantId, async (scope) => {
+      // Authority can change while the guard is awaited: read it again here.
+      await this.permissions.requireInScope(scope, context, 'catalog.manage');
+      return work(scope);
+    });
   }
 }

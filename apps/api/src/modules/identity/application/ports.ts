@@ -1,4 +1,5 @@
 import type { SessionView } from '@agendoxa/shared';
+import type { TenantContext } from '../../../platform/context/tenant-context.js';
 
 /** Replaceable password hash. The pilot uses native bcrypt. */
 export interface PasswordHasher {
@@ -42,6 +43,15 @@ export const SESSION_VIEW_READER = Symbol('SESSION_VIEW_READER');
 /** Display only. Null for a missing or disabled user; failed reads throw. */
 export interface SessionViewReader {
   findActive(userId: string): Promise<Omit<SessionView, 'csrfToken'> | null>;
+}
+
+/**
+ * The tenant selected by the path is only a selector: this answers with a
+ * context only for the user's active membership, active role and active user
+ * of that tenant. Failed reads throw.
+ */
+export interface TenantMembershipReader {
+  findActive(tenantId: string, userId: string): Promise<TenantContext | null>;
 }
 
 export interface LoginIncidentSignal {

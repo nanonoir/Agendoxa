@@ -71,6 +71,13 @@
       "when": 1796872190193,
       "tag": "0009_messaging-core",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796878869180,
+      "tag": "0010_permission-catalog",
+      "breakpoints": true
     }
   ]
 }

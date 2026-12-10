@@ -12,7 +12,11 @@ import {
 } from '@nestjs/common';
 import { vi } from 'vitest';
 import { problemSchema, type Problem } from '@agendoxa/shared';
-import { PermissionDeniedError } from '../context/tenant-context.js';
+import {
+  AdminOnlyError,
+  MembershipNotActiveError,
+  PermissionDeniedError,
+} from '../context/tenant-context.js';
 import { DependencyUnavailableError } from '../errors/dependency-unavailable.js';
 import { TenantNotFoundError } from '../transactions/transaction-runner.js';
 import { ProblemDetailsFilter } from './problem-details.filter.js';
@@ -269,6 +273,30 @@ describe('ProblemDetailsFilter', () => {
         requestId: 'req_test_01',
       });
       expectSafe(captured, 'bookings.manage', 'Missing permission');
+    });
+
+    it('maps AdminOnlyError to 403 admin_only without naming the permission', () => {
+      const { captured, problem } = run(new AdminOnlyError('cash.adjust'));
+
+      expect(captured.status).toBe(403);
+      expect(problem).toMatchObject({
+        code: 'forbidden',
+        reason: 'admin_only',
+      });
+      expectSafe(captured, 'cash.adjust', 'Missing permission');
+    });
+
+    it('maps MembershipNotActiveError to a plain 404 without the tenant warning', () => {
+      const warn = vi
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+
+      const { captured, problem } = run(new MembershipNotActiveError());
+
+      expect(captured.status).toBe(404);
+      expect(problem).toMatchObject({ code: 'not_found' });
+      expect(problem).not.toHaveProperty('reason');
+      expect(warn).not.toHaveBeenCalled();
     });
 
     it('maps a lock timeout on the surface to 409 resource_busy', () => {

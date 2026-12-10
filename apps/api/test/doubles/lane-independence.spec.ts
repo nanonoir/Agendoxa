@@ -159,7 +159,7 @@ describe('what each lane loads', () => {
 
     for (const specifier of specifiers) {
       expect(specifier).toMatch(
-        /^(node:|\.\/[\w.-]+\.js$|\.\.\/\.\.\/src\/platform\/(context|transactions)\/)/,
+        /^(node:|\.\/[\w.-]+\.js$|\.\.\/transactions\/[\w.-]+\.js$|\.\.\/\.\.\/src\/platform\/(context|transactions)\/)/,
       );
     }
   });

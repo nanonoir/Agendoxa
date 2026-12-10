@@ -25,6 +25,8 @@ import {
   type TenantContext,
 } from '../../../../../platform/context/tenant-context.js';
 import { DomainProblemException } from '../../../../../platform/http/domain-problem.js';
+import { tenantTransactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
+import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import { MessagingDomainError } from '../../../domain/messaging-errors.js';
 
 export const MESSAGING_REQUEST_CONTEXT = Symbol('MESSAGING_REQUEST_CONTEXT');
@@ -199,11 +201,28 @@ export class DrizzleSessionMessagingRequestContext implements MessagingRequestCo
 export class DrizzleMessagingPermissionChecker implements PermissionChecker {
   constructor(private readonly db: DatabaseConnection['db']) {}
 
-  async require(
+  require(context: TenantContext, permission: PermissionKey): Promise<void> {
+    return this.check(this.db, context, permission);
+  }
+
+  requireInScope(
+    scope: TransactionScope,
     context: TenantContext,
     permission: PermissionKey,
   ): Promise<void> {
-    const rows = await this.db
+    return this.check(
+      tenantTransactionOf(scope, context.tenantId),
+      context,
+      permission,
+    );
+  }
+
+  private async check(
+    reader: Pick<DatabaseConnection['db'], 'select'>,
+    context: TenantContext,
+    permission: PermissionKey,
+  ): Promise<void> {
+    const rows = await reader
       .select({
         roleId: roles.id,
         systemKey: roles.systemKey,
@@ -237,7 +256,7 @@ export class DrizzleMessagingPermissionChecker implements PermissionChecker {
       return;
     }
 
-    const granted = await this.db
+    const granted = await reader
       .select({ key: permissions.key })
       .from(rolePermissions)
       .innerJoin(permissions, eq(permissions.id, rolePermissions.permissionId))

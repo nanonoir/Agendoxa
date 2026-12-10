@@ -8,7 +8,11 @@ import {
 } from '@nestjs/common';
 import type { Problem, ProblemCode } from '@agendoxa/shared';
 import type { Request, Response } from 'express';
-import { PermissionDeniedError } from '../context/tenant-context.js';
+import {
+  AdminOnlyError,
+  MembershipNotActiveError,
+  PermissionDeniedError,
+} from '../context/tenant-context.js';
 import { DependencyUnavailableError } from '../errors/dependency-unavailable.js';
 import { TenantNotFoundError } from '../transactions/transaction-runner.js';
 import { DomainProblemException } from './domain-problem.js';
@@ -62,6 +66,8 @@ const tenantNotFound: PlatformMapping = {
   status: 404,
   category: categories[404],
 };
+// Same answer, but not a caller defect: it is not logged like `tenantNotFound`.
+const notVisible: PlatformMapping = { status: 404, category: categories[404] };
 const permissionDenied: PlatformMapping = {
   status: 403,
   category: {
@@ -69,6 +75,10 @@ const permissionDenied: PlatformMapping = {
     title: 'The operation is not allowed',
     reason: 'missing_permission',
   },
+};
+const adminOnly: PlatformMapping = {
+  status: 403,
+  category: { ...permissionDenied.category, reason: 'admin_only' },
 };
 const resourceBusy: PlatformMapping = {
   status: 409,
@@ -153,7 +163,9 @@ function logDetail(exception: unknown): string | undefined {
 function platformMapping(exception: unknown): PlatformMapping | undefined {
   if (exception instanceof TenantNotFoundError) return tenantNotFound;
   if (exception instanceof DependencyUnavailableError) return unavailable;
+  if (exception instanceof AdminOnlyError) return adminOnly;
   if (exception instanceof PermissionDeniedError) return permissionDenied;
+  if (exception instanceof MembershipNotActiveError) return notVisible;
   if (hasSqlState(exception, LOCK_NOT_AVAILABLE)) return resourceBusy;
   return undefined;
 }
