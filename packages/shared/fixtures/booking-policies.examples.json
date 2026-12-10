@@ -1,0 +1,178 @@
+{
+  "policyList": {
+    "items": [
+      {
+        "id": "00000000-0000-4000-8000-000000001070",
+        "scope": "TENANT",
+        "serviceId": null,
+        "resourceId": null,
+        "fields": {
+          "noticeMinutes": null,
+          "reminderLeadMinutes": null,
+          "deposit": null,
+          "depositRefundPolicy": null,
+          "rescheduleLimit": null,
+          "bookingLeadMinutes": null,
+          "futureBookingLimit": null
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000001071",
+        "scope": "SERVICE",
+        "serviceId": "00000000-0000-4000-8000-000000001062",
+        "resourceId": null,
+        "fields": {
+          "noticeMinutes": 480,
+          "reminderLeadMinutes": null,
+          "deposit": {
+            "mode": "FIXED",
+            "value": "1500.00"
+          },
+          "depositRefundPolicy": null,
+          "rescheduleLimit": null
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000001072",
+        "scope": "RESOURCE",
+        "serviceId": null,
+        "resourceId": "00000000-0000-4000-8000-000000001064",
+        "fields": {
+          "noticeMinutes": 120,
+          "reminderLeadMinutes": null,
+          "deposit": null,
+          "depositRefundPolicy": null,
+          "rescheduleLimit": 2
+        }
+      }
+    ]
+  },
+  "emptyPolicyList": {
+    "items": []
+  },
+  "effectiveQuery": {
+    "serviceId": "00000000-0000-4000-8000-000000001062",
+    "resourceId": "00000000-0000-4000-8000-000000001064"
+  },
+  "effectivePolicyMixed": {
+    "serviceId": "00000000-0000-4000-8000-000000001062",
+    "resourceId": "00000000-0000-4000-8000-000000001064",
+    "noticeMinutes": 120,
+    "bookingLeadMinutes": 0,
+    "reminderLeadMinutes": null,
+    "deposit": {
+      "mode": "FIXED",
+      "value": "1500.00"
+    },
+    "depositRefundPolicy": null,
+    "rescheduleLimit": 2,
+    "futureBookingLimit": null,
+    "sources": {
+      "noticeMinutes": "RESOURCE",
+      "bookingLeadMinutes": "DEFAULT",
+      "reminderLeadMinutes": "DEFAULT",
+      "deposit": "SERVICE",
+      "depositRefundPolicy": "DEFAULT",
+      "rescheduleLimit": "RESOURCE",
+      "futureBookingLimit": "DEFAULT"
+    }
+  },
+  "effectivePolicyDisabled": {
+    "serviceId": "00000000-0000-4000-8000-000000001062",
+    "resourceId": "00000000-0000-4000-8000-000000001064",
+    "noticeMinutes": 120,
+    "bookingLeadMinutes": 0,
+    "reminderLeadMinutes": null,
+    "deposit": {
+      "mode": "DISABLED",
+      "value": null
+    },
+    "depositRefundPolicy": null,
+    "rescheduleLimit": 2,
+    "futureBookingLimit": null,
+    "sources": {
+      "noticeMinutes": "RESOURCE",
+      "bookingLeadMinutes": "DEFAULT",
+      "reminderLeadMinutes": "DEFAULT",
+      "deposit": "RESOURCE",
+      "depositRefundPolicy": "DEFAULT",
+      "rescheduleLimit": "RESOURCE",
+      "futureBookingLimit": "DEFAULT"
+    }
+  },
+  "effectivePolicyDefaults": {
+    "serviceId": "00000000-0000-4000-8000-000000001063",
+    "resourceId": "00000000-0000-4000-8000-000000001065",
+    "noticeMinutes": 600,
+    "bookingLeadMinutes": 0,
+    "reminderLeadMinutes": null,
+    "deposit": {
+      "mode": "DISABLED",
+      "value": null
+    },
+    "depositRefundPolicy": null,
+    "rescheduleLimit": null,
+    "futureBookingLimit": null,
+    "sources": {
+      "noticeMinutes": "DEFAULT",
+      "bookingLeadMinutes": "DEFAULT",
+      "reminderLeadMinutes": "DEFAULT",
+      "deposit": "DEFAULT",
+      "depositRefundPolicy": "DEFAULT",
+      "rescheduleLimit": "DEFAULT",
+      "futureBookingLimit": "DEFAULT"
+    }
+  },
+  "effectivePolicyPercentage": {
+    "serviceId": "00000000-0000-4000-8000-000000001062",
+    "resourceId": "00000000-0000-4000-8000-000000001064",
+    "noticeMinutes": 120,
+    "bookingLeadMinutes": 0,
+    "reminderLeadMinutes": null,
+    "deposit": {
+      "mode": "PERCENTAGE",
+      "value": "12.50"
+    },
+    "depositRefundPolicy": null,
+    "rescheduleLimit": 2,
+    "futureBookingLimit": null,
+    "sources": {
+      "noticeMinutes": "RESOURCE",
+      "bookingLeadMinutes": "DEFAULT",
+      "reminderLeadMinutes": "DEFAULT",
+      "deposit": "SERVICE",
+      "depositRefundPolicy": "DEFAULT",
+      "rescheduleLimit": "RESOURCE",
+      "futureBookingLimit": "DEFAULT"
+    }
+  },
+  "assignmentPreference": {
+    "mode": "PREFERENCE_ORDER"
+  },
+  "assignmentRotation": {
+    "mode": "ROTATION"
+  },
+  "missingPermission": {
+    "type": "urn:agendoxa:problem:forbidden",
+    "title": "Forbidden",
+    "status": 403,
+    "code": "forbidden",
+    "reason": "missing_permission",
+    "requestId": "00000000-0000-4000-8000-000000001073"
+  },
+  "missingSession": {
+    "type": "urn:agendoxa:problem:unauthorized",
+    "title": "Unauthorized",
+    "status": 401,
+    "code": "unauthorized",
+    "reason": "session_required",
+    "requestId": "00000000-0000-4000-8000-000000001073"
+  },
+  "targetNotFound": {
+    "type": "urn:agendoxa:problem:not-found",
+    "title": "Not Found",
+    "status": 404,
+    "code": "not_found",
+    "requestId": "00000000-0000-4000-8000-000000001073"
+  }
+}

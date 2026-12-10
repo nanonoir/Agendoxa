@@ -752,11 +752,15 @@ paths:
         - $ref: '#/components/parameters/TenantId'
       responses:
         '200':
-          description: Stored policies; empty fields inherit.
+          description: Stored policies in scope and target order. A tenant with no stored policies has empty items.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/BookingPolicyList'
+              examples:
+                noStoredPolicies:
+                  value:
+                    items: []
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -768,6 +772,7 @@ paths:
       tags: [catalog]
       operationId: putTenantBookingPolicy
       summary: Replace the tenant base policy
+      description: Last-write-wins replacement of all fields.
       security:
         - sessionCookie: []
           csrfToken: []
@@ -794,11 +799,14 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantId}/booking-policies/services/{serviceId}:
     put:
       tags: [catalog]
       operationId: putServiceBookingPolicy
       summary: Replace a service override
+      description: Last-write-wins replacement of all fields. Null restores inheritance for that field.
       security:
         - sessionCookie: []
           csrfToken: []
@@ -826,6 +834,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
     delete:
       tags: [catalog]
       operationId: deleteServiceBookingPolicy
@@ -838,18 +848,21 @@ paths:
         - $ref: '#/components/parameters/ServiceId'
       responses:
         '204':
-          description: Removed; bookings keep their snapshots.
+          description: Removed, or already absent on an existing target. Bookings keep their snapshots.
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantId}/booking-policies/resources/{resourceId}:
     put:
       tags: [catalog]
       operationId: putResourceBookingPolicy
       summary: Replace a resource override
+      description: Last-write-wins replacement of all fields. Null restores inheritance for that field.
       security:
         - sessionCookie: []
           csrfToken: []
@@ -877,6 +890,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
     delete:
       tags: [catalog]
       operationId: deleteResourceBookingPolicy
@@ -889,19 +904,24 @@ paths:
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '204':
-          description: Removed; bookings keep their snapshots.
+          description: Removed, or already absent on an existing target. Bookings keep their snapshots.
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantId}/booking-policies/effective:
     get:
       tags: [catalog]
       operationId: getEffectiveBookingPolicy
       summary: Resolved policy for a service and resource
-      description: Resolves each field by resource > service > tenant, with the source of every value (DM-06).
+      description: |
+        Resolves each field by resource > service > tenant, with the source of every value (DM-06).
+        The selection must be active and compatible. Unknown, foreign, inactive or incompatible
+        selections return the same not_found problem.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - name: serviceId
@@ -932,11 +952,70 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /tenants/{tenantId}/settings/resource-assignment:
+    get:
+      tags: [bookings]
+      operationId: getResourceAssignment
+      summary: Read the resource assignment mode
+      description: Requires schedule.view. The rotation cursor is internal.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+      responses:
+        '200':
+          description: Current tenant assignment setting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceAssignment'
+              example:
+                mode: PREFERENCE_ORDER
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [bookings]
+      operationId: putResourceAssignment
+      summary: Replace the resource assignment mode
+      description: Requires policies.manage. Replaces the mode with last-write-wins semantics.
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResourceAssignment'
+            example:
+              mode: ROTATION
+      responses:
+        '200':
+          description: Stored tenant assignment setting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceAssignment'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantId}/calendars:
     get:
       tags: [catalog]
       operationId: listCalendars
       summary: Tenant calendar and resource-specific calendars
+      description: Lists active calendars. A resource without an item of scope RESOURCE inherits the tenant calendar.
       parameters:
         - $ref: '#/components/parameters/TenantId'
       responses:
@@ -946,6 +1025,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CalendarList'
+              examples:
+                agendaCalendars:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/calendars'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -957,6 +1039,7 @@ paths:
       tags: [catalog]
       operationId: ensureResourceCalendar
       summary: Give a resource its own calendar instead of inheriting the tenant hours
+      description: The new calendar starts with no regular hours. Its resource uses only its own weekly rules and openings. Tenant blocks still apply.
       security:
         - sessionCookie: []
           csrfToken: []
@@ -970,31 +1053,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Calendar'
+              examples:
+                existing:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/customCalendar'
         '201':
           description: Calendar created, with no rules yet.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Calendar'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-    delete:
-      tags: [catalog]
-      operationId: deleteResourceCalendar
-      summary: Make a resource inherit the tenant hours again
-      security:
-        - sessionCookie: []
-          csrfToken: []
-      parameters:
-        - $ref: '#/components/parameters/TenantId'
-        - $ref: '#/components/parameters/ResourceId'
-      responses:
-        '204':
-          description: Removed with its weekly rules.
+              examples:
+                created:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/customCalendar'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1003,6 +1073,35 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [catalog]
+      operationId: deleteResourceCalendar
+      summary: Make a resource inherit the tenant hours again
+      description: A calendar with active exceptions returns 409 calendar_has_exceptions.
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '204':
+          description: Resource inherits again. Its previous weekly rules were removed if it had a custom calendar.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The calendar still has active exceptions or the resource is temporarily busy.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                activeExceptions:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/calendarHasExceptions'
   /tenants/{tenantId}/calendars/{calendarId}/rules:
     get:
       tags: [catalog]
@@ -1018,6 +1117,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WeeklyRules'
+              examples:
+                overnight:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/weeklyRules'
+                empty:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/emptyWeeklyRules'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1028,7 +1132,10 @@ paths:
       tags: [catalog]
       operationId: replaceCalendarRules
       summary: Replace all weekly hours of a calendar in one change
-      description: Confirmed bookings are preserved even if they fall outside the new hours (BR-DISP-08).
+      description: |
+        Use two rules for overnight hours. Only endTime accepts 24:00.
+        A new empty resource calendar has no regular hours. Confirmed bookings
+        are preserved even if they fall outside the new hours (BR-DISP-08).
       security:
         - sessionCookie: []
           csrfToken: []
@@ -1041,6 +1148,11 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/WeeklyRules'
+            examples:
+              overnight:
+                $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/weeklyRules'
+              clear:
+                $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/emptyWeeklyRules'
       responses:
         '200':
           description: Stored rules.
@@ -1049,18 +1161,28 @@ paths:
               schema:
                 $ref: '#/components/schemas/WeeklyRules'
         '400':
-          $ref: '#/components/responses/ValidationError'
+          description: Invalid weekly rules, including overlapping ranges on the same weekday.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                overlappingRules:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/invalidWeeklyRules'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantId}/availability-exceptions:
     get:
       tags: [catalog]
       operationId: listAvailabilityExceptions
       summary: Blocks and openings overlapping a range
+      description: Returns active exceptions overlapping the half-open UTC interval. Both bounds are required and from must precede to. Omit calendarId to list exceptions across calendars.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/FromInstant'
@@ -1077,6 +1199,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AvailabilityExceptionList'
+              examples:
+                exceptions:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/exceptions'
+                empty:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/emptyExceptions'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -1089,7 +1216,10 @@ paths:
       tags: [catalog]
       operationId: createAvailabilityException
       summary: Register a block or an authorized opening
-      description: An opening never overrides a block or an active claim (DM-05); the authorizing actor is recorded.
+      description: |
+        An opening respects blocks and active claims (DM-05). A tenant opening
+        extends only inheriting resources. A tenant block applies to all resources.
+        The server records the authorizing actor.
       security:
         - sessionCookie: []
           csrfToken: []
@@ -1102,6 +1232,11 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateAvailabilityExceptionRequest'
+            examples:
+              block:
+                $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/createBlock'
+              opening:
+                $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/createOpening'
       responses:
         '201':
           description: Created.
@@ -1109,6 +1244,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AvailabilityException'
+              examples:
+                block:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/createdBlock'
+                opening:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/createdOpening'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -1118,7 +1258,16 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          description: Idempotency conflict or guarded write temporarily busy.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                keyReused:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/idempotencyKeyReused'
+                inProgress:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/idempotencyRequestInProgress'
   /tenants/{tenantId}/availability-exceptions/{exceptionId}:
     delete:
       tags: [catalog]
@@ -1126,8 +1275,12 @@ paths:
       x-agendoxa-invokes:
         coordinator: workflows
         participants: [catalog, bookings]
-      summary: Remove a block or an unused opening
-      description: Removing a block may release capacity; an opening used by a booking cannot be removed (409).
+      summary: Logically remove a block or an opening
+      description: |
+        Removal records the actor and time and excludes the exception from active
+        reads. An opening returns 409 opening_in_use when active occupancy for an
+        affected resource overlaps its interval. Removing a block preserves
+        existing bookings and may release capacity.
       security:
         - sessionCookie: []
           csrfToken: []
@@ -1140,7 +1293,7 @@ paths:
             $ref: '#/components/schemas/Uuid'
       responses:
         '204':
-          description: Removed.
+          description: Removed or already removed within the tenant.
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1148,13 +1301,24 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          description: Active occupancy overlaps the opening or the guarded write is temporarily busy.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                openingInUse:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/openingInUse'
   /tenants/{tenantId}/resources/{resourceId}/windows:
     get:
       tags: [catalog]
       operationId: getResourceWindows
       summary: Effective open windows of a resource, ignoring occupancy
-      description: Regular or inherited hours plus openings, minus blocks. Not free slots (MOD-DM-05).
+      description: |
+        Returns regular hours and applicable openings minus blocks, using the
+        tenant timezone and up to 31 inclusive local dates. Windows are clipped
+        to the range and touching windows are merged. Bookings applies occupancy
+        separately to derive free slots (MOD-DM-05).
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/ResourceId'
@@ -1167,6 +1331,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResourceWindows'
+              examples:
+                inherited:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/inheritedWindows'
+                custom:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/customWindows'
+                empty:
+                  $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/emptyWindows'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -1175,12 +1346,19 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantId}/free-slots:
     get:
       tags: [bookings]
       operationId: listFreeSlots
       summary: Free slots for a service
-      description: A read never reserves a slot (BR-DISP-04); the same check runs again when booking.
+      description: |
+        Requires `schedule.view`. Supply each documented query parameter at most once. Unknown query parameters are rejected.
+        The inclusive local date range must be ordered and span at most 14 calendar days
+        in the tenant timezone. Each slot fits entirely within the range. Offered starts
+        fall on a 15-minute local grid. Both real instants in a repeated hour can be offered.
+        A read never reserves a slot (BR-DISP-04). The booking command rechecks availability.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - name: serviceId
@@ -1191,26 +1369,77 @@ paths:
         - name: resourceId
           in: query
           required: false
-          description: Omit to search every compatible resource.
+          description: Omit to search every active, compatible resource.
           schema:
             $ref: '#/components/schemas/Uuid'
         - $ref: '#/components/parameters/FromDate'
         - $ref: '#/components/parameters/ToDate'
       responses:
         '200':
-          description: Free slots ordered by start, then resource preference.
+          description: Free slots ordered by start, then resource preference (nulls last), then resource UUID.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCacheControl'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/FreeSlotList'
+              examples:
+                any:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/responses/any'
+                specific:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/responses/specific'
+                empty:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/responses/empty'
+                crossMidnight:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/responses/crossMidnight'
         '400':
-          $ref: '#/components/responses/ValidationError'
+          description: Invalid query. A range longer than 14 inclusive local dates returns `range_too_large`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                validation:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/problems/validation'
+                rangeTooLarge:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/problems/rangeTooLarge'
         '401':
-          $ref: '#/components/responses/Unauthorized'
+          description: No valid session. Reason `session_required`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                sessionRequired:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/problems/sessionRequired'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: The tenant member lacks `schedule.view`. Reason `missing_permission`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                missingPermission:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/problems/missingPermission'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: No active membership, missing or foreign selection, inactive service, or named inactive or incompatible resource.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                resourceUnavailable:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/problems/resourceUnavailable'
+        '409':
+          description: The tenant guard wait timed out. Reason `resource_busy`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                resourceBusy:
+                  $ref: '../../packages/shared/fixtures/free-slots.examples.json#/problems/resourceBusy'
   /tenants/{tenantId}/agenda:
     get:
       tags: [bookings]
@@ -1255,6 +1484,11 @@ paths:
       x-agendoxa-invokes:
         composition: [bookings, payments]
       summary: Search bookings
+      description: |
+        Proposed by OPE-02, to confirm with RES-03. Unknown query parameters are rejected.
+        Omitting `status` lists every status, including CANCELLED and EXPIRED. `from` is
+        inclusive and `to` exclusive on `startAt`; `from` must be earlier than `to`. Ties in
+        `sort` are broken by booking UUID.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - name: customerId
@@ -1299,8 +1533,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BookingPage'
+              examples:
+                firstPage:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/firstPage'
+                lastPage:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/lastPage'
+                byCustomer:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/byCustomer'
+                empty:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/empty'
         '400':
-          $ref: '#/components/responses/ValidationError'
+          description: Invalid query, such as `to` not later than `from`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                validation:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/validation'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1336,6 +1586,14 @@ paths:
             examples:
               walkInNewCustomer:
                 $ref: '#/components/examples/CreateCrmBookingRequest'
+              anyResource:
+                $ref: '../../packages/shared/fixtures/bookings.examples.json#/createRequests/anyResource'
+              specificResource:
+                $ref: '../../packages/shared/fixtures/bookings.examples.json#/createRequests/specificResource'
+              blockedCustomer:
+                $ref: '../../packages/shared/fixtures/bookings.examples.json#/createRequests/blockedCustomer'
+              blockedAcknowledged:
+                $ref: '../../packages/shared/fixtures/bookings.examples.json#/createRequests/blockedAcknowledged'
       responses:
         '201':
           description: Booking created, CONFIRMED or PENDING_PAYMENT_REVIEW.
@@ -1351,6 +1609,10 @@ paths:
               examples:
                 confirmedWalkIn:
                   $ref: '#/components/examples/BookingDetailConfirmed'
+                anyResource:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/createResponses/anyResource'
+                blockedAcknowledged:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/createResponses/blockedAcknowledged'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -1360,9 +1622,33 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          description: Occupied slot, reused idempotency key, or a lock wait that timed out (`resource_busy`, retried with the same key).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                slotUnavailable:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/slotUnavailable'
+                idempotencyKeyReused:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/idempotencyKeyReused'
+                resourceBusy:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/resourceBusy'
         '422':
-          $ref: '#/components/responses/RuleViolation'
+          description: A business rule refuses the request as sent.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                customerBlocked:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/customerBlocked'
+                depositRequired:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/depositRequired'
+                bookingLeadNotMet:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/bookingLeadNotMet'
+                outsideOpenHours:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/problems/outsideOpenHours'
   /tenants/{tenantId}/bookings/{bookingId}:
     get:
       tags: [bookings]
@@ -1380,6 +1666,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BookingDetail'
+              examples:
+                detail:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/detail'
+                whatsappDetail:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/whatsappDetail'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1396,11 +1687,16 @@ paths:
         - $ref: '#/components/parameters/BookingId'
       responses:
         '200':
-          description: Events ordered by occurrence.
+          description: Events ordered by occurrence, not paginated. Never empty; the first is CREATED with a null `fromStatus`.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/BookingEventList'
+              examples:
+                events:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/events'
+                whatsappEvents:
+                  $ref: '../../packages/shared/fixtures/bookings.examples.json#/responses/whatsappEvents'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -3777,9 +4073,11 @@ components:
         noticeMinutes:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         reminderLeadMinutes:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         deposit:
           oneOf:
             - $ref: '#/components/schemas/DepositRule'
@@ -3790,6 +4088,7 @@ components:
         rescheduleLimit:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
       additionalProperties: false
     TenantPolicyFields:
       description: Tenant base policy. Null keeps the product default stated in the document (§7.3).
@@ -3799,12 +4098,15 @@ components:
         noticeMinutes:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         bookingLeadMinutes:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         reminderLeadMinutes:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         deposit:
           oneOf:
             - $ref: '#/components/schemas/DepositRule'
@@ -3816,33 +4118,57 @@ components:
           description: Null means unlimited.
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         futureBookingLimit:
           description: Null means disabled.
           type: [integer, 'null']
           minimum: 1
+          maximum: 2147483647
       additionalProperties: false
     BookingPolicy:
-      type: object
-      required: [id, scope, serviceId, resourceId, fields]
-      properties:
-        id:
-          $ref: '#/components/schemas/Uuid'
-        scope:
-          type: string
-          enum: [TENANT, SERVICE, RESOURCE]
-        serviceId:
-          oneOf:
-            - $ref: '#/components/schemas/Uuid'
-            - type: 'null'
-        resourceId:
-          oneOf:
-            - $ref: '#/components/schemas/Uuid'
-            - type: 'null'
-        fields:
-          oneOf:
-            - $ref: '#/components/schemas/TenantPolicyFields'
-            - $ref: '#/components/schemas/OverridePolicyFields'
-      additionalProperties: false
+      oneOf:
+        - type: object
+          required: [id, scope, serviceId, resourceId, fields]
+          properties:
+            id:
+              $ref: '#/components/schemas/Uuid'
+            scope:
+              const: TENANT
+            serviceId:
+              type: 'null'
+            resourceId:
+              type: 'null'
+            fields:
+              $ref: '#/components/schemas/TenantPolicyFields'
+          additionalProperties: false
+        - type: object
+          required: [id, scope, serviceId, resourceId, fields]
+          properties:
+            id:
+              $ref: '#/components/schemas/Uuid'
+            scope:
+              const: SERVICE
+            serviceId:
+              $ref: '#/components/schemas/Uuid'
+            resourceId:
+              type: 'null'
+            fields:
+              $ref: '#/components/schemas/OverridePolicyFields'
+          additionalProperties: false
+        - type: object
+          required: [id, scope, serviceId, resourceId, fields]
+          properties:
+            id:
+              $ref: '#/components/schemas/Uuid'
+            scope:
+              const: RESOURCE
+            serviceId:
+              type: 'null'
+            resourceId:
+              $ref: '#/components/schemas/Uuid'
+            fields:
+              $ref: '#/components/schemas/OverridePolicyFields'
+          additionalProperties: false
     BookingPolicyList:
       type: object
       required: [items]
@@ -3864,12 +4190,17 @@ components:
         resourceId:
           $ref: '#/components/schemas/Uuid'
         noticeMinutes:
-          $ref: '#/components/schemas/Minutes'
+          type: integer
+          minimum: 0
+          maximum: 2147483647
         bookingLeadMinutes:
-          $ref: '#/components/schemas/Minutes'
+          type: integer
+          minimum: 0
+          maximum: 2147483647
         reminderLeadMinutes:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         deposit:
           $ref: '#/components/schemas/DepositRule'
         depositRefundPolicy:
@@ -3878,9 +4209,11 @@ components:
         rescheduleLimit:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
         futureBookingLimit:
           type: [integer, 'null']
           minimum: 1
+          maximum: 2147483647
         sources:
           type: object
           required: [noticeMinutes, bookingLeadMinutes, reminderLeadMinutes, deposit, depositRefundPolicy, rescheduleLimit, futureBookingLimit]
@@ -3888,7 +4221,8 @@ components:
             noticeMinutes:
               $ref: '#/components/schemas/PolicySource'
             bookingLeadMinutes:
-              $ref: '#/components/schemas/PolicySource'
+              type: string
+              enum: [TENANT, DEFAULT]
             reminderLeadMinutes:
               $ref: '#/components/schemas/PolicySource'
             deposit:
@@ -3898,8 +4232,17 @@ components:
             rescheduleLimit:
               $ref: '#/components/schemas/PolicySource'
             futureBookingLimit:
-              $ref: '#/components/schemas/PolicySource'
+              type: string
+              enum: [TENANT, DEFAULT]
           additionalProperties: false
+      additionalProperties: false
+    ResourceAssignment:
+      type: object
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          enum: [PREFERENCE_ORDER, ROTATION]
       additionalProperties: false
     Calendar:
       type: object
@@ -3915,6 +4258,19 @@ components:
             - $ref: '#/components/schemas/Uuid'
             - type: 'null'
       additionalProperties: false
+      oneOf:
+        - required: [scope, resourceId]
+          properties:
+            scope:
+              const: TENANT
+            resourceId:
+              type: 'null'
+        - required: [scope, resourceId]
+          properties:
+            scope:
+              const: RESOURCE
+            resourceId:
+              $ref: '#/components/schemas/Uuid'
     CalendarList:
       type: object
       required: [items]
@@ -3929,11 +4285,25 @@ components:
       required: [rules]
       properties:
         rules:
-          description: startTime before endTime; ranges of the same weekday must not overlap.
+          description: startTime precedes endTime. Ranges on the same weekday cannot overlap. Adjacent ranges are valid.
           type: array
           maxItems: 70
           items:
-            $ref: '#/components/schemas/WeeklyHours'
+            $ref: '#/components/schemas/WeeklyRule'
+      additionalProperties: false
+    WeeklyRule:
+      type: object
+      required: [weekday, startTime, endTime]
+      properties:
+        weekday:
+          $ref: '#/components/schemas/Weekday'
+        startTime:
+          $ref: '#/components/schemas/LocalTime'
+        endTime:
+          description: Wall-clock end time. 24:00 is the next local midnight.
+          anyOf:
+            - $ref: '#/components/schemas/LocalTime'
+            - const: '24:00'
       additionalProperties: false
     AvailabilityException:
       type: object
@@ -3966,6 +4336,7 @@ components:
       additionalProperties: false
     CreateAvailabilityExceptionRequest:
       type: object
+      description: A half-open interval whose startAt precedes its endAt.
       required: [calendarId, kind, startAt, endAt]
       properties:
         calendarId:
@@ -3980,9 +4351,10 @@ components:
         reason:
           type: [string, 'null']
           maxLength: 500
+          pattern: '^[^\u0000]*$'
       additionalProperties: false
     TimeRange:
-      description: Half-open interval `[startAt, endAt)`.
+      description: Half-open interval `[startAt, endAt)` with startAt strictly before endAt.
       type: object
       required: [startAt, endAt]
       properties:
@@ -4141,7 +4513,9 @@ components:
         id:
           $ref: '#/components/schemas/Uuid'
         eventType:
+          description: Free text (ERD `BookingEvent`); clients show an unknown value as a generic change.
           type: string
+          minLength: 1
         fromStatus:
           oneOf:
             - $ref: '#/components/schemas/BookingStatus'
@@ -4154,6 +4528,7 @@ components:
           type: string
           enum: [CUSTOMER, MEMBER, AI, SYSTEM]
         actorMembershipId:
+          description: Present only for a MEMBER actor, and then required.
           oneOf:
             - $ref: '#/components/schemas/Uuid'
             - type: 'null'
@@ -4166,11 +4541,13 @@ components:
           $ref: '#/components/schemas/Instant'
       additionalProperties: false
     BookingEventList:
+      description: The history of one booking. Creating a booking always writes its CREATED event, so it is never empty.
       type: object
       required: [items]
       properties:
         items:
           type: array
+          minItems: 1
           items:
             $ref: '#/components/schemas/BookingEvent'
       additionalProperties: false
@@ -4201,9 +4578,10 @@ components:
     AgendaException:
       description: |
         Proposal of OPE-01 (#97), to confirm with RES-03 (#92) and CON-02: an
-        AvailabilityException plus the resource whose calendar it changes, so the CRM
-        can place it without reading every calendar. `resourceId` is null for the
-        tenant calendar.
+        AvailabilityException plus the resource whose calendar it changes.
+        `resourceId` is null for the tenant calendar. A tenant block affects all
+        resources. For tenant openings, the CRM can use the active RESOURCE
+        calendars from GET /calendars to identify which resources inherit.
       type: object
       required: [id, calendarId, resourceId, kind, startAt, endAt, reason, createdByMembershipId]
       properties:
