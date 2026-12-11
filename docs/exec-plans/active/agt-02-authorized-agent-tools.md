@@ -94,7 +94,7 @@ Concentrar contratos locales, puerto de autoridad y ejecutor en un subdirectorio
 | **I6 — Cancelación simulada** | PR 4 | **Implementado (dobles)** | Confirmación fresca, alcance, aceptación tardía, replay y `PERSONNEL_REQUIRED` ante seña positiva, sin afirmar un pago. Sin `operationRecovery` no llama a la fachada. | PR 3. |
 | **I7 — Reprogramación simulada** | PR 4 | **Implementado (dobles)** | Alcance de ambos extremos, huella de destino de I4, aceptación tardía, límite y preservación de la reserva ante rechazo. Sin `operationRecovery` no llama a la fachada. | I6. |
 | **I8 — Lecturas reales por fachada** | F1 `feat/119-authorized-live-reads` | **Validado localmente** | Cuatro lecturas en el workflow superior; PostgreSQL cubre perfil/catálogo, disponibilidad, reservas propias, filtrado/`ANY`, sin etiquetas internas, acceso de personal ni cambios de estado. | Perfil ampliado de #120 es un contrato distinto y no queda acreditado por I8. |
-| **I11 — Artefactos y derivación/control** | F2 `feat/119-durable-messaging-artifacts` → `feat/119-runtime-control-handoff` | **Listo para empezar** | Primer corte: PG, claves, recuperación exacta y eliminación de fallbacks. Segundo: control real por frontera, escalada idempotente y supresión. Simular caída post-artefacto/pre-checkpoint, reinicio pre-despacho, artefacto ausente, recuperación sin duplicar, aislamiento y takeover/ambigüedad. | MSG-05/07 y contrato B/C; no espera a CLI/RES. No declara resuelta la admisión comercial I9/I10. |
+| **I11 — Artefactos y derivación/control** | F2 `feat/119-durable-messaging-artifacts` → `feat/119-runtime-control-handoff` → `feat/120-messaging-context-runtime` | **Implementación local parcial** | Artefactos PostgreSQL, control real, reclamo por intento, supresión y retiro seguro del checkpoint. Pruebas focalizadas del resolver y del runtime por separado; falta reproducir toda la caída y el siguiente lote en una misma corrida con saver PostgreSQL. | MSG-05/07 y contrato B/C; no declara resuelta la admisión comercial I9/I10 ni acredita el piloto. |
 | **I9 — Preparación, HOLD y confirmación** | F5 `feat/119-conversational-admission` → `feat/119-conversational-hold-integration` | **Bloqueado para integración real** | Preparar prueba/admisión en Mensajería con dobles antes de RES si el protocolo acordado lo permite. En PG probar ambas carreras, pérdida post-commit, expiración/conflicto de huella, recuperación sin segundo efecto/aviso, HOLD no confirmado y seña no eludida. | D1/D2 con MSG + RES-05 + CLI-01 + Plataforma; reutilizar NOT-01 y #120. |
 | **I10 — Cancelación y reprogramación** | F5 `feat/119-conversational-change-integration` | **Bloqueado para integración real** | Aceptación tardía, alcance en ambos extremos, preservación de reserva y conciliación. | I9 protocolo compartido, fachada/workflow real RES-04a y [#121](agt-03b-conversational-booking-changes.md). |
 
@@ -137,7 +137,7 @@ Corregir primero I1 (lecturas durante takeover); propagar por merge al corte I2�
 - [x] Atribución estricta de respuesta citada (`99856de`): 49 casos offline y revisión independiente. El resultado no acredita afirmación ni consumo; falta persistir el desafío e integrar conectores, interpretación y transacción comercial.
 - [x] Base NOT-01 (`7d16989`, migración `0017`): store idempotente y proyector validado en PostgreSQL con resultados fixture. Ningún job nuevo. Pendiente recuperación desde el resultado comercial real y consumo autorizado final.
 - [x] Validar actualización PostgreSQL local desde el journal integrado hasta `0021`: 16 → 22 migraciones, reejecución sin nuevas entradas y tenant ficticio preservado. No se tocó una base de desarrollo.
-- [ ] I8–I11: resolver gates/coordinaciones pendientes, integrar y validar con dependencias reales.
+- [ ] I9/I10: conectar la admisión y recuperación al dominio de Reservas, persistir y consumir la prueba de confirmación/aceptación tardía y proyectar NOT-01 desde el resultado real. I11: completar la prueba integrada de recuperación y siguiente lote con saver PostgreSQL.
 - [ ] Reconciliar documentación y registrar resultado antes de archivar el plan en `completed/`.
 
 **#182 — evidencia:** `test/agent-tools-reads.spec.ts`, RED por denegación de lectura durante takeover y GREEN 40/40; typecheck y lint del API en verde. PostgreSQL y runtime v2 corresponden a cortes posteriores.
@@ -152,7 +152,7 @@ La revisión independiente técnica no encontró bloqueantes y verificó 113 pru
 
 ## Resultado final de implementación
 
-Pendiente para el cierre global de AGT-02 y #119. A continuación, el **resultado del corte correctivo I1–I7 con dobles** (#182–#185); I8–I11 y la evidencia con fachadas reales quedan fuera de este registro.
+Pendiente para el cierre global de AGT-02 y #119. La evidencia posterior está en [Handoff local](#handoff-local--11-de-diciembre-de-2026); esta sección conserva el **registro histórico de I1–I7 con dobles** (#182–#185).
 
 ### Implementado (I1–I7, dobles)
 
@@ -174,7 +174,21 @@ Pendiente para el cierre global de AGT-02 y #119. A continuación, el **resultad
 
 ### Seguimiento
 
-- **I8/I11:** avances independientes posibles; **I9/I10 reales:** sujetos a los contratos y capacidades descritos arriba. F0 no volvió a correr la evidencia histórica ni hizo cambios de código.
 - **#119:** abierto hasta demostrar herramientas con fachadas reales y evidencia de aislamiento/recuperación acordada.
+
+## Handoff local · 11 de diciembre de 2026
+
+**Retomar en `feat/120-messaging-context-runtime`.** La rama reúne la pila local sobre `97c0d0b`, con `b442cce` como último commit de pruebas de la implementación y `8b9e10e` como preservación de notas de `.env.example` ya existentes. El ejemplo no acredita que las variables nuevas se lean en runtime ni habilita proveedores. F0/Q3/Q4 están registrados en `docs/AGT-lane-c-reconciled` (`b79d229`). No repetir I1–I7 ni tratar los dobles como integraciones reales.
+
+| Corte | Ramas locales y commits relevantes |
+|---|---|
+| I8 | `feat/119-authorized-live-reads` · `b577564` |
+| D3/I11 | `feat/119-durable-messaging-artifacts` · `997dbd5`; `feat/119-runtime-control-handoff` · `37258d1`; regresión post-reclamo `0d86ecb`; composición `6d73949` y negativos `b442cce` en la rama de retoma |
+| Q3/I9 | `feat/119-conversational-admission` · `06b3cfd`; `feat/119-confirmation-reply-attribution` · `99856de` |
+| NOT-01 | `feat/117-durable-operation-notices` · `7d16989`; PostgreSQL con resultados fixture, sin otro job; no conectado a resultados reales |
+
+**Evidencia reutilizable:** 155 pruebas focalizadas, 56 de integración de API contra PostgreSQL y 124 de base de datos. Después de ampliar los negativos, pasaron 50 pruebas focalizadas de runtime/presentador y 11 de artefactos PostgreSQL; son subconjuntos, no totales para sumar. Pasaron typecheck, lint, build de API y `db:check`. El upgrade `0015 → 0021` y su reejecución conservaron un tenant fixture. Validación local con Node `26.13.1` y pnpm `12.16.1`; Node 24 no se verificó. Este handoff reutiliza la evidencia anterior; no la reejecuta.
+
+**Próximo corte:** completar en Mensajería la persistencia y el consumo atómico del desafío. Leer primero [los acuerdos Q3/Q4 de RES-05](res-05-conversational-hold.md), [CON-03](../../design-docs/integration-contracts.md) y los planes [AGT-03a](agt-03a-conversational-booking.md), [AGT-03b](agt-03b-conversational-booking-changes.md) y [AGT-04](agt-04-agent-qualification.md). La atribución de una cita no demuestra aceptación ni consumo; el lifecycle de HOLD, las restricciones reales de CLI-01 y las fachadas conversacionales de RES-04a siguen siendo dependencias. NOT-01 debe consumir el resultado durable sin agregar inicialmente otro job. Mantener los cuatro tickets abiertos, las mutaciones cerradas y todo local. No usar la pila como un solo PR.
 
 Mantener el plan en `active/` según [las convenciones de ExecPlans](../../PLANS.md).
