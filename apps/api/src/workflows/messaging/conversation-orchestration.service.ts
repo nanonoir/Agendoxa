@@ -12,6 +12,7 @@
 // - A reply or handoff is applied only from its stored artifact. A missing one
 //   fails the batch: no generic text and no escalation without its summary.
 
+import { randomUUID } from 'node:crypto';
 import type { OnModuleInit } from '@nestjs/common';
 import type {
   ConversationBatch,
@@ -208,23 +209,31 @@ export class ConversationOrchestrationService implements OnModuleInit {
     const claimed = await this.transactions.runInTenant(
       action.tenantId,
       async (scope) => {
-        const batch = await this.intake.findBatchById(
+        const target = await this.intake.findBatchById(
           scope,
           action.tenantId,
           action.targetId,
         );
-        if (!batch || batch.status !== 'READY') {
+        if (!target || target.status !== 'READY') {
           return null;
         }
 
         const conversation = await this.intake.findConversationForUpdate(
           scope,
           action.tenantId,
-          batch.conversationId,
+          target.conversationId,
         );
         if (!conversation) {
           return null;
         }
+
+        // The first read only locates the lock; another worker may claim first.
+        const batch = await this.intake.findBatchById(
+          scope,
+          action.tenantId,
+          target.id,
+        );
+        if (batch?.status !== 'READY') return null;
 
         // Enforce at most ONE active execution per conversation without dropping
         // the colliding READY batch: reschedule briefly while the active run finishes.
@@ -267,7 +276,8 @@ export class ConversationOrchestrationService implements OnModuleInit {
           !conn.aiEnabled ||
           !tenantAiOn ||
           conversation.controlMode === 'HUMAN' ||
-          !conversation.customerId
+          !conversation.customerId ||
+          batch.controlRevision !== `rev-${conversation.controlRevision}`
         ) {
           await this.intake.updateBatchStatus(
             scope,
@@ -278,9 +288,10 @@ export class ConversationOrchestrationService implements OnModuleInit {
           return null;
         }
 
-        const currentRev = `rev-${conversation.controlRevision}`;
+        const claimId = randomUUID();
         await this.intake.updateBatchStatus(scope, action.tenantId, batch.id, {
           status: 'RUNNING',
+          claimId,
           now: startNow,
         });
         await this.intake.updateConversationState(
@@ -301,14 +312,15 @@ export class ConversationOrchestrationService implements OnModuleInit {
             conversationId: batch.conversationId,
             requesterId: conversation.customerId,
             sourceMessageIds: [...batch.messageIds],
-            controlRevision: currentRev,
+            controlRevision: batch.controlRevision,
           },
         };
 
         return {
+          claimId,
           runtimeBatch,
           recipientExternalId: conversation.externalSenderId,
-          authorizationRevision: currentRev,
+          authorizationRevision: batch.controlRevision,
         };
       },
     );
@@ -363,18 +375,31 @@ export class ConversationOrchestrationService implements OnModuleInit {
         action.tenantId,
         claimed.runtimeBatch.batchId,
       );
-      if (current?.status !== 'RUNNING') return;
       if (
-        conversation &&
-        conversation.activeBatchId === claimed.runtimeBatch.batchId
+        current?.status !== 'RUNNING' ||
+        current.claimId !== claimed.claimId ||
+        conversation?.activeBatchId !== claimed.runtimeBatch.batchId
       ) {
-        await this.intake.updateConversationState(
-          scope,
-          action.tenantId,
-          conversation.id,
-          { activeBatchId: null, now: doneNow },
-        );
+        outcome = { kind: 'superseded' };
+        return;
       }
+      // A stale automatic escalation must never replace a newer manual
+      // takeover (or undo a handback). A reply has a separate durable
+      // suppression decision at dispatch and still follows that path.
+      if (
+        outcome.kind === 'handed_off' &&
+        (conversation.controlMode === 'HUMAN' ||
+          `rev-${conversation.controlRevision}` !==
+            claimed.authorizationRevision)
+      ) {
+        outcome = { kind: 'superseded' };
+      }
+      await this.intake.updateConversationState(
+        scope,
+        action.tenantId,
+        conversation.id,
+        { activeBatchId: null, now: doneNow },
+      );
 
       if (outcome.kind === 'reply_prepared') {
         await this.intake.updateBatchStatus(
