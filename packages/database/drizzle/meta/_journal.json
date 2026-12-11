@@ -141,6 +141,13 @@
       "when": 1797017018785,
       "tag": "0019_internal-operation-notices",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797017117352,
+      "tag": "0020_agent-history-snapshots",
+      "breakpoints": true
     }
   ]
 }
