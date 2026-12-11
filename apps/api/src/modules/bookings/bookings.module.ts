@@ -33,6 +33,7 @@ import { TenantsModule } from '../tenants/index.js';
 import { DrizzleActiveSlotClaimsReader } from './adapters/out/persistence/drizzle-active-slot-claims-reader.js';
 import { DrizzleBookingCreationRepository } from './adapters/out/persistence/drizzle-booking-creation-repository.js';
 import { DrizzleBookingReadRepository } from './adapters/out/persistence/drizzle-booking-read-repository.js';
+import { DrizzleBookingOperationStore } from './adapters/out/persistence/drizzle-booking-operation-store.js';
 import type { BookingCreationRepository } from './application/ports/booking-creation-repository.js';
 import { CreateCrmBookingOccupancy } from './application/use-cases/create-crm-booking-occupancy.js';
 import { ReadCustomerBookingProfile } from './application/use-cases/read-customer-booking-profile.js';
@@ -51,6 +52,8 @@ import {
   OWN_BOOKINGS_READER,
   type OwnBookingsReader,
 } from './contracts/own-bookings.js';
+import { BOOKING_OPERATION_STORE } from './contracts/booking-operation-store.js';
+import { PENDING_BOOKING_NOTICES } from './contracts/pending-booking-notices.js';
 import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
 
 @Module({
@@ -86,6 +89,15 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
     },
     DrizzleBookingCreationRepository,
     DrizzleBookingReadRepository,
+    DrizzleBookingOperationStore,
+    {
+      provide: BOOKING_OPERATION_STORE,
+      useExisting: DrizzleBookingOperationStore,
+    },
+    {
+      provide: PENDING_BOOKING_NOTICES,
+      useExisting: DrizzleBookingOperationStore,
+    },
     {
       provide: BOOKING_NO_SHOW_COUNTS,
       useExisting: DrizzleBookingReadRepository,
@@ -152,6 +164,8 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
     },
   ],
   exports: [
+    BOOKING_OPERATION_STORE,
+    PENDING_BOOKING_NOTICES,
     AVAILABILITY_READER,
     BOOKING_CLAIM_PREPARER,
     CRM_BOOKING_OCCUPANCY,

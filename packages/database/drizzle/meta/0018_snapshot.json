@@ -1,6 +1,6 @@
 {
-  "id": "c937c9ab-dea3-4940-b89a-6015157d7ec5",
-  "prevId": "5200dd42-c0dc-45ba-b659-329b8ef711d8",
+  "id": "6609bed6-b9c2-4a3c-9481-d176df43a9d1",
+  "prevId": "fa6a0d7b-fe0e-42a5-b745-084a1e174452",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2097,6 +2097,24 @@
           "notNull": true,
           "default": "'RESERVED'"
         },
+        "admission_id": {
+          "name": "admission_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pending_notice_booking_id": {
+          "name": "pending_notice_booking_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pending_notice_confirmed_at": {
+          "name": "pending_notice_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "input_fingerprint": {
           "name": "input_fingerprint",
           "type": "text",
@@ -2117,6 +2135,55 @@
         }
       },
       "indexes": {
+        "booking_operations_pending_notice_order_idx": {
+          "name": "booking_operations_pending_notice_order_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "pending_notice_confirmed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "operation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"booking_operation_results\".\"pending_notice_confirmed_at\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "booking_operations_tenant_operation_idx": {
+          "name": "booking_operations_tenant_operation_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "operation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "booking_operations_due_results_idx": {
           "name": "booking_operations_due_results_idx",
           "columns": [
@@ -2155,6 +2222,21 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
+        },
+        "booking_operations_pending_notice_booking_fk": {
+          "name": "booking_operations_pending_notice_booking_fk",
+          "tableFrom": "booking_operation_results",
+          "tableTo": "bookings",
+          "columnsFrom": [
+            "tenant_id",
+            "pending_notice_booking_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -2171,6 +2253,14 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "booking_operations_pending_notice_consistent": {
+          "name": "booking_operations_pending_notice_consistent",
+          "value": "(\n        (\"booking_operation_results\".\"pending_notice_confirmed_at\" IS NULL AND \"booking_operation_results\".\"pending_notice_booking_id\" IS NULL)\n        OR (\n          \"booking_operation_results\".\"pending_notice_confirmed_at\" IS NOT NULL AND isfinite(\"booking_operation_results\".\"pending_notice_confirmed_at\")\n          AND \"booking_operation_results\".\"pending_notice_booking_id\" IS NOT NULL\n          AND \"booking_operation_results\".\"admission_id\" IS NOT NULL AND \"booking_operation_results\".\"state\" = 'RECORDED'\n          AND \"booking_operation_results\".\"command\" <> 'createHold' AND (\"booking_operation_results\".\"result\"->>'kind' = 'ok') IS TRUE\n        )\n      )"
+        },
+        "booking_operations_expired_admission_cleared": {
+          "name": "booking_operations_expired_admission_cleared",
+          "value": "\"booking_operation_results\".\"state\" <> 'EXPIRED' OR \"booking_operation_results\".\"admission_id\" IS NULL"
+        },
         "booking_operations_fingerprint_format": {
           "name": "booking_operations_fingerprint_format",
           "value": "\"booking_operation_results\".\"input_fingerprint\" IS NULL OR \"booking_operation_results\".\"input_fingerprint\" ~ '^[0-9a-f]{64}$'"
@@ -5081,129 +5171,6 @@
         }
       },
       "isRLSEnabled": false
-    },
-    "public.internal_notices": {
-      "name": "internal_notices",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "operation_id": {
-          "name": "operation_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "booking_id": {
-          "name": "booking_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "operation": {
-          "name": "operation",
-          "type": "internal_notice_operation",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "confirmed_at": {
-          "name": "confirmed_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "recorded_at": {
-          "name": "recorded_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "internal_notices_tenant_confirmed_idx": {
-          "name": "internal_notices_tenant_confirmed_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "confirmed_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "internal_notices_tenant_id_tenants_id_fk": {
-          "name": "internal_notices_tenant_id_tenants_id_fk",
-          "tableFrom": "internal_notices",
-          "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "internal_notices_booking_same_tenant_fk": {
-          "name": "internal_notices_booking_same_tenant_fk",
-          "tableFrom": "internal_notices",
-          "tableTo": "bookings",
-          "columnsFrom": [
-            "tenant_id",
-            "booking_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "internal_notices_tenant_operation_key": {
-          "name": "internal_notices_tenant_operation_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "operation_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
     }
   },
   "enums": {
@@ -5548,15 +5515,6 @@
         "WHATSAPP",
         "CRM",
         "SYSTEM"
-      ]
-    },
-    "public.internal_notice_operation": {
-      "name": "internal_notice_operation",
-      "schema": "public",
-      "values": [
-        "CREATE",
-        "CANCEL",
-        "RESCHEDULE"
       ]
     }
   },

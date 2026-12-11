@@ -1,6 +1,6 @@
 {
-  "id": "36e8ceca-d977-4797-a1f1-99204d3b0e26",
-  "prevId": "23c854fa-b2e7-46d3-800e-2995dac78fca",
+  "id": "ec42fe32-3dbc-4c99-b0b9-b1f116538d84",
+  "prevId": "af19b75e-9d39-46df-8d90-53903c35b800",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2097,6 +2097,24 @@
           "notNull": true,
           "default": "'RESERVED'"
         },
+        "admission_id": {
+          "name": "admission_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pending_notice_booking_id": {
+          "name": "pending_notice_booking_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pending_notice_confirmed_at": {
+          "name": "pending_notice_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "input_fingerprint": {
           "name": "input_fingerprint",
           "type": "text",
@@ -2117,6 +2135,55 @@
         }
       },
       "indexes": {
+        "booking_operations_pending_notice_order_idx": {
+          "name": "booking_operations_pending_notice_order_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "pending_notice_confirmed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "operation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"booking_operation_results\".\"pending_notice_confirmed_at\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "booking_operations_tenant_operation_idx": {
+          "name": "booking_operations_tenant_operation_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "operation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "booking_operations_due_results_idx": {
           "name": "booking_operations_due_results_idx",
           "columns": [
@@ -2155,6 +2222,21 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
+        },
+        "booking_operations_pending_notice_booking_fk": {
+          "name": "booking_operations_pending_notice_booking_fk",
+          "tableFrom": "booking_operation_results",
+          "tableTo": "bookings",
+          "columnsFrom": [
+            "tenant_id",
+            "pending_notice_booking_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -2171,6 +2253,14 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "booking_operations_pending_notice_consistent": {
+          "name": "booking_operations_pending_notice_consistent",
+          "value": "(\n        (\"booking_operation_results\".\"pending_notice_confirmed_at\" IS NULL AND \"booking_operation_results\".\"pending_notice_booking_id\" IS NULL)\n        OR (\n          \"booking_operation_results\".\"pending_notice_confirmed_at\" IS NOT NULL AND isfinite(\"booking_operation_results\".\"pending_notice_confirmed_at\")\n          AND \"booking_operation_results\".\"pending_notice_booking_id\" IS NOT NULL\n          AND \"booking_operation_results\".\"admission_id\" IS NOT NULL AND \"booking_operation_results\".\"state\" = 'RECORDED'\n          AND \"booking_operation_results\".\"command\" <> 'createHold' AND (\"booking_operation_results\".\"result\"->>'kind' = 'ok') IS TRUE\n        )\n      )"
+        },
+        "booking_operations_expired_admission_cleared": {
+          "name": "booking_operations_expired_admission_cleared",
+          "value": "\"booking_operation_results\".\"state\" <> 'EXPIRED' OR \"booking_operation_results\".\"admission_id\" IS NULL"
+        },
         "booking_operations_fingerprint_format": {
           "name": "booking_operations_fingerprint_format",
           "value": "\"booking_operation_results\".\"input_fingerprint\" IS NULL OR \"booking_operation_results\".\"input_fingerprint\" ~ '^[0-9a-f]{64}$'"
@@ -3353,16 +3443,6 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "conversation_artifacts_tenant_conv_batch_id_key": {
-          "name": "conversation_artifacts_tenant_conv_batch_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "conversation_id",
-            "batch_id",
-            "id"
-          ]
-        },
         "conversation_artifacts_attempt_key": {
           "name": "conversation_artifacts_attempt_key",
           "nullsNotDistinct": false,
@@ -5007,303 +5087,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.conversation_confirmations": {
-      "name": "conversation_confirmations",
-      "schema": "",
-      "columns": {
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "confirmation_id": {
-          "name": "confirmation_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "connection_id": {
-          "name": "connection_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "conversation_id": {
-          "name": "conversation_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "requester_id": {
-          "name": "requester_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "batch_id": {
-          "name": "batch_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "command": {
-          "name": "command",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "action": {
-          "name": "action",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "terms_fingerprint": {
-          "name": "terms_fingerprint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "late_acceptance_id": {
-          "name": "late_acceptance_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "late_notice": {
-          "name": "late_notice",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "issued_at": {
-          "name": "issued_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "artifact_id": {
-          "name": "artifact_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "presented_text": {
-          "name": "presented_text",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "dispatch_id": {
-          "name": "dispatch_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "superseded_at": {
-          "name": "superseded_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "consumed_at": {
-          "name": "consumed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "consumed_operation_id": {
-          "name": "consumed_operation_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "consumed_message_id": {
-          "name": "consumed_message_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "conversation_confirmations_conv_idx": {
-          "name": "conversation_confirmations_conv_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "conversation_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "batch_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "conversation_confirmations_batch_same_conv_fk": {
-          "name": "conversation_confirmations_batch_same_conv_fk",
-          "tableFrom": "conversation_confirmations",
-          "tableTo": "conversation_batches",
-          "columnsFrom": [
-            "tenant_id",
-            "conversation_id",
-            "batch_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "conversation_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "conversation_confirmations_conn_same_tenant_fk": {
-          "name": "conversation_confirmations_conn_same_tenant_fk",
-          "tableFrom": "conversation_confirmations",
-          "tableTo": "channel_connections",
-          "columnsFrom": [
-            "tenant_id",
-            "connection_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "conversation_confirmations_requester_same_tenant_fk": {
-          "name": "conversation_confirmations_requester_same_tenant_fk",
-          "tableFrom": "conversation_confirmations",
-          "tableTo": "customers",
-          "columnsFrom": [
-            "tenant_id",
-            "requester_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "conversation_confirmations_artifact_same_batch_fk": {
-          "name": "conversation_confirmations_artifact_same_batch_fk",
-          "tableFrom": "conversation_confirmations",
-          "tableTo": "conversation_artifacts",
-          "columnsFrom": [
-            "tenant_id",
-            "conversation_id",
-            "batch_id",
-            "artifact_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "conversation_id",
-            "batch_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "conversation_confirmations_dispatch_same_tenant_fk": {
-          "name": "conversation_confirmations_dispatch_same_tenant_fk",
-          "tableFrom": "conversation_confirmations",
-          "tableTo": "outbound_dispatches",
-          "columnsFrom": [
-            "tenant_id",
-            "dispatch_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "conversation_confirmations_reply_same_tenant_fk": {
-          "name": "conversation_confirmations_reply_same_tenant_fk",
-          "tableFrom": "conversation_confirmations",
-          "tableTo": "messages",
-          "columnsFrom": [
-            "tenant_id",
-            "consumed_message_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "conversation_confirmations_pk": {
-          "name": "conversation_confirmations_pk",
-          "columns": [
-            "tenant_id",
-            "confirmation_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "conversation_confirmations_late_acceptance_key": {
-          "name": "conversation_confirmations_late_acceptance_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "late_acceptance_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "conversation_confirmations_command": {
-          "name": "conversation_confirmations_command",
-          "value": "\"conversation_confirmations\".\"command\" IN ('confirmHoldWithoutDeposit', 'cancelOwnBooking', 'rescheduleOwnBooking') AND \"conversation_confirmations\".\"action\" ->> 'command' IS NOT DISTINCT FROM \"conversation_confirmations\".\"command\""
-        },
-        "conversation_confirmations_terms_sha256": {
-          "name": "conversation_confirmations_terms_sha256",
-          "value": "\"conversation_confirmations\".\"terms_fingerprint\" ~ '^[a-f0-9]{64}$'"
-        },
-        "conversation_confirmations_late_pair": {
-          "name": "conversation_confirmations_late_pair",
-          "value": "(\"conversation_confirmations\".\"late_acceptance_id\" IS NULL) = (\"conversation_confirmations\".\"late_notice\" IS NULL)"
-        },
-        "conversation_confirmations_presentation": {
-          "name": "conversation_confirmations_presentation",
-          "value": "(\"conversation_confirmations\".\"artifact_id\" IS NULL) = (\"conversation_confirmations\".\"presented_text\" IS NULL) AND (\"conversation_confirmations\".\"dispatch_id\" IS NULL OR \"conversation_confirmations\".\"artifact_id\" IS NOT NULL)"
-        },
-        "conversation_confirmations_consumption": {
-          "name": "conversation_confirmations_consumption",
-          "value": "num_nulls(\"conversation_confirmations\".\"consumed_at\", \"conversation_confirmations\".\"consumed_operation_id\", \"conversation_confirmations\".\"consumed_message_id\") IN (0, 3) AND (\"conversation_confirmations\".\"consumed_at\" IS NULL OR (\"conversation_confirmations\".\"superseded_at\" IS NULL AND \"conversation_confirmations\".\"dispatch_id\" IS NOT NULL))"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.conversation_admissions": {
       "name": "conversation_admissions",
       "schema": "",
@@ -5368,19 +5151,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "admission_id": {
-          "name": "admission_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "confirmation_id": {
-          "name": "confirmation_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "admitted_at": {
           "name": "admitted_at",
           "type": "timestamp with time zone",
@@ -5391,21 +5161,6 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "conversation_admissions_confirmation_fk": {
-          "name": "conversation_admissions_confirmation_fk",
-          "tableFrom": "conversation_admissions",
-          "tableTo": "conversation_confirmations",
-          "columnsFrom": [
-            "tenant_id",
-            "confirmation_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "confirmation_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
         "conversation_admissions_batch_same_conv_fk": {
           "name": "conversation_admissions_batch_same_conv_fk",
           "tableFrom": "conversation_admissions",
@@ -5461,37 +5216,13 @@
             "command",
             "input_fingerprint"
           ]
-        },
-        "conversation_admissions_operation_key": {
-          "name": "conversation_admissions_operation_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "operation_id"
-          ]
-        },
-        "conversation_admissions_admission_key": {
-          "name": "conversation_admissions_admission_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "admission_id"
-          ]
-        },
-        "conversation_admissions_confirmation_key": {
-          "name": "conversation_admissions_confirmation_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "confirmation_id"
-          ]
         }
       },
       "policies": {},
       "checkConstraints": {
         "conversation_admissions_command_without_proof": {
           "name": "conversation_admissions_command_without_proof",
-          "value": "(\"conversation_admissions\".\"command\" = 'createHold' AND \"conversation_admissions\".\"confirmation_id\" IS NULL) OR (\"conversation_admissions\".\"command\" IN ('confirmHoldWithoutDeposit', 'cancelOwnBooking', 'rescheduleOwnBooking') AND \"conversation_admissions\".\"confirmation_id\" IS NOT NULL)"
+          "value": "\"conversation_admissions\".\"command\" = 'createHold'"
         },
         "conversation_admissions_sources_nonempty": {
           "name": "conversation_admissions_sources_nonempty",
