@@ -19,6 +19,7 @@ Usá esta guía primero en una instancia descartable. La consola de IAM-01 no ab
    |---|---|
    | `users` | Leer para lookup/lock, insertar altas, actualizar solo credencial, estado y timestamp. |
    | `tenants` | Leer e insertar durante bootstrap y tomar el lock del guard. |
+   | `availability_calendars` | Insertar solo `tenant_id` y `scope` para crear el calendario base durante el alta. |
    | `roles`, `tenant_memberships` | Leer roles y membresías, insertar la primera afiliación y las vinculaciones. |
    | `user_sessions` | Leer lo necesario para revocar; actualizar únicamente la marca de revocación. No conceder acceso a secretos de sesión. |
    | `audit_events`, `instance_audit_events` | Insertar eventos estructurados; no actualizar, borrar ni truncar. El verificador de aceptación utiliza una credencial de auditoría distinta. |
@@ -30,6 +31,6 @@ Usá esta guía primero en una instancia descartable. La consola de IAM-01 no ab
 Desde un terminal local, conectate a la cuenta nominada con `ssh -t alice@host-del-piloto` después de verificar el host. En el directorio protegido y con el entorno provisionado, ejecutá `pnpm --filter @agendoxa/api operator:console`.
 
 - La cuenta mapeada ve el menú; una cuenta no mapeada, `root` o una invocación sin TTY debe fallar antes de conectar. Probá cancelar y confirmá que el TTY vuelve a su estado normal.
-- Sobre cuentas de prueba: alta de negocio con primer ADMIN, alta y vinculación de usuario, reset, revocación y desactivación global. La contraseña no debe verse en el terminal; el reset y la revocación no crean sesiones.
+- Sobre cuentas de prueba, verificá el alta con el primer ADMIN y un calendario `TENANT` vacío. Repetir el alta con el mismo slug conserva el calendario original. Probá también el alta y la vinculación de usuario, el reset, la revocación y la desactivación global. La contraseña no debe verse en el terminal. El reset y la revocación no crean sesiones.
 - Con un verificador de solo lectura, comprobá la atribución del operador, el tenant cuando corresponda y que no se registren contraseñas ni tokens. Verificá que intentar dejar un negocio sin su último ADMIN no aplica la acción.
 - Registrá fecha, versión, entorno, resultado y responsable; nunca copies credenciales, datos personales o transcripciones de TTY. El piloto no se habilita con solo la evidencia del pseudo-TTY local.
