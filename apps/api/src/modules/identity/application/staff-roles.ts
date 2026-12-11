@@ -28,6 +28,8 @@ export class StaffPermissionKeysError extends Error {
   }
 }
 
+export const ADMIN_AUTHORITY = Symbol('ADMIN_AUTHORITY');
+
 /** The non-delegable Admin check (G-5), read fresh and by system key. */
 export interface AdminAuthority {
   requireAdmin(context: TenantContext): Promise<void>;

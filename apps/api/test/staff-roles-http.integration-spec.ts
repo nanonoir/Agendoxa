@@ -269,18 +269,23 @@ describe('role administration over HTTP on PostgreSQL (IAM-04)', () => {
   });
 
   it('lists the catalog and the roles for an Admin only, by system key', async () => {
+    const delegableKeys = [
+      'bookings.cancel',
+      'bookings.correct_outcome',
+      'bookings.create',
+      'bookings.record_outcome',
+      'bookings.reschedule',
+      'catalog.manage',
+      'schedule.view',
+      'tenant.manage',
+    ];
     const permissions = await send(adminA, 'get', A('/permissions'));
     expect(permissions.status).toBe(200);
     expect(permissions.headers['cache-control']).toBe('no-store');
     // A non-delegable key is not grantable: it is not offered.
     expect(
       (json(permissions).items as { key: string }[]).map((item) => item.key),
-    ).toEqual([
-      'bookings.create',
-      'catalog.manage',
-      'schedule.view',
-      'tenant.manage',
-    ]);
+    ).toEqual(delegableKeys);
 
     const roles = await send(adminA, 'get', A('/roles'));
     expect(roles.status).toBe(200);
@@ -292,13 +297,7 @@ describe('role administration over HTTP on PostgreSQL (IAM-04)', () => {
     expect(byName('Owners')).toMatchObject({
       systemKey: 'ADMIN',
       isProtected: true,
-      permissions: [
-        'bookings.create',
-        'catalog.manage',
-        'schedule.view',
-        probeKey,
-        'tenant.manage',
-      ],
+      permissions: [...delegableKeys, probeKey].sort(),
     });
     expect(byName('Catalog')).toMatchObject({
       systemKey: null,

@@ -76,6 +76,7 @@ type Actor =
 
 const stateChanged = () =>
   new BookingMutationRefused('conflict', 'state_changed');
+const reschedulePermission = 'bookings.reschedule';
 
 function slotRefusal(reason: string) {
   if (reason === 'not_found') return new BookingMutationRefused('not_found');
@@ -106,20 +107,40 @@ export class RescheduleBooking {
     bookingId: string,
     input: RescheduleBookingRequest,
   ): Promise<RescheduleResult> {
-    await this.permissions.require(context, 'bookings.reschedule');
+    await this.requireCrmReschedule(context);
+    return this.transactions.runInTenant(context.tenantId, async (scope) => {
+      await this.requireCrmRescheduleInScope(scope, context);
+      return this.executeCrmInScope(scope, context, bookingId, input);
+    });
+  }
+
+  requireCrmReschedule(context: TenantContext) {
+    return this.permissions.require(context, reschedulePermission);
+  }
+
+  requireCrmRescheduleInScope(scope: TransactionScope, context: TenantContext) {
+    return this.permissions.requireInScope(
+      scope,
+      context,
+      reschedulePermission,
+    );
+  }
+
+  async executeCrmInScope(
+    scope: TransactionScope,
+    context: TenantContext,
+    bookingId: string,
+    input: RescheduleBookingRequest,
+  ): Promise<RescheduleResult> {
     if (input.adminException && !input.adminException.reason.trim()) {
       throw new BookingMutationRefused('validation');
     }
     try {
-      const outcome = await this.transactions.runInTenant(
-        context.tenantId,
-        (scope) =>
-          this.move(scope, context.tenantId, bookingId, {
-            kind: 'crm',
-            context,
-            input,
-          }),
-      );
+      const outcome = await this.move(scope, context.tenantId, bookingId, {
+        kind: 'crm',
+        context,
+        input,
+      });
       return outcome.result;
     } catch (error) {
       if (error instanceof BookingChangeError) throw slotRefusal(error.reason);

@@ -20,6 +20,8 @@ import {
   sql,
 } from 'drizzle-orm';
 import { DATABASE_CONNECTION } from '../../../../../database/database.module.js';
+import { tenantTransactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
+import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import type {
   BookingFilters,
   BookingPosition,
@@ -48,8 +50,14 @@ export class DrizzleBookingReadRepository
     private readonly connection: DatabaseConnection,
   ) {}
 
-  private bookingWithClaim(tenantId: string, bookingId?: string) {
-    const { db } = this.connection;
+  private bookingWithClaim(
+    tenantId: string,
+    bookingId?: string,
+    scope?: TransactionScope,
+  ) {
+    const db = scope
+      ? tenantTransactionOf(scope, tenantId)
+      : this.connection.db;
     const claim = db
       .selectDistinctOn([slotClaims.bookingId], {
         bookingId: slotClaims.bookingId,
@@ -142,8 +150,8 @@ export class DrizzleBookingReadRepository
       .limit(limit);
   }
 
-  async find(tenantId: string, id: string) {
-    const { db, claim, record } = this.bookingWithClaim(tenantId, id);
+  async find(tenantId: string, id: string, scope?: TransactionScope) {
+    const { db, claim, record } = this.bookingWithClaim(tenantId, id, scope);
     const [booking] = await db
       .select(record)
       .from(bookings)

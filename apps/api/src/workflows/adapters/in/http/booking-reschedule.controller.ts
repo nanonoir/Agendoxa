@@ -2,7 +2,6 @@ import {
   Body,
   Controller,
   Header,
-  Headers,
   HttpCode,
   Inject,
   NotFoundException,
@@ -11,13 +10,17 @@ import {
   Req,
 } from '@nestjs/common';
 import {
-  idempotencyKeySchema,
   rescheduleBookingRequestSchema,
   rescheduleResultSchema,
   uuidSchema,
 } from '@agendoxa/shared';
 import type { Request } from 'express';
+import { describeBookingMutation } from '../../../../modules/bookings/adapters/in/http/describe-booking-mutation.js';
 import { DomainProblemException } from '../../../../platform/http/domain-problem.js';
+import {
+  HTTP_IDEMPOTENCY,
+  type HttpIdempotency,
+} from '../../../../platform/http/idempotency/index.js';
 import { parseRequest } from '../../../../platform/http/request-validation.js';
 import { BookingMutationRefused } from '../../../application/use-cases/recorded-booking-change.js';
 import { RescheduleBooking } from '../../../application/use-cases/reschedule-booking.js';
@@ -34,13 +37,13 @@ const statuses = {
   forbidden: 403,
 } as const;
 
-// Registered only in tests pending IAM and PLT-01.
 @Controller('tenants/:tenantId/bookings/:bookingId/reschedule')
 export class BookingRescheduleController {
   constructor(
     @Inject(CANCELLATION_REQUEST_CONTEXT)
     private readonly requestContext: CancellationRequestContext,
     @Inject(RescheduleBooking) private readonly command: RescheduleBooking,
+    @Inject(HTTP_IDEMPOTENCY) private readonly idempotency: HttpIdempotency,
   ) {}
 
   @Post()
@@ -50,7 +53,6 @@ export class BookingRescheduleController {
     @Req() request: Request,
     @Param('tenantId') tenant: string,
     @Param('bookingId') booking: string,
-    @Headers('idempotency-key') key: string | undefined,
     @Body() body: unknown,
   ) {
     const tenantId = parseRequest(
@@ -65,12 +67,30 @@ export class BookingRescheduleController {
       booking,
       '/bookingId',
     ).toLowerCase();
-    parseRequest(idempotencyKeySchema, key, '/headers/Idempotency-Key');
-    const input = parseRequest(rescheduleBookingRequestSchema, body, '');
     try {
-      return rescheduleResultSchema.parse(
-        await this.command.executeCrm(context, bookingId, input),
-      );
+      const result = await this.idempotency.execute({
+        context,
+        operation: 'bookings.reschedule',
+        get request() {
+          return describeBookingMutation(request, bookingId);
+        },
+        payload: body,
+        authorize: () => this.command.requireCrmReschedule(context),
+        authorizeInScope: (scope) =>
+          this.command.requireCrmRescheduleInScope(scope, context),
+        run: async (scope) => ({
+          status: 200,
+          body: rescheduleResultSchema.parse(
+            await this.command.executeCrmInScope(
+              scope,
+              context,
+              bookingId,
+              parseRequest(rescheduleBookingRequestSchema, body, ''),
+            ),
+          ),
+        }),
+      });
+      return result.body;
     } catch (error) {
       if (!(error instanceof BookingMutationRefused)) throw error;
       throw new DomainProblemException(

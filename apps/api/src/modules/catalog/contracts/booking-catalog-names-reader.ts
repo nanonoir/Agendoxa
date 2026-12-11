@@ -1,4 +1,5 @@
 import type { Resource } from '@agendoxa/shared';
+import type { TransactionScope } from '../../../platform/transactions/transaction-runner.js';
 
 export const BOOKING_CATALOG_NAMES_READER = Symbol(
   'BOOKING_CATALOG_NAMES_READER',
@@ -13,6 +14,7 @@ export interface BookingCatalogNamesReader {
       serviceIds: readonly string[];
       resourceIds: readonly string[];
     },
+    scope?: TransactionScope,
   ): Promise<{
     services: ReadonlyMap<string, string>;
     resources: ReadonlyMap<string, Pick<Resource, 'name' | 'kind'>>;

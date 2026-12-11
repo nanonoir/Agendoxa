@@ -4,7 +4,9 @@ import {
   CATALOG_REQUEST_CONTEXT,
   CatalogAdminController,
 } from '../modules/catalog/adapters/in/http/catalog-admin.controller.js';
+import { ResourceWindowsController } from '../modules/catalog/adapters/in/http/resource-windows.controller.js';
 import { catalogAdminServiceProvider } from '../modules/catalog/catalog.module.js';
+import { CatalogModule } from '../modules/catalog/index.js';
 import {
   IdentityModule,
   TENANT_REQUEST_CONTEXT,
@@ -16,18 +18,18 @@ import { httpIdempotencyProvider } from '../platform/http/idempotency/index.js';
 /**
  * Explicit composition of the private catalog routes (IAM-02): the session,
  * tenant guard, permission checker, idempotency and audit that `identity`,
- * `tenants` and the platform already own, bound to `CatalogAdminController`.
+ * `tenants` and the platform already own, bound to the private catalog controllers.
  * It lives outside `src/modules` because it knows two business modules; both
  * depend only downwards, so no module imports back into it.
  *
- * `AppModule` does not register it. The app activation (IAM-03) imports it with
+ * `AppModule.register` imports it with
  * the same `IdentityModule.register(...)` result it uses for the session
  * routes, so that there is one session transport and one permission checker.
  * Public catalog routes stay in `CatalogModule`.
  */
 @Module({
-  imports: [DatabaseModule, TenantsModule],
-  controllers: [CatalogAdminController],
+  imports: [CatalogModule, DatabaseModule, TenantsModule],
+  controllers: [CatalogAdminController, ResourceWindowsController],
   providers: [
     catalogAdminServiceProvider,
     httpIdempotencyProvider,

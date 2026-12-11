@@ -2,7 +2,6 @@ import {
   Body,
   Controller,
   Header,
-  Headers,
   HttpCode,
   Inject,
   NotFoundException,
@@ -13,7 +12,6 @@ import {
 import {
   bookingDetailSchema,
   correctOutcomeRequestSchema,
-  idempotencyKeySchema,
   recordOutcomeRequestSchema,
   uuidSchema,
   type BookingDetail,
@@ -22,13 +20,21 @@ import type { Request } from 'express';
 import type { TenantContext } from '../../../../../platform/context/tenant-context.js';
 import { DomainProblemException } from '../../../../../platform/http/domain-problem.js';
 import {
+  HTTP_IDEMPOTENCY,
+  type HttpIdempotency,
+} from '../../../../../platform/http/idempotency/index.js';
+import {
   parseRequest,
   RequestValidationException,
 } from '../../../../../platform/http/request-validation.js';
+import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import {
   BookingOutcomeRefused,
   BookingOutcomes,
+  correctOutcomePermission,
+  recordOutcomePermission,
 } from '../../../application/use-cases/booking-outcomes.js';
+import { describeBookingMutation } from './describe-booking-mutation.js';
 
 export const BOOKING_OUTCOME_CONTEXT = Symbol('BOOKING_OUTCOME_CONTEXT');
 export const BOOKING_OUTCOME_DETAIL = Symbol('BOOKING_OUTCOME_DETAIL');
@@ -38,7 +44,11 @@ interface OutcomeRequestContext {
 }
 
 interface OutcomeBookingDetail {
-  get(context: TenantContext, bookingId: string): Promise<BookingDetail>;
+  get(
+    context: TenantContext,
+    bookingId: string,
+    scope: TransactionScope,
+  ): Promise<BookingDetail>;
 }
 
 interface OutcomeRoute {
@@ -46,7 +56,6 @@ interface OutcomeRoute {
   bookingId: string;
 }
 
-// Registered only in tests pending IAM-02 and PLT-01.
 @Controller('tenants/:tenantId/bookings/:bookingId')
 export class BookingOutcomeController {
   constructor(
@@ -55,6 +64,7 @@ export class BookingOutcomeController {
     @Inject(BookingOutcomes) private readonly command: BookingOutcomes,
     @Inject(BOOKING_OUTCOME_DETAIL)
     private readonly detail: OutcomeBookingDetail,
+    @Inject(HTTP_IDEMPOTENCY) private readonly idempotency: HttpIdempotency,
   ) {}
 
   @Post('outcome')
@@ -63,15 +73,20 @@ export class BookingOutcomeController {
   recordOutcome(
     @Req() request: Request,
     @Param() route: OutcomeRoute,
-    @Headers('idempotency-key') key: string | undefined,
     @Body() body: unknown,
   ) {
-    return this.execute(request, route, key, (context, bookingId) =>
-      this.command.recordOutcome(
-        context,
-        bookingId,
-        parseRequest(recordOutcomeRequestSchema, body, ''),
-      ),
+    return this.execute(
+      request,
+      route,
+      recordOutcomePermission,
+      body,
+      (scope, context, bookingId) =>
+        this.command.recordOutcomeInScope(
+          scope,
+          context,
+          bookingId,
+          parseRequest(recordOutcomeRequestSchema, body, ''),
+        ),
     );
   }
 
@@ -81,23 +96,33 @@ export class BookingOutcomeController {
   correctOutcome(
     @Req() request: Request,
     @Param() route: OutcomeRoute,
-    @Headers('idempotency-key') key: string | undefined,
     @Body() body: unknown,
   ) {
-    return this.execute(request, route, key, (context, bookingId) =>
-      this.command.correctOutcome(
-        context,
-        bookingId,
-        parseRequest(correctOutcomeRequestSchema, body, ''),
-      ),
+    return this.execute(
+      request,
+      route,
+      correctOutcomePermission,
+      body,
+      (scope, context, bookingId) =>
+        this.command.correctOutcomeInScope(
+          scope,
+          context,
+          bookingId,
+          parseRequest(correctOutcomeRequestSchema, body, ''),
+        ),
     );
   }
 
   private async execute(
     request: Request,
     route: OutcomeRoute,
-    key: string | undefined,
-    run: (context: TenantContext, bookingId: string) => Promise<void>,
+    permission: Parameters<BookingOutcomes['require']>[1],
+    payload: unknown,
+    run: (
+      scope: TransactionScope,
+      context: TenantContext,
+      bookingId: string,
+    ) => Promise<void>,
   ) {
     const tenantId = parseRequest(
       uuidSchema,
@@ -111,10 +136,28 @@ export class BookingOutcomeController {
       route.bookingId,
       '/bookingId',
     ).toLowerCase();
-    parseRequest(idempotencyKeySchema, key, '/headers/Idempotency-Key');
-
     try {
-      await run(context, bookingId);
+      const result = await this.idempotency.execute({
+        context,
+        operation: permission,
+        get request() {
+          return describeBookingMutation(request, bookingId);
+        },
+        payload,
+        authorize: () => this.command.require(context, permission),
+        authorizeInScope: (scope) =>
+          this.command.requireInScope(scope, context, permission),
+        run: async (scope) => {
+          await run(scope, context, bookingId);
+          return {
+            status: 200,
+            body: bookingDetailSchema.parse(
+              await this.detail.get(context, bookingId, scope),
+            ),
+          };
+        },
+      });
+      return result.body;
     } catch (error) {
       if (!(error instanceof BookingOutcomeRefused)) throw error;
       switch (error.reason) {
@@ -133,6 +176,5 @@ export class BookingOutcomeController {
           ]);
       }
     }
-    return bookingDetailSchema.parse(await this.detail.get(context, bookingId));
   }
 }

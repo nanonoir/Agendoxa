@@ -1,6 +1,7 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import { AppController } from './app.controller.js';
 import { messagingPublicWhatsappLinks } from './composition/messaging-public-whatsapp-links.js';
+import { PrivateBookingsModule } from './composition/private-bookings.module.js';
 import { PrivateCatalogModule } from './composition/private-catalog.module.js';
 import { PrivateTenantProfileModule } from './composition/private-tenant-profile.module.js';
 import { PublicBusinessProfileModule } from './composition/public-business-profile.module.js';
@@ -37,17 +38,18 @@ import { MessagingAgentWorkflowModule } from './workflows/messaging/messaging-ag
 })
 export class AppModule {
   /**
-   * The runtime entry point. With `identity` it adds the CRM session routes and
-   * the private catalog through one `IdentityModule` instance; without it the
+   * The runtime entry point. With `identity` it adds the CRM session and private
+   * routes through one `IdentityModule` instance; without it the
    * app is exactly `AppModule`. Tests keep importing `AppModule` directly.
    */
   static register(identity: IdentityConfig | null): DynamicModule {
-    // One identity instance: both private compositions import this object.
+    // All private compositions import the same Identity instance.
     const identityModule = identity ? IdentityModule.register(identity) : null;
     return {
       module: AppModule,
       imports: identityModule
         ? [
+            PrivateBookingsModule.register(identityModule),
             PrivateCatalogModule.register(identityModule),
             PrivateTenantProfileModule.register(identityModule),
           ]

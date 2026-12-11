@@ -10,10 +10,15 @@ import { BookingSelectionError } from '../src/modules/bookings/contracts/crm-boo
 import { BookingChangeError } from '../src/modules/bookings/contracts/booking-change-error.js';
 import { BookingCustomerRefused } from '../src/modules/customers/contracts/crm-booking-customers.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
+import {
+  HTTP_IDEMPOTENCY,
+  type IdempotentCommand,
+} from '../src/platform/http/idempotency/index.js';
 import { CANCELLATION_REQUEST_CONTEXT } from '../src/workflows/adapters/in/http/booking-cancellation.controller.js';
 import { RemainderWalkInController } from '../src/workflows/adapters/in/http/remainder-walk-in.controller.js';
 import { CreateRemainderWalkIn } from '../src/workflows/application/use-cases/create-remainder-walk-in.js';
 import { memberContext } from './doubles/tenant-context.double.js';
+import { RecordingTransactionRunner } from './doubles/transaction-runner.double.js';
 
 const fixture = JSON.parse(
   readFileSync(
@@ -35,15 +40,39 @@ const detail = confirmedCrmBookingWithoutDepositSchema.parse(
 const member = memberContext();
 const path = `/api/v1/tenants/${member.tenantId}/bookings/${fixture.bookingId}/remainder-walk-ins`;
 
-describe('test-only CRM remainder walk-in route', () => {
+describe('CRM remainder walk-in HTTP contract', () => {
   let app: INestApplication<App>;
-  const execute = vi.fn<CreateRemainderWalkIn['execute']>();
+  const execute = vi.fn<CreateRemainderWalkIn['executeInScope']>();
+  const transactions = new RecordingTransactionRunner();
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [RemainderWalkInController],
       providers: [
-        { provide: CreateRemainderWalkIn, useValue: { execute } },
+        {
+          provide: CreateRemainderWalkIn,
+          useValue: {
+            executeInScope: execute,
+            requireCreate: () => Promise.resolve(),
+            requireCreateInScope: () => Promise.resolve(),
+          },
+        },
+        {
+          provide: HTTP_IDEMPOTENCY,
+          useValue: {
+            async execute(command: IdempotentCommand) {
+              await command.authorize();
+              expect(command.request.key).toBe('crm-remainder-walk-in-test');
+              return transactions.runInTenant(
+                command.context.tenantId,
+                async (scope) => {
+                  await command.authorizeInScope(scope);
+                  return command.run(scope);
+                },
+              );
+            },
+          },
+        },
         {
           provide: CANCELLATION_REQUEST_CONTEXT,
           useValue: { resolve: async () => member },
@@ -69,7 +98,12 @@ describe('test-only CRM remainder walk-in route', () => {
       .expect(201)
       .expect('Cache-Control', 'no-store');
     expect(result.body).toEqual(detail);
-    expect(execute).toHaveBeenCalledWith(member, fixture.bookingId, input);
+    expect(execute).toHaveBeenCalledWith(
+      expect.any(Object),
+      member,
+      fixture.bookingId,
+      input,
+    );
   });
 
   it('validates the POST key and rejects a client-supplied resource', async () => {
@@ -121,8 +155,10 @@ describe('test-only CRM remainder walk-in route', () => {
     expect(missing.body).not.toHaveProperty('reason');
   });
 
-  it('keeps the route out of AppModule', async () => {
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+  it('keeps the route disabled without runtime Identity configuration', async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule.register(null)],
+    })
       .overrideProvider(DATABASE_CONNECTION)
       .useValue({ close: async () => {} })
       .compile();
