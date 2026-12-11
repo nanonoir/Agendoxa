@@ -1,0 +1,48 @@
+# OnflowLabs WAHA instance for Agendoxa (ADR-0002/ADR-0003). Single instance;
+# multi-instance support is deferred. Private network only: no published
+# ports, dashboard and Swagger disabled through waha.env.
+#
+#   docker compose -p agendoxa-waha-qualification -f infra/production/waha/compose.yml up -d
+#
+# Kept identical to the qualified deployment so that `up` does not recreate the
+# container or touch the sessions volume.
+name: agendoxa-waha-qualification
+
+services:
+  waha:
+    image: devlikeapro/waha@sha256:21fe3a3be3f500764ab7705609ad045e147845726423e896a90f7ba4ca179b76
+    restart: unless-stopped
+    env_file:
+      - ${AGENDOXA_CONFIG_DIR:-/etc/onflowlabs/apps/agendoxa}/tenants/qualification/waha.env
+    volumes:
+      - sessions:/app/.sessions
+    networks:
+      messaging:
+        aliases:
+          - waha-qualification
+    mem_limit: 512m
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/ping', {signal: AbortSignal.timeout(4000)}).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  messaging:
+    name: agendoxa_waha_qualification
+    driver: bridge
+
+volumes:
+  sessions:

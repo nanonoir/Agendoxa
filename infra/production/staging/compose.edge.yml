@@ -1,0 +1,16 @@
+# Disposable staging override: replaces the Cloudflare connector with a local
+# HTTPS edge (Caddyfile) published on 8443 of the staging host.
+#
+#   docker compose -p agendoxa -f infra/production/compose.yml \
+#     -f infra/production/staging/compose.edge.yml --profile staging-edge up -d edge
+services:
+  edge:
+    image: caddy:2.10-alpine
+    profiles: ["staging-edge"]
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./staging/Caddyfile:/etc/caddy/Caddyfile:ro
+    networks:
+      - edge
