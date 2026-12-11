@@ -19,6 +19,7 @@ import {
 } from '../tools/index.js';
 import { sanitizeRefusal } from '../tools/projections.js';
 import type { BudgetedHistory } from './history-budget.js';
+import type { PreparedChange } from './booking-change-dialogue.js';
 import type { HandoffRequest, ModelInput, ModelPort } from './model-port.js';
 import { resolveAgentProfile, type ResolvedProfile } from './model-profile.js';
 import { ScriptedModel } from './scripted-model.js';
@@ -82,7 +83,8 @@ export type BookingEvidence = (
         slot: SlotSelection;
         offer: NonNullable<BookingMemory['offer']>;
       }
-    | { kind: 'confirmation'; hold: NonNullable<BookingMemory['hold']> },
+    | { kind: 'confirmation'; hold: NonNullable<BookingMemory['hold']> }
+    | { kind: 'booking_change'; change: PreparedChange },
   signal: AbortSignal,
 ) => boolean | Promise<boolean>;
 
@@ -199,8 +201,7 @@ const SUPERSEDING_REASONS = new Set([
   'connection_retired',
   'ai_disabled',
 ]);
-const requiresBookingEvidence = (name: DraftToolOutcome['tool']) =>
-  name === 'createHold' || name === 'confirmHoldWithoutDeposit';
+const requiresBookingEvidence = isMutation;
 
 interface RunContext {
   cancel?: unknown;
@@ -341,13 +342,17 @@ export function compileConversationGraph(
     proposal: NonNullable<typeof state.pendingTool>,
   ) => {
     const { batch, bookingEvidence, cancel } = context;
-    const { hold, offer } = state.booking;
+    const { hold, offer, change } = state.booking;
     const action =
       proposal.name === 'createHold' && offer
         ? { kind: 'selection' as const, offer, slot: proposal.arguments.slot }
         : proposal.name === 'confirmHoldWithoutDeposit' && hold
           ? { kind: 'confirmation' as const, hold }
-          : null;
+          : (proposal.name === 'cancelOwnBooking' ||
+                proposal.name === 'rescheduleOwnBooking') &&
+              change?.pending
+            ? { kind: 'booking_change' as const, change: change.pending }
+            : null;
     if (
       !batch ||
       !bookingEvidence ||

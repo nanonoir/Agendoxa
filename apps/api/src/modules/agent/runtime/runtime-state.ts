@@ -15,6 +15,11 @@ import type {
   Uuid,
 } from '../tools/contracts.js';
 import { computeOperationFingerprint } from '../tools/customer-tool-executor.js';
+import {
+  changeDialogueRefusal,
+  recordChangeDialogue,
+  type ChangeDialogue,
+} from './booking-change-dialogue.js';
 
 export const CONVERSATION_STATE_VERSION = 3 as const;
 
@@ -58,8 +63,11 @@ export interface BookingMemory {
   readonly offered: readonly SlotSelection[];
   readonly offer: { readonly batchId: Uuid; readonly artifactId: Uuid } | null;
   readonly hold: PendingHold | null;
+  readonly change?: ChangeDialogue;
   readonly unresolved: UnresolvedOperation | null;
 }
+
+const noChange: ChangeDialogue = { manageable: [], pending: null };
 
 export function emptyBookingMemory(): BookingMemory {
   return {
@@ -73,6 +81,7 @@ export function emptyBookingMemory(): BookingMemory {
     offered: [],
     offer: null,
     hold: null,
+    change: noChange,
     unresolved: null,
   };
 }
@@ -115,9 +124,14 @@ export function groundingRefusal(
   batch: ConversationBatch,
   nowMs: number,
 ): { code: RefusalCode; reason: string } | null {
-  if (!isMutation(proposal.name)) return null;
-  if (memory.unresolved)
+  if (isMutation(proposal.name) && memory.unresolved)
     return { code: 'conflict', reason: 'reconciliation_required' };
+  const changeRefusal = changeDialogueRefusal(
+    memory.change ?? noChange,
+    proposal,
+    batch,
+  );
+  if (changeRefusal || !isMutation(proposal.name)) return changeRefusal;
   if (proposal.name === 'createHold') {
     const wanted = slotKey(proposal.arguments.slot);
     return memory.offer &&
@@ -191,10 +205,17 @@ export function applyToolOutcome(
   batchId: Uuid,
 ): BookingMemory {
   if (isMutation(proposal.name) && isUncertain(outcome)) return memory;
-  const settled =
-    memory.unresolved?.operationId === operationId
+  const settled = {
+    ...(memory.unresolved?.operationId === operationId
       ? { ...memory, unresolved: null }
-      : memory;
+      : memory),
+    change: recordChangeDialogue(
+      memory.change ?? noChange,
+      proposal,
+      outcome,
+      batchId,
+    ),
+  };
 
   if (proposal.name === 'findFreeSlots') {
     if (outcome.kind !== 'ok' || outcome.tool !== 'findFreeSlots')
@@ -203,6 +224,7 @@ export function applyToolOutcome(
     // A new search replaces the previous choice and its pending confirmation.
     return {
       ...discardBookingChoices(settled),
+      change: { ...settled.change, pending: null },
       intent: 'book',
       stage: 'choosing_slot',
       serviceId,
