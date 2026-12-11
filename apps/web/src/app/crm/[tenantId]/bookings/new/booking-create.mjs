@@ -22,6 +22,8 @@ import { createCrmBookingWithoutDepositRequestSchema } from "@agendoxa/shared";
  * The POST /bookings body, or the fields to fix. The CRM never sends a HOLD:
  * the API creates the booking directly, without a deposit in this form.
  * @param {BookingFormInput} input
+ * @returns {{ ok: true, body: import("@agendoxa/shared").CreateCrmBookingWithoutDepositRequest }
+ *   | { ok: false, fields: string[] }}
  */
 export function bookingBody(input) {
   const attendeeName = input.attendeeName?.trim();
@@ -38,6 +40,35 @@ export function bookingBody(input) {
   if (parsed.success) return { ok: true, body: parsed.data };
   const fields = parsed.error.issues.map(({ path }) => String(path[0]));
   return { ok: false, fields: [...new Set(fields)] };
+}
+
+export const CUSTOMER_SEARCH_HINT =
+  "Ingresá al menos 2 caracteres para buscar por nombre, o empezá con + para buscar por prefijo telefónico (ej. +5493794...).";
+
+/**
+ * The customer search to send, checked before calling the API with the rule
+ * of `customerListQuerySchema` (2–100 characters): an empty search lists the
+ * first customers, anything else out of range says why instead. The form
+ * always shows CUSTOMER_SEARCH_HINT, which explains the + phone prefix.
+ * @param {string} text
+ * @returns {{ ok: true, query: string | undefined }
+ *   | { ok: false, message: string }}
+ */
+export function customerSearch(text) {
+  const query = text.trim();
+  const length = Array.from(query).length;
+  if (length === 0) return { ok: true, query: undefined };
+  if (length < 2)
+    return {
+      ok: false,
+      message: "Escribí al menos 2 caracteres para buscar.",
+    };
+  if (length > 100)
+    return {
+      ok: false,
+      message: "La búsqueda no puede superar los 100 caracteres.",
+    };
+  return { ok: true, query };
 }
 
 /** @typedef {{ key: string, body: string }} Attempt */

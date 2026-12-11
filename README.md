@@ -157,8 +157,9 @@ Con el mock levantado, agregá `OPE_02_MOCK_BOOKINGS=1` a `apps/web/.env.local` 
 - `POST /bookings` exige `Idempotency-Key` y responde `201` con el `BookingDetail` y `Location`. La misma clave con el mismo cuerpo repite la respuesta guardada; con otro cuerpo, `409 idempotency_key_reused`. Con `resourceId: null` asigna el recurso que nombra el fixture. Para ofrecer el alta hace falta `bookings.create`: iniciá sesión como Admin (`uno@example.com` o `ana@example.com` en Barbería Centro). El mock no revisa permisos en el `POST`.
 - Problemas de la demo: la clienta `ff2bd4f9-a327-4d92-92b2-6f50d4d850a4` está bloqueada y responde `422 customer_blocked_requires_acknowledgement` hasta reenviar con `acknowledgeBlockedCustomer: true` y una clave nueva. Escribir `deposit_required`, `booking_lead_not_met`, `outside_open_hours` o `slot_unavailable` como nombre del asistente devuelve ese problema; `resource_busy` falla solo el primer intento, y reintentar con la misma clave crea la reserva. Un cliente, servicio o recurso desconocido responde `404`.
 - Para el formulario de turno manual, el mock también sirve `GET /free-slots`, `GET /services` y `GET /services/{serviceId}/resources` de ese tenant con el fixture de RES-02 [`free-slots.examples.json`](packages/shared/fixtures/free-slots.examples.json): solo hay horarios libres de «Corte» el 14/12/2026 (Martín y Lucas). Los horarios son fijos: una reserva creada en el mock no los ocupa.
+- `/crm/{tenantId}/bookings/new` da un turno manual a un cliente existente con esos datos (arranca en el 14/12/2026). Escribir los motivos de la demo como «Quién asiste» muestra cada error con su acción. El alta de un cliente nuevo todavía no está.
 
-Las pantallas llegan en PR posteriores de OPE-02. El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92).
+El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92).
 
 #### Servicios y recursos con datos de prueba (CFG-02)
 
