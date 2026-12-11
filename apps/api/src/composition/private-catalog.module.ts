@@ -4,6 +4,7 @@ import {
   CATALOG_REQUEST_CONTEXT,
   CatalogAdminController,
 } from '../modules/catalog/adapters/in/http/catalog-admin.controller.js';
+import { CalendarsReadController } from '../modules/catalog/adapters/in/http/calendars-read.controller.js';
 import { ResourceWindowsController } from '../modules/catalog/adapters/in/http/resource-windows.controller.js';
 import { catalogAdminServiceProvider } from '../modules/catalog/catalog.module.js';
 import { CatalogModule } from '../modules/catalog/index.js';
@@ -29,7 +30,11 @@ import { httpIdempotencyProvider } from '../platform/http/idempotency/index.js';
  */
 @Module({
   imports: [CatalogModule, DatabaseModule, TenantsModule],
-  controllers: [CatalogAdminController, ResourceWindowsController],
+  controllers: [
+    CatalogAdminController,
+    CalendarsReadController,
+    ResourceWindowsController,
+  ],
   providers: [
     catalogAdminServiceProvider,
     httpIdempotencyProvider,

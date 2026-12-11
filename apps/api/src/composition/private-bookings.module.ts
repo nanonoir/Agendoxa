@@ -37,6 +37,7 @@ import {
   type BookedPairPolicyReader,
 } from '../modules/catalog/contracts/effective-booking-policy-reader.js';
 import { CatalogModule } from '../modules/catalog/index.js';
+import { CustomersModule } from '../modules/customers/index.js';
 import { DrizzleCrmBookingCustomers } from '../modules/customers/adapters/out/persistence/drizzle-crm-booking-customers.js';
 import {
   ADMIN_AUTHORITY,
@@ -69,6 +70,7 @@ import { CancelBooking } from '../workflows/application/use-cases/cancel-booking
 import { CreatePreparedCrmBooking } from '../workflows/application/use-cases/create-prepared-crm-booking.js';
 import { CreateRemainderWalkIn } from '../workflows/application/use-cases/create-remainder-walk-in.js';
 import { RescheduleBooking } from '../workflows/application/use-cases/reschedule-booking.js';
+import { CrmAgendaController } from './crm-agenda.controller.js';
 import { CrmBookingReadsController } from './crm-booking-reads.controller.js';
 import { CrmBookingViews } from './crm-booking-views.js';
 
@@ -96,9 +98,16 @@ async function readCollectionMode(scope: TransactionScope, tenantId: string) {
 }
 
 @Module({
-  imports: [BookingsModule, CatalogModule, DatabaseModule, TenantsModule],
+  imports: [
+    BookingsModule,
+    CatalogModule,
+    CustomersModule,
+    DatabaseModule,
+    TenantsModule,
+  ],
   controllers: [
     FreeSlotsController,
+    CrmAgendaController,
     CrmBookingReadsController,
     BookingHistoryController,
     BookingCancellationController,

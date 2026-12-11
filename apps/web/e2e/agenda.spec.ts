@@ -58,6 +58,15 @@ test("the professional filter narrows the timeline and can be cleared", async ({
   await expect(column(page, "Bruno")).toHaveCount(0);
   await expect(page.getByText("Tomás Gómez")).toHaveCount(0);
 
+  const uppercase = new URL(page.url());
+  const resourceId = uppercase.searchParams.get("resourceId")!;
+  uppercase.searchParams.set("resourceId", resourceId.toUpperCase());
+  await page.goto(uppercase.href);
+  await expect(column(page, "Martín").getByRole("article")).toHaveCount(3);
+  await expect(filter(page).getByRole("link", { name: "Martín" })).toHaveCount(
+    1,
+  );
+
   await filter(page).getByRole("link", { name: "Todos" }).click();
   await expect(page).not.toHaveURL(/resourceId=/);
   for (const name of professionals)

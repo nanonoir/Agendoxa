@@ -36,6 +36,7 @@ import { CheckServiceResourceCompatibility } from './application/use-cases/check
 import { CatalogAdminService } from './application/use-cases/catalog-admin.service.js';
 import { ListActiveServices } from './application/use-cases/list-active-services.js';
 import { ACTIVE_SERVICES_READER } from './contracts/active-services-reader.js';
+import { AGENDA_CATALOG_READER } from './contracts/agenda-catalog-reader.js';
 import { ReadEffectiveBookingPolicy } from './application/use-cases/read-effective-booking-policy.js';
 import { ReadEffectiveResourceWindows } from './application/use-cases/read-effective-resource-windows.js';
 import { BOOKING_CATALOG_NAMES_READER } from './contracts/booking-catalog-names-reader.js';
@@ -81,6 +82,12 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
   imports: [DatabaseModule, TenantsModule],
   controllers: [PublicServicesController],
   providers: [
+    {
+      provide: AGENDA_CATALOG_READER,
+      useFactory: (connection: DatabaseConnection) =>
+        new DrizzleCatalogAdminRepository(connection),
+      inject: [DATABASE_CONNECTION],
+    },
     {
       provide: BOOKED_PAIR_POLICY_READER,
       useExisting: EFFECTIVE_BOOKING_POLICY_READER,
@@ -143,6 +150,7 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
     },
   ],
   exports: [
+    AGENDA_CATALOG_READER,
     ACTIVE_SERVICES_READER,
     BOOKED_PAIR_POLICY_READER,
     BOOKING_CATALOG_NAMES_READER,
