@@ -1,0 +1,142 @@
+# Agendoxa production stack (OPS-01). No secrets here: every credential comes
+# from root-only env files under ${AGENDOXA_CONFIG_DIR} (default
+# /etc/onflowlabs/apps/agendoxa). Images are built off-host and loaded by tag
+# (the full Git SHA). See docs/references/deployment-runbook.md.
+#
+#   AGENDOXA_RELEASE=<sha> docker compose -p agendoxa -f infra/production/compose.yml up -d
+#
+# Project name `agendoxa` adopts the existing PostgreSQL service, network and
+# volume (agendoxa_database, agendoxa_postgres_data). Keep the postgres
+# definition identical to avoid recreating the container.
+name: agendoxa
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    env_file:
+      - ${AGENDOXA_CONFIG_DIR:-/etc/onflowlabs/apps/agendoxa}/postgres.env
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    networks:
+      - database
+    mem_limit: 512m
+    shm_size: 128m
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+    logging: *logging
+
+  api:
+    image: agendoxa-api:${AGENDOXA_RELEASE:?set AGENDOXA_RELEASE to the release Git SHA}
+    restart: unless-stopped
+    profiles: ["app"]
+    env_file:
+      - ${AGENDOXA_CONFIG_DIR:-/etc/onflowlabs/apps/agendoxa}/api.env
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      database: {}
+      edge:
+        aliases: [agendoxa-api]
+      messaging:
+        aliases: [agendoxa-api]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 640m
+    cpus: 1.0
+    pids_limit: 256
+    stop_grace_period: 30s
+    logging: *logging
+
+  web:
+    image: agendoxa-web:${AGENDOXA_RELEASE:?set AGENDOXA_RELEASE to the release Git SHA}
+    restart: unless-stopped
+    profiles: ["app"]
+    env_file:
+      - ${AGENDOXA_CONFIG_DIR:-/etc/onflowlabs/apps/agendoxa}/web.env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+      API_BASE_URL: http://agendoxa-api:3001
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      edge:
+        aliases: [agendoxa-web]
+    read_only: true
+    tmpfs:
+      # Next.js writes its ISR/image cache under .next/cache.
+      - /app/apps/web/.next/cache:size=64m,uid=1000,gid=1000
+      - /tmp:size=32m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 384m
+    cpus: 1.0
+    pids_limit: 256
+    logging: *logging
+
+  # Dedicated Cloudflare Tunnel connector for agendoxa.onflowlabs.com only.
+  # Ingress rules are versioned in cloudflared/config.yml; the tunnel
+  # credentials file stays root-only on the host.
+  cloudflared:
+    # Runs as uid 65532: the credentials file must be owned by 65532, mode 0400.
+    image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+    restart: unless-stopped
+    profiles: ["edge"]
+    command:
+      [
+        "tunnel",
+        "--no-autoupdate",
+        "--config",
+        "/etc/cloudflared/config.yml",
+        "run",
+      ]
+    volumes:
+      - ./cloudflared/config.yml:/etc/cloudflared/config.yml:ro
+      - ${AGENDOXA_CONFIG_DIR:-/etc/onflowlabs/apps/agendoxa}/cloudflared/credentials.json:/etc/cloudflared/credentials.json:ro
+    networks:
+      - edge
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 128m
+    cpus: 0.5
+    logging: *logging
+
+networks:
+  database:
+    internal: true
+  edge:
+    driver: bridge
+  messaging:
+    external: true
+    name: ${AGENDOXA_WAHA_NETWORK:-agendoxa_waha_qualification}
+
+volumes:
+  postgres_data:

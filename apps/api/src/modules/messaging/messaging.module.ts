@@ -1,0 +1,473 @@
+// NestJS composition root for the `messaging` business module (MSG-04..MSG-07).
+// Imports ONLY platform modules (`DatabaseModule`, `JobsModule`) and `TenantsModule`
+// (`MOD-DM-07`: messaging never imports `AgentModule`, `BookingsModule`, or `workflows`).
+
+import { Module } from '@nestjs/common';
+import type { DatabaseConnection } from '@agendoxa/database';
+import {
+  DATABASE_CONNECTION,
+  DatabaseModule,
+} from '../../database/database.module.js';
+import {
+  PERMISSION_CHECKER,
+  type PermissionChecker,
+} from '../../platform/context/tenant-context.js';
+import { JobsModule, PG_BOSS_WORKER } from '../../platform/jobs/jobs.module.js';
+import {
+  SCHEDULER_PORT,
+  type SchedulerPort,
+} from '../../platform/jobs/index.js';
+import type { PgBossWorkerService } from '../../platform/jobs/pg-boss-worker.service.js';
+import {
+  TRANSACTION_RUNNER,
+  type TransactionRunner,
+} from '../../platform/transactions/transaction-runner.js';
+import { TenantsModule } from '../tenants/index.js';
+import { ChannelConnectionsController } from './adapters/in/http/channel-connections.controller.js';
+import { ConversationsController } from './adapters/in/http/conversations.controller.js';
+import { HandoffControlsController } from './adapters/in/http/handoff-controls.controller.js';
+import {
+  DrizzleMessagingPermissionChecker,
+  DrizzleSessionMessagingRequestContext,
+  MESSAGING_REQUEST_CONTEXT,
+} from './adapters/in/http/messaging-request-context.js';
+import { PublicWhatsappLinksController } from './adapters/in/http/public-whatsapp-links.controller.js';
+import { WahaWebhookController } from './adapters/in/http/waha-webhook.controller.js';
+import { DrizzleConversationArtifactRepository } from './adapters/out/persistence/drizzle-conversation-artifact.repository.js';
+import { DrizzleChannelConnectionRepository } from './adapters/out/persistence/drizzle-channel-connection.repository.js';
+import { DrizzleConversationsQueryRepository } from './adapters/out/persistence/drizzle-conversations-query.repository.js';
+import { DrizzleCustomerIdentityAdapter } from './adapters/out/persistence/drizzle-customer-identity.adapter.js';
+import { DrizzleMessagingIntakeRepository } from './adapters/out/persistence/drizzle-messaging-intake.repository.js';
+import { DrizzleWebhookSecretResolver } from './adapters/out/persistence/drizzle-webhook-secret-resolver.js';
+import {
+  AesGcmCredentialCipher,
+  CREDENTIAL_CIPHER,
+  type CredentialCipher,
+} from './adapters/out/security/credential-cipher.js';
+import {
+  validateWahaAdapterConfig,
+  type WebhookSecretResolver,
+} from './adapters/out/waha/waha-config.js';
+import { WahaHttpClient } from './adapters/out/waha/waha-http.client.js';
+import { WahaMessagingTransportAdapter } from './adapters/out/waha/waha-messaging-transport.adapter.js';
+import { WahaPresenceAdapter } from './adapters/out/waha/waha-presence.adapter.js';
+import { WahaSessionLifecycleAdapter } from './adapters/out/waha/waha-session-lifecycle.adapter.js';
+import {
+  CHANNEL_CONNECTION_REPOSITORY,
+  type ChannelConnectionRepository,
+} from './application/ports/channel-connection.repository.js';
+import {
+  CONVERSATION_ARTIFACT_REPOSITORY,
+  type ConversationArtifactRepository,
+} from './application/ports/conversation-artifact.repository.js';
+import { DrizzleConfirmationEvidence } from './adapters/out/persistence/drizzle-confirmation-evidence.js';
+import { DrizzleConversationConfirmationRepository } from './adapters/out/persistence/drizzle-conversation-confirmation.repository.js';
+import { ConversationConfirmationService } from './application/use-cases/conversation-confirmation.service.js';
+import { DrizzleConversationAdmissionRepository } from './adapters/out/persistence/drizzle-conversation-admission.repository.js';
+import { DrizzleAgentHistory } from './adapters/out/persistence/drizzle-agent-history.js';
+import { AGENT_HISTORY_READER } from './contracts/agent-history.js';
+import {
+  CONVERSATIONS_QUERY_REPOSITORY,
+  type ConversationsQueryRepository,
+} from './application/ports/conversations-query.repository.js';
+import {
+  CUSTOMER_IDENTITY_PORT,
+  type CustomerIdentityPort,
+} from './application/ports/customer-identity.port.js';
+import {
+  MESSAGING_AUDIT_WRITER,
+  NoopMessagingAuditWriter,
+  type MessagingAuditWriter,
+} from './application/ports/messaging-audit.port.js';
+import {
+  MESSAGING_INTAKE_REPOSITORY,
+  type MessagingIntakeRepository,
+} from './application/ports/messaging-intake.repository.js';
+import {
+  MESSAGING_PRESENCE_PORT,
+  MESSAGING_SESSION_LIFECYCLE_PORT,
+  MESSAGING_TRANSPORT_PORT,
+  type MessagingPresencePort,
+  type MessagingSessionLifecyclePort,
+  type MessagingTransportPort,
+} from './application/ports/index.js';
+import { ChannelConnectionsService } from './application/use-cases/channel-connections.service.js';
+import { ConversationsService } from './application/use-cases/conversations.service.js';
+import { HandoffControlsService } from './application/use-cases/handoff-controls.service.js';
+import { ConversationAdmissionService } from './application/use-cases/conversation-admission.service.js';
+import { MessagingWorkerService } from './application/use-cases/messaging-worker.service.js';
+import { OutboundDispatchService } from './application/use-cases/outbound-dispatch.service.js';
+import { WebhookIntakeService } from './application/use-cases/webhook-intake.service.js';
+
+const DEV_ONLY_FALLBACK_CREDENTIALS_KEY =
+  '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff';
+
+export const WAHA_WEBHOOK_SECRET_RESOLVER = Symbol(
+  'WAHA_WEBHOOK_SECRET_RESOLVER',
+);
+
+interface WahaRuntimeBundle {
+  readonly transport: MessagingTransportPort;
+  readonly sessionLifecycle: MessagingSessionLifecyclePort;
+  readonly presence: MessagingPresencePort;
+}
+
+const WAHA_RUNTIME_BUNDLE = Symbol('WAHA_RUNTIME_BUNDLE');
+
+function resolveCredentialCipher(): CredentialCipher {
+  const configured = process.env.MESSAGING_CREDENTIALS_KEY?.trim();
+  if (configured) {
+    return new AesGcmCredentialCipher(configured);
+  }
+  const env = process.env.NODE_ENV;
+  if (env !== 'development' && env !== 'test') {
+    const missing = (): never => {
+      throw new Error(
+        'MESSAGING_CREDENTIALS_KEY is required outside development/test to encrypt webhook credentials',
+      );
+    };
+    return { encrypt: missing, decrypt: missing };
+  }
+  return new AesGcmCredentialCipher(DEV_ONLY_FALLBACK_CREDENTIALS_KEY);
+}
+
+function buildOptionalWahaBundle(
+  secretResolver: WebhookSecretResolver,
+): WahaRuntimeBundle | null {
+  const baseUrl = process.env.WAHA_BASE_URL?.trim();
+  const apiKey = process.env.WAHA_API_KEY?.trim();
+  if (!baseUrl || !apiKey) {
+    return null;
+  }
+  const config = validateWahaAdapterConfig({
+    baseUrl,
+    apiKey,
+    ...(process.env.WAHA_WEBHOOK_CALLBACK_URL?.trim()
+      ? { webhookCallbackUrl: process.env.WAHA_WEBHOOK_CALLBACK_URL.trim() }
+      : {}),
+    enableMessageStorage: process.env.WAHA_ENABLE_MESSAGE_STORAGE !== 'false',
+  });
+  const httpClient = new WahaHttpClient({ config });
+  return {
+    transport: new WahaMessagingTransportAdapter({
+      config,
+      httpClient,
+      secretResolver,
+    }),
+    sessionLifecycle: new WahaSessionLifecycleAdapter({
+      config,
+      httpClient,
+      secretResolver,
+    }),
+    presence: new WahaPresenceAdapter({ config, httpClient }),
+  };
+}
+
+@Module({
+  imports: [DatabaseModule, JobsModule, TenantsModule],
+  controllers: [
+    ChannelConnectionsController,
+    ConversationsController,
+    HandoffControlsController,
+    PublicWhatsappLinksController,
+    WahaWebhookController,
+  ],
+  providers: [
+    { provide: AGENT_HISTORY_READER, useClass: DrizzleAgentHistory },
+    {
+      provide: ConversationAdmissionService,
+      inject: [
+        HandoffControlsService,
+        CHANNEL_CONNECTION_REPOSITORY,
+        MESSAGING_INTAKE_REPOSITORY,
+        ConversationConfirmationService,
+      ],
+      useFactory: (
+        controls: HandoffControlsService,
+        connections: ChannelConnectionRepository,
+        intake: MessagingIntakeRepository,
+        confirmations: ConversationConfirmationService,
+      ) =>
+        new ConversationAdmissionService(
+          controls,
+          connections,
+          intake,
+          new DrizzleConversationAdmissionRepository(),
+          confirmations,
+          new DrizzleConversationConfirmationRepository(),
+        ),
+    },
+    {
+      provide: ConversationConfirmationService,
+      inject: [MESSAGING_INTAKE_REPOSITORY, CONVERSATION_ARTIFACT_REPOSITORY],
+      useFactory: (
+        intake: MessagingIntakeRepository,
+        artifacts: ConversationArtifactRepository,
+      ) =>
+        new ConversationConfirmationService(
+          intake,
+          artifacts,
+          new DrizzleConversationConfirmationRepository(),
+          new DrizzleConfirmationEvidence(),
+        ),
+    },
+    {
+      provide: CREDENTIAL_CIPHER,
+      useFactory: () => resolveCredentialCipher(),
+    },
+    {
+      provide: CHANNEL_CONNECTION_REPOSITORY,
+      inject: [DATABASE_CONNECTION],
+      useFactory: (connection: DatabaseConnection) =>
+        new DrizzleChannelConnectionRepository(connection.db),
+    },
+    {
+      provide: CONVERSATIONS_QUERY_REPOSITORY,
+      useFactory: () => new DrizzleConversationsQueryRepository(),
+    },
+    {
+      provide: MESSAGING_INTAKE_REPOSITORY,
+      inject: [DATABASE_CONNECTION],
+      useFactory: (connection: DatabaseConnection) =>
+        new DrizzleMessagingIntakeRepository(connection.db),
+    },
+    {
+      provide: CONVERSATION_ARTIFACT_REPOSITORY,
+      useFactory: () => new DrizzleConversationArtifactRepository(),
+    },
+    {
+      provide: CUSTOMER_IDENTITY_PORT,
+      useFactory: () => new DrizzleCustomerIdentityAdapter(),
+    },
+    {
+      provide: MESSAGING_AUDIT_WRITER,
+      useFactory: () => new NoopMessagingAuditWriter(),
+    },
+    {
+      provide: WAHA_WEBHOOK_SECRET_RESOLVER,
+      inject: [DATABASE_CONNECTION, CREDENTIAL_CIPHER],
+      useFactory: (connection: DatabaseConnection, cipher: CredentialCipher) =>
+        new DrizzleWebhookSecretResolver(connection.db, cipher),
+    },
+    {
+      provide: WAHA_RUNTIME_BUNDLE,
+      inject: [WAHA_WEBHOOK_SECRET_RESOLVER],
+      useFactory: (secretResolver: WebhookSecretResolver) =>
+        buildOptionalWahaBundle(secretResolver),
+    },
+    {
+      provide: MESSAGING_TRANSPORT_PORT,
+      inject: [WAHA_RUNTIME_BUNDLE],
+      useFactory: (bundle: WahaRuntimeBundle | null) =>
+        bundle?.transport ?? null,
+    },
+    {
+      provide: MESSAGING_SESSION_LIFECYCLE_PORT,
+      inject: [WAHA_RUNTIME_BUNDLE],
+      useFactory: (bundle: WahaRuntimeBundle | null) =>
+        bundle?.sessionLifecycle ?? null,
+    },
+    {
+      provide: MESSAGING_PRESENCE_PORT,
+      inject: [WAHA_RUNTIME_BUNDLE],
+      useFactory: (bundle: WahaRuntimeBundle | null) =>
+        bundle?.presence ?? null,
+    },
+    {
+      provide: PERMISSION_CHECKER,
+      inject: [DATABASE_CONNECTION],
+      useFactory: (connection: DatabaseConnection) =>
+        new DrizzleMessagingPermissionChecker(connection.db),
+    },
+    {
+      provide: MESSAGING_REQUEST_CONTEXT,
+      inject: [DATABASE_CONNECTION],
+      useFactory: (connection: DatabaseConnection) =>
+        new DrizzleSessionMessagingRequestContext(connection.db, {
+          ...(process.env.SESSION_COOKIE_NAME?.trim()
+            ? { cookieName: process.env.SESSION_COOKIE_NAME.trim() }
+            : {}),
+          ...(process.env.CRM_ALLOWED_ORIGIN?.trim()
+            ? { allowedOrigin: process.env.CRM_ALLOWED_ORIGIN.trim() }
+            : {}),
+        }),
+    },
+    {
+      provide: ChannelConnectionsService,
+      inject: [
+        TRANSACTION_RUNNER,
+        PERMISSION_CHECKER,
+        CHANNEL_CONNECTION_REPOSITORY,
+        CREDENTIAL_CIPHER,
+        MESSAGING_AUDIT_WRITER,
+        MESSAGING_SESSION_LIFECYCLE_PORT,
+        MESSAGING_INTAKE_REPOSITORY,
+      ],
+      useFactory: (
+        transactions: TransactionRunner,
+        permissions: PermissionChecker,
+        repository: ChannelConnectionRepository,
+        cipher: CredentialCipher,
+        audit: MessagingAuditWriter,
+        sessionLifecycle: MessagingSessionLifecyclePort | null,
+        intake: MessagingIntakeRepository,
+      ) =>
+        new ChannelConnectionsService(
+          transactions,
+          permissions,
+          repository,
+          cipher,
+          audit,
+          sessionLifecycle,
+          intake,
+        ),
+    },
+    {
+      provide: WebhookIntakeService,
+      inject: [
+        TRANSACTION_RUNNER,
+        CHANNEL_CONNECTION_REPOSITORY,
+        MESSAGING_INTAKE_REPOSITORY,
+        CUSTOMER_IDENTITY_PORT,
+        SCHEDULER_PORT,
+        MESSAGING_TRANSPORT_PORT,
+      ],
+      useFactory: (
+        transactions: TransactionRunner,
+        connections: ChannelConnectionRepository,
+        intake: MessagingIntakeRepository,
+        customerIdentity: CustomerIdentityPort,
+        scheduler: SchedulerPort,
+        transport: MessagingTransportPort | null,
+      ) =>
+        new WebhookIntakeService(
+          transactions,
+          connections,
+          intake,
+          customerIdentity,
+          scheduler,
+          transport,
+        ),
+    },
+    {
+      provide: OutboundDispatchService,
+      inject: [
+        TRANSACTION_RUNNER,
+        MESSAGING_INTAKE_REPOSITORY,
+        SCHEDULER_PORT,
+        MESSAGING_TRANSPORT_PORT,
+      ],
+      useFactory: (
+        transactions: TransactionRunner,
+        intake: MessagingIntakeRepository,
+        scheduler: SchedulerPort,
+        transport: MessagingTransportPort | null,
+      ) =>
+        new OutboundDispatchService(transactions, intake, scheduler, transport),
+    },
+    {
+      provide: ConversationsService,
+      inject: [
+        TRANSACTION_RUNNER,
+        PERMISSION_CHECKER,
+        CONVERSATIONS_QUERY_REPOSITORY,
+        MESSAGING_INTAKE_REPOSITORY,
+        OutboundDispatchService,
+        SCHEDULER_PORT,
+      ],
+      useFactory: (
+        transactions: TransactionRunner,
+        permissions: PermissionChecker,
+        queries: ConversationsQueryRepository,
+        intake: MessagingIntakeRepository,
+        outbound: OutboundDispatchService,
+        scheduler: SchedulerPort,
+      ) =>
+        new ConversationsService(
+          transactions,
+          permissions,
+          queries,
+          intake,
+          outbound,
+          scheduler,
+        ),
+    },
+    {
+      provide: HandoffControlsService,
+      inject: [
+        TRANSACTION_RUNNER,
+        PERMISSION_CHECKER,
+        CHANNEL_CONNECTION_REPOSITORY,
+        MESSAGING_INTAKE_REPOSITORY,
+        SCHEDULER_PORT,
+        MESSAGING_AUDIT_WRITER,
+      ],
+      useFactory: (
+        transactions: TransactionRunner,
+        permissions: PermissionChecker,
+        connections: ChannelConnectionRepository,
+        intake: MessagingIntakeRepository,
+        scheduler: SchedulerPort,
+        audit: MessagingAuditWriter,
+      ) =>
+        new HandoffControlsService(
+          transactions,
+          permissions,
+          connections,
+          intake,
+          scheduler,
+          audit,
+        ),
+    },
+    {
+      provide: MessagingWorkerService,
+      inject: [
+        PG_BOSS_WORKER,
+        TRANSACTION_RUNNER,
+        MESSAGING_INTAKE_REPOSITORY,
+        SCHEDULER_PORT,
+        OutboundDispatchService,
+        MESSAGING_AUDIT_WRITER,
+      ],
+      useFactory: (
+        worker: PgBossWorkerService | null,
+        transactions: TransactionRunner,
+        intake: MessagingIntakeRepository,
+        scheduler: SchedulerPort,
+        outbound: OutboundDispatchService,
+        audit: MessagingAuditWriter,
+      ) =>
+        new MessagingWorkerService(
+          worker,
+          transactions,
+          intake,
+          scheduler,
+          outbound,
+          audit,
+        ),
+    },
+  ],
+  exports: [
+    AGENT_HISTORY_READER,
+    ConversationAdmissionService,
+    ConversationConfirmationService,
+    ChannelConnectionsService,
+    ConversationsService,
+    HandoffControlsService,
+    WebhookIntakeService,
+    OutboundDispatchService,
+    MessagingWorkerService,
+    CHANNEL_CONNECTION_REPOSITORY,
+    CONVERSATIONS_QUERY_REPOSITORY,
+    MESSAGING_INTAKE_REPOSITORY,
+    CONVERSATION_ARTIFACT_REPOSITORY,
+    CUSTOMER_IDENTITY_PORT,
+    CREDENTIAL_CIPHER,
+    MESSAGING_AUDIT_WRITER,
+    MESSAGING_TRANSPORT_PORT,
+    MESSAGING_SESSION_LIFECYCLE_PORT,
+    MESSAGING_PRESENCE_PORT,
+    WAHA_WEBHOOK_SECRET_RESOLVER,
+  ],
+})
+export class MessagingModule {}

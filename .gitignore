@@ -5,7 +5,8 @@ node_modules/
 dist/
 .next/
 .turbo/
-out/
+/out/
+/apps/*/out/
 coverage/
 
 # Entorno y secretos
@@ -17,3 +18,20 @@ coverage/
 *.log
 .DS_Store
 Thumbs.db
+
+# Generado por Next.js
+next-env.d.ts
+
+# Generado por TypeScript (incremental)
+*.tsbuildinfo
+
+# Configuración personal de Claude Code (permisos locales)
+.claude/settings.local.json
+
+# Artefactos locales de la sesión manual de validación de mensajería (sesión y evidencias)
+scripts/messaging-validation/.runtime/
+
+# Playwright (apps/web/e2e): resultados, trazas y sesión demo guardada
+test-results/
+playwright-report/
+apps/web/playwright/.auth/

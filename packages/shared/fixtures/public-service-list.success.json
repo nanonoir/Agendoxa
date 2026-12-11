@@ -1,0 +1,11 @@
+{
+  "items": [
+    {
+      "id": "00000000-0000-4000-8000-000000000103",
+      "name": "Corte de prueba",
+      "description": null,
+      "durationMinutes": 30,
+      "price": "7500.00"
+    }
+  ]
+}

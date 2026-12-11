@@ -1,0 +1,246 @@
+{
+  "tenantId": "2d4c6e8a-1b3d-4f5a-9c7e-0a2b4c6d8e01",
+  "emptyTenantId": "1a911601-4fb8-4a1b-a171-1cc608cd37cb",
+  "page": {
+    "items": [
+      {
+        "id": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d",
+        "fullName": "Lucía Fernández",
+        "phone": "+5493794111222",
+        "currentRestriction": null,
+        "problematic": true
+      }
+    ],
+    "nextCursor": "cli-01-next-page"
+  },
+  "emptyPage": {
+    "items": [],
+    "nextCursor": null
+  },
+  "lastPage": {
+    "items": [
+      {
+        "id": "ff2bd4f9-a327-4d92-92b2-6f50d4d850a4",
+        "fullName": "Sofía Demo",
+        "phone": "+12025550110",
+        "currentRestriction": "BLOCKED",
+        "problematic": false
+      }
+    ],
+    "nextCursor": null
+  },
+  "customer": {
+    "id": "e2a4c6e8-0b2d-4f6a-8c0e-2a4c6e8a0b2d",
+    "fullName": "Lucía Fernández",
+    "phone": "+5493794111222",
+    "reminderPreference": "ACCEPTED",
+    "waitlistPreference": "REFUSED",
+    "deletionStatus": "NONE",
+    "deletionDueAt": null,
+    "currentRestriction": null,
+    "indicators": {
+      "noShowCount": 2,
+      "lateCancellationCount": 1,
+      "lateRescheduleCount": 0,
+      "problematic": true
+    },
+    "createdAt": "2026-10-02T15:20:00Z"
+  },
+  "blockedCustomer": {
+    "id": "ff2bd4f9-a327-4d92-92b2-6f50d4d850a4",
+    "fullName": "Sofía Demo",
+    "phone": "+12025550110",
+    "reminderPreference": "UNSET",
+    "waitlistPreference": "UNSET",
+    "deletionStatus": "NONE",
+    "deletionDueAt": null,
+    "currentRestriction": "BLOCKED",
+    "indicators": {
+      "noShowCount": 0,
+      "lateCancellationCount": 0,
+      "lateRescheduleCount": 1,
+      "problematic": false
+    },
+    "createdAt": "2026-10-02T15:20:00Z"
+  },
+  "anonymousCustomer": {
+    "id": "51dfc69b-a643-40ba-8a14-85287880952c",
+    "fullName": null,
+    "phone": null,
+    "reminderPreference": "UNSET",
+    "waitlistPreference": "UNSET",
+    "deletionStatus": "EXECUTED",
+    "deletionDueAt": "2026-12-01T15:20:00Z",
+    "currentRestriction": null,
+    "indicators": {
+      "noShowCount": 0,
+      "lateCancellationCount": 0,
+      "lateRescheduleCount": 0,
+      "problematic": false
+    },
+    "createdAt": "2026-10-02T15:20:00Z"
+  },
+  "create": {
+    "fullName": "Cliente Demo",
+    "phone": null
+  },
+  "update": {
+    "phone": "+12025550111"
+  },
+  "applyRestriction": {
+    "kind": "BLOCKED",
+    "reason": "Demo policy restriction"
+  },
+  "removeRestriction": {
+    "reason": "Demo review completed"
+  },
+  "restrictionHistory": {
+    "items": [
+      {
+        "id": "52a0f893-e6fd-45c4-8eb9-549786a7a5f0",
+        "kind": "BLOCKED",
+        "reason": "Demo policy restriction",
+        "appliedByMembershipId": "5bb55be0-ea26-4311-b827-56568ba8a702",
+        "effectiveFrom": "2026-12-03T15:00:00Z",
+        "effectiveTo": null,
+        "removedByMembershipId": null,
+        "removalReason": null
+      },
+      {
+        "id": "6831ccb1-f9a1-46ec-8bc3-6fc61e068ac6",
+        "kind": "FULL_PREPAYMENT",
+        "reason": "Demo policy restriction",
+        "appliedByMembershipId": "5bb55be0-ea26-4311-b827-56568ba8a702",
+        "effectiveFrom": "2026-12-01T15:00:00Z",
+        "effectiveTo": "2026-12-02T15:00:00Z",
+        "removedByMembershipId": "5bb55be0-ea26-4311-b827-56568ba8a702",
+        "removalReason": "Demo review completed"
+      }
+    ]
+  },
+  "activeRestriction": {
+    "id": "52a0f893-e6fd-45c4-8eb9-549786a7a5f0",
+    "kind": "BLOCKED",
+    "reason": "Demo policy restriction",
+    "appliedByMembershipId": "5bb55be0-ea26-4311-b827-56568ba8a702",
+    "effectiveFrom": "2026-12-03T15:00:00Z",
+    "effectiveTo": null,
+    "removedByMembershipId": null,
+    "removalReason": null
+  },
+  "removedRestriction": {
+    "id": "52a0f893-e6fd-45c4-8eb9-549786a7a5f0",
+    "kind": "BLOCKED",
+    "reason": "Demo policy restriction",
+    "appliedByMembershipId": "5bb55be0-ea26-4311-b827-56568ba8a702",
+    "effectiveFrom": "2026-12-03T15:00:00Z",
+    "effectiveTo": "2026-12-04T15:00:00Z",
+    "removedByMembershipId": "5bb55be0-ea26-4311-b827-56568ba8a702",
+    "removalReason": "Demo review completed"
+  },
+  "problems": {
+    "invalidPhone": {
+      "type": "urn:agendoxa:problem:validation",
+      "title": "The request does not match the contract",
+      "status": 400,
+      "code": "validation",
+      "requestId": "cli-01-mock-validation",
+      "errors": [
+        {
+          "path": "/phone",
+          "message": "Must be an E.164 phone number"
+        }
+      ]
+    },
+    "sessionRequired": {
+      "type": "urn:agendoxa:problem:unauthorized",
+      "title": "Authentication required",
+      "status": 401,
+      "code": "unauthorized",
+      "reason": "session_required",
+      "requestId": "cli-01-mock-session_required"
+    },
+    "missingPermission": {
+      "type": "urn:agendoxa:problem:forbidden",
+      "title": "The operation is not allowed",
+      "status": 403,
+      "code": "forbidden",
+      "reason": "missing_permission",
+      "requestId": "cli-01-mock-missing_permission"
+    },
+    "notFound": {
+      "type": "urn:agendoxa:problem:not-found",
+      "title": "Not found",
+      "status": 404,
+      "code": "not_found",
+      "requestId": "cli-01-mock-not_found"
+    },
+    "phoneAlreadyRegistered": {
+      "type": "urn:agendoxa:problem:conflict",
+      "title": "The current state prevents the operation",
+      "status": 409,
+      "code": "conflict",
+      "reason": "phone_already_registered",
+      "requestId": "cli-01-mock-phone_already_registered"
+    },
+    "phoneChangeNotSupported": {
+      "type": "urn:agendoxa:problem:rule-violation",
+      "title": "A business rule rejects the request",
+      "status": 422,
+      "code": "rule_violation",
+      "reason": "phone_change_not_supported",
+      "requestId": "cli-01-mock-phone_change_not_supported"
+    },
+    "noActiveRestriction": {
+      "type": "urn:agendoxa:problem:conflict",
+      "title": "The current state prevents the operation",
+      "status": 409,
+      "code": "conflict",
+      "reason": "no_active_restriction",
+      "requestId": "cli-01-mock-no_active_restriction"
+    },
+    "idempotencyKeyReused": {
+      "type": "urn:agendoxa:problem:conflict",
+      "title": "The current state prevents the operation",
+      "status": 409,
+      "code": "conflict",
+      "reason": "idempotency_key_reused",
+      "requestId": "cli-01-mock-idempotency_key_reused"
+    },
+    "idempotencyRequestInProgress": {
+      "type": "urn:agendoxa:problem:conflict",
+      "title": "The current state prevents the operation",
+      "status": 409,
+      "code": "conflict",
+      "reason": "idempotency_request_in_progress",
+      "requestId": "cli-01-mock-idempotency_request_in_progress"
+    },
+    "internal": {
+      "type": "urn:agendoxa:problem:internal",
+      "title": "Unexpected error",
+      "status": 500,
+      "code": "internal",
+      "requestId": "cli-01-mock-internal"
+    },
+    "invalidInput": {
+      "type": "urn:agendoxa:problem:validation",
+      "title": "The request does not match the contract",
+      "status": 400,
+      "code": "validation",
+      "requestId": "cli-01-mock-invalid-input"
+    },
+    "invalidIdempotencyKey": {
+      "type": "urn:agendoxa:problem:validation",
+      "title": "The request does not match the contract",
+      "status": 400,
+      "code": "validation",
+      "requestId": "cli-01-mock-invalid-idempotency-key",
+      "errors": [
+        {
+          "path": "/Idempotency-Key",
+          "message": "Use 16 to 128 characters from A–Z, a–z, 0–9, underscore or hyphen."
+        }
+      ]
+    }
+  }
+}

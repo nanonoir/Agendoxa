@@ -1,0 +1,239 @@
+import "server-only";
+
+import {
+  bookingDetailSchema,
+  bookingEventListSchema,
+  bookingPageSchema,
+  createCrmBookingWithoutDepositRequestSchema,
+  customerListQuerySchema,
+  freeSlotListSchema,
+  freeSlotsQuerySchema,
+  idempotencyKeySchema,
+  resourceListSchema,
+  serviceListSchema,
+  tenantContextViewSchema,
+  uuidSchema,
+  type BookingDetail,
+  type BookingEvent,
+  type BookingPage,
+  type CreateCrmBookingWithoutDepositRequest,
+  type CustomerSummary,
+  type FreeSlotsQuery,
+  type TenantContextView,
+} from "@agendoxa/shared";
+import {
+  bookingFailure,
+  bookingListSearch,
+  type BookingFailure,
+  type BookingListInput,
+} from "./bookings-contract.mjs";
+import { listCustomers } from "./customers";
+import { ApiHttpError, ApiNetworkError, requestJson } from "./http-client";
+import { getTenantAccess, isLegacyUnauthenticatedDemo } from "./session";
+
+export type { BookingFailure, BookingListInput };
+export type BookingResult<T> =
+  { ok: true; value: T } | { ok: false; failure: BookingFailure };
+
+// OPE-02 booking reads and CRM creation over the proposed CON-02 §7.5 paths.
+// Until RES-03 (#92) ships them, they only run against the local mock: with
+// the flag off, every call answers not_found without calling the API. Like
+// the agenda, the real API also needs the session cookie forwarded.
+export function bookingsMockEnabled() {
+  return (
+    process.env.NODE_ENV === "development" &&
+    process.env.OPE_02_MOCK_BOOKINGS === "1" &&
+    process.env.API_BASE_URL === "http://127.0.0.1:3101"
+  );
+}
+
+const notFound = { ok: false, failure: { kind: "not_found" } } as const;
+
+function tenantPath(
+  tenantId: string,
+  endpoint: string,
+): `/api/v1/tenants/${string}` | undefined {
+  if (!bookingsMockEnabled() || !uuidSchema.safeParse(tenantId).success)
+    return undefined;
+  return `/api/v1/tenants/${tenantId}${endpoint}`;
+}
+
+const requestOptions = () =>
+  ({ cache: "no-store", signal: AbortSignal.timeout(5_000) }) as const;
+
+// Statuses become a typed failure; a success that breaks the contract still
+// throws, since no screen can recover from it.
+async function run<T>(
+  path: `/${string}` | undefined,
+  parse: (data: unknown) => T,
+  options: RequestInit = requestOptions(),
+): Promise<BookingResult<T>> {
+  if (!path) return notFound;
+  try {
+    return {
+      ok: true,
+      value: parse(await requestJson(path, options)),
+    };
+  } catch (cause) {
+    return failed(cause);
+  }
+}
+
+function failed(cause: unknown): { ok: false; failure: BookingFailure } {
+  if (cause instanceof ApiHttpError)
+    return { ok: false, failure: bookingFailure(cause.status, cause.body) };
+  if (cause instanceof ApiNetworkError)
+    return {
+      ok: false,
+      failure: { kind: "unavailable", retryWithSameKey: true },
+    };
+  throw cause;
+}
+
+// Which booking actions to offer. Hiding one is usability only: the API
+// checks the permission again on every command (API-DM-08).
+export type BookingPermissions = { canCreate: boolean };
+
+// With a session (ACC-01), the grants come from the cookie-bound /me, like
+// the agenda's. The legacy demo without login reads the mock /me.
+export async function getBookingPermissions(
+  tenantId: string,
+): Promise<BookingResult<BookingPermissions>> {
+  const path = tenantPath(tenantId, "/me");
+  let context: BookingResult<TenantContextView>;
+  if (!path || isLegacyUnauthenticatedDemo()) {
+    context = await run(path, (data) => tenantContextViewSchema.parse(data));
+  } else {
+    const access = await getTenantAccess(tenantId);
+    context =
+      access.kind === "ok"
+        ? { ok: true, value: access.context }
+        : {
+            ok: false,
+            failure:
+              access.kind === "unavailable"
+                ? { kind: "unavailable", retryWithSameKey: true }
+                : { kind: access.kind },
+          };
+  }
+  if (!context.ok) return context;
+  const granted = new Set(context.value.permissions);
+  if (context.value.tenantId !== tenantId || !granted.has("schedule.view"))
+    return { ok: false, failure: { kind: "forbidden" } };
+  return { ok: true, value: { canCreate: granted.has("bookings.create") } };
+}
+
+// `from` is inclusive and `to` exclusive, both instants on the start. A
+// cursor is valid only with the filters that produced it (API-DM-05).
+export function listBookings(
+  tenantId: string,
+  query: BookingListInput = {},
+): Promise<BookingResult<BookingPage>> {
+  const search = bookingListSearch(query);
+  return run(
+    tenantPath(tenantId, `/bookings${search ? `?${search}` : ""}`),
+    (data) => bookingPageSchema.parse(data),
+  );
+}
+
+const bookingPath = (tenantId: string, bookingId: string, endpoint = "") =>
+  uuidSchema.safeParse(bookingId).success
+    ? tenantPath(tenantId, `/bookings/${bookingId}${endpoint}`)
+    : undefined;
+
+export function getBooking(
+  tenantId: string,
+  bookingId: string,
+): Promise<BookingResult<BookingDetail>> {
+  return run(bookingPath(tenantId, bookingId), (data) =>
+    bookingDetailSchema.parse(data),
+  );
+}
+
+// Ordered by occurrence and never empty: the first event is CREATED.
+export function getBookingEvents(
+  tenantId: string,
+  bookingId: string,
+): Promise<BookingResult<BookingEvent[]>> {
+  return run(
+    bookingPath(tenantId, bookingId, "/events"),
+    (data) => bookingEventListSchema.parse(data).items,
+  );
+}
+
+// Reads of the manual booking form (CON-02 §7.3, §7.5). The free slots never
+// reserve (BR-DISP-04): the create command checks the choice again.
+export const listBookableServices = (tenantId: string) =>
+  run(tenantPath(tenantId, "/services"), (data) =>
+    serviceListSchema.parse(data).items.filter(({ isActive }) => isActive),
+  );
+
+export const listServiceResources = (tenantId: string, serviceId: string) =>
+  run(
+    uuidSchema.safeParse(serviceId).success
+      ? tenantPath(tenantId, `/services/${serviceId}/resources`)
+      : undefined,
+    (data) => resourceListSchema.parse(data).items,
+  );
+
+export function listFreeSlots(tenantId: string, query: FreeSlotsQuery) {
+  const valid = freeSlotsQuerySchema.safeParse(query);
+  const search = valid.success
+    ? new URLSearchParams(
+        Object.entries(valid.data).filter(([, v]) => v !== undefined),
+      )
+    : undefined;
+  return run(
+    search ? tenantPath(tenantId, `/free-slots?${search}`) : undefined,
+    (data) => freeSlotListSchema.parse(data).items,
+  );
+}
+
+// The same customer search as OPE-04 (CON-02 §7.6), under this flag. It
+// forwards the session, unlike the other reads here (TD-08).
+export async function searchBookingCustomers(
+  tenantId: string,
+  query: string,
+): Promise<BookingResult<CustomerSummary[]>> {
+  // The form checks it first; an out-of-range search never reaches the API.
+  const trimmed = query.trim() || undefined;
+  if (!customerListQuerySchema.safeParse({ query: trimmed }).success)
+    return { ok: false, failure: { kind: "validation", errors: [] } };
+  try {
+    const page = await listCustomers(tenantId, {
+      query: trimmed,
+      limit: 10,
+      enabled: bookingsMockEnabled(),
+    });
+    return { ok: true, value: page.items };
+  } catch (cause) {
+    return failed(cause);
+  }
+}
+
+// Needs bookings.create (API-DM-08), which getBookingPermissions reports as
+// canCreate. With `resourceId: null`, the API assigns a compatible resource
+// and the 201 names it. The caller generates the key once per intended
+// booking and reuses it only when the failure says `retryWithSameKey`; a
+// changed request needs a new one.
+export function createBooking(
+  tenantId: string,
+  input: CreateCrmBookingWithoutDepositRequest,
+  idempotencyKey: string,
+): Promise<BookingResult<BookingDetail>> {
+  return run(
+    tenantPath(tenantId, "/bookings"),
+    (data) => bookingDetailSchema.parse(data),
+    {
+      ...requestOptions(),
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKeySchema.parse(idempotencyKey),
+      },
+      body: JSON.stringify(
+        createCrmBookingWithoutDepositRequestSchema.parse(input),
+      ),
+    },
+  );
+}

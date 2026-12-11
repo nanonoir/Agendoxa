@@ -1,0 +1,175 @@
+{
+  "tenantId": "2d4c6e8a-1b3d-4f5a-9c7e-0a2b4c6d8e01",
+  "timezone": "America/Argentina/Buenos_Aires",
+  "now": "2026-12-14T16:00:00Z",
+  "bookingLeadMinutes": 30,
+  "queries": {
+    "any": {
+      "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+      "from": "2026-12-14",
+      "to": "2026-12-14"
+    },
+    "specific": {
+      "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+      "from": "2026-12-14",
+      "to": "2026-12-14",
+      "resourceId": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f"
+    },
+    "empty": {
+      "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+      "from": "2026-12-16",
+      "to": "2026-12-16"
+    },
+    "crossMidnight": {
+      "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+      "from": "2026-12-14",
+      "to": "2026-12-15"
+    },
+    "maxRange": {
+      "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+      "from": "2026-12-14",
+      "to": "2026-12-27"
+    },
+    "rangeTooLarge": {
+      "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+      "from": "2026-12-14",
+      "to": "2026-12-28"
+    },
+    "reversed": {
+      "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+      "from": "2026-12-14",
+      "to": "2026-12-13"
+    }
+  },
+  "responses": {
+    "any": {
+      "value": {
+        "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "items": [
+          {
+            "resourceId": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+            "startAt": "2026-12-14T16:30:00Z",
+            "endAt": "2026-12-14T17:00:00Z"
+          },
+          {
+            "resourceId": "51520da3-df5a-4b96-8310-aaedf568be9f",
+            "startAt": "2026-12-14T16:30:00Z",
+            "endAt": "2026-12-14T17:00:00Z"
+          }
+        ]
+      }
+    },
+    "specific": {
+      "value": {
+        "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "items": [
+          {
+            "resourceId": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+            "startAt": "2026-12-14T16:30:00Z",
+            "endAt": "2026-12-14T17:00:00Z"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "value": {
+        "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "items": []
+      }
+    },
+    "crossMidnight": {
+      "value": {
+        "serviceId": "8b1d3f5a-7c9e-4b2d-8f1a-3c5e7a9b1d3f",
+        "items": [
+          {
+            "resourceId": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+            "startAt": "2026-12-14T16:30:00Z",
+            "endAt": "2026-12-14T17:00:00Z"
+          },
+          {
+            "resourceId": "51520da3-df5a-4b96-8310-aaedf568be9f",
+            "startAt": "2026-12-14T16:30:00Z",
+            "endAt": "2026-12-14T17:00:00Z"
+          },
+          {
+            "resourceId": "1f3a5c7e-9b2d-4f6a-8c1e-3a5c7e9b2d4f",
+            "startAt": "2026-12-15T02:45:00Z",
+            "endAt": "2026-12-15T03:15:00Z"
+          }
+        ]
+      }
+    }
+  },
+  "problems": {
+    "validation": {
+      "value": {
+        "type": "urn:agendoxa:problem:validation",
+        "title": "The request does not match the contract",
+        "status": 400,
+        "code": "validation",
+        "requestId": "res-02-validation",
+        "errors": [
+          {
+            "path": "/to",
+            "message": "Must not be earlier than from"
+          }
+        ]
+      }
+    },
+    "rangeTooLarge": {
+      "value": {
+        "type": "urn:agendoxa:problem:validation",
+        "title": "The request does not match the contract",
+        "status": 400,
+        "code": "validation",
+        "reason": "range_too_large",
+        "requestId": "res-02-range",
+        "errors": [
+          {
+            "path": "/to",
+            "message": "Must cover at most 14 days"
+          }
+        ]
+      }
+    },
+    "sessionRequired": {
+      "value": {
+        "type": "urn:agendoxa:problem:unauthorized",
+        "title": "Authentication required",
+        "status": 401,
+        "code": "unauthorized",
+        "reason": "session_required",
+        "requestId": "res-02-session"
+      }
+    },
+    "missingPermission": {
+      "value": {
+        "type": "urn:agendoxa:problem:forbidden",
+        "title": "The operation is not allowed",
+        "status": 403,
+        "code": "forbidden",
+        "reason": "missing_permission",
+        "requestId": "res-02-permission"
+      }
+    },
+    "resourceUnavailable": {
+      "value": {
+        "type": "urn:agendoxa:problem:not-found",
+        "title": "Not found",
+        "status": 404,
+        "code": "not_found",
+        "requestId": "res-02-unavailable"
+      }
+    },
+    "resourceBusy": {
+      "value": {
+        "type": "urn:agendoxa:problem:conflict",
+        "title": "A resource is busy",
+        "status": 409,
+        "code": "conflict",
+        "reason": "resource_busy",
+        "requestId": "res-02-busy"
+      }
+    }
+  }
+}
