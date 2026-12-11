@@ -1,16 +1,11 @@
-import {
-  customers,
-  tenants,
-  type DatabaseConnection,
-} from '@agendoxa/database';
+import { tenants } from '@agendoxa/database';
 import type {
   BookingDetail,
   BookingListQuery,
   BookingSummary,
 } from '@agendoxa/shared';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
-import { DATABASE_CONNECTION } from '../database/database.module.js';
+import { eq } from 'drizzle-orm';
 import {
   BOOKING_READS,
   type BookingReadRecord,
@@ -20,6 +15,10 @@ import {
   BOOKING_CATALOG_NAMES_READER,
   type BookingCatalogNamesReader,
 } from '../modules/catalog/contracts/booking-catalog-names-reader.js';
+import {
+  CUSTOMER_NAMES_READER,
+  type CustomerNamesReader,
+} from '../modules/customers/contracts/customer-names-reader.js';
 import type { TenantContext } from '../platform/context/tenant-context.js';
 import { tenantTransactionOf } from '../platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../platform/transactions/transaction-runner.js';
@@ -30,8 +29,8 @@ export class CrmBookingViews {
     @Inject(BOOKING_READS) private readonly bookings: BookingReads,
     @Inject(BOOKING_CATALOG_NAMES_READER)
     private readonly catalog: BookingCatalogNamesReader,
-    @Inject(DATABASE_CONNECTION)
-    private readonly connection: DatabaseConnection,
+    @Inject(CUSTOMER_NAMES_READER)
+    private readonly customers: CustomerNamesReader,
   ) {}
 
   async list(context: TenantContext, query: BookingListQuery) {
@@ -89,7 +88,7 @@ export class CrmBookingViews {
     };
   }
 
-  private async summaries(
+  async summaries(
     tenantId: string,
     records: readonly BookingReadRecord[],
     scope?: TransactionScope,
@@ -103,23 +102,10 @@ export class CrmBookingViews {
       },
       scope,
     );
-    const db = scope
-      ? tenantTransactionOf(scope, tenantId)
-      : this.connection.db;
-    const customerIds = [
-      ...new Set(records.map(({ customerId }) => customerId)),
-    ];
-    const customerRows = await db
-      .select({ id: customers.id, fullName: customers.fullName })
-      .from(customers)
-      .where(
-        and(
-          eq(customers.tenantId, tenantId),
-          inArray(customers.id, customerIds),
-        ),
-      );
-    const customerNames = new Map(
-      customerRows.map(({ id, fullName }) => [id, fullName]),
+    const customerNames = await this.customers.readNames(
+      tenantId,
+      [...new Set(records.map(({ customerId }) => customerId))],
+      scope,
     );
     const now = Date.now();
     return records.map((row) => {
@@ -157,7 +143,10 @@ export class CrmBookingViews {
         supplementalDepositState: null,
         pendingOperationalClose:
           row.status === 'CONFIRMED' && row.endAt.getTime() <= now,
-        holdExpiresAt: row.holdExpiresAt?.toISOString() ?? null,
+        holdExpiresAt:
+          row.status === 'HOLD'
+            ? (row.holdExpiresAt?.toISOString() ?? null)
+            : null,
       };
     });
   }

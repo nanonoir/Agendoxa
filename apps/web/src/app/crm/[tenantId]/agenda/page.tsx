@@ -9,7 +9,8 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import {
-  agendaMockEnabled,
+  agendaEnabled,
+  getAgendaCustomCalendarResources,
   getAgenda,
   getAgendaPermissions,
 } from "@/lib/api/agenda";
@@ -35,7 +36,7 @@ const first = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
 
 export default async function AgendaPage({ params, searchParams }: Props) {
-  if (!agendaMockEnabled()) notFound();
+  if (!agendaEnabled()) notFound();
   const query = await searchParams;
   // A new day or filter shows the skeleton again instead of the old view.
   return (
@@ -52,10 +53,13 @@ async function AgendaContent({ params, searchParams }: Props) {
   const { tenantId } = await params;
   const query = await searchParams;
   const requested = localDateSchema.safeParse(first(query.date)).data;
-  const resourceId = uuidSchema.safeParse(first(query.resourceId)).data;
+  const resourceId = uuidSchema
+    .safeParse(first(query.resourceId))
+    .data?.toLowerCase();
   const now = readNow();
 
   let date: string, agenda: AgendaView, canCreate: boolean;
+  let customCalendars: ReadonlySet<string> | undefined;
   try {
     // Today is a date in the tenant timezone, which only the response
     // names: guess UTC and read again in the rare hours where they differ.
@@ -70,6 +74,26 @@ async function AgendaContent({ params, searchParams }: Props) {
       date === guess
         ? view
         : await getAgenda(tenantId, { from: date, to: date });
+    if (resourceId && !agenda.resources.some(({ id }) => id === resourceId)) {
+      const selected = await getAgenda(tenantId, {
+        from: date,
+        to: date,
+        resourceIds: [resourceId],
+      });
+      agenda = {
+        ...selected,
+        resources: [...agenda.resources, ...selected.resources],
+      };
+    }
+    if (
+      agenda.exceptions.some(
+        ({ resourceId, kind }) => resourceId === null && kind === "OPENING",
+      )
+    ) {
+      customCalendars = await getAgendaCustomCalendarResources(tenantId).catch(
+        () => undefined,
+      );
+    }
   } catch (error) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
     return (
@@ -119,10 +143,12 @@ async function AgendaContent({ params, searchParams }: Props) {
   const shown = new Set(resources.map(({ id }) => id));
   const minute = (instant: string | number) =>
     minuteOfDay(instant, date, timezone);
-  // Bands of the tenant calendar (resourceId null) cross every column.
-  const exceptions = agenda.exceptions.filter(
-    (exception) =>
-      exception.resourceId === null || shown.has(exception.resourceId),
+  const appliesTo = (exception: AgendaException, id: string) =>
+    exception.resourceId === id ||
+    (exception.resourceId === null &&
+      (exception.kind === "BLOCK" || customCalendars?.has(id) === false));
+  const exceptions = agenda.exceptions.filter((exception) =>
+    resources.some(({ id }) => appliesTo(exception, id)),
   );
   const spans = [
     ...bookings.filter(({ resource }) => shown.has(resource.id)),
@@ -278,10 +304,8 @@ async function AgendaContent({ params, searchParams }: Props) {
                     style={body}
                   >
                     {[
-                      ...exceptions.filter(
-                        (item) =>
-                          item.resourceId === null ||
-                          item.resourceId === resource.id,
+                      ...exceptions.filter((item) =>
+                        appliesTo(item, resource.id),
                       ),
                       ...bookings.filter(
                         (item) => item.resource.id === resource.id,

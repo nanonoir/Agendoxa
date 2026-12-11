@@ -1,4 +1,6 @@
 import {
+  availabilityCalendars,
+  availabilityExceptions,
   type DatabaseConnection,
   resources,
   serviceResources,
@@ -10,10 +12,12 @@ import type {
   UpdateResourceRequest,
   UpdateServiceRequest,
 } from '@agendoxa/shared';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, lt, or } from 'drizzle-orm';
 import { transactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import type { CatalogAdminRepository } from '../../../application/ports/catalog-admin-repository.js';
+
+import type { AgendaCatalogReader } from '../../../contracts/agenda-catalog-reader.js';
 
 const serviceFields = {
   id: services.id,
@@ -38,7 +42,9 @@ const resourceOrder = [
   asc(resources.id),
 ];
 
-export class DrizzleCatalogAdminRepository implements CatalogAdminRepository {
+export class DrizzleCatalogAdminRepository
+  implements CatalogAdminRepository, AgendaCatalogReader
+{
   constructor(private readonly connection: DatabaseConnection) {}
 
   async listServices(tenantId: string, includeInactive: boolean) {
@@ -114,7 +120,11 @@ export class DrizzleCatalogAdminRepository implements CatalogAdminRepository {
     return service;
   }
 
-  async listResources(tenantId: string, includeInactive: boolean) {
+  async listResources(
+    tenantId: string,
+    includeInactive: boolean,
+    resourceIds?: readonly string[],
+  ) {
     return this.connection.db
       .select(resourceFields)
       .from(resources)
@@ -122,9 +132,61 @@ export class DrizzleCatalogAdminRepository implements CatalogAdminRepository {
         and(
           eq(resources.tenantId, tenantId),
           includeInactive ? undefined : eq(resources.isActive, true),
+          resourceIds ? inArray(resources.id, resourceIds) : undefined,
         ),
       )
       .orderBy(...resourceOrder);
+  }
+
+  async listAgendaExceptions(
+    tenantId: string,
+    {
+      from,
+      to,
+      resourceIds,
+    }: { from: Date; to: Date; resourceIds: readonly string[] },
+  ) {
+    const rows = await this.connection.db
+      .select({
+        id: availabilityExceptions.id,
+        calendarId: availabilityExceptions.calendarId,
+        kind: availabilityExceptions.kind,
+        startAt: availabilityExceptions.startAt,
+        endAt: availabilityExceptions.endAt,
+        reason: availabilityExceptions.reason,
+        createdByMembershipId: availabilityExceptions.createdByMembershipId,
+        resourceId: availabilityCalendars.resourceId,
+      })
+      .from(availabilityExceptions)
+      .innerJoin(
+        availabilityCalendars,
+        and(
+          eq(availabilityCalendars.tenantId, availabilityExceptions.tenantId),
+          eq(availabilityCalendars.id, availabilityExceptions.calendarId),
+        ),
+      )
+      .where(
+        and(
+          eq(availabilityExceptions.tenantId, tenantId),
+          isNull(availabilityCalendars.archivedAt),
+          isNull(availabilityExceptions.removedAt),
+          lt(availabilityExceptions.startAt, to),
+          gt(availabilityExceptions.endAt, from),
+          or(
+            eq(availabilityCalendars.scope, 'TENANT'),
+            inArray(availabilityCalendars.resourceId, resourceIds),
+          ),
+        ),
+      )
+      .orderBy(
+        asc(availabilityExceptions.startAt),
+        asc(availabilityExceptions.id),
+      );
+    return rows.map(({ startAt, endAt, ...exception }) => ({
+      ...exception,
+      startAt: startAt.toISOString(),
+      endAt: endAt.toISOString(),
+    }));
   }
 
   async getResource(tenantId: string, resourceId: string) {

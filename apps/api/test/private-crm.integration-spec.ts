@@ -18,6 +18,7 @@ import {
   users,
 } from '@agendoxa/database';
 import {
+  agendaViewSchema,
   availabilityExceptionListSchema,
   availabilityExceptionSchema,
   bookingDetailSchema,
@@ -82,6 +83,8 @@ const a = fixture('crm-a');
 const b = fixture('crm-b');
 const calendarBusiness = fixture('crm-calendar');
 const base = (tenantId: string) => `/api/v1/tenants/${tenantId}`;
+const agendaPath = (data: typeof a) => `${base(data.tenantId)}/agenda`;
+const calendarsPath = (data: typeof a) => `${base(data.tenantId)}/calendars`;
 const detail = (data: typeof a) =>
   `${base(data.tenantId)}/bookings/${data.bookingId}`;
 const cancel = (data: typeof a) => `${detail(data)}/cancel`;
@@ -121,6 +124,8 @@ const reads = [
     `${base(a.tenantId)}/resources/${a.resourceId}/windows`,
     { from: tomorrow, to: tomorrow },
   ],
+  [agendaPath(a), { from: tomorrow, to: tomorrow }],
+  [calendarsPath(a), {}],
 ] as const;
 
 describe('private CRM routes through the runtime composition', () => {
@@ -302,16 +307,17 @@ describe('private CRM routes through the runtime composition', () => {
   });
 
   it('serves all reads to a real member with schedule.view', async () => {
-    const [slots, page, booking, history, windows] = await Promise.all(
-      reads.map(([path, query]) =>
-        api()
-          .get(path)
-          .query(query)
-          .set('Cookie', sessionA.Cookie)
-          .expect(200)
-          .expect('Cache-Control', 'no-store'),
-      ),
-    );
+    const [slots, page, booking, history, windows, agenda, calendars] =
+      await Promise.all(
+        reads.map(([path, query]) =>
+          api()
+            .get(path)
+            .query(query)
+            .set('Cookie', sessionA.Cookie)
+            .expect(200)
+            .expect('Cache-Control', 'no-store'),
+        ),
+      );
     expect(freeSlotListSchema.parse(slots!.body).items).toContainEqual({
       resourceId: a.resourceId,
       startAt: at('09:00').toISOString(),
@@ -339,6 +345,229 @@ describe('private CRM routes through the runtime composition', () => {
     expect(resourceWindowsSchema.parse(windows!.body).windows).toEqual([
       { startAt: at('09:00').toISOString(), endAt: at('12:00').toISOString() },
     ]);
+    expect(
+      agendaViewSchema.parse(agenda!.body).bookings.map(({ id }) => id),
+    ).toEqual([a.bookingId]);
+    expect(calendarListSchema.parse(calendars!.body).items).toMatchObject([
+      { scope: 'TENANT', resourceId: null },
+    ]);
+  });
+
+  it('returns agenda records and exceptions for the selected tenant and resources', async () => {
+    const inactiveId = randomUUID();
+    const activeId = randomUUID();
+    const resourceCalendarId = randomUUID();
+    const archivedCalendarId = randomUUID();
+    const tenantCalendar = calendarListSchema
+      .parse(
+        (
+          await api()
+            .get(calendarsPath(a))
+            .set('Cookie', sessionA.Cookie)
+            .expect(200)
+        ).body,
+      )
+      .items.find(({ scope }) => scope === 'TENANT')!;
+    await db.insert(resources).values([
+      {
+        id: inactiveId,
+        tenantId: a.tenantId,
+        name: 'Inactive',
+        kind: 'PHYSICAL',
+        isActive: false,
+      },
+      {
+        id: activeId,
+        tenantId: a.tenantId,
+        name: 'Custom',
+        kind: 'PROFESSIONAL',
+      },
+    ]);
+    await db.insert(availabilityCalendars).values([
+      {
+        id: resourceCalendarId,
+        tenantId: a.tenantId,
+        scope: 'RESOURCE',
+        resourceId: activeId,
+      },
+      {
+        id: archivedCalendarId,
+        tenantId: a.tenantId,
+        scope: 'RESOURCE',
+        resourceId: inactiveId,
+        archivedAt: at('07:00'),
+      },
+    ]);
+
+    const appointment = async (
+      resourceId: string,
+      status: 'COMPLETED' | 'CANCELLED' | 'EXPIRED',
+      startAt: Date,
+      endAt: Date,
+    ) => {
+      const id = randomUUID();
+      await db.insert(bookings).values({
+        id,
+        tenantId: a.tenantId,
+        customerId: a.customerId,
+        serviceId: a.serviceId,
+        status,
+        origin: 'CRM',
+        agreedPrice: '2500.00',
+        noticeSnapshot: 0,
+        collectionModeSnapshot: 'ALL_PROFESSIONAL',
+        createdByMembershipId: a.membershipId,
+      });
+      await db.insert(slotClaims).values({
+        tenantId: a.tenantId,
+        bookingId: id,
+        resourceId,
+        startAt,
+        endAt,
+        status: 'CLOSED',
+        closedAt: endAt,
+      });
+      return id;
+    };
+    const historicalId = await appointment(
+      inactiveId,
+      'COMPLETED',
+      at('08:00'),
+      at('08:30'),
+    );
+    await appointment(a.resourceId, 'CANCELLED', at('08:30'), at('09:00'));
+    await appointment(a.resourceId, 'EXPIRED', at('08:30'), at('09:00'));
+
+    const addException = async (
+      calendarId: string,
+      kind: 'BLOCK' | 'OPENING',
+      removedAt?: Date,
+    ) => {
+      const id = randomUUID();
+      await db.insert(availabilityExceptions).values({
+        id,
+        tenantId: a.tenantId,
+        calendarId,
+        kind,
+        startAt: at('12:10'),
+        endAt: at('12:40'),
+        reason: 'Agenda test',
+        createdByMembershipId: a.membershipId,
+        ...(removedAt
+          ? { removedAt, removedByMembershipId: a.membershipId }
+          : {}),
+      });
+      return id;
+    };
+    const opening = await addException(tenantCalendar.id, 'OPENING');
+    const block = await addException(resourceCalendarId, 'BLOCK');
+    await addException(resourceCalendarId, 'BLOCK', at('07:00'));
+    await addException(archivedCalendarId, 'BLOCK');
+
+    const readAgenda = async (resourceId?: string[]) =>
+      agendaViewSchema.parse(
+        (
+          await api()
+            .get(agendaPath(a))
+            .query({ from: tomorrow, to: tomorrow, resourceId })
+            .set('Cookie', sessionA.Cookie)
+            .expect(200)
+        ).body,
+      );
+    const all = await readAgenda();
+    expect(all.resources.map(({ id }) => id).sort()).toEqual(
+      [a.resourceId, activeId].sort(),
+    );
+    expect(all.bookings.map(({ id }) => id)).toEqual([a.bookingId]);
+    expect(all.exceptions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: opening,
+          resourceId: null,
+          kind: 'OPENING',
+        }),
+        expect.objectContaining({
+          id: block,
+          resourceId: activeId,
+          kind: 'BLOCK',
+        }),
+      ]),
+    );
+    expect(all.exceptions).toHaveLength(2);
+    const selected = await readAgenda([
+      inactiveId,
+      inactiveId.toUpperCase(),
+      b.resourceId,
+    ]);
+    expect(selected.resources).toMatchObject([
+      { id: inactiveId, isActive: false },
+    ]);
+    expect(selected.bookings).toMatchObject([
+      { id: historicalId, status: 'COMPLETED' },
+    ]);
+    expect(selected.exceptions.map(({ id }) => id)).toEqual([opening]);
+    const calendars = calendarListSchema.parse(
+      (
+        await api()
+          .get(calendarsPath(a))
+          .set('Cookie', sessionA.Cookie)
+          .expect(200)
+      ).body,
+    );
+    expect(calendars.items.map(({ id }) => id).sort()).toEqual(
+      [tenantCalendar.id, resourceCalendarId].sort(),
+    );
+  });
+
+  it('validates agenda ranges and keeps business-local midnight boundaries', async () => {
+    const timezone = 'Asia/Tokyo';
+    const local = fixture('crm-agenda-tz');
+    await seed(local, await hash(password, 12));
+    await db
+      .update(tenants)
+      .set({ timezone })
+      .where(eq(tenants.id, local.tenantId));
+    const session = await login(local.email);
+    const following = new Date(at('00:00').getTime() + 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const dates = { from: following, to: following };
+    const late = { ...local, bookingId: randomUUID() };
+    await seedBooking(late, at('18:00'), at('18:30'));
+    const output = await api()
+      .get(agendaPath(local))
+      .query(dates)
+      .set('Cookie', session.Cookie)
+      .expect(200);
+    expect(agendaViewSchema.parse(output.body)).toMatchObject({
+      ...dates,
+      timezone,
+      bookings: [{ id: late.bookingId, startAt: at('18:00').toISOString() }],
+    });
+    const tooLong = await api()
+      .get(agendaPath(local))
+      .query({ from: '2031-01-01', to: '2031-01-15' })
+      .set('Cookie', session.Cookie)
+      .expect(400);
+    expect(tooLong.body).toMatchObject({
+      code: 'validation',
+      reason: 'range_too_large',
+    });
+    await api()
+      .get(agendaPath(local))
+      .query({ ...dates, resourceId: 'invalid' })
+      .set('Cookie', session.Cookie)
+      .expect(400);
+    await api()
+      .get(agendaPath(local))
+      .query({ ...dates, serviceId: local.serviceId })
+      .set('Cookie', session.Cookie)
+      .expect(400);
+    await api()
+      .get(agendaPath(local))
+      .query(dates)
+      .set('Cookie', sessionA.Cookie)
+      .expect(404);
   });
 
   it('requires a session and the current permission on all the reads', async () => {

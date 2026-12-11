@@ -1710,8 +1710,12 @@ paths:
       tags: [bookings]
       operationId: getAgenda
       x-agendoxa-invokes:
-        composition: [bookings, catalog, payments]
+        composition: [bookings, catalog, customers, tenants]
       summary: Bookings, blocks and openings for a range of days
+      description: |
+        Inclusive local dates in the tenant timezone, up to 14 days. Results
+        include overlapping bookings and exceptions. Resource windows and
+        service-specific free slots are available through their own endpoints.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/FromDate'
@@ -1719,7 +1723,9 @@ paths:
         - name: resourceId
           in: query
           required: false
-          description: Repeat to select several resources; omit for all active ones.
+          description: |
+            Repeat to select several resources, including inactive ones for history.
+            Omit for all active resources. Unknown or foreign IDs do not match.
           style: form
           explode: true
           schema:
@@ -5020,7 +5026,7 @@ components:
       additionalProperties: false
     AgendaException:
       description: |
-        Proposal of OPE-01 (#97), to confirm with RES-03 (#92) and CON-02: an
+        Confirmed for OPE-01 (#97) and RES-03 (#92): an
         AvailabilityException plus the resource whose calendar it changes.
         `resourceId` is null for the tenant calendar. A tenant block affects all
         resources. For tenant openings, the CRM can use the active RESOURCE
