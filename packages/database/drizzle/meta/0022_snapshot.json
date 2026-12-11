@@ -1,6 +1,6 @@
 {
-  "id": "23c854fa-b2e7-46d3-800e-2995dac78fca",
-  "prevId": "f31cb14a-89c9-4160-b284-be06bea79b22",
+  "id": "af19b75e-9d39-46df-8d90-53903c35b800",
+  "prevId": "baa1a078-9400-4483-9379-5f35c7763c91",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2097,6 +2097,24 @@
           "notNull": true,
           "default": "'RESERVED'"
         },
+        "admission_id": {
+          "name": "admission_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pending_notice_booking_id": {
+          "name": "pending_notice_booking_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pending_notice_confirmed_at": {
+          "name": "pending_notice_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "input_fingerprint": {
           "name": "input_fingerprint",
           "type": "text",
@@ -2117,6 +2135,55 @@
         }
       },
       "indexes": {
+        "booking_operations_pending_notice_order_idx": {
+          "name": "booking_operations_pending_notice_order_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "pending_notice_confirmed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "operation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"booking_operation_results\".\"pending_notice_confirmed_at\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "booking_operations_tenant_operation_idx": {
+          "name": "booking_operations_tenant_operation_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "operation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "booking_operations_due_results_idx": {
           "name": "booking_operations_due_results_idx",
           "columns": [
@@ -2155,6 +2222,21 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
+        },
+        "booking_operations_pending_notice_booking_fk": {
+          "name": "booking_operations_pending_notice_booking_fk",
+          "tableFrom": "booking_operation_results",
+          "tableTo": "bookings",
+          "columnsFrom": [
+            "tenant_id",
+            "pending_notice_booking_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -2171,6 +2253,14 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "booking_operations_pending_notice_consistent": {
+          "name": "booking_operations_pending_notice_consistent",
+          "value": "(\n        (\"booking_operation_results\".\"pending_notice_confirmed_at\" IS NULL AND \"booking_operation_results\".\"pending_notice_booking_id\" IS NULL)\n        OR (\n          \"booking_operation_results\".\"pending_notice_confirmed_at\" IS NOT NULL AND isfinite(\"booking_operation_results\".\"pending_notice_confirmed_at\")\n          AND \"booking_operation_results\".\"pending_notice_booking_id\" IS NOT NULL\n          AND \"booking_operation_results\".\"admission_id\" IS NOT NULL AND \"booking_operation_results\".\"state\" = 'RECORDED'\n          AND \"booking_operation_results\".\"command\" <> 'createHold' AND (\"booking_operation_results\".\"result\"->>'kind' = 'ok') IS TRUE\n        )\n      )"
+        },
+        "booking_operations_expired_admission_cleared": {
+          "name": "booking_operations_expired_admission_cleared",
+          "value": "\"booking_operation_results\".\"state\" <> 'EXPIRED' OR \"booking_operation_results\".\"admission_id\" IS NULL"
+        },
         "booking_operations_fingerprint_format": {
           "name": "booking_operations_fingerprint_format",
           "value": "\"booking_operation_results\".\"input_fingerprint\" IS NULL OR \"booking_operation_results\".\"input_fingerprint\" ~ '^[0-9a-f]{64}$'"
@@ -3428,12 +3518,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'READY'"
-        },
-        "claim_id": {
-          "name": "claim_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         },
         "draft_id": {
           "name": "draft_id",
