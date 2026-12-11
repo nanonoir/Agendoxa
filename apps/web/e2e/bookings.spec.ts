@@ -274,7 +274,7 @@ test("deposit_required asks for another service", async ({
 test("on mobile the bookings screens do not scroll sideways and controls are tappable", async ({
   page,
   isMobile,
-}) => {
+}, testInfo) => {
   test.skip(!isMobile, "Mobile layout only");
   // Measured again until the layout settles, with the same criteria.
   const check = () =>
@@ -312,6 +312,28 @@ test("on mobile the bookings screens do not scroll sideways and controls are tap
   await openForm(page);
   await expect(page.getByRole("radio", { name: "13:30" })).toBeAttached();
   await check();
+
+  // The longest name the form accepts (120), without and with spaces.
+  for (const [slot, spaced] of [
+    [6, false],
+    [7, true],
+  ] as const) {
+    const label = unique(testInfo, slot).name("Largo");
+    const name = spaced
+      ? label.padEnd(120, " Apellidos").trimEnd()
+      : label.replace(/[ -]/g, "").padEnd(120, "Larguísimo");
+    await openForm(page);
+    await fillNew(page, name);
+    await pickSlot(page);
+    await submit(page);
+    await expectDetail(page, name);
+    await check();
+    const box = await page
+      .getByRole("link", { name, exact: true })
+      .boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+  }
 });
 
 test("without bookings.create there is no new booking", async ({ page }) => {
