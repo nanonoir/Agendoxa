@@ -868,16 +868,16 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
     expect((await confirmation(asked.input)).consumedAt).toBeNull();
   });
 
-  it('backfills admission IDs of a populated 0022 database', async () => {
+  it('backfills admission IDs of a populated 0023 database', async () => {
     await adminPool.query(`CREATE DATABASE "${upgradeName}"`);
-    const folder = mkdtempSync(join(tmpdir(), 'agendoxa-0022-'));
+    const folder = mkdtempSync(join(tmpdir(), 'agendoxa-0023-'));
     const full = join(databasePackage, 'drizzle');
     cpSync(full, folder, { recursive: true });
     const journalPath = join(folder, 'meta', '_journal.json');
     const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as {
       entries: { idx: number }[];
     };
-    journal.entries = journal.entries.filter((entry) => entry.idx <= 22);
+    journal.entries = journal.entries.filter((entry) => entry.idx <= 23);
     writeFileSync(journalPath, JSON.stringify(journal));
     const upgrade = createDatabase(urlFor(upgradeName));
     try {
