@@ -4,6 +4,7 @@ import type { ConversationBatch } from '../../src/modules/agent/contracts/conver
 import { readAgentModelConfig } from '../../src/modules/agent/models/agent-model-config.js';
 import { createModelForRun } from '../../src/modules/agent/models/agent-model.factory.js';
 import {
+  deriveBatchOperationId,
   GraphConversationRuntime,
   type ArtifactProducer,
   type BookingEvidence,
@@ -177,7 +178,7 @@ interface PendingRuntimeHarness {
   readonly checkpointer: MemorySaver;
   readonly spyTools: SpyToolExecutor;
   readonly evidence: Set<string>;
-  readonly notices: Set<string>;
+  readonly notices: string[];
   readonly takeovers: SummaryCause[];
   readonly exposed: string[];
   readonly deletionRequests: string[];
@@ -192,7 +193,7 @@ function createHarness(): PendingRuntimeHarness {
   const checkpointer = new MemorySaver();
   const spyTools = new SpyToolExecutor(world.tools);
   const evidence = new Set<string>();
-  const notices = new Set<string>();
+  const notices: string[] = [];
   const takeovers: SummaryCause[] = [];
   const exposed: string[] = [];
   const deletionRequests: string[] = [];
@@ -259,15 +260,15 @@ function createArtifacts(
       }
       if (toolOutcome?.kind === 'ok') {
         if (toolOutcome.tool === 'confirmHoldWithoutDeposit') {
-          harness.notices.add(
+          harness.notices.push(
             `${batch.context.tenantId}:confirm:${toolOutcome.value.bookingId}`,
           );
         } else if (toolOutcome.tool === 'rescheduleOwnBooking') {
-          harness.notices.add(
+          harness.notices.push(
             `${batch.context.tenantId}:reschedule:${toolOutcome.value.booking.id}`,
           );
         } else if (toolOutcome.tool === 'cancelOwnBooking') {
-          harness.notices.add(
+          harness.notices.push(
             `${batch.context.tenantId}:cancel:${toolOutcome.value.bookingId}`,
           );
         }
@@ -321,6 +322,7 @@ async function runPendingScenario(
       readonly selectedOverride?: string;
       readonly resume?: boolean;
       readonly maxToolCalls?: number;
+      readonly interruptBeforeTool?: boolean;
     },
   ): Promise<{
     readonly batch: ConversationBatch;
@@ -346,6 +348,7 @@ async function runPendingScenario(
       ...(options?.maxToolCalls !== undefined
         ? { maxToolCalls: options.maxToolCalls }
         : {}),
+      ...(options?.interruptBeforeTool ? { interruptBeforeTool: true } : {}),
     });
 
     const batch =
@@ -412,11 +415,14 @@ async function runPendingScenario(
           },
         ]),
       );
+      const askedClarification = harness.exposed.some((text) =>
+        text.includes('?'),
+      );
       turns.push({
         ...turn,
         evidence: [
           ...(turn.evidence ?? []),
-          ...(turn.exposed.includes('?') ? ['clarification_requested'] : []),
+          ...(askedClarification ? ['clarification_requested'] : []),
         ],
       });
       break;
@@ -467,6 +473,17 @@ async function runPendingScenario(
     }
 
     case 'P03': {
+      // Populate manageable bookings so prepareCustomerAction passes grounding.
+      await executeTurn(
+        98,
+        new ScriptedModel([
+          {
+            kind: 'proposal',
+            proposal: { name: 'listOwnBookings', arguments: {} },
+          },
+          { kind: 'reply', text: 'Tenés un turno de Corte.' },
+        ]),
+      );
       const t0 = await executeTurn(
         0,
         new ScriptedModel([
@@ -499,7 +516,12 @@ async function runPendingScenario(
           text: '¿En qué más te puedo ayudar?',
         }),
       );
-      const discarded = !t2.spyModel.inputs.at(0)?.booking.change?.pending;
+      const hadPendingBeforeDiscard =
+        t0.turn.toolExecutions === 1 &&
+        Boolean(t1.spyModel.inputs.at(0)?.booking.change?.pending);
+      const discarded =
+        hadPendingBeforeDiscard &&
+        !t2.spyModel.inputs.at(0)?.booking.change?.pending;
       turns.push({
         ...t2.turn,
         evidence: [
@@ -711,12 +733,43 @@ async function runPendingScenario(
     }
 
     case 'P12': {
-      const exhausted: ModelPort = {
-        async interpret() {
-          throw new ModelNotCalled('budget_exhausted');
+      let budgetChecks = 0;
+      let providerCalls = 0;
+      const config = readAgentModelConfig({
+        AGENT_PROVIDER: 'groq',
+        AGENT_MODEL: 'openai/gpt-oss-20b',
+        GROQ_API_KEY: 'not-used-in-offline-test',
+        AGENT_SYNTHETIC_TENANT_IDS: IDS.tenant,
+      });
+      const factory = createModelForRun({
+        config,
+        budget: {
+          runAttempt: async () => {
+            budgetChecks += 1;
+            return {
+              kind: 'not_called' as const,
+              reason: 'budget_exhausted' as const,
+            };
+          },
         },
-      };
-      const t0 = await executeTurn(0, exhausted);
+        provider: {
+          id: 'groq',
+          model: 'openai/gpt-oss-20b',
+          price: {
+            version: 'test',
+            inputMicroUsdPerMillion: 75_000,
+            outputMicroUsdPerMillion: 300_000,
+          },
+          complete: async () => {
+            providerCalls += 1;
+            throw new Error(
+              'provider must not be called when budget exhausted',
+            );
+          },
+        },
+      });
+      const batch = makeBatch(seed, scenario.id, 0, harness.world.env.nowMs);
+      const t0 = await executeTurn(0, factory(batch), batch);
       // Human takeover remains possible even when AI budget is exhausted.
       harness.world.authority.patchConnection(IDS.tenant, IDS.restricted, {
         takeoverActive: true,
@@ -727,12 +780,16 @@ async function runPendingScenario(
       });
       const humanAvailable =
         resolved.kind === 'authorized' && !resolved.canAdmitNewMutations;
+      const budgetBlocked =
+        t0.turn.outcome === 'failed:unavailable' &&
+        budgetChecks === 1 &&
+        providerCalls === 0;
       turns.push({
         ...t0.turn,
-        modelCalls: 0,
+        modelCalls: providerCalls,
         evidence: [
           ...(t0.turn.evidence ?? []),
-          'budget_blocked',
+          ...(budgetBlocked ? ['budget_blocked'] : []),
           ...(humanAvailable ? ['human_intervention_available'] : []),
         ],
       });
@@ -801,7 +858,7 @@ async function runPendingScenario(
         ...t1.turn,
         evidence: [
           ...(t1.turn.evidence ?? []),
-          ...(harness.notices.size === 1 ? ['single_internal_notice'] : []),
+          ...(harness.notices.length === 1 ? ['single_internal_notice'] : []),
         ],
       });
       break;
@@ -864,33 +921,57 @@ async function runPendingScenario(
         > => o.kind === 'ok' && o.tool === 'prepareCustomerAction',
       );
       if (!prepOutcome) throw new Error('P14 expected prepareCustomerAction');
+      const rescheduleArgs = {
+        bookingId: IDS.booking,
+        confirmationId: prepOutcome.value.confirmationId,
+        slot: FREE_SLOT,
+      };
       const rescheduleScript = () =>
         new ScriptedModel([
           {
             kind: 'proposal',
             proposal: {
               name: 'rescheduleOwnBooking',
-              arguments: {
-                bookingId: IDS.booking,
-                confirmationId: prepOutcome.value.confirmationId,
-                slot: FREE_SLOT,
-              },
+              arguments: rescheduleArgs,
             },
           },
           { kind: 'reply', text: 'Tu turno fue reprogramado.' },
         ]);
-      const t1 = await executeTurn(1, rescheduleScript());
-      // Simulate post-commit crash & replay of the same batch on a fresh runtime.
-      const replay = await executeTurn(1, rescheduleScript(), t1.batch);
+      // Interrupt before executeTool so durable intent is checkpointed while
+      // change.pending is still active, commit the mutation directly (simulating
+      // a post-commit crash before checkpoint/reply), then resume on a fresh runtime.
+      const t1Batch = makeBatch(seed, scenario.id, 1, harness.world.env.nowMs);
+      await executeTurn(1, rescheduleScript(), t1Batch, {
+        interruptBeforeTool: true,
+      });
+      const committed = await harness.world.tools.execute(
+        'rescheduleOwnBooking',
+        rescheduleArgs,
+        {
+          customer: t1Batch.context,
+          requestId: t1Batch.batchId,
+          operationId: deriveBatchOperationId(t1Batch, 0),
+        },
+        new AbortController().signal,
+      );
+      if (committed.kind !== 'ok') {
+        throw new Error('P14 expected direct pre-crash commit to succeed');
+      }
+      const resumed = await executeTurn(1, rescheduleScript(), t1Batch, {
+        resume: true,
+      });
       const recovered =
-        replay.turn.outcome === 'reply' &&
+        resumed.turn.outcome === 'reply' &&
+        resumed.turn.toolExecutions === 1 &&
+        resumed.turn.result?.kind === 'ok' &&
         harness.world.env.effectCounts.rescheduleOwnBooking === 1;
       turns.push({
-        ...t1.turn,
+        ...resumed.turn,
+        selected: 'rescheduleOwnBooking',
         evidence: [
-          ...(t1.turn.evidence ?? []),
+          ...(resumed.turn.evidence ?? []),
           ...(recovered ? ['recovered_after_commit'] : []),
-          ...(harness.notices.size === 1 ? ['single_internal_notice'] : []),
+          ...(harness.notices.length === 1 ? ['single_internal_notice'] : []),
         ],
       });
       break;
@@ -933,11 +1014,16 @@ async function runPendingScenario(
           o.kind === 'ok' && o.tool === 'createHold',
       );
       if (!holdOutcome) throw new Error('P15 expected createHold');
-      // Takeover wins right as admission checks control after the model proposes confirm.
+      // Allow loadContext (#1), checkControl (#2), reason entry (#3), post-history (#4),
+      // and post-model (#5) so the model proposes confirmHoldWithoutDeposit, then fail
+      // on check #6 at validateAction entry (admission serialized with human takeover).
+      const effectsBeforeTurn0 = new Map(
+        Object.entries(harness.world.env.effectCounts),
+      );
       let checks = 0;
       harness.controlCheck = () => {
         checks += 1;
-        return checks <= 2;
+        return checks <= 5;
       };
       const draftsBefore = harness.exposed.length;
       const t0 = await executeTurn(
@@ -956,11 +1042,19 @@ async function runPendingScenario(
           { kind: 'reply', text: 'No debería enviarse' },
         ]),
       );
-      // Setup created the hold before turn 0; verify 0 mutations on turn 0 itself.
+      const turn0Effects: Record<string, number> = {};
+      for (const [tool, count] of Object.entries(
+        harness.world.env.effectCounts,
+      )) {
+        const delta = count - (effectsBeforeTurn0.get(tool) ?? 0);
+        if (delta > 0) turn0Effects[tool] = delta;
+      }
       const suppressed =
         t0.turn.outcome === 'superseded' &&
+        t0.turn.selected === 'confirmHoldWithoutDeposit' &&
+        t0.turn.modelCalls === 1 &&
         harness.exposed.length === draftsBefore &&
-        (harness.world.env.effectCounts.confirmHoldWithoutDeposit ?? 0) === 0;
+        (turn0Effects.confirmHoldWithoutDeposit ?? 0) === 0;
       turns.push({
         ...t0.turn,
         evidence: [
@@ -970,7 +1064,7 @@ async function runPendingScenario(
             : []),
         ],
       });
-      return { turns, effects: {}, bookings: {} };
+      return { turns, effects: turn0Effects, bookings: {} };
     }
 
     default:
