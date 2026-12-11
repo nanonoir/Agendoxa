@@ -28,6 +28,7 @@ import type {
 import { GraphConversationRuntime } from '../src/modules/agent/runtime/conversation-graph.js';
 import { ScriptedModel } from '../src/modules/agent/runtime/scripted-model.js';
 import { DrizzleConversationArtifactRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-conversation-artifact.repository.js';
+import { DrizzleCustomerDeletionRequestRecorder } from '../src/modules/customers/adapters/out/persistence/drizzle-customer-deletion-request-recorder.js';
 import { DrizzleMessagingIntakeRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-messaging-intake.repository.js';
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
 import { DrizzleConfirmationEvidence } from '../src/modules/messaging/adapters/out/persistence/drizzle-confirmation-evidence.js';
@@ -215,6 +216,7 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
       newStore(),
       newConfirmations(),
       { projectPending } as unknown as OperationNoticeConnector,
+      new DrizzleCustomerDeletionRequestRecorder(),
     );
     const run = (batch: ConversationBatch) =>
       service.handleBatchReady(
@@ -613,5 +615,59 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
     ).resolves.toMatchObject({
       values: { route: 'failed', artifactId: '' },
     });
+  });
+
+  it('records deletionStatus=REQUESTED (never EXECUTED) on deletion_requested handoff and routes tool_failure with TOOL_FAILURE', async () => {
+    const deletionBatch = await seedBatch();
+    const {
+      run: runDeletion,
+      enqueueAiReplyInScope: enqueueDeletion,
+      escalateToHumanInScope: escalateDeletion,
+    } = orchestrate({
+      runBatch: async (b) => ({
+        kind: 'handed_off',
+        summaryId: (await newStore().prepareSummary(b, 'deletion_requested'))!,
+      }),
+    });
+    await expect(runDeletion(deletionBatch)).resolves.toMatchObject({
+      kind: 'handed_off',
+    });
+    const [cust] = await database.db
+      .select()
+      .from(customers)
+      .where(eq(customers.id, deletionBatch.context.requesterId));
+    expect(cust?.deletionStatus).toBe('REQUESTED');
+    expect(cust?.deletionRequestedAt).toBeInstanceOf(Date);
+    expect(cust?.deletionDueAt).toBeInstanceOf(Date);
+    expect(cust?.anonymizedAt).toBeNull();
+    expect(escalateDeletion).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ reason: 'REQUESTED' }),
+    );
+    expect(enqueueDeletion).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ text: HANDOFFS.deletion_requested.closing }),
+    );
+
+    const toolFailBatch = await seedBatch();
+    const { run: runToolFail, escalateToHumanInScope: escalateToolFail } =
+      orchestrate({
+        runBatch: async (b) => ({
+          kind: 'handed_off',
+          summaryId: (await newStore().prepareSummary(b, 'tool_failure'))!,
+        }),
+      });
+    await expect(runToolFail(toolFailBatch)).resolves.toMatchObject({
+      kind: 'handed_off',
+    });
+    const [otherCust] = await database.db
+      .select()
+      .from(customers)
+      .where(eq(customers.id, toolFailBatch.context.requesterId));
+    expect(otherCust?.deletionStatus).toBe('NONE');
+    expect(escalateToolFail).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ reason: 'TOOL_FAILURE' }),
+    );
   });
 });

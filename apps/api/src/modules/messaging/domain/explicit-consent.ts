@@ -53,6 +53,7 @@ const ACCEPT_ACTION: Record<ConfirmationCommand, readonly string[]> = {
 
 /** Politeness that neither accepts nor refuses. */
 const FILLER = [
+  'y',
   'gracias',
   'muchas gracias',
   'por favor',

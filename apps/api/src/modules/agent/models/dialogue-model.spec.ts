@@ -304,6 +304,68 @@ describe('dialogue model', () => {
     expect(ctx).toContain('suele atenderse con Martín');
     expect(ctx).toContain('1 turnos próximos');
   });
+
+  it('accepts offering up to 15 found indices and trims to the 5-slot cap (B03 regression)', async () => {
+    const slots = Array.from({ length: 15 }, (_, index) =>
+      slot(
+        new Date(Date.UTC(2026, 11, 12, 12) + index * 1_800_000).toISOString(),
+      ),
+    );
+    const { ask } = scripted(
+      [
+        'buscar_horarios',
+        { servicio: 'Corte', desde: '2026-12-12', hora: '15:15' },
+      ],
+      [
+        'ofrecer_horarios',
+        {
+          opciones: Array.from({ length: 15 }, (_, i) => 101 + i),
+          mensaje: null,
+        },
+      ],
+    );
+    await ask();
+    const reply = await ask(
+      context({ toolCalls: 1, toolOutcome: found(...slots) }),
+    );
+    expect(reply).toMatchObject({ kind: 'reply' });
+    if (reply.kind === 'reply') {
+      expect(reply.offer).toHaveLength(5);
+    }
+  });
+
+  it('guides the model directly to reprogramar_turno on exact reschedule match (C02/P14 regression)', async () => {
+    const { ask, seen } = scripted(
+      [
+        'buscar_horarios',
+        { servicio: 'Corte', desde: '2026-12-12', hora: '10:00' },
+      ],
+      ['reprogramar_turno', { opcion: 101 }],
+    );
+    const withManageable = context({
+      booking: {
+        ...emptyBookingMemory(),
+        change: { manageable: [BOOKING], pending: null },
+      },
+    });
+    await ask(withManageable);
+    const turn = await ask({
+      ...withManageable,
+      toolCalls: 1,
+      toolOutcome: found(TEN),
+    });
+    const toolResultText = seen[1]!.messages.at(-1)!.text;
+    expect(toolResultText).toContain('reprogramar_turno');
+    expect(turn).toEqual({
+      kind: 'proposal',
+      proposal: {
+        name: 'prepareCustomerAction',
+        arguments: {
+          action: { kind: 'RESCHEDULE', bookingId: BOOKING, slot: TEN },
+        },
+      },
+    });
+  });
 });
 
 describe('dialogue references', () => {
