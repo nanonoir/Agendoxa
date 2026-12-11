@@ -276,30 +276,32 @@ test("on mobile the bookings screens do not scroll sideways and controls are tap
   isMobile,
 }) => {
   test.skip(!isMobile, "Mobile layout only");
-  const check = async () => {
-    const overflow = await page.evaluate(
-      () =>
-        document.documentElement.scrollWidth -
-        document.documentElement.clientWidth,
-    );
-    expect(overflow).toBe(0);
-    // Checkboxes and radios are hidden inside their tappable labels.
-    const controls = page
-      .getByRole("main")
-      .locator(
-        "a, button, select, input:not([type=checkbox]):not([type=radio]):not([type=hidden]), label:has(input[type=checkbox]), label:has(input[type=radio])",
+  // Measured again until the layout settles, with the same criteria.
+  const check = () =>
+    expect(async () => {
+      const overflow = await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
       );
-    const small: string[] = [];
-    for (const control of await controls.all()) {
-      const box = await control.boundingBox();
-      if (box && (box.width < 44 || box.height < 44))
-        small.push(
-          `${(await control.innerText()) || (await control.getAttribute("name"))}: ${box.width}x${box.height}`,
+      expect(overflow).toBe(0);
+      // Checkboxes and radios are hidden inside their tappable labels.
+      const controls = page
+        .getByRole("main")
+        .locator(
+          "a, button, select, input:not([type=checkbox]):not([type=radio]):not([type=hidden]), label:has(input[type=checkbox]), label:has(input[type=radio])",
         );
-    }
-    expect(await controls.count()).toBeGreaterThan(0);
-    expect(small).toEqual([]);
-  };
+      const small: string[] = [];
+      for (const control of await controls.all()) {
+        const box = await control.boundingBox();
+        if (box && (box.width < 44 || box.height < 44))
+          small.push(
+            `${(await control.innerText()) || (await control.getAttribute("name"))}: ${box.width}x${box.height}`,
+          );
+      }
+      expect(await controls.count()).toBeGreaterThan(0);
+      expect(small).toEqual([]);
+    }).toPass();
 
   await page.goto(base);
   await expect(results(page).first()).toBeVisible();
