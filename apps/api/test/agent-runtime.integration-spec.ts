@@ -618,7 +618,8 @@ it('holds the same thread during connection loss and recovers after PostgreSQL r
     expect(interpret).toHaveBeenCalledOnce();
     release.resolve();
     await expect(work).resolves.toEqual(unavailable);
-    expect(runtime.prepareDraft).not.toHaveBeenCalled();
+    // The draft is confirmed before the checkpoint write that was lost.
+    expect(runtime.prepareDraft).toHaveBeenCalledOnce();
     await owner.query(`ALTER ROLE "${fixture.role}" LOGIN`);
     await expect(runtime.run.runBatch(batch)).resolves.toMatchObject({
       kind: 'reply_prepared',

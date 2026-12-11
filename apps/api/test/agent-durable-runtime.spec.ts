@@ -433,7 +433,8 @@ it('preserves inconsistent pending state instead of retiring it for a newer batc
     await expect(read()).resolves.toMatchObject({ config });
     await expect(saver.getTuple(config)).resolves.toEqual(before);
     expect(model.calls).toBe(1);
-    expect(prepareDraft).not.toHaveBeenCalled();
+    // Only the original attempt prepared its draft, before the lost write.
+    expect(prepareDraft).toHaveBeenCalledOnce();
   } finally {
     await runtime.shutdown();
   }
@@ -450,7 +451,7 @@ it('does not retire expired work without the original trusted batch', async () =
     await expect(runtime.execute(newer)).resolves.toEqual(failed);
     await expect(read()).resolves.toEqual(before);
     expect(model.calls).toBe(1);
-    expect(prepareDraft).not.toHaveBeenCalled();
+    expect(prepareDraft).toHaveBeenCalledOnce();
   } finally {
     await runtime.shutdown();
   }
@@ -463,11 +464,12 @@ it.each([
   { cut: 3, next: [], tasks: ['__start__'], modelCalls: 1 },
   { cut: 4, next: ['interpret'], tasks: ['interpret'], modelCalls: 2 },
   { cut: 5, next: [], tasks: ['interpret'], modelCalls: 1 },
-  { cut: 6, next: ['tool'], tasks: ['tool'], modelCalls: 1 },
+  // The tool step runs again: its owner must hand the same artifact back.
+  { cut: 6, next: ['tool'], tasks: ['tool'], modelCalls: 1, drafts: 2 },
   { cut: 7, next: [], tasks: ['tool'], modelCalls: 1 },
 ])(
   'resumes unfinished work when writes are lost from number $cut',
-  async ({ cut, next, tasks, modelCalls }) => {
+  async ({ cut, next, tasks, modelCalls, drafts = 1 }) => {
     const { saver, model, prepareDraft, runtime, read } = cutRuntime();
     try {
       saver.loseFrom(cut);
@@ -479,9 +481,11 @@ it.each([
       await expect(runtime.execute(newer)).resolves.toEqual(failed);
 
       await expect(runtime.resume(replyBatch)).resolves.toMatchObject(prepared);
-      expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(
-        replyBatch,
-        expectedServicesOutcome,
+      expect(prepareDraft.mock.calls).toEqual(
+        Array.from({ length: drafts }, () => [
+          replyBatch,
+          expectedServicesOutcome,
+        ]),
       );
       expect(model.calls).toBe(modelCalls);
       await expect(read()).resolves.toMatchObject({
@@ -495,7 +499,7 @@ it.each([
   },
 );
 
-it('fails a finished reply without proof of its artifact and does not recreate it', async () => {
+it('fails a finished reply it cannot prove and does not recreate its artifact', async () => {
   const { saver, model, prepareDraft, runtime, read } = cutRuntime();
   try {
     saver.loseWrites(3);
@@ -508,7 +512,7 @@ it('fails a finished reply without proof of its artifact and does not recreate i
     });
     await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
     await expect(runtime.resume(replyBatch)).resolves.toEqual(failed);
-    expect(prepareDraft).not.toHaveBeenCalled();
+    expect(prepareDraft).toHaveBeenCalledOnce();
     expect(model.calls).toBe(1);
   } finally {
     await runtime.shutdown();
@@ -536,9 +540,12 @@ it.each(
       await expect(runtime.resume(newer)).resolves.toEqual(failed);
 
       await expect(runtime.execute(newer)).resolves.toMatchObject(prepared);
-      expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(
-        newer,
-        expectedServicesOutcome,
+      // From write 6 on, the old tool step had already prepared its draft.
+      expect(prepareDraft.mock.calls).toEqual(
+        (cut >= 6 ? [old, newer] : [newer]).map((batch) => [
+          batch,
+          expectedServicesOutcome,
+        ]),
       );
       await expect(runtime.execute(old)).resolves.toEqual(superseded);
 

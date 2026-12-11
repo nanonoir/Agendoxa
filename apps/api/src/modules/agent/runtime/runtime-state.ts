@@ -74,6 +74,8 @@ export const ConversationState = new StateSchema({
   pendingTool: pendingToolSchema,
   toolOutcome: toolOutcomeSchema,
   toolCalls: z.number().int().nonnegative().default(0),
+  /** Id confirmed by the artifact owner; never the draft or summary text. */
+  artifactId: z.string().default(''),
 });
 
 export type ConversationUpdate = typeof ConversationState.Update;

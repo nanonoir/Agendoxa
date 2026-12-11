@@ -351,7 +351,10 @@ describe('MSG-07 human intervention, independent AI controls, LangGraph orchestr
       .useValue(runtimeProxy)
       .overrideProvider(DRAFT_TEXT_RESOLVER)
       .useValue({
-        resolveReplyText: () => 'Hola, tengo turno disponible mañana.',
+        recoverOutcome: () => Promise.resolve(null),
+        resolveReplyText: () =>
+          Promise.resolve('Hola, tengo turno disponible mañana.'),
+        resolveSummaryText: () => Promise.resolve(null),
       })
       .compile();
 

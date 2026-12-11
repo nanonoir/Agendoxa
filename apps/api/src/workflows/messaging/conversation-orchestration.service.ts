@@ -9,8 +9,9 @@
 // - Never kills a live graph on takeover; unsubmitted replies are permanently
 //   suppressed at `OutboundDispatchService` TX1, and `escalateToHuman` routes
 //   `handed_off` outcomes into indefinite CRM takeover.
+// - A reply or handoff is applied only from its stored artifact. A missing one
+//   fails the batch: no generic text and no escalation without its summary.
 
-import { randomUUID } from 'node:crypto';
 import type { OnModuleInit } from '@nestjs/common';
 import type {
   ConversationBatch,
@@ -18,7 +19,12 @@ import type {
   RuntimeOutcome,
 } from '../../modules/agent/conversation-runtime.js';
 import type { ArtifactProducer } from '../../modules/agent/runtime/conversation-graph.js';
+import { batchFingerprint } from '../../modules/agent/runtime/runtime-state.js';
 import type { DraftToolOutcome } from '../../modules/agent/tools/index.js';
+import type {
+  ConversationArtifactKind,
+  ConversationArtifactRepository,
+} from '../../modules/messaging/application/ports/conversation-artifact.repository.js';
 import type { MessagingIntakeRepository } from '../../modules/messaging/application/ports/messaging-intake.repository.js';
 import type { HandoffControlsService } from '../../modules/messaging/application/use-cases/handoff-controls.service.js';
 import type { OutboundDispatchService } from '../../modules/messaging/application/use-cases/outbound-dispatch.service.js';
@@ -34,90 +40,139 @@ import type { TransactionRunner } from '../../platform/transactions/transaction-
 export const DRAFT_TEXT_RESOLVER = Symbol('DRAFT_TEXT_RESOLVER');
 
 const BUSY_CONVERSATION_RESCHEDULE_MS = 2_000;
-const MAX_IN_MEMORY_ARTIFACTS = 1_000;
 
-/** Resolves customer-safe reply text prepared by the runtime for `draftId`. */
+/** A prepared artifact as one batch attempt may reference it. */
+export interface BatchArtifactRef {
+  readonly batch: ConversationBatch;
+  readonly artifactId: string;
+}
+
+/** Reads back what the runtime prepared. `null` means it cannot be used. */
 export interface DraftTextResolver {
-  resolveReplyText(input: {
-    readonly tenantId: string;
-    readonly batchId: string;
-    readonly draftId: string;
-  }): Promise<string | null> | string | null;
+  /**
+   * Outcome already prepared for this attempt by an earlier run that did not
+   * reach dispatch, or `null` when nothing was prepared.
+   */
+  recoverOutcome(batch: ConversationBatch): Promise<RuntimeOutcome | null>;
+  resolveReplyText(ref: BatchArtifactRef): Promise<string | null>;
+  resolveSummaryText(ref: BatchArtifactRef): Promise<string | null>;
+}
+
+function artifactAttempt(batch: ConversationBatch) {
+  return {
+    tenantId: batch.context.tenantId,
+    conversationId: batch.context.conversationId,
+    batchId: batch.batchId,
+    controlRevision: batch.context.controlRevision,
+  };
 }
 
 /**
- * Unified `ArtifactProducer` + `DraftTextResolver` pairing `GraphConversationRuntime`
- * draft/summary creation with `ConversationOrchestrationService` dispatch.
- * Stores customer-safe text bounded in memory; never stores credentials or raw PII.
+ * `ArtifactProducer` + `DraftTextResolver` over messaging's durable artifacts:
+ * pairs `GraphConversationRuntime` draft/summary creation with
+ * `ConversationOrchestrationService` dispatch. Stores customer-safe text only.
  */
 export class MessagingArtifactStore
   implements ArtifactProducer, DraftTextResolver
 {
-  private readonly drafts = new Map<string, string>();
-  private readonly summaries = new Map<string, string>();
+  constructor(
+    private readonly transactions: TransactionRunner,
+    private readonly artifacts: ConversationArtifactRepository,
+  ) {}
 
   prepareDraft(
     batch: ConversationBatch,
     toolOutcome: DraftToolOutcome | null,
-  ): string {
-    const draftId = randomUUID();
-    const text =
+  ): Promise<string | null> {
+    return this.store(
+      batch,
+      'REPLY_DRAFT',
       toolOutcome?.kind === 'ok'
         ? `Consulta procesada para ${toolOutcome.tool}.`
-        : `Hola, recibimos tu mensaje (${batch.messageIds.length}). Un asistente te responderá a la brevedad.`;
-    this.remember(this.drafts, draftId, text);
-    return draftId;
+        : `Hola, recibimos tu mensaje (${batch.messageIds.length}). Un asistente te responderá a la brevedad.`,
+    );
   }
 
-  prepareSummary(batch: ConversationBatch, cause: 'invalid_response'): string {
-    const summaryId = randomUUID();
-    this.remember(
-      this.summaries,
-      summaryId,
+  prepareSummary(
+    batch: ConversationBatch,
+    cause: 'invalid_response',
+  ): Promise<string | null> {
+    return this.store(
+      batch,
+      'HANDOFF_SUMMARY',
       `Derivación automática solicitada (${cause}) para lote ${batch.batchId}.`,
     );
-    return summaryId;
   }
 
-  resolveReplyText(input: {
-    readonly tenantId: string;
-    readonly batchId: string;
-    readonly draftId: string;
-  }): string | null {
-    return (
-      this.drafts.get(input.draftId) ??
-      `Respuesta automática preparada (${input.draftId.slice(0, 8)}).`
+  async recoverOutcome(
+    batch: ConversationBatch,
+  ): Promise<RuntimeOutcome | null> {
+    const [artifact, ...others] = await this.list(batch);
+    if (!artifact) return null;
+    // Conflicting or foreign-input artifacts are left for reconciliation.
+    if (
+      others.length > 0 ||
+      artifact.batchFingerprint !== batchFingerprint(batch)
+    )
+      return { kind: 'failed', failure: { code: 'unavailable' } };
+    return artifact.kind === 'REPLY_DRAFT'
+      ? {
+          kind: 'reply_prepared',
+          draftId: artifact.id,
+          sourceMessageIds: [...batch.context.sourceMessageIds],
+        }
+      : { kind: 'handed_off', summaryId: artifact.id };
+  }
+
+  resolveReplyText(ref: BatchArtifactRef): Promise<string | null> {
+    return this.read(ref, 'REPLY_DRAFT');
+  }
+
+  resolveSummaryText(ref: BatchArtifactRef): Promise<string | null> {
+    return this.read(ref, 'HANDOFF_SUMMARY');
+  }
+
+  private async store(
+    batch: ConversationBatch,
+    kind: ConversationArtifactKind,
+    content: string,
+  ): Promise<string | null> {
+    const fingerprint = batchFingerprint(batch);
+    const stored = await this.transactions.runInTenant(
+      batch.context.tenantId,
+      (scope) =>
+        this.artifacts.insertIfAbsent(scope, {
+          ...artifactAttempt(batch),
+          kind,
+          batchFingerprint: fingerprint,
+          content,
+        }),
+    );
+    return stored.content === content && stored.batchFingerprint === fingerprint
+      ? stored.id
+      : null;
+  }
+
+  private async read(
+    { batch, artifactId }: BatchArtifactRef,
+    kind: ConversationArtifactKind,
+  ): Promise<string | null> {
+    const fingerprint = batchFingerprint(batch);
+    const found = (await this.list(batch)).find(
+      (artifact) =>
+        artifact.id === artifactId &&
+        artifact.kind === kind &&
+        artifact.batchFingerprint === fingerprint,
+    );
+    return found?.content ?? null;
+  }
+
+  private list(batch: ConversationBatch) {
+    return this.transactions.runInTenant(batch.context.tenantId, (scope) =>
+      this.artifacts.listForAttempt(scope, artifactAttempt(batch)),
     );
   }
-
-  resolveSummaryText(summaryId: string): string {
-    return (
-      this.summaries.get(summaryId) ??
-      `Runtime solicitó derivación humana (summary ${summaryId}).`
-    );
-  }
-
-  private remember(map: Map<string, string>, key: string, value: string): void {
-    if (map.size >= MAX_IN_MEMORY_ARTIFACTS) {
-      const oldestKey = map.keys().next().value;
-      if (oldestKey !== undefined) {
-        map.delete(oldestKey);
-      }
-    }
-    map.set(key, value);
-  }
 }
-
-export class DefaultDraftTextResolver implements DraftTextResolver {
-  resolveReplyText(input: {
-    readonly tenantId: string;
-    readonly batchId: string;
-    readonly draftId: string;
-  }): string {
-    return `Respuesta automática preparada (${input.draftId.slice(0, 8)}).`;
-  }
-}
-
 export class ConversationOrchestrationService implements OnModuleInit {
   constructor(
     private readonly worker: PgBossWorkerService | null,
@@ -127,7 +182,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
     private readonly runtime: ConversationRuntimePort,
     private readonly outbound: OutboundDispatchService,
     private readonly controls: HandoffControlsService,
-    private readonly draftResolver: DraftTextResolver = new DefaultDraftTextResolver(),
+    private readonly draftResolver: DraftTextResolver,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -262,23 +317,34 @@ export class ConversationOrchestrationService implements OnModuleInit {
       return null;
     }
 
-    // Run LangGraph strictly OUTSIDE any database transaction.
+    // Run LangGraph strictly OUTSIDE any database transaction. A recovered
+    // batch reuses what was already prepared instead of running again.
     let outcome: RuntimeOutcome;
+    let artifactText: string | null = null;
     try {
-      outcome = await this.runtime.runBatch(claimed.runtimeBatch);
+      outcome =
+        (await this.draftResolver.recoverOutcome(claimed.runtimeBatch)) ??
+        (await this.runtime.runBatch(claimed.runtimeBatch));
+      // Resolve artifact text once outside TX2 before committing atomically.
+      if (outcome.kind === 'reply_prepared' || outcome.kind === 'handed_off') {
+        const batch = claimed.runtimeBatch;
+        const text =
+          outcome.kind === 'reply_prepared'
+            ? await this.draftResolver.resolveReplyText({
+                batch,
+                artifactId: outcome.draftId,
+              })
+            : await this.draftResolver.resolveSummaryText({
+                batch,
+                artifactId: outcome.summaryId,
+              });
+        artifactText = text?.trim() || null;
+        if (!artifactText)
+          outcome = { kind: 'failed', failure: { code: 'unavailable' } };
+      }
     } catch {
       outcome = { kind: 'failed', failure: { code: 'unavailable' } };
     }
-
-    // Resolve draft text once outside TX2 before committing atomically.
-    const resolvedReplyText =
-      outcome.kind === 'reply_prepared'
-        ? await this.draftResolver.resolveReplyText({
-            tenantId: action.tenantId,
-            batchId: claimed.runtimeBatch.batchId,
-            draftId: outcome.draftId,
-          })
-        : null;
 
     const doneNow = this.now();
 
@@ -290,6 +356,14 @@ export class ConversationOrchestrationService implements OnModuleInit {
         action.tenantId,
         claimed.runtimeBatch.context.conversationId,
       );
+      // Only the run that still owns the batch applies its outcome, so a
+      // recovered or repeated run never replies or escalates twice.
+      const current = await this.intake.findBatchById(
+        scope,
+        action.tenantId,
+        claimed.runtimeBatch.batchId,
+      );
+      if (current?.status !== 'RUNNING') return;
       if (
         conversation &&
         conversation.activeBatchId === claimed.runtimeBatch.batchId
@@ -310,11 +384,11 @@ export class ConversationOrchestrationService implements OnModuleInit {
           {
             status: 'COMPLETED',
             draftId: outcome.draftId,
-            draftText: resolvedReplyText,
+            draftText: artifactText,
             now: doneNow,
           },
         );
-        if (resolvedReplyText && resolvedReplyText.trim().length > 0) {
+        if (artifactText) {
           // Enqueue outbound AI reply atomically inside TX2; TX1 of
           // OutboundDispatchService will recheck all 5 independent controls and
           // PERMANENTLY SUPPRESS if takeover/ambiguity/pause/AI-off intervened.
@@ -324,7 +398,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
             conversationId: claimed.runtimeBatch.context.conversationId,
             batchId: claimed.runtimeBatch.batchId,
             recipientExternalId: claimed.recipientExternalId,
-            text: resolvedReplyText.trim(),
+            text: artifactText,
             authorizationRevision: claimed.authorizationRevision,
             now: doneNow,
           });
@@ -340,16 +414,12 @@ export class ConversationOrchestrationService implements OnModuleInit {
             now: doneNow,
           },
         );
-        const summary =
-          this.draftResolver instanceof MessagingArtifactStore
-            ? this.draftResolver.resolveSummaryText(outcome.summaryId)
-            : `Runtime solicitó derivación humana (summary ${outcome.summaryId}).`;
         await this.controls.escalateToHumanInScope(scope, {
           tenantId: action.tenantId,
           connectionId: claimed.runtimeBatch.context.connectionId,
           conversationId: claimed.runtimeBatch.context.conversationId,
           reason: 'UNRESOLVED',
-          summary,
+          summary: artifactText ?? '',
           now: doneNow,
         });
       } else if (outcome.kind === 'superseded') {

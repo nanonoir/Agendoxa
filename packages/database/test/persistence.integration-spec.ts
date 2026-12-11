@@ -189,13 +189,14 @@ describe('versioned core persistence', () => {
     const result = await pool.query<{ table_name: string }>(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
-    expect(result.rows).toHaveLength(31);
+    expect(result.rows).toHaveLength(32);
     expect(result.rows.map((row) => row.table_name)).toEqual(
       expect.arrayContaining([
         'audit_events',
         'instance_audit_events',
         'login_security_incidents',
         'booking_operation_results',
+        'conversation_artifacts',
       ]),
     );
   });
@@ -237,7 +238,7 @@ describe('versioned core persistence', () => {
     const result = await pool.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
-    expect(result.rows[0].count).toBe(31);
+    expect(result.rows[0].count).toBe(32);
   });
 
   it('provides a typed Drizzle connection and releases its pool', async () => {
