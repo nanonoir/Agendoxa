@@ -159,7 +159,7 @@ Con el mock levantado, agregá `OPE_02_MOCK_BOOKINGS=1` a `apps/web/.env.local` 
 - Para el formulario de turno manual, el mock también sirve `GET /free-slots`, `GET /services` y `GET /services/{serviceId}/resources` de ese tenant con el fixture de RES-02 [`free-slots.examples.json`](packages/shared/fixtures/free-slots.examples.json): solo hay horarios libres de «Corte» el 14/12/2026 (Martín y Lucas). Los horarios son fijos: una reserva creada en el mock no los ocupa.
 - `/crm/{tenantId}/bookings/new` da un turno manual a un cliente existente con esos datos (arranca en el 14/12/2026). Escribir los motivos de la demo como «Quién asiste» muestra cada error con su acción. El alta de un cliente nuevo todavía no está.
 
-Las pantallas llegan en PR posteriores de OPE-02. El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92).
+El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92).
 
 #### Servicios y recursos con datos de prueba (CFG-02)
 
