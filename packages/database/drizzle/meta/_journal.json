@@ -124,29 +124,36 @@
     {
       "idx": 17,
       "version": "7",
-      "when": 1796945738272,
-      "tag": "0017_conversation-artifacts",
+      "when": 1796974555658,
+      "tag": "0017_booking-operation-foundation",
       "breakpoints": true
     },
     {
       "idx": 18,
       "version": "7",
-      "when": 1796947166530,
-      "tag": "0018_internal-operation-notices",
+      "when": 1797016717229,
+      "tag": "0018_conversation-artifacts",
       "breakpoints": true
     },
     {
       "idx": 19,
       "version": "7",
-      "when": 1796947228823,
-      "tag": "0019_agent-history-snapshots",
+      "when": 1797017018785,
+      "tag": "0019_internal-operation-notices",
       "breakpoints": true
     },
     {
       "idx": 20,
       "version": "7",
-      "when": 1796947241067,
-      "tag": "0020_conversation-admissions",
+      "when": 1797017117352,
+      "tag": "0020_agent-history-snapshots",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797017204666,
+      "tag": "0021_conversation-admissions",
       "breakpoints": true
     }
   ]
