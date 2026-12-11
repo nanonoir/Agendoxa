@@ -1,6 +1,6 @@
 # AGT-02 — Herramientas y contexto autorizado
 
-**Estado:** **I1–I7 integrados con dobles** (#182–#185). F0 aprobado por Nahuel sobre `origin/develop` `97c0d0b`. I8 ya usa cuatro lecturas reales y está validado localmente; artefactos y la primera admisión de Mensajería están implementados en cortes locales. I9–I10 aún requieren integración real de los dueños. [#119](https://github.com/nanonoir/Agendoxa/issues/119) sigue abierto; no hay nuevos comandos de reserva habilitados para el agente.
+**Estado:** **I1-I7 integrados con dobles** (#182-#185). I8 usa cuatro lecturas reales; artefactos y primera admisión de Mensajería están en la [pila de borradores](agt-04-agent-qualification.md) sobre `origin/develop` `1222943`. I9-I10 aún requieren integración real de los dueños. [#119](https://github.com/nanonoir/Agendoxa/issues/119) sigue abierto; no hay nuevos comandos de reserva habilitados para el agente.
 
 ## Objetivo
 
@@ -181,7 +181,7 @@ Pendiente para el cierre global de AGT-02 y #119. La evidencia posterior está e
 
 **Retoma D7 en `test/122-live-50-scenarios`:** la corrección offline `6cb1b20` superó la segunda revisión y las pruebas focalizadas de ese corte en Node 24. `986038f` resolvió el fallo live de `C04` sin cambiar la autorización ni emitir una mutación. La [matriz incremental AGT-04](agt-04-d7-live-evidence.md) registra los 50 escenarios sin repetir el lote completo; F7 sigue abierto. Se conservan las `size-exceptions` autorizadas y los límites de los dobles.
 
-**Retomar en `feat/120-messaging-context-runtime`.** La rama reúne la pila local sobre `97c0d0b`, con `b442cce` como último commit de pruebas de la implementación y `8b9e10e` como preservación de notas de `.env.example` ya existentes. El ejemplo no acredita que las variables nuevas se lean en runtime ni habilita proveedores. F0/Q3/Q4 están registrados en `docs/AGT-lane-c-reconciled` (`b79d229`). No repetir I1–I7 ni tratar los dobles como integraciones reales.
+**Retoma actual:** revisar la pila [#259](https://github.com/nanonoir/Agendoxa/pull/259) → [#280](https://github.com/nanonoir/Agendoxa/pull/280). La antigua rama `feat/120-messaging-context-runtime` y la rama Git `docs/AGT-lane-c-reconciled` (`b79d229`, F0/Q3/Q4) son antecedentes, no los destinos vigentes. `.env.example` no habilita proveedores. No repetir I1-I7 ni tratar los dobles como integraciones reales.
 
 | Corte | Ramas locales y commits relevantes |
 |---|---|
@@ -190,7 +190,7 @@ Pendiente para el cierre global de AGT-02 y #119. La evidencia posterior está e
 | Q3/I9 | `feat/119-conversational-admission` · `06b3cfd`; `feat/119-confirmation-reply-attribution` · `99856de` |
 | NOT-01 | `feat/117-durable-operation-notices` · `7d16989`; PostgreSQL con resultados fixture, sin otro job; no conectado a resultados reales |
 
-**Evidencia reutilizable:** 155 pruebas focalizadas, 56 de integración de API contra PostgreSQL y 124 de base de datos. Después de ampliar los negativos, pasaron 50 pruebas focalizadas de runtime/presentador y 11 de artefactos PostgreSQL; son subconjuntos, no totales para sumar. Pasaron typecheck, lint, build de API y `db:check`. El upgrade `0015 → 0021` y su reejecución conservaron un tenant fixture. Validación local con Node `26.13.1` y pnpm `12.16.1`; Node 24 no se verificó. Este handoff reutiliza la evidencia anterior; no la reejecuta.
+**Evidencia histórica de `feat/120-messaging-context-runtime`:** 155 pruebas focalizadas, 56 de integración de API y 124 de base de datos; la ampliación verificó subconjuntos de 50 pruebas de runtime/presentador y 11 de artefactos. Se usó Node `26.13.1`; no se suman esos resultados a los de [publicación en Node 24](agt-04-agent-qualification.md).
 
 **Corte de publicación desde `68d133b`:** la evidencia y el consumo atómico se implementaron en la pila (`636992e`, `fd03743` en la rama fuente). El lifecycle de HOLD, las restricciones reales de CLI-01 y las fachadas conversacionales de RES-04a siguen siendo dependencias. NOT-01 usa los resultados recuperables donde están disponibles; falta la fuente para consultar avisos pendientes. Ver [inventario, restricciones de entrega y checklist](agt-04-agent-qualification.md). Publicar cortes encadenados como PRs parciales; mantener tickets abiertos y mutaciones comerciales cerradas.
 

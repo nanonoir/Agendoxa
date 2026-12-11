@@ -1,6 +1,6 @@
 # AGT-04 — Proveedores, costos, seguridad y calificación
 
-**Estado:** F4/F6 parciales y F7 pendiente; base `origin/develop` `97c0d0b`. Ninguna credencial, llamada externa ni ejecución paga autorizada por este plan.
+**Estado:** pila en borrador sobre `origin/develop` `1222943`, sin integrar. D7 automatizado aceptado de forma incremental; F7 manual y comercial sigue abierto. Este plan no autoriza credenciales, llamadas externas ni ejecuciones pagas.
 
 ## Objetivo y contexto
 
@@ -16,7 +16,7 @@ Completar [#122](https://github.com/nanonoir/Agendoxa/issues/122) con [AGT-01](.
 
 **Validación de publicación:** 22 cortes `*-publish` lineales sobre `1222943`, sin modificar las ramas fuente. La revisión independiente aprobó la ascendencia y los cambios de cada corte, el árbol final previsto y el encadenamiento de journal, SQL y snapshots (`0017–0022`) sin duplicar `0016`. En Node 24: `db:check`, tipos, lint, 51 pruebas de contratos/executor/grafo y 22 de integración PostgreSQL de HOLD/artefactos, sin llamadas externas. Los PRs se publicaron como borradores encadenados y no cierran tickets.
 
-**Pila publicada:** [#259](https://github.com/nanonoir/Agendoxa/pull/259) parte de `develop`; cada PR consecutivo hasta [#280](https://github.com/nanonoir/Agendoxa/pull/280) apunta a la rama del anterior. El orden de revisión es #259 → #280. No se integraron ramas, desplegaron servicios ni cerraron tickets. #280 concentra la evidencia de D7 y el checklist manual; no sustituye el consentimiento posterior para enviar mensajes.
+**Pila publicada:** [#259](https://github.com/nanonoir/Agendoxa/pull/259) parte de `develop`; cada PR consecutivo hasta [#280](https://github.com/nanonoir/Agendoxa/pull/280) apunta a la rama del anterior. El orden de revisión es #259 → #280. Fuente `a88fd58`; snapshot publicado con revisión registrada `9347052` en `test/122-live-50-scenarios-publish`. No se integraron ramas, desplegaron servicios ni cerraron tickets. #280 contiene la matriz D7 y el checklist manual; los JSON brutos locales no están versionados y no se autoriza el envío.
 
 **Validación incremental D7 (aprobada el 11-12-2026):** no repetir la corrida completa con Groq. Reutilizar evidencia trazable de escenarios aprobados y volver a correr únicamente fallos históricos y regresiones directamente afectadas por una corrección, empezando por `C04`. Conservar todos los umbrales y las excepciones de tamaño. Una aprobación bajo otra versión no acredita código afectado por cambios posteriores; dejar explícitas las brechas y distinguir los resultados consolidados de una corrida única. Sin OpenAI, WhatsApp real ni entrega remota.
 
@@ -75,4 +75,4 @@ Antes de clientes reales: [TD-06/TD-07](../tech-debt-tracker.md) (mitigar o acep
 
 No convertir la consulta legal externa en un requisito nuevo: G-3 deja pendiente el registro de la votación del equipo sobre BR-DAT-05/P-32, conserva las obligaciones de privacidad y exige reconocer, registrar y derivar la solicitud de borrado. La ventana de supresión de 30 días no es el plazo de replay comercial de D2.
 
-**Retoma local de F7:** `test/122-live-50-scenarios`; correcciones offline en `6cb1b20` y corte live más reciente en `aac5a45`. La [matriz](agt-04-d7-live-evidence.md) separa resultados live, cuota y evidencia histórica. Ver [handoff de la pila](agt-02-authorized-agent-tools.md#handoff-local--11-de-diciembre-de-2026).
+**Retoma de F7:** corte de publicación [#280](https://github.com/nanonoir/Agendoxa/pull/280). `6cb1b20` y `aac5a45` identifican las corridas offline y live históricas, no el tip de entrega. La [matriz](agt-04-d7-live-evidence.md) separa resultados live, cuota y evidencia histórica.

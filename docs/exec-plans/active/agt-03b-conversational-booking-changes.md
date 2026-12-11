@@ -1,6 +1,6 @@
 # AGT-03b — Cancelar y reprogramar por conversación
 
-**Estado:** diálogo F3b con dobles; I10/F5 y aceptación F7 abiertas. Base `origin/develop` `97c0d0b`; sin comandos reales para el agente.
+**Estado:** diálogo F3b con dobles en la [pila de borradores](agt-04-agent-qualification.md) sobre `origin/develop` `1222943`. I10/F5 y F7 abiertos; sin comandos comerciales habilitados para el agente.
 
 ## Objetivo y contexto
 

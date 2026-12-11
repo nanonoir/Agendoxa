@@ -22,6 +22,12 @@
 
 ## Qué automatiza el asistente sin WhatsApp ni proveedor de IA
 
+| Preflight en este corte | Resultado |
+|---|---|
+| Validación estática de Compose, con valor descartable y sin iniciar WAHA | PASS |
+| Inspección del digest local fijado para Linux/amd64 | PASS |
+| Arranque aislado del canal, vínculo y envío entre cuentas de prueba | BLOQUEADO por alcance; no se ejecutó |
+
 - Confirmar configuración Compose y digest local sin iniciar ni modificar sesiones; comprobar que el entorno candidato no expone puertos públicos.
 - Ejecutar únicamente pruebas focalizadas con adaptador simulado, modelo determinista y PostgreSQL descartable: HMAC inválido, deduplicación, atribución/autorización, admisión, recuperación y supresión bajo control humano según el cambio que se entregue.
 - Consolidar estados y contadores sin números, nombres, textos, credenciales ni identificadores de clientes. Registrar `PASS`, `FAIL` o `BLOQUEADO` por prueba y revisar los gates [INT-Q-04/05 y MSG-07](msg-03-to-07-messaging-lane.md). La evidencia offline no sustituye los pasos humanos ni cierra F7.

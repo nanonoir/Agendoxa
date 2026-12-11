@@ -1,6 +1,6 @@
 # AGT-03a — Consultar y reservar por conversación
 
-**Estado:** F1/F3 parciales, con historial autorizado y diálogo local probados; F5/F7 abiertos. Base `origin/develop` `97c0d0b`. No hay reserva conversacional real ni tráfico habilitado.
+**Estado:** F1/F3 parciales, con historial autorizado y diálogo probados en la [pila de borradores](agt-04-agent-qualification.md) sobre `origin/develop` `1222943`. F5/F7 abiertos; no hay reserva conversacional real ni tráfico habilitado.
 
 ## Objetivo y contexto
 
