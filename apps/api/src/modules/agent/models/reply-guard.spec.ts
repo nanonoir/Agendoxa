@@ -44,6 +44,23 @@ describe('reply guard', () => {
     expect(rejectReply('Sí, hay lugar el sábado.', SEEN, false)).toBe(
       'unsupported',
     );
+    expect(rejectReply('El sábado está disponible.', SEEN, false)).toBe(
+      'unsupported',
+    );
+    expect(
+      rejectReply(
+        'Tenemos disponibles estos servicios: Corte ($8.000).',
+        SEEN,
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      rejectReply(
+        'Estos servicios están disponibles: Corte ($8.000).',
+        SEEN,
+        false,
+      ),
+    ).toBeNull();
     expect(
       rejectReply('¿Querés que vea si hay lugar el sábado?', SEEN, false),
     ).toBeNull();

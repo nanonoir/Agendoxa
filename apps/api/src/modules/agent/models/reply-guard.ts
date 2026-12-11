@@ -25,7 +25,7 @@ export type ReplyRejection =
   'empty' | 'too_long' | 'internal' | 'false_result' | 'money' | 'unsupported';
 
 const AVAILABILITY =
-  /\b(?:hay|tengo|tenemos|queda|quedan)\s+(?:lugar|horarios?|disponib\p{L}*|turnos? (?:libre|disponible)s?)|\best(?:á|án|a|an)\s+(?:libres?|disponibles?)/iu;
+  /\b(?:hay|tengo|tenemos|queda|quedan)\s+(?:lugar|horarios?|disponibilidad|turnos?\s+(?:libres?|disponibles?))|\best(?:á|án|a|an)\s+libres?\b|(?<!servicios\s)(?<!servicio\s)\best(?:á|án|a|an)\s+disponibles?\b/iu;
 const DATE = /\b(\d{1,2})\/(\d{1,2})\b/g;
 const TIME = /\b([01]?\d|2[0-3])[:.]([0-5]\d)\b/g;
 const PRICE = /\$\s?(\d[\d.,]*)/g;
