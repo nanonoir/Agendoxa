@@ -52,7 +52,8 @@ function fixture(
     scope,
     verifyReplyInScope,
     verifyOfferShownInScope,
-    check: (action: Action) => evidence(batch, action, new AbortController().signal),
+    check: (action: Action) =>
+      evidence(batch, action, new AbortController().signal),
   };
 }
 
