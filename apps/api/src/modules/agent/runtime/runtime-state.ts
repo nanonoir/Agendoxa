@@ -2,9 +2,306 @@ import { createHash } from 'node:crypto';
 import { StateSchema } from '@langchain/langgraph';
 import { z } from 'zod';
 import type { ConversationBatch } from '../contracts/conversation-runtime.js';
-import type { DraftToolOutcome, ToolProposal } from '../tools/contracts.js';
+import type {
+  DraftToolOutcome,
+  EnabledToolName,
+  Instant,
+  LocalDate,
+  MutatingToolName,
+  RefusalCode,
+  ResourceSelection,
+  SlotSelection,
+  ToolProposal,
+  Uuid,
+} from '../tools/contracts.js';
+import { computeOperationFingerprint } from '../tools/customer-tool-executor.js';
 
-export const CONVERSATION_STATE_VERSION = 2 as const;
+export const CONVERSATION_STATE_VERSION = 3 as const;
+
+/** Sequential tool invocations per execution, replays included. */
+export const MAX_TOOL_CALLS = 8;
+export const MAX_OFFERED_SLOTS = 5;
+
+export interface PendingHold {
+  readonly batchId: Uuid;
+  readonly bookingId: Uuid;
+  readonly confirmationId: Uuid;
+  readonly expiresAt: Instant;
+  readonly payment: 'NOT_REQUIRED' | 'PERSONNEL_REQUIRED';
+}
+
+/** A mutation that may have been admitted and has no definite result yet. */
+export interface UnresolvedOperation {
+  readonly tool: MutatingToolName;
+  readonly operationId: Uuid;
+  readonly inputFingerprint: string;
+}
+
+/**
+ * Structured dialogue state carried across batches. Backend-derived from
+ * validated proposals and port results only, never from model or customer text.
+ * Every reference is revalidated by its owner before it has an effect.
+ */
+export interface BookingMemory {
+  readonly intent: 'none' | 'book';
+  readonly stage:
+    | 'idle'
+    | 'choosing_slot'
+    | 'awaiting_confirmation'
+    | 'hold_expired'
+    | 'confirmed';
+  readonly serviceId: Uuid | null;
+  readonly resource: ResourceSelection | null;
+  readonly date: LocalDate | null;
+  readonly startAt: Instant | null;
+  readonly attendeeName: string | null;
+  readonly offered: readonly SlotSelection[];
+  readonly offer: { readonly batchId: Uuid; readonly artifactId: Uuid } | null;
+  readonly hold: PendingHold | null;
+  readonly unresolved: UnresolvedOperation | null;
+}
+
+export function emptyBookingMemory(): BookingMemory {
+  return {
+    intent: 'none',
+    stage: 'idle',
+    serviceId: null,
+    resource: null,
+    date: null,
+    startAt: null,
+    attendeeName: null,
+    offered: [],
+    offer: null,
+    hold: null,
+    unresolved: null,
+  };
+}
+
+/** Declined or abandoned choices. An uncertain operation always survives. */
+export function discardBookingChoices(memory: BookingMemory): BookingMemory {
+  return { ...emptyBookingMemory(), unresolved: memory.unresolved };
+}
+
+export function expireBookingMemory(
+  memory: BookingMemory,
+  nowMs: number,
+): BookingMemory {
+  if (!memory.hold || Date.parse(memory.hold.expiresAt) > nowMs) return memory;
+  return { ...memory, hold: null, stage: 'hold_expired' };
+}
+
+export function isMutation(tool: EnabledToolName): tool is MutatingToolName {
+  return (
+    tool === 'createHold' ||
+    tool === 'confirmHoldWithoutDeposit' ||
+    tool === 'cancelOwnBooking' ||
+    tool === 'rescheduleOwnBooking'
+  );
+}
+
+export function slotKey({
+  serviceId,
+  resource,
+  startAt,
+}: SlotSelection): string {
+  const resourceId = resource.mode === 'SPECIFIC' ? resource.resourceId : '';
+  return `${serviceId}:${resource.mode}:${resourceId}:${startAt}`.toLowerCase();
+}
+
+/** Booking commands must be backed by what this conversation actually saw. */
+export function groundingRefusal(
+  memory: BookingMemory,
+  proposal: ToolProposal,
+  batch: ConversationBatch,
+  nowMs: number,
+): { code: RefusalCode; reason: string } | null {
+  if (!isMutation(proposal.name)) return null;
+  if (memory.unresolved)
+    return { code: 'conflict', reason: 'reconciliation_required' };
+  if (proposal.name === 'createHold') {
+    const wanted = slotKey(proposal.arguments.slot);
+    return memory.offer &&
+      memory.offer.batchId !== batch.batchId &&
+      memory.offered.some((slot) => slotKey(slot) === wanted)
+      ? null
+      : { code: 'conflict', reason: 'option_not_offered' };
+  }
+  if (proposal.name !== 'confirmHoldWithoutDeposit') return null;
+  const { hold } = memory;
+  if (!hold || hold.batchId === batch.batchId)
+    return {
+      code: 'conflict',
+      reason:
+        memory.stage === 'hold_expired'
+          ? 'hold_expired'
+          : 'confirmation_not_found',
+    };
+  if (
+    hold.bookingId.toLowerCase() !==
+      proposal.arguments.bookingId.toLowerCase() ||
+    hold.confirmationId.toLowerCase() !==
+      proposal.arguments.confirmationId.toLowerCase()
+  )
+    return { code: 'conflict', reason: 'confirmation_not_found' };
+  if (Date.parse(hold.expiresAt) <= nowMs)
+    return { code: 'conflict', reason: 'hold_expired' };
+  return hold.payment === 'NOT_REQUIRED'
+    ? null
+    : { code: 'rule_violation', reason: 'deposit_required' };
+}
+
+/** Written before the effect, so a lost or late run cannot forget it. */
+export function recordOperationIntent(
+  memory: BookingMemory,
+  batch: ConversationBatch,
+  proposal: ToolProposal,
+  operationId: Uuid,
+): BookingMemory {
+  if (!isMutation(proposal.name) || memory.unresolved) return memory;
+  return {
+    ...memory,
+    unresolved: {
+      tool: proposal.name,
+      operationId,
+      inputFingerprint: computeOperationFingerprint(
+        batch.context,
+        proposal.name,
+        proposal.arguments,
+      ),
+    },
+  };
+}
+
+function isUncertain(outcome: DraftToolOutcome): boolean {
+  if (outcome.kind === 'ok') return false;
+  return (
+    outcome.code === 'internal' ||
+    outcome.reason === 'reconciliation_required' ||
+    outcome.reason === 'operation_id_conflict' ||
+    (outcome.code === 'external_dependency' &&
+      outcome.reason !== 'tool_unavailable')
+  );
+}
+
+export function applyToolOutcome(
+  memory: BookingMemory,
+  proposal: ToolProposal,
+  outcome: DraftToolOutcome,
+  operationId: Uuid,
+  batchId: Uuid,
+): BookingMemory {
+  if (isMutation(proposal.name) && isUncertain(outcome)) return memory;
+  const settled =
+    memory.unresolved?.operationId === operationId
+      ? { ...memory, unresolved: null }
+      : memory;
+
+  if (proposal.name === 'findFreeSlots') {
+    if (outcome.kind !== 'ok' || outcome.tool !== 'findFreeSlots')
+      return settled;
+    const { serviceId, resource, from } = proposal.arguments;
+    // A new search replaces the previous choice and its pending confirmation.
+    return {
+      ...discardBookingChoices(settled),
+      intent: 'book',
+      stage: 'choosing_slot',
+      serviceId,
+      resource,
+      date: from,
+    };
+  }
+  if (proposal.name === 'createHold') {
+    const { slot, attendeeName } = proposal.arguments;
+    if (outcome.kind !== 'ok' || outcome.tool !== 'createHold') {
+      const lost = slotKey(slot);
+      return {
+        ...settled,
+        offered: settled.offered.filter((item) => slotKey(item) !== lost),
+      };
+    }
+    return {
+      ...settled,
+      intent: 'book',
+      stage: 'awaiting_confirmation',
+      serviceId: slot.serviceId,
+      resource: slot.resource,
+      startAt: slot.startAt,
+      attendeeName: attendeeName ?? null,
+      offered: [],
+      offer: null,
+      hold: {
+        batchId,
+        bookingId: outcome.value.booking.id,
+        confirmationId: outcome.value.confirmationId,
+        expiresAt: outcome.value.holdExpiresAt,
+        payment: outcome.value.payment.kind,
+      },
+    };
+  }
+  if (proposal.name === 'confirmHoldWithoutDeposit') {
+    if (
+      outcome.kind === 'ok' &&
+      outcome.tool === 'confirmHoldWithoutDeposit' &&
+      outcome.value.bookingId === proposal.arguments.bookingId &&
+      outcome.value.status === 'CONFIRMED'
+    )
+      return { ...settled, stage: 'confirmed', offered: [], hold: null };
+    if (outcome.kind === 'ok') return memory;
+    const invalidated =
+      outcome.code === 'conflict' || outcome.code === 'not_found';
+    return invalidated ? discardBookingChoices(settled) : settled;
+  }
+  return settled;
+}
+
+export function projectSlots(items: readonly SlotSelection[]): SlotSelection[] {
+  return items
+    .slice(0, MAX_OFFERED_SLOTS)
+    .map(({ serviceId, resource, startAt }) => ({
+      serviceId,
+      resource:
+        resource.mode === 'ANY'
+          ? { mode: 'ANY' }
+          : { mode: 'SPECIFIC', resourceId: resource.resourceId },
+      startAt,
+    }));
+}
+
+/**
+ * Explicit v2 conversion: only a finished v2 thread with nothing to reconcile
+ * accepts a new batch, with empty dialogue state. Finished is proven by the
+ * stored terminal route or an explicit retirement, because this graph cannot
+ * see tasks of removed v2 nodes. Anything else stays stored and blocked. v1
+ * and unknown versions are never converted.
+ */
+export function isUpgradableState(thread: {
+  values: object;
+  unfinished: boolean;
+  retired: boolean;
+}): boolean {
+  const { version, route, pendingTool, toolOutcome } = thread.values as {
+    version?: unknown;
+    route?: unknown;
+    pendingTool?: unknown;
+    toolOutcome?: { reason?: unknown } | null;
+  };
+  // v2 cleared the proposal without recording a result or incrementing
+  // toolCalls on some late/aborted returns, even after a command ran.
+  if (
+    route === 'failed' ||
+    route === 'superseded' ||
+    route === 'tool' ||
+    pendingTool != null
+  )
+    return false;
+  const ended = thread.retired || route === 'reply' || route === 'handoff';
+  return (
+    version === 2 &&
+    !thread.unfinished &&
+    ended &&
+    toolOutcome?.reason !== 'reconciliation_required'
+  );
+}
 
 /** Backend-derived thread id. Callers never supply a checkpoint or thread id. */
 export function conversationThreadKey(
@@ -47,14 +344,16 @@ const pendingToolSchema = z
   .default(null);
 
 const toolOutcomeSchema = z
-  .custom<DraftToolOutcome>(
-    (value) => typeof value === 'object' && value !== null && 'kind' in value,
-  )
+  .custom<
+    | Extract<DraftToolOutcome, { kind: 'refused' }>
+    | (Pick<DraftToolOutcome, 'kind' | 'tool'> & { kind: 'ok' })
+  >((value) => typeof value === 'object' && value !== null && 'kind' in value)
   .nullable()
   .default(null);
 
 /**
- * Bounded, minimal checkpoint state (v2, D4A).
+ * Bounded, minimal checkpoint state (v3). `booking` is the only channel a new
+ * batch inherits; the rest is reset by its input.
  * Never stores CustomerContext authority/scopes, credentials, or raw payloads.
  */
 export const ConversationState = new StateSchema({
@@ -73,7 +372,23 @@ export const ConversationState = new StateSchema({
     .default(''),
   pendingTool: pendingToolSchema,
   toolOutcome: toolOutcomeSchema,
+  candidates: z
+    .custom<readonly SlotSelection[]>(Array.isArray)
+    .default(() => []),
   toolCalls: z.number().int().nonnegative().default(0),
+  handoffCause: z
+    .enum([
+      'invalid_response',
+      'context_unusable',
+      'human_requested',
+      'deletion_requested',
+    ])
+    .default('invalid_response'),
+  booking: z
+    .custom<BookingMemory>(
+      (value) => typeof value === 'object' && value !== null,
+    )
+    .default(emptyBookingMemory),
   /** Id confirmed by the artifact owner; never the draft or summary text. */
   artifactId: z.string().default(''),
 });

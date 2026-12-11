@@ -524,7 +524,7 @@ describe('AGT-02 I5 — confirmHoldWithoutDeposit & D3A recovery', () => {
     expect(env.effectCounts.confirmHoldWithoutDeposit).toBe(1);
   });
 
-  it('derives deterministic operationId in GraphConversationRuntime and suppresses draft on takeover', async () => {
+  it('does not replay a recorded operation from the graph without dialogue evidence', async () => {
     const env = new FakeBookingMutationEnvironment(NOW_ISO);
     const batch = { ...replyBatch, deadlineAt: '2026-12-10T10:05:00Z' };
     const opId = deriveBatchOperationId(batch, 0);
@@ -560,7 +560,6 @@ describe('AGT-02 I5 — confirmHoldWithoutDeposit & D3A recovery', () => {
       },
     );
     const prepareDraft = vi.fn(() => DRAFT_ID);
-    let checks = 0;
     const runtime = new GraphConversationRuntime({
       checkpointer: new MemorySaver(),
       profile: { provider: 'fake', model: 'scripted-v1', profile: 'tools' },
@@ -572,18 +571,20 @@ describe('AGT-02 I5 — confirmHoldWithoutDeposit & D3A recovery', () => {
         authority,
         ports: env.asPorts(),
       }),
-      control: () => {
-        checks += 1;
-        return checks <= 4;
-      },
       now: () => Date.parse(NOW_ISO),
       artifacts: { prepareDraft, prepareSummary: () => SUMMARY_ID },
     });
-    await expect(runtime.execute(batch)).resolves.toEqual({
-      kind: 'superseded',
+    await expect(runtime.execute(batch)).resolves.toMatchObject({
+      kind: 'reply_prepared',
     });
-    expect(prepareDraft).not.toHaveBeenCalled();
-    expect(authority.calls).toHaveLength(1);
+    expect(prepareDraft).toHaveBeenCalledWith(
+      batch,
+      expect.objectContaining({
+        kind: 'refused',
+        reason: 'confirmation_not_found',
+      }),
+    );
+    expect(authority.calls).toHaveLength(0);
     expect(env.effectCounts.confirmHoldWithoutDeposit).toBe(0);
   });
 });

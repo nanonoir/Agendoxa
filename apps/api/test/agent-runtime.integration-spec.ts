@@ -175,9 +175,9 @@ it('recovers from an intermediate checkpoint in a fresh OS process', async () =>
     await expect(
       inspect.readThread(batch.context.tenantId, batch.context.conversationId),
     ).resolves.toMatchObject({
-      next: ['tool'],
+      next: ['executeTool'],
       values: {
-        version: 2,
+        version: 3,
         batchId: batch.batchId,
         pendingTool: { name: 'listServices', arguments: {} },
         toolCalls: 0,
@@ -189,7 +189,7 @@ it('recovers from an intermediate checkpoint in a fresh OS process', async () =>
   const second = await invokeWorker(batch, 'recover');
   expect(second).toMatchObject({
     outcome: { kind: 'reply_prepared', sourceMessageIds: batch.messageIds },
-    modelCalls: 0,
+    modelCalls: 1,
     serviceCount: 1,
   });
   expect(second).not.toMatchObject({ pid: (first as { pid: number }).pid });
@@ -221,7 +221,7 @@ it('recovers pending writes after process death before the next checkpoint', asy
   }
   await expect(invokeWorker(batch, 'recover')).resolves.toMatchObject({
     outcome: { kind: 'reply_prepared', sourceMessageIds: batch.messageIds },
-    modelCalls: 0,
+    modelCalls: 1,
     serviceCount: 1,
   });
 }, 25_000);
@@ -269,7 +269,7 @@ it('recovers when the input checkpoint is the last one a dead process saved', as
   }
   await expect(invokeWorker(batch, 'recover')).resolves.toMatchObject({
     outcome: { kind: 'reply_prepared', sourceMessageIds: batch.messageIds },
-    modelCalls: 1,
+    modelCalls: 2,
     serviceCount: 1,
     drafts: 1,
   });
@@ -326,7 +326,7 @@ it('replaces a pending batch whose control revision has been retired', async () 
         ],
       },
     });
-    expect(model.calls).toBe(1);
+    expect(model.calls).toBe(2);
   } finally {
     await runtime.close();
   }
@@ -401,7 +401,7 @@ it('admits independent conversations while holding the first thread, but fences 
     await expect(runtime.run.runBatch(first)).resolves.toEqual({
       kind: 'superseded',
     });
-    expect(interpret).toHaveBeenCalledTimes(4);
+    expect(interpret).toHaveBeenCalledTimes(5);
     const admin = new pg.Pool({ connectionString: fixture.provision });
     try {
       const keys = open.map(({ context }) =>
@@ -457,7 +457,7 @@ it('admits independent conversations while holding the first thread, but fences 
     await expect(runtime.run.runBatch(first)).resolves.toEqual({
       kind: 'superseded',
     });
-    expect(interpret).toHaveBeenCalledTimes(4);
+    expect(interpret).toHaveBeenCalledTimes(5);
   } finally {
     for (const gate of gates) gate.release.resolve();
     await Promise.allSettled(active);
@@ -618,8 +618,8 @@ it('holds the same thread during connection loss and recovers after PostgreSQL r
     expect(interpret).toHaveBeenCalledOnce();
     release.resolve();
     await expect(work).resolves.toEqual(unavailable);
-    // The draft is confirmed before the checkpoint write that was lost.
-    expect(runtime.prepareDraft).toHaveBeenCalledOnce();
+    // The reasoning checkpoint was lost, so the reply step never started.
+    expect(runtime.prepareDraft).not.toHaveBeenCalled();
     await owner.query(`ALTER ROLE "${fixture.role}" LOGIN`);
     await expect(runtime.run.runBatch(batch)).resolves.toMatchObject({
       kind: 'reply_prepared',
@@ -735,7 +735,7 @@ it.each([false, true])(
         draftId: runtime.ids.get(newer.batchId),
         sourceMessageIds: newer.messageIds,
       });
-      expect(model.calls).toBe(1);
+      expect(model.calls).toBe(2);
       expect(executeTool).toHaveBeenCalledTimes(1);
     } finally {
       await Promise.all([inspect.end(), runtime.close()]);

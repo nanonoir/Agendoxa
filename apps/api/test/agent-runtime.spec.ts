@@ -136,6 +136,7 @@ it.each(['open', 'expired'] as const)(
     const config = threadRunConfig(
       conversationThreadKey(tenantId, conversationId),
       new AbortController().signal,
+      { batch: replyBatch },
     );
     expect(config.durability).toBe('sync');
     expect(config.configurable).toEqual({
@@ -144,7 +145,7 @@ it.each(['open', 'expired'] as const)(
     const deadlineMs = now() + 1_000;
     await graph.invoke(initialConversationState(replyBatch, deadlineMs), {
       ...config,
-      interruptBefore: ['tool'],
+      interruptBefore: ['executeTool'],
     });
 
     const replay = runtime({
@@ -160,9 +161,9 @@ it.each(['open', 'expired'] as const)(
       conversationId.toUpperCase(),
     );
     await expect(checkpoint).resolves.toMatchObject({
-      next: ['tool'],
+      next: ['executeTool'],
       values: {
-        version: 2,
+        version: 3,
         batchId: replyBatch.batchId,
         pendingTool: { name: 'listServices', arguments: {} },
         deadlineMs,
@@ -188,7 +189,7 @@ it.each(['open', 'expired'] as const)(
       replyBatch,
       expectedServicesOutcome,
     );
-    expect(model.calls).toBe(1);
+    expect(model.calls).toBe(2);
     await expect(replay.resume(replyBatch)).resolves.toEqual(unavailable);
     await runtime({ checkpointer }).execute({
       ...staleBatch,
@@ -205,7 +206,7 @@ it.each(['open', 'expired'] as const)(
       values: {
         batchId: replyBatch.batchId,
         toolCalls: 1,
-        toolOutcome: expectedServicesOutcome,
+        toolOutcome: { kind: 'ok', tool: 'listServices' },
       },
     });
     expect(
@@ -530,6 +531,7 @@ it('composes the configured fake profile fail-closed without external providers 
       expect(model).toHaveBeenCalledExactlyOnceWith(
         profile('tools'),
         expect.any(AbortSignal),
+        expect.objectContaining({ toolCalls: 0 }),
       );
       await expect(
         facade.runBatch({ ...open, version: 2 } as unknown as typeof open),
