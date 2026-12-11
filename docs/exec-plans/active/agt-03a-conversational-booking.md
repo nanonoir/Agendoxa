@@ -38,6 +38,8 @@ No extrapolar el flujo sin seña a cobros, comprobantes, preferencias, lista de 
 
 En la [retoma incremental](agt-04-d7-live-evidence.md), `B03` volvió a pasar con `agt-prompt-4` tras un timeout, y `P15` acreditó la toma de control también en live con ese prompt.
 
+**Publicación:** `origin/develop` `1222943` no incorpora confirmación sin seña ni restricciones CLI-01 para el agente. La adquisición real de HOLD se validó con PostgreSQL sin activar mutaciones. Ver [checklist manual](agt-04-whatsapp-manual-checklist.md).
+
 **Ramas locales:** `feat/120-authorized-context` (`87fd50b`, `a9549e7`), `feat/120-bounded-booking-graph` (`cd81ead`, `3220399`) y `feat/120-messaging-context-runtime` (`6d73949`, `b442cce`, rama de retoma). **Evidencia:** 3/3 del historial PostgreSQL, 2/2 de composición del contexto, regresiones de reloj, evidencia obligatoria y checkpoints (incluyendo arista `updateState → handoff` para `tool_failure` y 50/50 deterministas `ScriptedModel`); últimos resultados de la pila en el [handoff de AGT-02](agt-02-authorized-agent-tools.md#handoff-local--11-de-diciembre-de-2026) y [AGT-04](agt-04-agent-qualification.md). Los dobles no acreditan fachadas reales.
 
 **Presupuesto de entrega (`size-exception` autorizada):** `cd81ead` y `3220399` suman 2.210 líneas manuales contra su predecesor. El usuario autorizó explícitamente `size-exception` para todas las ramas actuales del carril C (incluido este grafo de AGT-03a), preservando la entrega existente sin dividirla ni reconstruirla.

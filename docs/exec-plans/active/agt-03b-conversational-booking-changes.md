@@ -30,4 +30,6 @@ D1/D2 se aplican al cambio igual que a una confirmación: Mensajería acredita r
 
 En la [retoma incremental](agt-04-d7-live-evidence.md), `C04` pasó tras la corrección `986038f`: respondió y conservó el turno original sin mutaciones. `P14` pasó en live con `agt-prompt-4`; la corrección offline verificó que recupera el cambio ya comprometido con un solo efecto y un solo aviso.
 
+**Publicación:** `origin/develop` `1222943` no agrega la fachada de preparación; cancelación y reprogramación reales siguen detrás del harness hasta completar el flujo de admisión/recuperación. La fuente de avisos pendientes sigue fuera de `develop` ([#254](https://github.com/nanonoir/Agendoxa/pull/254)).
+
 **Rama local:** `feat/121-booking-change-dialogue` (`5866d66`), incluida en la rama de retoma (todas las ramas actuales del carril C cuentan con `size-exception` autorizada por el usuario). `b442cce` comprueba que evidencia ausente o rechazada impide llamar a cancelación, y verifica las referencias exactas enviadas al puerto. Ver [handoff](agt-02-authorized-agent-tools.md#handoff-local--11-de-diciembre-de-2026) y [AGT-04](agt-04-agent-qualification.md).
