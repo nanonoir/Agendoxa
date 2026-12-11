@@ -1,10 +1,8 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import {
-  calendarMockEnabled,
   getCalendarExceptions,
   getCalendarPermissions,
   getCalendarResources,
@@ -30,7 +28,6 @@ type Props = PageProps<"/crm/[tenantId]/settings/calendars">;
 const panel = "space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
 
 export default function CalendarsPage(props: Props) {
-  if (!calendarMockEnabled()) notFound();
   return (
     <>
       <SectionHeader title="Horarios y calendarios" />
@@ -51,12 +48,13 @@ async function loadDetails(
   tenantId: string,
   filters: Awaited<Props["searchParams"]>,
 ) {
-  const [calendars, resources, timezone, { canEdit }] = await Promise.all([
-    getCalendars(tenantId),
-    getCalendarResources(tenantId),
-    getCalendarTimezone(tenantId),
-    getCalendarPermissions(tenantId),
-  ]);
+  const [calendars, resources, timezone, { canEdit, userId }] =
+    await Promise.all([
+      getCalendars(tenantId),
+      getCalendarResources(tenantId),
+      getCalendarTimezone(tenantId),
+      getCalendarPermissions(tenantId),
+    ]);
   const base = calendars.find(({ scope }) => scope === "TENANT");
   if (!base) throw new Error("Missing tenant calendar");
   const resource = resources.find(({ id }) => id === filters.resource);
@@ -70,13 +68,16 @@ async function loadDetails(
       ? filters.to
       : (addCalendarDays(today, 29) ?? today);
   const dayAfter = addCalendarDays(endDate, 1);
-  const from = toCalendarInstant(`${startDate}T00:00`, timezone);
-  const to = dayAfter && toCalendarInstant(`${dayAfter}T00:00`, timezone);
+  const from = toCalendarInstant(`${startDate}T00:00`, timezone, true);
+  const to = dayAfter && toCalendarInstant(`${dayAfter}T00:00`, timezone, true);
   const validRange = Boolean(from && to && from < to);
-  const [rules, exceptions] = await Promise.all([
+  const [rules, exceptions, tenantExceptions] = await Promise.all([
     getWeeklyRules(tenantId, calendar.id),
     from && to && from < to
       ? getCalendarExceptions(tenantId, calendar.id, from, to)
+      : [],
+    own && from && to && from < to
+      ? getCalendarExceptions(tenantId, base.id, from, to)
       : [],
   ]);
   return {
@@ -86,8 +87,14 @@ async function loadDetails(
     calendar,
     timezone,
     canEdit,
+    userId,
     rules,
-    exceptions,
+    exceptions: [
+      ...exceptions,
+      ...tenantExceptions.filter(({ kind }) => kind === "BLOCK"),
+    ].sort(
+      (first, second) => Date.parse(first.startAt) - Date.parse(second.startAt),
+    ),
     startDate,
     endDate,
     validRange,
@@ -127,6 +134,7 @@ async function CalendarDetails({ params, searchParams }: Props) {
     calendar,
     timezone,
     canEdit,
+    userId,
     rules,
     exceptions,
     startDate,
@@ -183,6 +191,7 @@ async function CalendarDetails({ params, searchParams }: Props) {
             action={updateCalendar.bind(
               null,
               tenantId,
+              userId,
               inherited ? "createCalendar" : "deleteCalendar",
               resource.id,
             )}
@@ -190,11 +199,23 @@ async function CalendarDetails({ params, searchParams }: Props) {
             {inherited ? "Crear calendario propio" : "Volver al horario base"}
           </CalendarButton>
         )}
+        {canEdit && inherited && (
+          <p className="text-sm text-muted">
+            El calendario propio empieza vacío y el recurso deja de heredar el
+            horario base.
+          </p>
+        )}
         {canEditSelected ? (
           <WeeklyEditor
             key={calendar.id}
             initialRules={rules}
-            action={updateCalendar.bind(null, tenantId, "rules", calendar.id)}
+            action={updateCalendar.bind(
+              null,
+              tenantId,
+              userId,
+              "rules",
+              calendar.id,
+            )}
           />
         ) : rules.length ? (
           <ul className="space-y-1 text-sm">
@@ -276,11 +297,12 @@ async function CalendarDetails({ params, searchParams }: Props) {
                     <p className="wrap-break-word">{item.reason}</p>
                   )}
                 </div>
-                {canEditSelected && (
+                {canEditSelected && item.calendarId === calendar.id && (
                   <CalendarButton
                     action={updateCalendar.bind(
                       null,
                       tenantId,
+                      userId,
                       "deleteException",
                       item.id,
                     )}
@@ -300,6 +322,7 @@ async function CalendarDetails({ params, searchParams }: Props) {
             action={updateCalendar.bind(
               null,
               tenantId,
+              userId,
               "createException",
               calendar.id,
             )}

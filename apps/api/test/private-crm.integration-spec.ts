@@ -19,10 +19,13 @@ import {
 } from '@agendoxa/database';
 import {
   agendaViewSchema,
+  availabilityExceptionListSchema,
+  availabilityExceptionSchema,
   bookingDetailSchema,
   bookingEventListSchema,
   bookingPageSchema,
   calendarListSchema,
+  calendarSchema,
   confirmedCrmBookingWithoutDepositSchema,
   freeSlotListSchema,
   rescheduleResultSchema,
@@ -32,7 +35,7 @@ import {
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { hash } from 'bcrypt';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
@@ -78,6 +81,7 @@ function fixture(label: string) {
 
 const a = fixture('crm-a');
 const b = fixture('crm-b');
+const calendarBusiness = fixture('crm-calendar');
 const base = (tenantId: string) => `/api/v1/tenants/${tenantId}`;
 const agendaPath = (data: typeof a) => `${base(data.tenantId)}/agenda`;
 const calendarsPath = (data: typeof a) => `${base(data.tenantId)}/calendars`;
@@ -132,6 +136,7 @@ describe('private CRM routes through the runtime composition', () => {
   let app: INestApplication<App>;
   let sessionA: { Cookie: string; 'X-CSRF-Token': string };
   let sessionB: typeof sessionA;
+  let calendarSession: typeof sessionA;
   let viewerMembership: string;
   const api = () => request(app.getHttpServer());
 
@@ -254,6 +259,7 @@ describe('private CRM routes through the runtime composition', () => {
     const credentialRef = await hash(password, 12);
     await seed(a, credentialRef);
     await seed(b, credentialRef);
+    await seed(calendarBusiness, credentialRef);
     viewerMembership = randomUUID();
     await pool.query(
       `WITH role AS (INSERT INTO roles (tenant_id, name) VALUES ($1, 'Limited') RETURNING id)
@@ -280,6 +286,7 @@ describe('private CRM routes through the runtime composition', () => {
     await app.init();
     sessionA = await login(a.email);
     sessionB = await login(b.email);
+    calendarSession = await login(calendarBusiness.email);
   }, 60_000);
 
   afterAll(async () => {
@@ -574,6 +581,287 @@ describe('private CRM routes through the runtime composition', () => {
         .expect(403);
       expect(limited.body).toMatchObject({ reason: 'missing_permission' });
     }
+  });
+
+  it('reflects CRM calendar edits in free slots and preserves attributed history', async () => {
+    const data = calendarBusiness;
+    const tenant = base(data.tenantId);
+    const get = (path: string) =>
+      api()
+        .get(tenant + path)
+        .set('Cookie', calendarSession.Cookie);
+    const mutate = (
+      method: 'put' | 'post' | 'delete',
+      path: string,
+      key = randomUUID(),
+    ) =>
+      api()
+        [method](tenant + path)
+        .set(calendarSession)
+        .set('Origin', origin)
+        .set('Idempotency-Key', key);
+    const calendarPath = `/resources/${data.resourceId}/calendar`;
+    const ranges = {
+      from: at('08:00').toISOString(),
+      to: at('17:00').toISOString(),
+    };
+    const list = await get('/calendars')
+      .expect(200)
+      .expect('Cache-Control', 'no-store');
+    const [tenantCalendar] = calendarListSchema.parse(list.body).items;
+    expect(tenantCalendar).toMatchObject({ scope: 'TENANT', resourceId: null });
+    const slots = async () => {
+      const result = await get('/free-slots')
+        .query({
+          from: tomorrow,
+          to: tomorrow,
+          resourceId: data.resourceId,
+          serviceId: data.serviceId,
+        })
+        .expect(200);
+      return freeSlotListSchema
+        .parse(result.body)
+        .items.map((slot) => slot.startAt);
+    };
+    expect(await slots()).toContain(at('09:00').toISOString());
+    const requestKey = randomUUID();
+    const created = await mutate('put', calendarPath, requestKey).expect(201);
+    const own = calendarSchema.parse(created.body);
+    expect(own).toMatchObject({
+      scope: 'RESOURCE',
+      resourceId: data.resourceId,
+    });
+    await mutate('put', calendarPath, requestKey).expect(201, created.body);
+    await mutate('put', calendarPath).expect(200, created.body);
+    await mutate(
+      'put',
+      `/resources/${a.resourceId}/calendar`,
+      requestKey,
+    ).expect(409);
+    expect(await slots()).toEqual([]);
+
+    const rulesPath = `/calendars/${own.id}/rules`;
+    await get(rulesPath).expect(200, { rules: [] });
+    const weekday = [
+      'SUNDAY',
+      'MONDAY',
+      'TUESDAY',
+      'WEDNESDAY',
+      'THURSDAY',
+      'FRIDAY',
+      'SATURDAY',
+    ][at('09:00').getUTCDay()];
+    const rules = {
+      rules: [{ weekday, startTime: '10:00', endTime: '24:00' }],
+    };
+    await mutate('put', rulesPath).send(rules).expect(200, rules);
+    await mutate('put', rulesPath)
+      .send({ rules: [...rules.rules, ...rules.rules] })
+      .expect(400);
+    await get(rulesPath).expect(200, rules);
+    expect(await slots()).toContain(at('10:30').toISOString());
+    expect(await slots()).not.toContain(at('10:00').toISOString());
+    const addException = (
+      calendarId: string,
+      kind: 'BLOCK' | 'OPENING',
+      start: string,
+      end: string,
+      key = randomUUID(),
+    ) =>
+      mutate('post', '/availability-exceptions', key).send({
+        calendarId,
+        kind,
+        startAt: at(start).toISOString(),
+        endAt: at(end).toISOString(),
+      });
+    const block = availabilityExceptionSchema.parse(
+      (
+        await addException(
+          tenantCalendar!.id,
+          'BLOCK',
+          '10:30',
+          '11:00',
+        ).expect(201)
+      ).body,
+    );
+    expect(await slots()).not.toContain(at('10:30').toISOString());
+    const exceptionKey = randomUUID();
+    const opening = availabilityExceptionSchema.parse(
+      (
+        await addException(
+          own.id,
+          'OPENING',
+          '09:30',
+          '10:30',
+          exceptionKey,
+        ).expect(201)
+      ).body,
+    );
+    expect(opening.createdByMembershipId).toBe(data.membershipId);
+    await addException(
+      own.id,
+      'OPENING',
+      '09:30',
+      '10:30',
+      exceptionKey,
+    ).expect(201, opening);
+    await addException(
+      own.id,
+      'OPENING',
+      '09:15',
+      '10:30',
+      exceptionKey,
+    ).expect(409);
+    expect(await slots()).toContain(at('09:30').toISOString());
+    await mutate('delete', calendarPath)
+      .expect(409)
+      .expect(({ body }) =>
+        expect(body.reason).toBe('calendar_has_exceptions'),
+      );
+    const removalKey = randomUUID();
+    for (let count = 0; count < 2; count++) {
+      await mutate(
+        'delete',
+        `/availability-exceptions/${opening.id}`,
+        removalKey,
+      )
+        .expect(409)
+        .expect(({ body }) => expect(body.reason).toBe('opening_in_use'));
+    }
+    const unused = availabilityExceptionSchema.parse(
+      (await addException(own.id, 'OPENING', '08:00', '08:30').expect(201))
+        .body,
+    );
+    await mutate('delete', `/availability-exceptions/${unused.id}`).expect(204);
+    const visible = await get('/availability-exceptions')
+      .query({ ...ranges, calendarId: own.id })
+      .expect(200);
+    expect(availabilityExceptionListSchema.parse(visible.body).items).toEqual([
+      opening,
+    ]);
+    const [removed] = await db
+      .select()
+      .from(availabilityExceptions)
+      .where(eq(availabilityExceptions.id, unused.id));
+    expect(removed).toMatchObject({
+      removedByMembershipId: data.membershipId,
+      removedAt: expect.any(Date),
+    });
+    await mutate('delete', `/availability-exceptions/${block.id}`).expect(204);
+    expect(await slots()).toContain(at('10:30').toISOString());
+    const businessOpening = availabilityExceptionSchema.parse(
+      (
+        await addException(
+          tenantCalendar!.id,
+          'OPENING',
+          '09:45',
+          '10:30',
+        ).expect(201)
+      ).body,
+    );
+    await mutate(
+      'delete',
+      `/availability-exceptions/${businessOpening.id}`,
+    ).expect(204);
+    await mutate('put', rulesPath).send({ rules: [] }).expect(200);
+    await get(rulesPath).expect(200, { rules: [] });
+
+    await db
+      .update(slotClaims)
+      .set({ status: 'CLOSED', closedAt: new Date() })
+      .where(eq(slotClaims.bookingId, data.bookingId));
+    const openingPath = `/availability-exceptions/${opening.id}`;
+    await mutate('delete', openingPath).expect(204);
+    await mutate('delete', openingPath).expect(204);
+    const archiveKey = randomUUID();
+    await mutate('delete', calendarPath, archiveKey).expect(204);
+    await mutate('delete', calendarPath, archiveKey).expect(204);
+    await get(rulesPath).expect(404);
+    expect(await slots()).toContain(at('09:00').toISOString());
+    const recreated = calendarSchema.parse(
+      (await mutate('put', calendarPath).expect(201)).body,
+    );
+    expect(recreated.id).not.toBe(own.id);
+    await mutate('delete', calendarPath).expect(204);
+  });
+
+  it('authorizes every calendar route in the real session composition', async () => {
+    const tenant = base(a.tenantId);
+    const [calendar] = await db
+      .select()
+      .from(availabilityCalendars)
+      .where(eq(availabilityCalendars.tenantId, a.tenantId));
+    const rules = `/calendars/${calendar!.id}/rules`;
+    const exceptions = '/availability-exceptions';
+    const resource = `/resources/${a.resourceId}/calendar`;
+    const range = {
+      from: at('08:00').toISOString(),
+      to: at('17:00').toISOString(),
+    };
+    for (const [path, query] of [
+      ['/calendars', {}],
+      [rules, {}],
+      [exceptions, range],
+    ] as const) {
+      await api()
+        .get(tenant + path)
+        .query(query)
+        .expect(401);
+      await api()
+        .get(tenant + path)
+        .query(query)
+        .set('Cookie', sessionB.Cookie)
+        .expect(403);
+    }
+    const key = randomUUID();
+    for (const [method, path] of [
+      ['put', resource],
+      ['delete', resource],
+      ['put', rules],
+      ['post', exceptions],
+      ['delete', `${exceptions}/${randomUUID()}`],
+    ] as const) {
+      const write = () => api()[method](tenant + path);
+      await write()
+        .set('Origin', origin)
+        .set('Idempotency-Key', key)
+        .expect(401);
+      await write()
+        .set(sessionA)
+        .set('Origin', 'http://other.example.test')
+        .set('Idempotency-Key', key)
+        .expect(403)
+        .expect(({ body }) => expect(body.reason).toBe('origin_not_allowed'));
+      await write()
+        .set('Cookie', sessionA.Cookie)
+        .set('Origin', origin)
+        .set('Idempotency-Key', key)
+        .expect(403)
+        .expect(({ body }) => expect(body.reason).toBe('csrf_token_invalid'));
+      await write()
+        .set(sessionB)
+        .set('Origin', origin)
+        .set('Idempotency-Key', key)
+        .expect(403)
+        .expect(({ body }) => expect(body.reason).toBe('missing_permission'));
+      await write().set(sessionA).set('Origin', origin).expect(400);
+    }
+    await api()
+      .get(tenant + exceptions)
+      .query({ ...range, calendarId: randomUUID() })
+      .set('Cookie', sessionA.Cookie)
+      .expect(404);
+    await api()
+      .get(tenant + exceptions)
+      .query({ ...range, unknown: 'value' })
+      .set('Cookie', sessionA.Cookie)
+      .expect(400);
+    await api()
+      .put(tenant + `/resources/${b.resourceId}/calendar`)
+      .set(sessionA)
+      .set('Origin', origin)
+      .set('Idempotency-Key', randomUUID())
+      .expect(404);
   });
 
   it('scopes booking and resource IDs to the tenant selected by membership', async () => {
@@ -927,6 +1215,216 @@ describe('private CRM routes through the runtime composition', () => {
           status === 'ACTIVE' && kind === 'PRIVATE_REMAINDER',
       ),
     ).toHaveLength(2);
+  });
+
+  describe('manual CRM booking', () => {
+    const path = `${base(a.tenantId)}/bookings`;
+    const slot = { serviceId: a.serviceId, resourceId: a.resourceId };
+    const existingCustomer = { customerId: a.customerId };
+
+    it('requires session, Origin, CSRF, bookings.create and a request key', async () => {
+      const body = {
+        ...slot,
+        customer: existingCustomer,
+        startAt: at('09:00').toISOString(),
+      };
+      const submit = () =>
+        api().post(path).set('Idempotency-Key', randomUUID()).send(body);
+      const badOrigin = await submit()
+        .set(sessionA)
+        .set('Origin', 'http://other.example.test')
+        .expect(403);
+      expect(badOrigin.body).toMatchObject({ reason: 'origin_not_allowed' });
+      const anonymous = await submit().set('Origin', origin).expect(401);
+      expect(anonymous.body).toMatchObject({ reason: 'session_required' });
+      const badCsrf = await submit()
+        .set('Cookie', sessionA.Cookie)
+        .set('Origin', origin)
+        .expect(403);
+      expect(badCsrf.body).toMatchObject({ reason: 'csrf_token_invalid' });
+      const denied = await submit()
+        .set(sessionB)
+        .set('Origin', origin)
+        .expect(403);
+      expect(denied.body).toMatchObject({ reason: 'missing_permission' });
+      const key = await api()
+        .post(path)
+        .set(sessionA)
+        .set('Origin', origin)
+        .send(body)
+        .expect(400);
+      expect(key.body).toMatchObject({
+        errors: [{ path: '/Idempotency-Key' }],
+      });
+    });
+
+    it('books an existing customer in the selected tenant and preserves attendee contact', async () => {
+      const body = {
+        ...slot,
+        customer: existingCustomer,
+        attendeeName: 'Acompañante',
+        attendeePhone: '+12025550112',
+        startAt: at('09:00').toISOString(),
+      };
+      const submit = (customer: typeof existingCustomer) =>
+        api()
+          .post(path)
+          .set(sessionA)
+          .set('Origin', origin)
+          .set('Idempotency-Key', randomUUID())
+          .send({ ...body, customer });
+      await submit({ customerId: b.customerId }).expect(404);
+      const response = await submit(existingCustomer)
+        .expect(201)
+        .expect('Cache-Control', 'no-store');
+      expect(bookingDetailSchema.parse(response.body)).toMatchObject({
+        booking: {
+          customer: { id: a.customerId },
+          resource: { id: a.resourceId },
+          status: 'CONFIRMED',
+          origin: 'CRM',
+          attendeeName: body.attendeeName,
+          endAt: at('09:30').toISOString(),
+        },
+        attendeePhone: body.attendeePhone,
+        createdByMembershipId: a.membershipId,
+      });
+    });
+
+    it('uses only bookings.create for a new customer and replays without duplicating it or the booking', async () => {
+      const grant = await pool.query<{
+        role_id: string;
+        permission_id: string;
+      }>(
+        `INSERT INTO role_permissions (tenant_id, role_id, permission_id)
+         SELECT m.tenant_id, m.role_id, p.id FROM tenant_memberships m CROSS JOIN permissions p
+         WHERE m.id = $1 AND p.key = 'bookings.create' RETURNING role_id, permission_id`,
+        [viewerMembership],
+      );
+      expect(grant.rowCount).toBe(1);
+      const body = {
+        ...slot,
+        resourceId: null,
+        customer: {
+          newCustomer: { fullName: 'Cliente OPE 02', phone: '+12025550113' },
+        },
+        startAt: at('11:30').toISOString(),
+      };
+      const bookingKey = randomUUID();
+      const submit = () =>
+        api()
+          .post(path)
+          .set(sessionB)
+          .set('Origin', origin)
+          .set('Idempotency-Key', bookingKey)
+          .send(body);
+      try {
+        const first = bookingDetailSchema.parse(
+          (await submit().expect(201)).body,
+        );
+        expect(first).toMatchObject({
+          booking: {
+            customer: { fullName: body.customer.newCustomer.fullName },
+            resource: { id: a.resourceId },
+            status: 'CONFIRMED',
+            agreedPrice: '2500.00',
+          },
+          createdByMembershipId: viewerMembership,
+        });
+        expect((await submit().expect(201)).body).toEqual(first);
+        const matches = await db
+          .select({ id: customers.id })
+          .from(customers)
+          .where(
+            and(
+              eq(customers.tenantId, a.tenantId),
+              eq(customers.phone, body.customer.newCustomer.phone),
+            ),
+          );
+        expect(matches).toEqual([{ id: first.booking.customer.id }]);
+        const created = await db
+          .select({ id: bookings.id })
+          .from(bookings)
+          .where(
+            and(
+              eq(bookings.tenantId, a.tenantId),
+              eq(bookings.customerId, first.booking.customer.id),
+            ),
+          );
+        expect(created).toEqual([{ id: first.booking.id }]);
+      } finally {
+        const { role_id, permission_id } = grant.rows[0]!;
+        await pool.query(
+          'DELETE FROM role_permissions WHERE tenant_id = $1 AND role_id = $2 AND permission_id = $3',
+          [a.tenantId, role_id, permission_id],
+        );
+      }
+    });
+
+    it('returns phone_already_registered for an existing phone in the tenant', async () => {
+      const phone = '+12025550114';
+      await db
+        .update(customers)
+        .set({ phone })
+        .where(eq(customers.id, b.customerId));
+      const response = await api()
+        .post(`${base(b.tenantId)}/bookings`)
+        .set(sessionB)
+        .set('Origin', origin)
+        .set('Idempotency-Key', randomUUID())
+        .send({
+          customer: { newCustomer: { fullName: 'Teléfono repetido', phone } },
+          serviceId: b.serviceId,
+          resourceId: b.resourceId,
+          startAt: at('09:00').toISOString(),
+        })
+        .expect(409);
+      expect(response.body).toMatchObject({
+        code: 'conflict',
+        reason: 'phone_already_registered',
+      });
+    });
+
+    it('rolls back the new customer when the slot is taken and preserves the reason on retry', async () => {
+      await seedBooking(
+        { ...a, bookingId: randomUUID() },
+        at('10:30'),
+        at('11:00'),
+      );
+      const fullName = 'Cliente revertido';
+      const body = {
+        ...slot,
+        customer: { newCustomer: { fullName } },
+        startAt: at('10:30').toISOString(),
+      };
+      const key = randomUUID();
+      const submit = () =>
+        api()
+          .post(path)
+          .set(sessionA)
+          .set('Origin', origin)
+          .set('Idempotency-Key', key)
+          .send(body);
+      for (const attempt of [
+        await submit().expect(409),
+        await submit().expect(409),
+      ]) {
+        expect(attempt.body).toMatchObject({
+          code: 'conflict',
+          reason: 'slot_unavailable',
+        });
+      }
+      const customer = await db
+        .select({ id: customers.id })
+        .from(customers)
+        .where(
+          and(
+            eq(customers.tenantId, a.tenantId),
+            eq(customers.fullName, fullName),
+          ),
+        );
+      expect(customer).toEqual([]);
+    });
   });
 
   it('rejects a revoked membership with an otherwise valid session', async () => {

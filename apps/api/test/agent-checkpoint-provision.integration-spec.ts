@@ -10,6 +10,10 @@ it('serializes explicit provisioning and restricts the runtime role', async () =
   const fixture = await createAgentCheckpointDatabase();
   const owner = new pg.Pool({ connectionString: fixture.provision });
   const runtime = new pg.Pool({ connectionString: fixture.runtime });
+  // DROP DATABASE ... WITH (FORCE) in teardown may terminate idle clients
+  // (57P01) while the pools are still ending; that is expected cleanup.
+  owner.on('error', () => undefined);
+  runtime.on('error', () => undefined);
   try {
     const lock = await owner.connect();
     try {

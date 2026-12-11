@@ -1,12 +1,24 @@
 import Link from "next/link";
 import { calendarMockEnabled } from "@/lib/api/mock-calendars";
+import {
+  getTenantAccess,
+  isLegacyUnauthenticatedDemo,
+} from "@/lib/api/session";
 
 export default async function SettingsLayout({
   children,
   params,
 }: LayoutProps<"/crm/[tenantId]/settings">) {
-  if (!calendarMockEnabled()) return children;
   const { tenantId } = await params;
+  if (!calendarMockEnabled()) {
+    if (isLegacyUnauthenticatedDemo()) return children;
+    const access = await getTenantAccess(tenantId);
+    if (
+      access.kind !== "ok" ||
+      !access.context.permissions.includes("schedule.view")
+    )
+      return children;
+  }
   const base = `/crm/${tenantId}/settings`;
   return (
     <>

@@ -1,4 +1,6 @@
-import type { TransactionScope } from '../../../../platform/transactions/transaction-runner.js';
+import type { TransactionScope } from '../../../platform/transactions/transaction-runner.js';
+
+export const ACTIVE_SLOT_CLAIMS_READER = Symbol('ACTIVE_SLOT_CLAIMS_READER');
 
 export interface ActiveSlotClaimRange {
   readonly resourceId: string;

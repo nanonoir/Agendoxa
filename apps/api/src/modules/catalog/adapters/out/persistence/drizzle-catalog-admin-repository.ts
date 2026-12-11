@@ -12,7 +12,6 @@ import type {
   UpdateResourceRequest,
   UpdateServiceRequest,
 } from '@agendoxa/shared';
-import { calendarListSchema } from '@agendoxa/shared';
 import { and, asc, eq, gt, inArray, isNull, lt, or } from 'drizzle-orm';
 import { transactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
@@ -137,24 +136,6 @@ export class DrizzleCatalogAdminRepository
         ),
       )
       .orderBy(...resourceOrder);
-  }
-
-  async listCalendars(tenantId: string) {
-    const items = await this.connection.db
-      .select({
-        id: availabilityCalendars.id,
-        scope: availabilityCalendars.scope,
-        resourceId: availabilityCalendars.resourceId,
-      })
-      .from(availabilityCalendars)
-      .where(
-        and(
-          eq(availabilityCalendars.tenantId, tenantId),
-          isNull(availabilityCalendars.archivedAt),
-        ),
-      )
-      .orderBy(asc(availabilityCalendars.scope), asc(availabilityCalendars.id));
-    return calendarListSchema.parse({ items }).items;
   }
 
   async listAgendaExceptions(

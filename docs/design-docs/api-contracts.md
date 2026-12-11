@@ -312,7 +312,7 @@ IAM-04 also uses `409 conflict` for `protected_role`, `role_name_taken`, `member
 | `allocatePayment` | Same as `recordPayment` | Current charge balances and available funds; threshold | `AllocationResult`, assembled from the participants' results | `422 allocation_exceeds_*` |
 | `reversePaymentAllocation` *(2026-11-12, BR-SEN-18)* | `payments`, `bookings`, `notifications` | Allocation is `ACTIVE`; the allocated booking's status and start; whether the remaining valid initial-deposit allocations still reach the threshold. If the booking is `CONFIRMED`, not started and now below it, it returns to `PENDING_PAYMENT_REVIEW` in the same transaction. Invalid verification records the receipt-resend intention, with no independent WhatsApp delivery in the MVP | `AllocationResult`, assembled from the participants' results | `409 allocation_already_reversed`, `state_changed` |
 | `closeSupplementalDepositWithoutCollection` | `bookings`, `payments` | The request is `REQUESTED`: not `MET`, not closed, no evidence in review | `SupplementalDepositClosure` | `409 no_open_supplemental_deposit`, `state_changed` |
-| `deleteAvailabilityException` | `catalog`, `bookings` | Exception exists; an opening is not in use; reevaluation intent recorded in `bookings` | `204` | `409 opening_in_use` |
+| `deleteAvailabilityException` | `catalog`, `bookings` | Exception exists and an opening is not in use. The block-removal reevaluation intent is deferred with the waitlist (G-4) | `204` | `409 opening_in_use` |
 
   Every command also carries the idempotency errors of [API-DM-10](#api-dm-10-state-changing-posts-require-an-idempotency-key) and the permission errors of [API-DM-08](#api-dm-08-permissions-are-checked-per-operation-admin-only-operations-stay-admin-only). Every participant works in the one transaction the coordinator opened; none commits, and a refusal anywhere leaves nothing recorded.
 
@@ -420,9 +420,9 @@ Resource assignment is owned by `bookings` and stored by `tenants` ([§11.2](#11
 | `DELETE /availability-exceptions/{exceptionId}` | `deleteAvailabilityException` | `availability.manage` | Logical removal records the actor and time. Returns `204`, or `409 opening_in_use` when active occupancy on an affected resource overlaps an opening. Removing a block may release capacity to the waitlist |
 | `GET /resources/{resourceId}/windows?from&to` | `getResourceWindows` | `schedule.view` | Effective schedule windows for up to 31 inclusive local dates. Bookings applies occupancy separately ([modules MOD-DM-05](./modules.md#mod-dm-05-catalog-supplies-windows-bookings-finds-free-slots)) |
 
-Tenant blocks apply to all resources. Tenant openings apply only to resources that inherit the tenant calendar. Resource exceptions apply to that resource's calendar. [CAT-02 fixtures for CFG-03 and OPE-01](../../packages/shared/fixtures/catalog-calendars.examples.json)
+Tenant blocks apply to all resources. Tenant openings apply only to resources that inherit the tenant calendar. Resource exceptions apply to that resource's calendar. All writes in this section require an exact Origin, the active session, `X-CSRF-Token` and `Idempotency-Key`. Both PUT and DELETE use the same guarded replay as the creation POST. [CAT-02 fixtures for CFG-03 and OPE-01](../../packages/shared/fixtures/catalog-calendars.examples.json)
 
-For block removal, the target workflow records a range/resource reevaluation intent in `bookings` in the same transaction, even with no earlier booking or round. CAT-02 proposes deferring that intent with the waitlist under G-4, pending team confirmation. The T-6 payloads apply in either case. [Modules §6.3](./modules.md#63-events-and-durable-intents) · [CAT-02 ExecPlan](../exec-plans/active/cat-02-calendars-schedules-exceptions.md)
+Block removal restores capacity where the remaining calendar rules allow it. The range/resource reevaluation intent in `bookings` ships with the waitlist under G-4, as agreed with Nahuel. [Modules §6.3](./modules.md#63-events-and-durable-intents) · [CAT-02 ExecPlan](../exec-plans/active/cat-02-calendars-schedules-exceptions.md)
 
 ### 7.5 `bookings`: free slots, agenda and lifecycle commands
 
