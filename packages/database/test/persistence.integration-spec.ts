@@ -240,7 +240,7 @@ describe('versioned core persistence', () => {
     const result = await pool.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
-    expect(result.rows[0].count).toBe(32);
+    expect(result.rows[0].count).toBe(33);
   });
 
   it('provides a typed Drizzle connection and releases its pool', async () => {
