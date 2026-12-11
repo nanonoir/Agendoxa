@@ -37,6 +37,8 @@ function world() {
     dispatchId: id(8),
     expiresAt: at(10),
     consumed: false,
+    superseded: false,
+    lateAcceptanceId: null,
   };
   const delivery: ConfirmationChallengeDelivery = {
     dispatch: {
@@ -44,7 +46,7 @@ function world() {
       id: id(8),
       messageId: id(9),
       sourceKind: 'AI_REPLY',
-      body: challenge.presentedText,
+      body: challenge.presentedText!,
       dispatchStatus: 'ACCEPTED',
       deliveryContradiction: false,
       providerMessageId: 'provider-challenge',
@@ -77,7 +79,7 @@ function world() {
     challenge: challenge as ConfirmationChallenge | null,
     delivery: delivery as ConfirmationChallengeDelivery | null,
     messages: [reply],
-    currentTerms: 'terms-v1' as string | null,
+    intervening: false,
     now: at(4),
   };
 }
@@ -95,11 +97,10 @@ function service(state: World) {
     {
       listBatchMessages: () => Promise.resolve(state.messages),
       findDelivery: () => Promise.resolve(state.delivery),
+      hasInterveningMessage: () => Promise.resolve(state.intervening),
+      listBatchReplyDispatches: () => Promise.resolve([]),
     },
-    {
-      findInScope: () => Promise.resolve(state.challenge),
-      readCurrentTermsFingerprint: () => Promise.resolve(state.currentTerms),
-    },
+    { findInScope: () => Promise.resolve(state.challenge) },
     () => state.now,
   );
 }
@@ -188,14 +189,14 @@ describe('confirmation reply attribution', () => {
         (s) => challenge(s, { consumed: true }),
       ],
       [
-        'changed terms',
-        'challenge_changed',
-        (s) => (s.currentTerms = 'terms-v2'),
+        'superseded challenge',
+        'challenge_superseded',
+        (s) => challenge(s, { superseded: true }),
       ],
       [
-        'action no longer applicable',
-        'challenge_changed',
-        (s) => (s.currentTerms = null),
+        'challenge never dispatched',
+        'challenge_not_shown',
+        (s) => challenge(s, { dispatchId: null }),
       ],
       ['expired now', 'challenge_expired', (s) => (s.now = at(10))],
       [
@@ -260,9 +261,36 @@ describe('confirmation reply attribution', () => {
         (s) => dispatch(s, { providerMessageId: 'other' }),
       ],
       [
-        'no quote',
+        'no quote after something else was said',
         'reply_not_quoted',
-        (s) => reply(s, { quotedProviderMessageId: null }),
+        (s) => {
+          reply(s, { quotedProviderMessageId: null });
+          s.intervening = true;
+        },
+      ],
+      [
+        'no quote in a batch of two messages',
+        'reply_not_quoted',
+        (s) => {
+          reply(s, { quotedProviderMessageId: null });
+          s.messages.push({ ...s.messages[0]!, id: id(11) });
+          s.batch.messageIds.push(id(11));
+        },
+      ],
+      [
+        'no quote and media instead of text',
+        'reply_not_attributable',
+        (s) =>
+          reply(s, { quotedProviderMessageId: null, contentKind: 'IMAGE' }),
+      ],
+      [
+        'no quote, sent before the challenge',
+        'reply_before_challenge',
+        (s) =>
+          reply(s, {
+            quotedProviderMessageId: null,
+            timelinessInstant: at(0),
+          }),
       ],
       [
         'wrong quote',
@@ -321,6 +349,38 @@ describe('confirmation reply attribution', () => {
     await expect(
       service(state).attributeInScope(scope, request),
     ).resolves.toEqual({ kind: 'refused', reason });
+  });
+
+  it('attributes an unquoted reply that immediately follows the challenge', async () => {
+    const state = world();
+    reply(state, { quotedProviderMessageId: null });
+    await expect(
+      service(state).attributeInScope(scope, request),
+    ).resolves.toMatchObject({ kind: 'attributed', replyMessageId: id(10) });
+  });
+
+  it('keeps a quoted reply attributable after other messages', async () => {
+    const state = world();
+    state.intervening = true;
+    await expect(
+      service(state).attributeInScope(scope, request),
+    ).resolves.toMatchObject({ kind: 'attributed' });
+  });
+
+  it('compares current terms only when the caller supplies them', async () => {
+    const facade = service(world());
+    await expect(
+      facade.attributeInScope(scope, {
+        ...request,
+        currentTermsFingerprint: 'terms-v1',
+      }),
+    ).resolves.toMatchObject({ kind: 'attributed' });
+    await expect(
+      facade.attributeInScope(scope, {
+        ...request,
+        currentTermsFingerprint: 'terms-v2',
+      }),
+    ).resolves.toEqual({ kind: 'refused', reason: 'challenge_changed' });
   });
 
   it('refuses identifiers that are not backend UUIDs', async () => {

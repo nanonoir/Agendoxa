@@ -22,6 +22,10 @@ import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DrizzleChannelConnectionRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-channel-connection.repository.js';
+import { DrizzleConfirmationEvidence } from '../src/modules/messaging/adapters/out/persistence/drizzle-confirmation-evidence.js';
+import { DrizzleConversationArtifactRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-conversation-artifact.repository.js';
+import { DrizzleConversationConfirmationRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-conversation-confirmation.repository.js';
+import { ConversationConfirmationService } from '../src/modules/messaging/application/use-cases/conversation-confirmation.service.js';
 import { DrizzleConversationAdmissionRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-conversation-admission.repository.js';
 import { DrizzleMessagingIntakeRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-messaging-intake.repository.js';
 import { ConversationAdmissionService } from '../src/modules/messaging/application/use-cases/conversation-admission.service.js';
@@ -114,6 +118,13 @@ describe('conversational admission (PostgreSQL 18)', () => {
       connections,
       intake,
       new DrizzleConversationAdmissionRepository(),
+      new ConversationConfirmationService(
+        intake,
+        new DrizzleConversationArtifactRepository(),
+        new DrizzleConversationConfirmationRepository(),
+        new DrizzleConfirmationEvidence(),
+      ),
+      new DrizzleConversationConfirmationRepository(),
     );
   }, 30_000);
 
@@ -232,6 +243,7 @@ describe('conversational admission (PostgreSQL 18)', () => {
   const fresh = {
     kind: 'admitted',
     replayed: false,
+    admissionId: expect.any(String) as string,
     scope: { kind: 'GENERAL' },
   };
   const replay = { ...fresh, replayed: true };
@@ -239,8 +251,9 @@ describe('conversational admission (PostgreSQL 18)', () => {
 
   it('admits once and replays the same identity', async () => {
     const request = await seed();
-    expect(await admit(request)).toEqual(fresh);
-    expect(await admit(request)).toEqual(replay);
+    const first = await admit(request);
+    expect(first).toEqual(fresh);
+    expect(await admit(request)).toEqual({ ...first, replayed: true });
     expect(await stored(request)).toHaveLength(1);
   });
 

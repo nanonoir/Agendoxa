@@ -1,7 +1,6 @@
 // Confirmation reply attribution (AGT-02 Q3, INT-Q-03). Read-only, on the
 // caller's tenant transaction: it takes the conversation lock that admission and
-// takeover take. Anything that cannot be attributed is refused. No composition
-// registers it: the challenge and evidence ports have no persistent adapter.
+// takeover take. Anything that cannot be attributed is refused.
 
 import type { TransactionScope } from '../../../../platform/transactions/transaction-runner.js';
 import type {
@@ -45,11 +44,18 @@ function sameConversation(row: Owned, expected: Owned): boolean {
   );
 }
 
-/** The provider ID and send time of a challenge that reached the customer. */
+interface ShownChallenge {
+  readonly dispatchId: string;
+  readonly messageId: string;
+  readonly providerMessageId: string;
+  readonly sentAt: Date;
+}
+
+/** The identity and send time of a challenge that reached the customer. */
 function shownChallenge(
   delivery: ConfirmationChallengeDelivery | null,
   challenge: ConfirmationChallenge,
-): { readonly providerMessageId: string; readonly sentAt: Date } | null {
+): ShownChallenge | null {
   if (!delivery) return null;
   const { dispatch, message } = delivery;
   if (
@@ -70,6 +76,8 @@ function shownChallenge(
     return null;
   }
   return {
+    dispatchId: dispatch.id,
+    messageId: message.id,
     providerMessageId: dispatch.providerMessageId,
     sentAt: dispatch.submittedAt,
   };
@@ -139,12 +147,14 @@ export class ConfirmationReplyService {
       return refused('action_mismatch');
     }
     if (challenge.consumed) return refused('challenge_consumed');
+    if (challenge.superseded) return refused('challenge_superseded');
     if (
-      (await this.challenges.readCurrentTermsFingerprint(scope, challenge)) !==
-      challenge.termsFingerprint
+      request.currentTermsFingerprint !== undefined &&
+      request.currentTermsFingerprint !== challenge.termsFingerprint
     ) {
       return refused('challenge_changed');
     }
+    if (!challenge.dispatchId) return refused('challenge_not_shown');
 
     const shown = shownChallenge(
       await this.evidence.findDelivery(scope, {
@@ -171,7 +181,18 @@ export class ConfirmationReplyService {
         members.has(message.id) &&
         message.quotedProviderMessageId === shown.providerMessageId,
     );
-    const reply: ConfirmationBatchMessage | undefined = quoting[0];
+    // Without a quote only a lone message that quotes nothing can answer, and
+    // only if nothing else was said since the challenge (checked below).
+    const sole =
+      members.size === 1
+        ? messages.find((message) => members.has(message.id))
+        : undefined;
+    const unquoted = quoting.length === 0;
+    const reply: ConfirmationBatchMessage | undefined = unquoted
+      ? sole?.quotedProviderMessageId === null
+        ? sole
+        : undefined
+      : quoting[0];
     if (!reply) return refused('reply_not_quoted');
     // Until we can attribute context across multiple real messages, don't
     // ignore a second inbound that could contradict the quoted response.
@@ -207,6 +228,22 @@ export class ConfirmationReplyService {
       )
     ) {
       return refused('challenge_expired');
+    }
+
+    if (
+      unquoted &&
+      (await this.evidence.hasInterveningMessage(scope, {
+        tenantId,
+        conversationId,
+        challengeDispatchId: shown.dispatchId,
+        challengeMessageId: shown.messageId,
+        challengeSentAt: shown.sentAt,
+        replyMessageId: reply.id,
+        replySentAt: reply.timelinessInstant,
+        replyReceivedAt: reply.receivedAt,
+      }))
+    ) {
+      return refused('reply_not_quoted');
     }
 
     return {

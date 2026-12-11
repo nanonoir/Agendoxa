@@ -2,11 +2,11 @@
  * Messaging-owned attribution of a customer reply to a confirmation challenge
  * that was already shown (AGT-02 Q3, INT-Q-03).
  *
- * `attributed` means one persisted customer message of the batch explicitly
- * quotes the dispatched challenge in time. It does not say what the message
- * means: the model interprets that text and cannot accredit it. It is not an
- * admission, does not consume the challenge and is not a late acceptance, so no
- * mutation may rely on it alone.
+ * `attributed` means one persisted customer message of the batch answers the
+ * dispatched challenge in time, by quoting it or by being the very next message
+ * of the conversation. It does not say what the message means: `verified` adds
+ * the deterministic consent reading, never a model's. Neither is an admission
+ * nor consumes the challenge, so no mutation may rely on them alone.
  */
 export type ConfirmationCommand =
   'confirmHoldWithoutDeposit' | 'cancelOwnBooking' | 'rescheduleOwnBooking';
@@ -40,6 +40,8 @@ export interface ConfirmationReplyRequest {
   readonly challengeId: string;
   /** The command about to run; it must be the one the challenge asked about. */
   readonly command: ConfirmationCommand;
+  /** Terms in force now, read from their owner. Omitted when not rechecked. */
+  readonly currentTermsFingerprint?: string;
 }
 
 export type ConfirmationReplyRefusal =
@@ -49,6 +51,7 @@ export type ConfirmationReplyRefusal =
   | 'challenge_not_found'
   | 'action_mismatch'
   | 'challenge_consumed'
+  | 'challenge_superseded'
   | 'challenge_changed'
   | 'challenge_expired'
   | 'challenge_not_shown'
@@ -67,3 +70,64 @@ export type ConfirmationReplyAttribution =
       readonly termsFingerprint: string;
     }
   | { readonly kind: 'refused'; readonly reason: ConfirmationReplyRefusal };
+
+export type ConfirmationVerificationRefusal =
+  | ConfirmationReplyRefusal
+  /** The attributed reply is not an explicit, unconditional acceptance. */
+  | 'reply_not_affirmative'
+  | 'late_acceptance_required';
+
+export type ConfirmationVerification =
+  | {
+      readonly kind: 'verified';
+      readonly replyMessageId: string;
+      readonly termsFingerprint: string;
+      readonly lateAccepted: boolean;
+    }
+  | {
+      readonly kind: 'refused';
+      readonly reason: ConfirmationVerificationRefusal;
+    };
+
+export type ConfirmationVerificationRequest = ConfirmationReplyRequest & {
+  /** Required when the confirmation carries a late consequence. */
+  readonly lateAcceptanceId?: string;
+};
+
+export interface IssueConfirmationInput {
+  readonly tenantId: string;
+  readonly connectionId: string;
+  readonly conversationId: string;
+  readonly requesterId: string;
+  readonly batchId: string;
+  readonly confirmationId: string;
+  readonly action: ConfirmationAction;
+  /** Lowercase SHA-256 hex of the terms as asked. */
+  readonly termsFingerprint: string;
+  readonly expiresAt: Date;
+  /** The notice must appear verbatim in the presented text. */
+  readonly lateAcceptance?: {
+    readonly acceptanceId: string;
+    readonly notice: string;
+  };
+}
+
+export interface BindConfirmationPresentationInput {
+  readonly tenantId: string;
+  readonly conversationId: string;
+  readonly batchId: string;
+  readonly confirmationId: string;
+  readonly artifactId: string;
+  /** The stored reply draft, without surrounding whitespace. */
+  readonly presentedText: string;
+}
+
+export interface VerifyOfferShownInput {
+  readonly tenantId: string;
+  readonly connectionId: string;
+  readonly conversationId: string;
+  readonly requesterId: string;
+  readonly currentBatchId: string;
+  readonly offerBatchId: string;
+  readonly artifactId: string;
+}

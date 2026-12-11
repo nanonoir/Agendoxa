@@ -162,6 +162,13 @@
       "when": 1796948239412,
       "tag": "0022_conversation-batch-claims",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796969118083,
+      "tag": "0023_conversation-confirmations",
+      "breakpoints": true
     }
   ]
 }

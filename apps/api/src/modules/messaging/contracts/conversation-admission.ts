@@ -4,7 +4,8 @@
  * Every field is trusted backend input. The caller selects the source messages
  * itself; message text or IDs proposed by the model are never admission input.
  * Source messages record where an intention came from. They are not proof that
- * a customer accepted terms, so commands that need persisted proof are refused.
+ * a customer accepted terms: every command but a hold also consumes a persisted
+ * confirmation the customer answered.
  */
 export interface ConversationAdmissionRequest {
   readonly tenantId: string;
@@ -23,10 +24,24 @@ export interface ConversationAdmissionRequest {
   /** Assigned by the backend and unchanged across replay and restart. */
   readonly operationId: string;
   readonly inputFingerprint: string;
+  /** Required for every command but `createHold`, which refuses it. */
+  readonly confirmation?: {
+    readonly confirmationId: string;
+    /** When given, nothing but the attributed reply. */
+    readonly sourceMessageIds?: readonly string[];
+  };
+  readonly lateAcceptance?: { readonly lateAcceptanceId: string };
+  /** Terms in force now, read from their owner. */
+  readonly currentTermsFingerprint?: string;
 }
 
 export type ConversationAdmissionRefusal =
   | 'proof_required'
+  /** The confirmation or its reply does not accredit this command. */
+  | 'confirmation_invalid'
+  /** Expired, superseded, already consumed or asked under other terms. */
+  | 'confirmation_stale'
+  | 'late_acceptance_required'
   | 'invalid_request'
   | 'unauthorized_connection'
   | 'connection_paused'
@@ -45,6 +60,11 @@ export type ConversationAdmission =
       readonly kind: 'admitted';
       /** True when recovering a stored admission: nothing new was admitted. */
       readonly replayed: boolean;
+      /** Unchanged across replay. */
+      readonly admissionId: string;
+      /** Only for commands admitted against a confirmation. */
+      readonly confirmedTermsFingerprint?: string;
+      readonly lateAccepted?: boolean;
       /** Resource scope of the connection as it is now, never as admitted. */
       readonly scope:
         | { readonly kind: 'GENERAL' }
