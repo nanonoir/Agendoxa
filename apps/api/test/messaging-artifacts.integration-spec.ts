@@ -39,6 +39,7 @@ import {
   ConversationOrchestrationService,
   MessagingArtifactStore,
 } from '../src/workflows/messaging/conversation-orchestration.service.js';
+import { resolvePendingAgentBatch } from '../src/workflows/messaging/resolve-pending-agent-batch.js';
 
 const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
@@ -366,7 +367,7 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
     const restarted = newStore();
     await expect(
       restarted.resolveReplyText({ batch, artifactId: first! }),
-    ).resolves.toContain('recibimos tu mensaje (1)');
+    ).resolves.toBe('Hola, ¿en qué te puedo ayudar?');
     // A different content for the same attempt is refused, not overwritten.
     await expect(
       restarted.prepareDraft(batch, {
@@ -381,7 +382,7 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
     ).resolves.toBeNull();
     const rows = await artifactsOf(batch);
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.content).toContain('recibimos tu mensaje (1)');
+    expect(rows[0]?.content).toBe('Hola, ¿en qué te puedo ayudar?');
   });
 
   it('scopes reads by tenant, conversation, batch, kind and control revision', async () => {
@@ -440,6 +441,21 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
     });
     const draftId = await newStore().prepareDraft(batch, null);
     await expect(batchRow(batch)).resolves.toMatchObject({ status: 'RUNNING' });
+    const resolvePending = resolvePendingAgentBatch(
+      transactions,
+      new DrizzleMessagingIntakeRepository(database.db),
+      newStore(),
+    );
+    const lookup = () =>
+      resolvePending(
+        {
+          tenantId: batch.context.tenantId,
+          conversationId: batch.context.conversationId,
+          batchId: batch.batchId,
+        },
+        new AbortController().signal,
+      );
+    await expect(lookup()).resolves.toEqual(batch);
     await reconcile().run();
     await expect(batchRow(batch)).resolves.toMatchObject({ status: 'READY' });
     const runBatch = vi.fn();
@@ -456,6 +472,12 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
       draftId,
     });
     await expect(artifactsOf(batch)).resolves.toHaveLength(1);
+    await expect(lookup()).resolves.toEqual({ batch, proof: 'terminal' });
+    await database.db
+      .update(conversationBatches)
+      .set({ draftId: randomUUID() })
+      .where(eq(conversationBatches.id, batch.batchId));
+    await expect(lookup()).resolves.toEqual(batch);
   });
 
   it('persists the summary before escalating and recovers it exactly', async () => {

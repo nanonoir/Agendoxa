@@ -24,6 +24,10 @@ export {
 export { MessagingWorkerService } from './application/use-cases/messaging-worker.service.js';
 export * from './application/ports/index.js';
 export * from './application/ports/conversation-artifact.repository.js';
+export {
+  AGENT_HISTORY_READER,
+  type AgentHistoryReader,
+} from './contracts/agent-history.js';
 export { ConversationAdmissionService } from './application/use-cases/conversation-admission.service.js';
 export type {
   ConversationAdmission,

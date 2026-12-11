@@ -1,6 +1,6 @@
 # AGT-04 — Proveedores, costos, seguridad y calificación
 
-**Estado:** F0 aprobado; base `origin/develop` `97c0d0b`. Ninguna credencial, llamada externa ni ejecución paga autorizada por este plan.
+**Estado:** F4/F6 parciales y F7 pendiente; base `origin/develop` `97c0d0b`. Ninguna credencial, llamada externa ni ejecución paga autorizada por este plan.
 
 ## Objetivo y contexto
 
@@ -28,10 +28,15 @@ Completar [#122](https://github.com/nanonoir/Agendoxa/issues/122) con [AGT-01](.
 
 - [x] F0: identificar criterios de #122, límites y gates; no hay evidencia de calificación.
 - [x] Aprobación para ejecutar los cortes locales.
-- [ ] Validar offline; revisar integración; obtener autorizaciones explícitas para calificación paga y WhatsApp manual.
+- [x] Base de F4 (`6d295f4`): puerto propio y política unitaria de reintento por ejecución; sin adaptadores externos instalados ni activados.
+- [x] Corte parcial de F6 (`263aa5c`, `cebbf0f`): 50 escenarios versionados, rúbrica y 7/7 checks offline. Se ejecutan 35 sobre el executor con `ScriptedModel`; no pasan por el grafo de diálogo ni eluden su evidencia. Los 15 restantes esperan sus drivers. El reporte devuelve `incomplete`, sin acreditar selección real ni latencia. Las correcciones de integridad de rúbrica pasaron revisión independiente.
+- [x] Base aislada de presupuesto F6 (`5b91b7a`, `b4380ef`, migración `0020`): reserva, corte, alerta consultable y métricas mensuales con tarifas fixture; 11 pruebas PostgreSQL. Aún no está conectada a llamadas del modelo ni a la entrega de alerta de OPS-03.
+- [ ] F4: adaptadores y prompts versionados, validación de salidas, contador de tokens cualificado, separación de datos ficticios y reales, y reintento conectado al run. Los paquetes de los proveedores no estaban instalados localmente; no se adquirieron en este corte.
+- [ ] F6: conectar reserva/liquidación por intento al modelo y entrega de alertas/consumo a OPS-03. Integrar los 15 escenarios restantes sin falsear la evidencia de owner, ni convertir el límite estimado en una garantía de facturación.
+- [ ] F7: verificar gates, obtener autorizaciones explícitas para calificación paga con Luna y WhatsApp manual; no arrancar el piloto con métricas sin verificar.
 
 Antes de clientes reales: [TD-06/TD-07](../tech-debt-tracker.md) (mitigar o aceptar explícitamente riesgo TD-06; un único ejecutor durable activo y sin solapamiento mientras TD-07 siga abierto), provisión y roles de checkpoints/jobs, evidencia MSG-03/INT-Q-04/05 y controles de activación de MSG-07, política de datos y procedimiento auditado de DAT-01. Coordinar con OPS-03 y DOC-03: el adaptador y los tests se pueden preparar localmente; la incorporación de proveedores externos al stack y el procesamiento real requieren registrar su alcance/decisión transversal y acuerdo de equipo según [DOC-03 §§1 y 6](../../design-docs/governance.md), sin reabrir la elección D6.
 
 No convertir la consulta legal externa en un requisito nuevo: G-3 deja pendiente el registro de la votación del equipo sobre BR-DAT-05/P-32, conserva las obligaciones de privacidad y exige reconocer, registrar y derivar la solicitud de borrado. La ventana de supresión de 30 días no es el plazo de replay comercial de D2.
 
-Validación prevista: tests focalizados, build/lint/tipos al tocar dependencias, pruebas PG18 del presupuesto y de recuperación, evaluación offline y revisión independiente. **Resultado:** pendiente; ninguna evaluación ni prueba de comportamiento ejecutada en F0.
+**Ramas locales:** `feat/122-model-port` (`6d295f4`), `test/122-agent-evaluation` (`263aa5c`, ajuste posterior `cebbf0f`) y `feat/122-tenant-ai-budget` (`5b91b7a`, `b4380ef`). Resultado parcial: 7/7 checks de evaluación offline, 11/11 de presupuesto PostgreSQL y revisiones independientes; sin calificación de las 50 conversaciones, latencia real ni prueba manual. Ver [handoff de la pila](agt-02-authorized-agent-tools.md#handoff-local--11-de-diciembre-de-2026).

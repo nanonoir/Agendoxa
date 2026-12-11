@@ -1,6 +1,6 @@
 # AGT-03a — Consultar y reservar por conversación
 
-**Estado:** F0 aprobado; base `origin/develop` `97c0d0b`. Este plan no declara integración ni habilita tráfico real.
+**Estado:** F1/F3 parciales, con historial autorizado y diálogo local probados; F5/F7 abiertos. Base `origin/develop` `97c0d0b`. No hay reserva conversacional real ni tráfico habilitado.
 
 ## Objetivo y contexto
 
@@ -30,6 +30,11 @@ No extrapolar el flujo sin seña a cobros, comprobantes, preferencias, lista de 
 
 - [x] F0: revisar alcance de #120 y separar los contratos integrados de las capacidades faltantes.
 - [x] Aprobación del plan y actualización Q3/Q4 vía [AGT-02](agt-02-authorized-agent-tools.md).
-- [ ] F1/F3 locales; integración y aceptación real.
+- [x] Base F1 de historial: captura autorizada y estable por lote (`87fd50b`, `a9549e7`, migración `0018`). Si cambia la evidencia de envío o el contenido capturado, falla cerrado, sin reconstrucción silenciosa. Revisión independiente y 3/3 PostgreSQL. El selector de presupuesto conserva lote y referencias imprescindibles sin truncamiento.
+- [x] Candidato del grafo único v3 (`cd81ead`, `3220399`): estado estructurado, espera del caller acotada, exclusividad hasta que termina el I/O y salida cerrada si el replay perdió la evidencia efímera. Los v2 ambiguos no migran a memoria vacía. El cierre del pool espera el drenaje; no se añadió cancelación PostgreSQL anticipada. Antes del piloto falta acreditar el rollout de checkpoints, incluidos el upgrade y la reversión de aplicación.
+- [x] Contexto en composición local (`6d73949`): negocio y fecha/hora en la zona del tenant, historial autorizado y control PostgreSQL para `ScriptedModel`; el contador por bytes es un límite conservador solo local, no evidencia del presupuesto real de 4.000 tokens. Falta el contador cualificado del proveedor y el perfil ampliado.
+- [ ] F1: completar perfil verificable con Clientes/Reservas y las referencias a confirmaciones del dueño. F3/F5: conectar prueba persistida, lifecycle real de HOLD y procedimiento DAT-01 para el reconocimiento, registro y derivación de pedidos de borrado; no implementar supresión automática. F7: validar rollout/reversión de checkpoints y aceptación real.
 
-Validación prevista: pruebas focalizadas del grafo y políticas, regresión de checkpoints en PostgreSQL 18 descartable, `module-graph.spec.ts`, lint, tipos y build según impacto. Las evaluaciones con dobles etiquetan el modo y no acreditan fachadas reales. **Resultado:** pendiente; esta fase solo documenta.
+**Ramas locales:** `feat/120-authorized-context` (`87fd50b`, `a9549e7`), `feat/120-bounded-booking-graph` (`cd81ead`, `3220399`) y `feat/120-messaging-context-runtime` (`6d73949`, `b442cce`, rama de retoma). **Evidencia:** 3/3 del historial PostgreSQL, 2/2 de composición del contexto, regresiones de reloj, evidencia obligatoria y checkpoints; últimos resultados de la pila en el [handoff de AGT-02](agt-02-authorized-agent-tools.md#handoff-local--11-de-diciembre-de-2026). Los dobles no acreditan fachadas reales.
+
+**Presupuesto de entrega:** `cd81ead` y `3220399` son checkpoints locales de implementación y endurecimiento. Su delta conjunto contra el predecesor es de 2.210 líneas manuales: no proponer la rama agregada como un solo PR. Separar una unidad estable de protección de checkpoints/replay antes de entregar el grafo, sin publicar un estado que omita las correcciones.

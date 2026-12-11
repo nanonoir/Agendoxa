@@ -1,6 +1,6 @@
 # AGT-03b — Cancelar y reprogramar por conversación
 
-**Estado:** F0 aprobado; base `origin/develop` `97c0d0b`; sin comandos reales para el agente.
+**Estado:** diálogo F3b con dobles; I10/F5 y aceptación F7 abiertas. Base `origin/develop` `97c0d0b`; sin comandos reales para el agente.
 
 ## Objetivo y contexto
 
@@ -24,6 +24,7 @@ D1/D2 se aplican al cambio igual que a una confirmación: Mensajería acredita r
 
 - [x] F0: contrastar #121, RES-04a y la cobertura simulada de I6–I7.
 - [x] Aprobación y actualización de dependencias.
-- [ ] Diálogo y regresiones focalizadas; integración real y aceptación.
+- [x] Estado de diálogo local (`5866d66`) para seleccionar reservas propias, recordar una preparación de otro lote, exigir destino y aceptación tardía coincidentes, y descartar la preparación al resolver o abandonar. El grafo exige además evidencia del dueño para cancelar o reprogramar; las pruebas con dobles no sustituyen las reglas de Reservas.
+- [ ] Mensajería debe acreditar y consumir una respuesta real y, cuando aplique, `lateAcceptanceId` sobre los términos mostrados. RES-04a debe validar vigencia, alcance de ambos extremos y resultado durable; probar rollback, turno original preservado y recuperación sin efecto/aviso duplicado. No declarar #121 completo con fixtures ni con la frontera provisional.
 
-Validación prevista: tests de herramientas y del grafo, carreras reproducibles en PostgreSQL 18 descartable, conteos de efectos/avisos por `operationId`, lint, tipos y controles de composición afectados. **Resultado:** pendiente; no se ejecutaron pruebas de comportamiento en F0.
+**Rama local:** `feat/121-booking-change-dialogue` (`5866d66`), incluida en la rama de retoma. `b442cce` comprueba que evidencia ausente o rechazada impide llamar a cancelación, y verifica las referencias exactas enviadas al puerto. Pasaron 3/3 del helper y 50 pruebas del corte final de runtime/presentador (incluye las nuevas regresiones, no se suma al total previo). Ver [handoff](agt-02-authorized-agent-tools.md#handoff-local--11-de-diciembre-de-2026).

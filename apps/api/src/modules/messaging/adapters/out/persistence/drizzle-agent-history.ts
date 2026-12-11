@@ -4,6 +4,7 @@ import type { TransactionScope } from '../../../../../platform/transactions/tran
 import type {
   AgentHistoryMessage,
   AgentHistoryQuery,
+  AgentHistoryReader,
 } from '../../../contracts/agent-history.js';
 
 const customerWindowSize = 10;
@@ -25,7 +26,7 @@ const confirmedOutbound = sql`
   )
 `;
 
-export class DrizzleAgentHistory {
+export class DrizzleAgentHistory implements AgentHistoryReader {
   async readInScope(
     scope: TransactionScope,
     input: AgentHistoryQuery,
