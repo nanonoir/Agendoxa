@@ -279,6 +279,31 @@ describe('dialogue model', () => {
     expect(roles).toEqual(['system', 'human', 'system']);
     expect(seen[0]!.messages[1]!.text).toBe(attack);
   });
+
+  it('includes expanded customer profile facts including local last visit date', async () => {
+    const { ask, seen } = scripted('Hola Ana, ¿qué necesitás?');
+    await ask(
+      context({
+        customer: {
+          fullName: 'Ana Pérez',
+          customerSince: '2026-01-15T12:00:00.000Z',
+          completedCount: 4,
+          lastVisitAt: '2026-12-02T01:30:00.000Z', // 2026-12-01 22:30 in Buenos Aires
+          usualService: 'Corte',
+          usualProfessional: 'Martín',
+          upcomingCount: 1,
+        },
+      }),
+    );
+    const ctx = seen[0]!.messages[2]!.text;
+    expect(ctx).toContain('Ana Pérez');
+    expect(ctx).toContain('cliente desde 2026-01-15');
+    expect(ctx).toContain('4 visitas');
+    expect(ctx).toContain('última visita martes 01/12');
+    expect(ctx).toContain('suele pedir Corte');
+    expect(ctx).toContain('suele atenderse con Martín');
+    expect(ctx).toContain('1 turnos próximos');
+  });
 });
 
 describe('dialogue references', () => {

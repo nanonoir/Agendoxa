@@ -13,7 +13,8 @@
 //   fails the batch: no generic text and no escalation without its summary.
 
 import { randomUUID } from 'node:crypto';
-import type { OnModuleInit } from '@nestjs/common';
+import { Logger, type OnModuleInit } from '@nestjs/common';
+import type { CustomerDeletionRequestRecorder } from '../../modules/customers/contracts/customer-deletion-request-recorder.js';
 import type {
   ConversationBatch,
   ConversationRuntimePort,
@@ -214,6 +215,8 @@ export class MessagingArtifactStore
   }
 }
 export class ConversationOrchestrationService implements OnModuleInit {
+  private readonly logger = new Logger('AgentOrchestration');
+
   constructor(
     private readonly worker: PgBossWorkerService | null,
     private readonly transactions: TransactionRunner,
@@ -228,6 +231,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
       'bindDispatchInScope'
     >,
     private readonly notices: Pick<OperationNoticeConnector, 'projectPending'>,
+    private readonly deletionRequests?: CustomerDeletionRequestRecorder,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -248,6 +252,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
     action: ScheduledAction,
   ): Promise<RuntimeOutcome | null> {
     const startNow = this.now();
+    const runStartedAt = performance.now();
 
     // TX1: Claim batch exclusively under tenant + conversation lock (max 1 live run).
     const claimed = await this.transactions.runInTenant(
@@ -490,6 +495,13 @@ export class ConversationOrchestrationService implements OnModuleInit {
           },
         );
         const handoff = handoffOf(artifactText ?? '');
+        if (handoff === HANDOFFS.deletion_requested && this.deletionRequests) {
+          await this.deletionRequests.recordDeletionRequestInScope(scope, {
+            tenantId: action.tenantId,
+            customerId: claimed.runtimeBatch.context.requesterId,
+            now: doneNow,
+          });
+        }
         await this.controls.escalateToHumanInScope(scope, {
           tenantId: action.tenantId,
           connectionId: claimed.runtimeBatch.context.connectionId,
@@ -556,6 +568,20 @@ export class ConversationOrchestrationService implements OnModuleInit {
     // After commit and whatever the outcome: a command may have committed in a
     // run that failed later, or in the one this attempt recovered.
     await this.notices.projectPending(action.tenantId);
+
+    // Per-tenant outcome & handoff metrics (AGT-04 D7): zero customer/batch IDs or text.
+    this.logger.log({
+      event: 'agent_run_outcome',
+      tenantId: action.tenantId,
+      outcome: outcome.kind,
+      ...(outcome.kind === 'handed_off'
+        ? { handoffReason: handoffOf(artifactText ?? '').reason }
+        : {}),
+      ...(outcome.kind === 'failed'
+        ? { failureCode: outcome.failure.code }
+        : {}),
+      latencyMs: Math.round(performance.now() - runStartedAt),
+    });
 
     return outcome;
   }

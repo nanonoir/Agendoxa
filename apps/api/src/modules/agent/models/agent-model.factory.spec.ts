@@ -119,12 +119,15 @@ describe('governed Groq model', () => {
       expect.objectContaining({
         outcome: 'succeeded',
         tool: 'ver_servicios',
+        priceVersion: 'groq-gpt-oss-20b-2026-12',
         inputTokens: 900,
         cachedInputTokens: 700,
         outputTokens: 40,
       }),
     ]);
+    expect(metrics[0]!.estimatedCostMicroUsd).toBeGreaterThan(0);
     expect(JSON.stringify(metrics)).not.toContain('texto-privado');
+    expect(JSON.stringify(metrics)).not.toContain('batch');
     expect(runAttempt.mock.calls[0]![1].maxInputTokens).toBeGreaterThan(900);
   });
 
@@ -169,6 +172,12 @@ describe('governed Groq model', () => {
     });
     await expect(ask()).rejects.toMatchObject({ code: 'budget_exhausted' });
     expect(transport).not.toHaveBeenCalled();
+    expect(metrics).toContainEqual(
+      expect.objectContaining({
+        outcome: 'budget_exhausted',
+        tenantId: TENANT,
+      }),
+    );
   });
 
   it('stops with the run', async () => {

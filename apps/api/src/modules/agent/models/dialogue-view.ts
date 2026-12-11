@@ -72,10 +72,14 @@ export function renderContext(input: ModelInput): string {
       `Fechas: ${upcomingDays(business.localDate)}.`,
     );
   if (customer) {
+    const lastVisit = customer.lastVisitAt
+      ? toLocalMoment(customer.lastVisitAt, business?.timezone ?? 'UTC').day
+      : null;
     const facts = [
       customer.fullName ?? 'nombre sin registrar',
       `cliente desde ${customer.customerSince.slice(0, 10)}`,
       `${customer.completedCount} visitas`,
+      lastVisit && `última visita ${lastVisit}`,
       customer.usualService && `suele pedir ${customer.usualService}`,
       customer.usualProfessional &&
         `suele atenderse con ${customer.usualProfessional}`,
