@@ -120,6 +120,13 @@
       "when": 1796945227564,
       "tag": "0016_crm-booking-permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796945738272,
+      "tag": "0017_conversation-artifacts",
+      "breakpoints": true
     }
   ]
 }

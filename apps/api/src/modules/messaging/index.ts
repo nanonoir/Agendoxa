@@ -23,6 +23,7 @@ export {
 } from './application/use-cases/outbound-dispatch.service.js';
 export { MessagingWorkerService } from './application/use-cases/messaging-worker.service.js';
 export * from './application/ports/index.js';
+export * from './application/ports/conversation-artifact.repository.js';
 export * from './application/ports/channel-connection.repository.js';
 export * from './application/ports/conversations-query.repository.js';
 export * from './application/ports/customer-identity.port.js';

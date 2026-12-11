@@ -42,10 +42,12 @@ import {
 } from '../../modules/catalog/contracts/public-regular-hours.js';
 import { CatalogModule } from '../../modules/catalog/index.js';
 import {
+  CONVERSATION_ARTIFACT_REPOSITORY,
   HandoffControlsService,
   MESSAGING_INTAKE_REPOSITORY,
   MessagingModule,
   OutboundDispatchService,
+  type ConversationArtifactRepository,
   type MessagingIntakeRepository,
 } from '../../modules/messaging/index.js';
 import {
@@ -179,7 +181,11 @@ function buildWiredRuntimeHandle(
     },
     {
       provide: MESSAGING_ARTIFACT_STORE,
-      useFactory: () => new MessagingArtifactStore(),
+      inject: [TRANSACTION_RUNNER, CONVERSATION_ARTIFACT_REPOSITORY],
+      useFactory: (
+        transactions: TransactionRunner,
+        artifacts: ConversationArtifactRepository,
+      ) => new MessagingArtifactStore(transactions, artifacts),
     },
     {
       provide: DRAFT_TEXT_RESOLVER,

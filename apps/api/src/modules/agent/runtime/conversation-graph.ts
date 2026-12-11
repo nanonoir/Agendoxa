@@ -26,15 +26,19 @@ import {
   type ConversationUpdate,
 } from './runtime-state.js';
 
+/**
+ * The owner of drafts and summaries. An id is returned only after its content
+ * is confirmed stored; a replayed step must get the same id back.
+ */
 export interface ArtifactProducer {
   prepareDraft(
     batch: ConversationBatch,
     toolOutcome: DraftToolOutcome | null,
-  ): string | null;
+  ): string | null | Promise<string | null>;
   prepareSummary(
     batch: ConversationBatch,
     cause: 'invalid_response',
-  ): string | null;
+  ): string | null | Promise<string | null>;
 }
 
 export type ConversationControlScope = Readonly<
@@ -126,6 +130,32 @@ export function compileConversationGraph(
     }
   };
 
+  // Runs inside the node that decides a reply or handoff, so a checkpoint never
+  // records that route before the owner confirmed the artifact write.
+  const materialize = async (
+    state: typeof ConversationState.State,
+    context: Record<string, unknown> | undefined,
+    update: ConversationUpdate,
+  ): Promise<ConversationUpdate> => {
+    const { artifacts, batch } = (context ?? {}) as {
+      artifacts?: ArtifactProducer | null;
+      batch?: ConversationBatch;
+    };
+    if (!artifacts || !batch) return update;
+    const stopped = stop(state, context);
+    if (stopped) return { ...update, ...stopped };
+    try {
+      const artifactId =
+        update.route === 'handoff'
+          ? await artifacts.prepareSummary(batch, fallback.failureCode)
+          : await artifacts.prepareDraft(batch, update.toolOutcome ?? null);
+      if (artifactId) return { ...update, artifactId };
+    } catch {
+      // Same safe route as a producer that cannot confirm the write.
+    }
+    return { ...update, route: 'failed', failureCode: 'unavailable' };
+  };
+
   return new StateGraph(ConversationState)
     .addNode('interpret', async (state, runtime) => {
       const signal = runtime.context?.cancel;
@@ -137,15 +167,19 @@ export function compileConversationGraph(
         const turn = await model.interpret(profile, signal);
         const late = stop(state, runtime.context);
         if (late) return late;
-        if (turn.kind === 'reply') return { route: 'reply' };
+        if (turn.kind === 'reply')
+          return materialize(state, runtime.context, { route: 'reply' });
         const parsed = parseToolProposal(turn.proposal);
         return parsed.ok
           ? { route: 'tool', pendingTool: parsed.proposal }
-          : fallback;
+          : materialize(state, runtime.context, fallback);
       } catch (error: unknown) {
         if (error instanceof Error && error.name === 'AbortError')
           return timeout;
-        return stop(state, runtime.context) ?? fallback;
+        return (
+          stop(state, runtime.context) ??
+          materialize(state, runtime.context, fallback)
+        );
       }
     })
     .addNode('tool', async (state, runtime) => {
@@ -190,7 +224,7 @@ export function compileConversationGraph(
         const late = stop(state, runtime.context);
         if (late) return { ...late, pendingTool: null };
         if (result.kind === 'ok') {
-          return {
+          return materialize(state, runtime.context, {
             route: 'reply',
             pendingTool: null,
             toolOutcome: {
@@ -199,7 +233,7 @@ export function compileConversationGraph(
               value: result.value,
             } as DraftToolOutcome,
             toolCalls,
-          };
+          });
         }
         if (
           result.error.reason === 'control_superseded' ||
@@ -223,7 +257,7 @@ export function compileConversationGraph(
             toolCalls,
           };
         }
-        return {
+        return materialize(state, runtime.context, {
           route: 'reply',
           pendingTool: null,
           toolOutcome: {
@@ -235,7 +269,7 @@ export function compileConversationGraph(
               : {}),
           },
           toolCalls,
-        };
+        });
       } catch (error: unknown) {
         if (error instanceof Error && error.name === 'AbortError') {
           return { ...timeout, pendingTool: null };
@@ -267,6 +301,7 @@ export function threadRunConfig(
     batch?: ConversationBatch;
     tools?: CustomerToolExecutor;
     requestId?: string;
+    artifacts?: ArtifactProducer | null;
   },
 ) {
   // Do not abort the graph runner: let the cooperative node write a terminal
@@ -293,6 +328,7 @@ export function initialConversationState(
     pendingTool: null,
     toolOutcome: null,
     toolCalls: 0,
+    artifactId: '',
   };
 }
 
@@ -466,6 +502,7 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
             batch,
             tools: this.options.tools,
             requestId: randomUUID(),
+            artifacts: this.options.artifacts,
           }),
           ...(mode === 'new' && this.options.interruptBeforeTool
             ? { interruptBefore: ['tool'] }
@@ -477,25 +514,14 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
       if (cancel.aborted || this.now() >= deadlineMs) return failed('timeout');
       if (state.route === 'failed')
         return failed(state.failureCode || 'unavailable');
-      if (state.route === 'reply') {
-        const draftId = this.options.artifacts?.prepareDraft(
-          batch,
-          state.toolOutcome ?? null,
-        );
-        if (draftId)
-          return {
-            kind: 'reply_prepared',
-            draftId,
-            sourceMessageIds: [...batch.context.sourceMessageIds],
-          };
-      }
-      if (state.route === 'handoff') {
-        const summaryId = this.options.artifacts?.prepareSummary(
-          batch,
-          fallback.failureCode,
-        );
-        if (summaryId) return { kind: 'handed_off', summaryId };
-      }
+      if (state.route === 'reply' && state.artifactId)
+        return {
+          kind: 'reply_prepared',
+          draftId: state.artifactId,
+          sourceMessageIds: [...batch.context.sourceMessageIds],
+        };
+      if (state.route === 'handoff' && state.artifactId)
+        return { kind: 'handed_off', summaryId: state.artifactId };
       return failed('unavailable');
     } catch {
       return failed('unavailable');

@@ -85,6 +85,11 @@ export const conversationBatchStatus = pgEnum('conversation_batch_status', [
   'FAILED',
 ]);
 
+export const conversationArtifactKind = pgEnum('conversation_artifact_kind', [
+  'REPLY_DRAFT',
+  'HANDOFF_SUMMARY',
+]);
+
 export const outboundSourceKind = pgEnum('outbound_source_kind', [
   'AI_REPLY',
   'CRM_MANUAL',
@@ -440,6 +445,11 @@ export const conversationBatches = pgTable(
       t.conversationId,
       t.inboundGeneration,
     ),
+    unique('conversation_batches_tenant_conv_id_key').on(
+      t.tenantId,
+      t.conversationId,
+      t.id,
+    ),
     index('conversation_batches_tenant_conv_status_idx').on(
       t.tenantId,
       t.conversationId,
@@ -455,6 +465,52 @@ export const conversationBatches = pgTable(
       columns: [t.tenantId, t.conversationId],
       foreignColumns: [conversations.tenantId, conversations.id],
     }).onDelete('restrict'),
+  ],
+);
+
+/**
+ * Prepared reply drafts and handoff summaries (AGT-02 I11), independent of the
+ * agent checkpoint saver. One immutable row per attempt key: a replay reads it
+ * back and never overwrites it.
+ */
+export const conversationArtifacts = pgTable(
+  'conversation_artifacts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    conversationId: uuid('conversation_id').notNull(),
+    batchId: uuid('batch_id').notNull(),
+    kind: conversationArtifactKind('kind').notNull(),
+    controlRevision: text('control_revision').notNull(),
+    batchFingerprint: text('batch_fingerprint').notNull(),
+    content: text('content').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique('conversation_artifacts_attempt_key').on(
+      t.tenantId,
+      t.conversationId,
+      t.batchId,
+      t.kind,
+      t.controlRevision,
+    ),
+    foreignKey({
+      name: 'conversation_artifacts_batch_same_conv_fk',
+      columns: [t.tenantId, t.conversationId, t.batchId],
+      foreignColumns: [
+        conversationBatches.tenantId,
+        conversationBatches.conversationId,
+        conversationBatches.id,
+      ],
+    }).onDelete('restrict'),
+    check(
+      'conversation_artifacts_content_bounded',
+      sql`length(trim(${t.content})) > 0 AND length(${t.content}) <= 4096`,
+    ),
   ],
 );
 

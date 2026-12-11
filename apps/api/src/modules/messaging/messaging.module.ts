@@ -33,6 +33,7 @@ import {
 } from './adapters/in/http/messaging-request-context.js';
 import { PublicWhatsappLinksController } from './adapters/in/http/public-whatsapp-links.controller.js';
 import { WahaWebhookController } from './adapters/in/http/waha-webhook.controller.js';
+import { DrizzleConversationArtifactRepository } from './adapters/out/persistence/drizzle-conversation-artifact.repository.js';
 import { DrizzleChannelConnectionRepository } from './adapters/out/persistence/drizzle-channel-connection.repository.js';
 import { DrizzleConversationsQueryRepository } from './adapters/out/persistence/drizzle-conversations-query.repository.js';
 import { DrizzleCustomerIdentityAdapter } from './adapters/out/persistence/drizzle-customer-identity.adapter.js';
@@ -55,6 +56,7 @@ import {
   CHANNEL_CONNECTION_REPOSITORY,
   type ChannelConnectionRepository,
 } from './application/ports/channel-connection.repository.js';
+import { CONVERSATION_ARTIFACT_REPOSITORY } from './application/ports/conversation-artifact.repository.js';
 import {
   CONVERSATIONS_QUERY_REPOSITORY,
   type ConversationsQueryRepository,
@@ -180,6 +182,10 @@ function buildOptionalWahaBundle(
       inject: [DATABASE_CONNECTION],
       useFactory: (connection: DatabaseConnection) =>
         new DrizzleMessagingIntakeRepository(connection.db),
+    },
+    {
+      provide: CONVERSATION_ARTIFACT_REPOSITORY,
+      useFactory: () => new DrizzleConversationArtifactRepository(),
     },
     {
       provide: CUSTOMER_IDENTITY_PORT,
@@ -403,6 +409,7 @@ function buildOptionalWahaBundle(
     CHANNEL_CONNECTION_REPOSITORY,
     CONVERSATIONS_QUERY_REPOSITORY,
     MESSAGING_INTAKE_REPOSITORY,
+    CONVERSATION_ARTIFACT_REPOSITORY,
     CUSTOMER_IDENTITY_PORT,
     CREDENTIAL_CIPHER,
     MESSAGING_AUDIT_WRITER,
