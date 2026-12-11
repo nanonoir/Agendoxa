@@ -1,0 +1,1 @@
+ALTER TABLE "conversation_batches" ADD COLUMN "claim_id" uuid;

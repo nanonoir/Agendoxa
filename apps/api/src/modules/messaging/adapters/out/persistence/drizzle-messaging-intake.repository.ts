@@ -118,6 +118,7 @@ function mapBatch(
     controlRevision: row.controlRevision,
     messageIds: Array.isArray(row.messageIds) ? row.messageIds : [],
     status: row.status,
+    claimId: row.claimId,
     draftId: row.draftId,
     draftText: row.draftText,
     summaryId: row.summaryId,
@@ -674,6 +675,7 @@ export class DrizzleMessagingIntakeRepository
     batchId: string,
     patch: {
       readonly status: ConversationBatchRecord['status'];
+      readonly claimId?: string;
       readonly draftId?: string | null;
       readonly draftText?: string | null;
       readonly summaryId?: string | null;
@@ -684,6 +686,7 @@ export class DrizzleMessagingIntakeRepository
     const tx = tenantTransactionOf(scope, tenantId);
     const updates: Partial<typeof conversationBatches.$inferInsert> = {
       status: patch.status,
+      claimId: patch.status === 'RUNNING' ? patch.claimId : null,
       updatedAt: patch.now,
     };
     if (patch.draftId !== undefined) updates.draftId = patch.draftId;
@@ -1332,6 +1335,7 @@ export class DrizzleMessagingIntakeRepository
         tenantId: conversationBatches.tenantId,
         conversationId: conversationBatches.conversationId,
         batchId: conversationBatches.id,
+        claimId: conversationBatches.claimId,
       })
       .from(conversationBatches)
       .where(

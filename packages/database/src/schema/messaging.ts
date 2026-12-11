@@ -427,6 +427,7 @@ export const conversationBatches = pgTable(
     controlRevision: text('control_revision').notNull(),
     messageIds: jsonb('message_ids').$type<string[]>().notNull(),
     status: conversationBatchStatus('status').notNull().default('READY'),
+    claimId: uuid('claim_id'),
     draftId: uuid('draft_id'),
     draftText: text('draft_text'),
     summaryId: uuid('summary_id'),

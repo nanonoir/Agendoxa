@@ -31,6 +31,7 @@ import { DrizzleConversationArtifactRepository } from '../src/modules/messaging/
 import { DrizzleMessagingIntakeRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-messaging-intake.repository.js';
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
 import type { HandoffControlsService } from '../src/modules/messaging/application/use-cases/handoff-controls.service.js';
+import { MessagingWorkerService } from '../src/modules/messaging/application/use-cases/messaging-worker.service.js';
 import type { OutboundDispatchService } from '../src/modules/messaging/application/use-cases/outbound-dispatch.service.js';
 import { createScheduledAction } from '../src/platform/jobs/index.js';
 import { DrizzleTransactionRunner } from '../src/platform/transactions/drizzle-transaction-runner.js';
@@ -209,6 +210,150 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
     return { run, enqueueAiReplyInScope, escalateToHumanInScope };
   }
 
+  function reconcile() {
+    const enqueue = vi.fn(() =>
+      Promise.resolve({ kind: 'already_scheduled' } as const),
+    );
+    const worker = new MessagingWorkerService(
+      null,
+      transactions,
+      new DrizzleMessagingIntakeRepository(database.db),
+      { enqueue, cancel: vi.fn() },
+      {} as OutboundDispatchService,
+      { record: vi.fn() },
+      () => new Date(Date.now() + 121_000),
+    );
+    return { run: () => worker.reconcileDue(), enqueue };
+  }
+
+  function signal() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+
+  it('fences an old finalizer while a recovered claim of the same batch is running', async () => {
+    const batch = await seedBatch();
+    const oldStarted = signal();
+    const newStarted = signal();
+    const oldRelease = signal();
+    const newRelease = signal();
+    const prepare = async (input: ConversationBatch) => {
+      const draftId = await newStore().prepareDraft(input, null);
+      return {
+        kind: 'reply_prepared' as const,
+        draftId: draftId!,
+        sourceMessageIds: [...input.messageIds],
+      };
+    };
+    const old = orchestrate({
+      runBatch: async (input) => {
+        oldStarted.resolve();
+        await oldRelease.promise;
+        return prepare(input);
+      },
+    });
+    const recovered = orchestrate({
+      runBatch: async (input) => {
+        newStarted.resolve();
+        await newRelease.promise;
+        return prepare(input);
+      },
+    });
+    const oldRun = old.run(batch);
+    try {
+      await Promise.race([oldStarted.promise, oldRun]);
+      const first = await batchRow(batch);
+      expect(first?.claimId).toEqual(expect.any(String));
+      await reconcile().run();
+      const recoveredRun = recovered.run(batch);
+      try {
+        await Promise.race([newStarted.promise, recoveredRun]);
+        const second = await batchRow(batch);
+        expect(second?.claimId).toEqual(expect.any(String));
+        expect(second?.claimId).not.toBe(first?.claimId);
+        oldRelease.resolve();
+        await expect(oldRun).resolves.toEqual({ kind: 'superseded' });
+        await expect(batchRow(batch)).resolves.toMatchObject({
+          status: 'RUNNING',
+          claimId: second?.claimId,
+        });
+      } finally {
+        newRelease.resolve();
+        await expect(recoveredRun).resolves.toMatchObject({
+          kind: 'reply_prepared',
+        });
+      }
+    } finally {
+      oldRelease.resolve();
+      await oldRun;
+    }
+    expect(old.enqueueAiReplyInScope).not.toHaveBeenCalled();
+    expect(recovered.enqueueAiReplyInScope).toHaveBeenCalledOnce();
+  });
+
+  it.each(['before recovery', 'after recovery'])(
+    'never reauthorizes a batch stranded after TX1 if takeover and handback occur %s',
+    async (timing) => {
+      const batch = await seedBatch();
+      // Simulate a crash immediately after committing TX1, with no artifact.
+      await transactions.runInTenant(batch.context.tenantId, async (scope) => {
+        const intake = new DrizzleMessagingIntakeRepository(database.db);
+        const { tenantId, conversationId } = batch.context;
+        await intake.findConversationForUpdate(scope, tenantId, conversationId);
+        const now = new Date();
+        await intake.updateBatchStatus(scope, tenantId, batch.batchId, {
+          status: 'RUNNING',
+          claimId: randomUUID(),
+          now,
+        });
+        await intake.updateConversationState(scope, tenantId, conversationId, {
+          activeBatchId: batch.batchId,
+          now,
+        });
+      });
+      const recovery = reconcile();
+      if (timing === 'after recovery') await recovery.run();
+      const conversation = eq(conversations.id, batch.context.conversationId);
+      await database.db
+        .update(conversations)
+        .set({
+          controlRevision: 2,
+          controlMode: 'HUMAN',
+          handoffKind: 'TIMED',
+          handoffExpiresAt: new Date(Date.now() + 900_000),
+        })
+        .where(conversation);
+      await database.db
+        .update(conversations)
+        .set({
+          controlRevision: 3,
+          controlMode: 'AI',
+          handoffKind: 'NONE',
+          handoffExpiresAt: null,
+        })
+        .where(conversation);
+      if (timing === 'before recovery') {
+        await recovery.run();
+        expect(recovery.enqueue).not.toHaveBeenCalled();
+      }
+      const runBatch = vi.fn();
+      const recovered = orchestrate({ runBatch });
+      await expect(recovered.run(batch)).resolves.toBeNull();
+      expect(runBatch).not.toHaveBeenCalled();
+      expect(recovered.enqueueAiReplyInScope).not.toHaveBeenCalled();
+      expect(recovered.escalateToHumanInScope).not.toHaveBeenCalled();
+      await expect(artifactsOf(batch)).resolves.toHaveLength(0);
+      await expect(batchRow(batch)).resolves.toMatchObject({
+        status: 'SUPERSEDED',
+        controlRevision: 'rev-1',
+        claimId: null,
+      });
+    },
+  );
+
   it('returns the same stored content to concurrent and later attempts and never overwrites it', async () => {
     const batch = await seedBatch();
     const [first, second] = await Promise.all([
@@ -315,6 +460,33 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
       expect.anything(),
       expect.objectContaining({ summary: summary?.content }),
     );
+  });
+
+  it('does not let an old summary replace a concurrent human takeover', async () => {
+    const batch = await seedBatch();
+    const { run, escalateToHumanInScope } = orchestrate({
+      runBatch: async () => {
+        const summaryId = await newStore().prepareSummary(
+          batch,
+          'invalid_response',
+        );
+        await database.db
+          .update(conversations)
+          .set({
+            controlRevision: 2,
+            controlMode: 'HUMAN',
+            handoffKind: 'TIMED',
+            handoffExpiresAt: new Date(Date.now() + 900_000),
+          })
+          .where(eq(conversations.id, batch.context.conversationId));
+        return { kind: 'handed_off', summaryId: summaryId! };
+      },
+    });
+    await expect(run(batch)).resolves.toEqual({ kind: 'superseded' });
+    await expect(batchRow(batch)).resolves.toMatchObject({
+      status: 'SUPERSEDED',
+    });
+    expect(escalateToHumanInScope).not.toHaveBeenCalled();
   });
 
   it.each(['reply_prepared', 'handed_off'] as const)(

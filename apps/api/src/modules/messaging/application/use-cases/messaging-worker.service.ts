@@ -321,7 +321,11 @@ export class MessagingWorkerService
           target.tenantId,
           target.batchId,
         );
-        if (!conversation || !batch || batch.status !== 'RUNNING') {
+        if (
+          !conversation ||
+          batch?.status !== 'RUNNING' ||
+          batch.claimId !== target.claimId
+        ) {
           return;
         }
         if (conversation.activeBatchId === batch.id) {
@@ -332,10 +336,13 @@ export class MessagingWorkerService
             { activeBatchId: null, now },
           );
         }
+        const revisionMatches =
+          batch.controlRevision === `rev-${conversation.controlRevision}`;
         await this.intake.updateBatchStatus(scope, target.tenantId, batch.id, {
-          status: 'READY',
+          status: revisionMatches ? 'READY' : 'SUPERSEDED',
           now,
         });
+        if (!revisionMatches) return;
         await this.scheduler.enqueue(
           scope,
           createScheduledAction({

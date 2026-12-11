@@ -77,6 +77,7 @@ export interface ConversationBatchRecord {
   readonly messageIds: readonly string[];
   readonly status:
     'READY' | 'RUNNING' | 'COMPLETED' | 'SUPERSEDED' | 'HANDED_OFF' | 'FAILED';
+  readonly claimId: string | null;
   readonly draftId: string | null;
   readonly draftText: string | null;
   readonly summaryId: string | null;
@@ -156,6 +157,7 @@ export interface DueBatchRecoveryTarget {
   readonly tenantId: string;
   readonly conversationId: string;
   readonly batchId: string;
+  readonly claimId: string | null;
 }
 
 export interface MessagingIntakeRepository {
@@ -300,6 +302,7 @@ export interface MessagingIntakeRepository {
     batchId: string,
     patch: {
       readonly status: ConversationBatchRecord['status'];
+      readonly claimId?: string;
       readonly draftId?: string | null;
       readonly draftText?: string | null;
       readonly summaryId?: string | null;
