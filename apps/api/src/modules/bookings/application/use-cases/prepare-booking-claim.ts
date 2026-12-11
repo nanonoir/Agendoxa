@@ -19,7 +19,7 @@ import {
   minutesToMilliseconds,
   bookingTimingRefusal,
 } from '../../domain/free-slots.js';
-import type { ActiveSlotClaimsReader } from '../ports/active-slot-claims-reader.js';
+import type { ActiveSlotClaimsReader } from '../../contracts/active-slot-claims-reader.js';
 import type { BookingCreationRepository } from '../ports/booking-creation-repository.js';
 import { resolveResourceSelectionScope } from '../resource-selection-scope.js';
 

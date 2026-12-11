@@ -23,6 +23,27 @@ function Feedback({ result }: { result: CalendarResult | null }) {
   );
 }
 
+function useCalendarAction(action: CalendarAction) {
+  const attempt = useRef<{ signature: string; key: string } | null>(null);
+  return useActionState<CalendarResult | null, FormData>(
+    async (previous, values) => {
+      const signature = JSON.stringify(
+        [...values.entries()].filter(([key]) => !key.startsWith("$ACTION_")),
+      );
+      const key =
+        attempt.current?.signature === signature
+          ? attempt.current.key
+          : crypto.randomUUID();
+      attempt.current = { signature, key };
+      values.set("requestKey", key);
+      const result = await action(previous, values);
+      if (!result.retry) attempt.current = null;
+      return result;
+    },
+    null,
+  );
+}
+
 export function CalendarButton({
   action,
   children,
@@ -32,7 +53,7 @@ export function CalendarButton({
   children: ReactNode;
   label?: string;
 }) {
-  const [result, submit, pending] = useActionState(action, null);
+  const [result, submit, pending] = useCalendarAction(action);
   return (
     <form action={submit} className="space-y-2">
       <button
@@ -55,7 +76,7 @@ export function WeeklyEditor({
   action: CalendarAction;
   initialRules: WeeklyRule[];
 }) {
-  const [result, submit, pending] = useActionState(action, null);
+  const [result, submit, pending] = useCalendarAction(action);
   const [rows, setRows] = useState(() =>
     initialRules.map((rule, id) => ({ ...rule, id })),
   );
@@ -117,8 +138,9 @@ export function WeeklyEditor({
             <label className={inputLabel}>
               Fin
               <input
-                type="time"
                 name="endTime"
+                placeholder="HH:MM"
+                pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00"
                 className={input}
                 required
                 value={row.endTime}
@@ -163,33 +185,21 @@ export function WeeklyEditor({
 }
 
 export function ExceptionEditor({ action }: { action: CalendarAction }) {
-  const attempt = useRef<{ signature: string; key: string } | null>(null);
   const [draft, setDraft] = useState({
     kind: "BLOCK",
     start: "",
     end: "",
     reason: "",
   });
-  const [result, submit, pending] = useActionState<
-    CalendarResult | null,
-    FormData
-  >(async (previous, values) => {
-    const signature = JSON.stringify(
-      [...values.entries()].filter(([key]) => !key.startsWith("$ACTION_")),
-    );
-    const key =
-      attempt.current?.signature === signature
-        ? attempt.current.key
-        : crypto.randomUUID();
-    attempt.current = { signature, key };
-    values.set("requestKey", key);
-    const next = await action(previous, values);
-    if (next.kind === "success") {
-      attempt.current = null;
-      setDraft({ kind: "BLOCK", start: "", end: "", reason: "" });
-    }
-    return next;
-  }, null);
+  const [result, submit, pending] = useCalendarAction(
+    async (previous, values) => {
+      const next = await action(previous, values);
+      if (next.kind === "success") {
+        setDraft({ kind: "BLOCK", start: "", end: "", reason: "" });
+      }
+      return next;
+    },
+  );
 
   return (
     <form action={submit} className="space-y-3 border-t border-border pt-4">

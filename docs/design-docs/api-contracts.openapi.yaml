@@ -1301,6 +1301,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
           description: The resource already had a calendar.
@@ -1320,6 +1321,8 @@ paths:
               examples:
                 created:
                   $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/customCalendar'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1339,9 +1342,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '204':
-          description: Resource inherits again. Its previous weekly rules were removed if it had a custom calendar.
+          description: Resource inherits again. Its previous calendar and rules are archived from active use.
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1349,7 +1355,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The calendar still has active exceptions or the resource is temporarily busy.
+          description: The calendar still has active exceptions, the idempotency key conflicts, or the resource is temporarily busy.
           content:
             application/problem+json:
               schema:
@@ -1397,6 +1403,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/CalendarId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1416,7 +1423,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/WeeklyRules'
         '400':
-          description: Invalid weekly rules, including overlapping ranges on the same weekday.
+          description: Invalid idempotency key or weekly rules, including overlapping ranges on the same weekday.
           content:
             application/problem+json:
               schema:
@@ -1546,9 +1553,12 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/Uuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '204':
           description: Removed or already removed within the tenant.
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1556,7 +1566,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Active occupancy overlaps the opening or the guarded write is temporarily busy.
+          description: Active occupancy overlaps the opening, the idempotency key conflicts, or the guarded write is temporarily busy.
           content:
             application/problem+json:
               schema:

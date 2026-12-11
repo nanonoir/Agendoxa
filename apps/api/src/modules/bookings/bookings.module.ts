@@ -42,6 +42,7 @@ import { PrepareBookingClaim } from './application/use-cases/prepare-booking-cla
 import { ReadAvailability } from './application/use-cases/read-availability.js';
 import { ReadBookings } from './application/use-cases/read-bookings.js';
 import { AVAILABILITY_READER } from './contracts/availability-reader.js';
+import { ACTIVE_SLOT_CLAIMS_READER } from './contracts/active-slot-claims-reader.js';
 import { BOOKING_CLAIM_PREPARER } from './contracts/booking-claim-preparer.js';
 import {
   BOOKING_NO_SHOW_COUNTS,
@@ -60,6 +61,10 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
   imports: [CatalogModule, DatabaseModule, TenantsModule],
   providers: [
     DrizzleActiveSlotClaimsReader,
+    {
+      provide: ACTIVE_SLOT_CLAIMS_READER,
+      useExisting: DrizzleActiveSlotClaimsReader,
+    },
     {
       provide: AVAILABILITY_READER,
       useFactory: (
@@ -164,6 +169,7 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
     },
   ],
   exports: [
+    ACTIVE_SLOT_CLAIMS_READER,
     BOOKING_OPERATION_STORE,
     PENDING_BOOKING_NOTICES,
     AVAILABILITY_READER,

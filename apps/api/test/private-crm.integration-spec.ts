@@ -18,9 +18,13 @@ import {
   users,
 } from '@agendoxa/database';
 import {
+  availabilityExceptionListSchema,
+  availabilityExceptionSchema,
   bookingDetailSchema,
   bookingEventListSchema,
   bookingPageSchema,
+  calendarListSchema,
+  calendarSchema,
   confirmedCrmBookingWithoutDepositSchema,
   freeSlotListSchema,
   rescheduleResultSchema,
@@ -76,6 +80,7 @@ function fixture(label: string) {
 
 const a = fixture('crm-a');
 const b = fixture('crm-b');
+const calendarBusiness = fixture('crm-calendar');
 const base = (tenantId: string) => `/api/v1/tenants/${tenantId}`;
 const detail = (data: typeof a) =>
   `${base(data.tenantId)}/bookings/${data.bookingId}`;
@@ -126,6 +131,7 @@ describe('private CRM routes through the runtime composition', () => {
   let app: INestApplication<App>;
   let sessionA: { Cookie: string; 'X-CSRF-Token': string };
   let sessionB: typeof sessionA;
+  let calendarSession: typeof sessionA;
   let viewerMembership: string;
   const api = () => request(app.getHttpServer());
 
@@ -248,6 +254,7 @@ describe('private CRM routes through the runtime composition', () => {
     const credentialRef = await hash(password, 12);
     await seed(a, credentialRef);
     await seed(b, credentialRef);
+    await seed(calendarBusiness, credentialRef);
     viewerMembership = randomUUID();
     await pool.query(
       `WITH role AS (INSERT INTO roles (tenant_id, name) VALUES ($1, 'Limited') RETURNING id)
@@ -274,6 +281,7 @@ describe('private CRM routes through the runtime composition', () => {
     await app.init();
     sessionA = await login(a.email);
     sessionB = await login(b.email);
+    calendarSession = await login(calendarBusiness.email);
   }, 60_000);
 
   afterAll(async () => {
@@ -344,6 +352,287 @@ describe('private CRM routes through the runtime composition', () => {
         .expect(403);
       expect(limited.body).toMatchObject({ reason: 'missing_permission' });
     }
+  });
+
+  it('reflects CRM calendar edits in free slots and preserves attributed history', async () => {
+    const data = calendarBusiness;
+    const tenant = base(data.tenantId);
+    const get = (path: string) =>
+      api()
+        .get(tenant + path)
+        .set('Cookie', calendarSession.Cookie);
+    const mutate = (
+      method: 'put' | 'post' | 'delete',
+      path: string,
+      key = randomUUID(),
+    ) =>
+      api()
+        [method](tenant + path)
+        .set(calendarSession)
+        .set('Origin', origin)
+        .set('Idempotency-Key', key);
+    const calendarPath = `/resources/${data.resourceId}/calendar`;
+    const ranges = {
+      from: at('08:00').toISOString(),
+      to: at('17:00').toISOString(),
+    };
+    const list = await get('/calendars')
+      .expect(200)
+      .expect('Cache-Control', 'no-store');
+    const [tenantCalendar] = calendarListSchema.parse(list.body).items;
+    expect(tenantCalendar).toMatchObject({ scope: 'TENANT', resourceId: null });
+    const slots = async () => {
+      const result = await get('/free-slots')
+        .query({
+          from: tomorrow,
+          to: tomorrow,
+          resourceId: data.resourceId,
+          serviceId: data.serviceId,
+        })
+        .expect(200);
+      return freeSlotListSchema
+        .parse(result.body)
+        .items.map((slot) => slot.startAt);
+    };
+    expect(await slots()).toContain(at('09:00').toISOString());
+    const requestKey = randomUUID();
+    const created = await mutate('put', calendarPath, requestKey).expect(201);
+    const own = calendarSchema.parse(created.body);
+    expect(own).toMatchObject({
+      scope: 'RESOURCE',
+      resourceId: data.resourceId,
+    });
+    await mutate('put', calendarPath, requestKey).expect(201, created.body);
+    await mutate('put', calendarPath).expect(200, created.body);
+    await mutate(
+      'put',
+      `/resources/${a.resourceId}/calendar`,
+      requestKey,
+    ).expect(409);
+    expect(await slots()).toEqual([]);
+
+    const rulesPath = `/calendars/${own.id}/rules`;
+    await get(rulesPath).expect(200, { rules: [] });
+    const weekday = [
+      'SUNDAY',
+      'MONDAY',
+      'TUESDAY',
+      'WEDNESDAY',
+      'THURSDAY',
+      'FRIDAY',
+      'SATURDAY',
+    ][at('09:00').getUTCDay()];
+    const rules = {
+      rules: [{ weekday, startTime: '10:00', endTime: '24:00' }],
+    };
+    await mutate('put', rulesPath).send(rules).expect(200, rules);
+    await mutate('put', rulesPath)
+      .send({ rules: [...rules.rules, ...rules.rules] })
+      .expect(400);
+    await get(rulesPath).expect(200, rules);
+    expect(await slots()).toContain(at('10:30').toISOString());
+    expect(await slots()).not.toContain(at('10:00').toISOString());
+    const addException = (
+      calendarId: string,
+      kind: 'BLOCK' | 'OPENING',
+      start: string,
+      end: string,
+      key = randomUUID(),
+    ) =>
+      mutate('post', '/availability-exceptions', key).send({
+        calendarId,
+        kind,
+        startAt: at(start).toISOString(),
+        endAt: at(end).toISOString(),
+      });
+    const block = availabilityExceptionSchema.parse(
+      (
+        await addException(
+          tenantCalendar!.id,
+          'BLOCK',
+          '10:30',
+          '11:00',
+        ).expect(201)
+      ).body,
+    );
+    expect(await slots()).not.toContain(at('10:30').toISOString());
+    const exceptionKey = randomUUID();
+    const opening = availabilityExceptionSchema.parse(
+      (
+        await addException(
+          own.id,
+          'OPENING',
+          '09:30',
+          '10:30',
+          exceptionKey,
+        ).expect(201)
+      ).body,
+    );
+    expect(opening.createdByMembershipId).toBe(data.membershipId);
+    await addException(
+      own.id,
+      'OPENING',
+      '09:30',
+      '10:30',
+      exceptionKey,
+    ).expect(201, opening);
+    await addException(
+      own.id,
+      'OPENING',
+      '09:15',
+      '10:30',
+      exceptionKey,
+    ).expect(409);
+    expect(await slots()).toContain(at('09:30').toISOString());
+    await mutate('delete', calendarPath)
+      .expect(409)
+      .expect(({ body }) =>
+        expect(body.reason).toBe('calendar_has_exceptions'),
+      );
+    const removalKey = randomUUID();
+    for (let count = 0; count < 2; count++) {
+      await mutate(
+        'delete',
+        `/availability-exceptions/${opening.id}`,
+        removalKey,
+      )
+        .expect(409)
+        .expect(({ body }) => expect(body.reason).toBe('opening_in_use'));
+    }
+    const unused = availabilityExceptionSchema.parse(
+      (await addException(own.id, 'OPENING', '08:00', '08:30').expect(201))
+        .body,
+    );
+    await mutate('delete', `/availability-exceptions/${unused.id}`).expect(204);
+    const visible = await get('/availability-exceptions')
+      .query({ ...ranges, calendarId: own.id })
+      .expect(200);
+    expect(availabilityExceptionListSchema.parse(visible.body).items).toEqual([
+      opening,
+    ]);
+    const [removed] = await db
+      .select()
+      .from(availabilityExceptions)
+      .where(eq(availabilityExceptions.id, unused.id));
+    expect(removed).toMatchObject({
+      removedByMembershipId: data.membershipId,
+      removedAt: expect.any(Date),
+    });
+    await mutate('delete', `/availability-exceptions/${block.id}`).expect(204);
+    expect(await slots()).toContain(at('10:30').toISOString());
+    const businessOpening = availabilityExceptionSchema.parse(
+      (
+        await addException(
+          tenantCalendar!.id,
+          'OPENING',
+          '09:45',
+          '10:30',
+        ).expect(201)
+      ).body,
+    );
+    await mutate(
+      'delete',
+      `/availability-exceptions/${businessOpening.id}`,
+    ).expect(204);
+    await mutate('put', rulesPath).send({ rules: [] }).expect(200);
+    await get(rulesPath).expect(200, { rules: [] });
+
+    await db
+      .update(slotClaims)
+      .set({ status: 'CLOSED', closedAt: new Date() })
+      .where(eq(slotClaims.bookingId, data.bookingId));
+    const openingPath = `/availability-exceptions/${opening.id}`;
+    await mutate('delete', openingPath).expect(204);
+    await mutate('delete', openingPath).expect(204);
+    const archiveKey = randomUUID();
+    await mutate('delete', calendarPath, archiveKey).expect(204);
+    await mutate('delete', calendarPath, archiveKey).expect(204);
+    await get(rulesPath).expect(404);
+    expect(await slots()).toContain(at('09:00').toISOString());
+    const recreated = calendarSchema.parse(
+      (await mutate('put', calendarPath).expect(201)).body,
+    );
+    expect(recreated.id).not.toBe(own.id);
+    await mutate('delete', calendarPath).expect(204);
+  });
+
+  it('authorizes every calendar route in the real session composition', async () => {
+    const tenant = base(a.tenantId);
+    const [calendar] = await db
+      .select()
+      .from(availabilityCalendars)
+      .where(eq(availabilityCalendars.tenantId, a.tenantId));
+    const rules = `/calendars/${calendar!.id}/rules`;
+    const exceptions = '/availability-exceptions';
+    const resource = `/resources/${a.resourceId}/calendar`;
+    const range = {
+      from: at('08:00').toISOString(),
+      to: at('17:00').toISOString(),
+    };
+    for (const [path, query] of [
+      ['/calendars', {}],
+      [rules, {}],
+      [exceptions, range],
+    ] as const) {
+      await api()
+        .get(tenant + path)
+        .query(query)
+        .expect(401);
+      await api()
+        .get(tenant + path)
+        .query(query)
+        .set('Cookie', sessionB.Cookie)
+        .expect(403);
+    }
+    const key = randomUUID();
+    for (const [method, path] of [
+      ['put', resource],
+      ['delete', resource],
+      ['put', rules],
+      ['post', exceptions],
+      ['delete', `${exceptions}/${randomUUID()}`],
+    ] as const) {
+      const write = () => api()[method](tenant + path);
+      await write()
+        .set('Origin', origin)
+        .set('Idempotency-Key', key)
+        .expect(401);
+      await write()
+        .set(sessionA)
+        .set('Origin', 'http://other.example.test')
+        .set('Idempotency-Key', key)
+        .expect(403)
+        .expect(({ body }) => expect(body.reason).toBe('origin_not_allowed'));
+      await write()
+        .set('Cookie', sessionA.Cookie)
+        .set('Origin', origin)
+        .set('Idempotency-Key', key)
+        .expect(403)
+        .expect(({ body }) => expect(body.reason).toBe('csrf_token_invalid'));
+      await write()
+        .set(sessionB)
+        .set('Origin', origin)
+        .set('Idempotency-Key', key)
+        .expect(403)
+        .expect(({ body }) => expect(body.reason).toBe('missing_permission'));
+      await write().set(sessionA).set('Origin', origin).expect(400);
+    }
+    await api()
+      .get(tenant + exceptions)
+      .query({ ...range, calendarId: randomUUID() })
+      .set('Cookie', sessionA.Cookie)
+      .expect(404);
+    await api()
+      .get(tenant + exceptions)
+      .query({ ...range, unknown: 'value' })
+      .set('Cookie', sessionA.Cookie)
+      .expect(400);
+    await api()
+      .put(tenant + `/resources/${b.resourceId}/calendar`)
+      .set(sessionA)
+      .set('Origin', origin)
+      .set('Idempotency-Key', randomUUID())
+      .expect(404);
   });
 
   it('scopes booking and resource IDs to the tenant selected by membership', async () => {
