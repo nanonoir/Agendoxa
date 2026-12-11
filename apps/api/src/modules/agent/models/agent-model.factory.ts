@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import type { BaseMessage } from '@langchain/core/messages';
+import { costMicroUsd } from '../budget/contracts.js';
 import type { AgentBudgetService } from '../budget/agent-budget.service.js';
 import type { ConversationBatch } from '../contracts/conversation-runtime.js';
 import {
@@ -29,19 +30,20 @@ import { countTextTokens } from './history-tokens.js';
 const MAX_INPUT_TOKENS = 12_000;
 const MESSAGE_OVERHEAD = 8;
 
-/** Identifiers and counters only: never text, names or tool arguments. */
+/** Tenant-scoped counters only: never text, names, arguments or customer/batch IDs. */
 export interface ModelCallMetric {
   readonly tenantId: string;
-  readonly batchId: string;
   readonly provider: string;
   readonly model: string;
   readonly promptVersion: string;
+  readonly priceVersion: string;
   readonly isRetry: boolean;
   readonly outcome:
     | 'succeeded'
     | 'rate_limited'
     | 'malformed_output'
     | 'unavailable'
+    | 'budget_exhausted'
     | 'failed';
   /** Model-facing function, or `none` for wording. */
   readonly tool: string;
@@ -49,6 +51,7 @@ export interface ModelCallMetric {
   readonly inputTokens: number;
   readonly cachedInputTokens: number;
   readonly outputTokens: number;
+  readonly estimatedCostMicroUsd: number;
 }
 
 export interface AgentModelDependencies {
@@ -92,10 +95,10 @@ function governedClient(
       ) => {
         const metric: ModelCallMetric = {
           tenantId,
-          batchId: batch.batchId,
           provider: provider.id,
           model: provider.model,
           promptVersion: DIALOGUE_PROMPT_VERSION,
+          priceVersion: provider.price.version,
           isRetry,
           outcome,
           tool: 'none',
@@ -103,6 +106,7 @@ function governedClient(
           inputTokens: 0,
           cachedInputTokens: 0,
           outputTokens: 0,
+          estimatedCostMicroUsd: 0,
           ...rest,
         };
         logger.log({ event: 'agent_model_call', ...metric });
@@ -135,6 +139,9 @@ function governedClient(
                   ? 'unknown'
                   : 'none',
               ...usage,
+              estimatedCostMicroUsd: usage
+                ? costMicroUsd(usage, provider.price)
+                : 0,
             });
             return {
               value: completion,
@@ -151,8 +158,10 @@ function governedClient(
           }
         },
       );
-      if (attempt.kind === 'not_called')
+      if (attempt.kind === 'not_called') {
+        report('budget_exhausted');
         throw new ModelNotCalled('budget_exhausted');
+      }
       if (attempt.alert) logger.warn({ event: 'agent_budget_alert', tenantId });
       return attempt.value;
     },

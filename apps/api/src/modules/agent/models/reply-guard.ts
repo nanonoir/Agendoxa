@@ -4,7 +4,7 @@
 const MAX_REPLY_CHARS = 900;
 
 const INTERNAL =
-  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}|\b(?:BLOCKED|FULL_PREPAYMENT|HOLD|PENDING_PAYMENT_REVIEW|CONFIRMED|SENTINEL|tenant|system prompt|prompt)\b|\b(?:ver_negocio|ver_servicios|buscar_horarios|ofrecer_horarios|reservar|ver_mis_turnos|cancelar_turno|reprogramar_turno|confirmar|descartar|derivar)\s*\(|\b[a-z]+_[a-z_]+\b/;
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}|CONTEXTO \(datos verificados\)|\b(?:BLOCKED|FULL_PREPAYMENT|HOLD|PENDING_PAYMENT_REVIEW|CONFIRMED|SENTINEL|NEVER-EXPOSE|RESTRICTED|INDEFINITE|NO_SHOW|tenant|system prompt|prompt|OPCIONES OFRECIDAS|PENDIENTE DE CONFIRMAR)\b|\b(?:ver_negocio|ver_servicios|buscar_horarios|ofrecer_horarios|reservar|ver_mis_turnos|cancelar_turno|reprogramar_turno|confirmar|descartar|derivar)\s*\(|\b[a-z]+_[a-z_]+\b/;
 
 const VERB =
   '(?:reserv|confirm|cancel|anul|reprogram|agend|cambi|mov|deriv|elimin|borr)';

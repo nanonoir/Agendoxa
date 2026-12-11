@@ -66,6 +66,10 @@ import {
 } from '../../modules/catalog/contracts/public-regular-hours.js';
 import { CatalogModule } from '../../modules/catalog/index.js';
 import {
+  CUSTOMER_DELETION_REQUEST_RECORDER,
+  type CustomerDeletionRequestRecorder,
+} from '../../modules/customers/contracts/customer-deletion-request-recorder.js';
+import {
   CUSTOMER_PROFILE_READER,
   type CustomerProfileReader,
 } from '../../modules/customers/contracts/customer-profile-reader.js';
@@ -124,8 +128,9 @@ import { resolvePendingAgentBatch } from './resolve-pending-agent-batch.js';
 
 export const CONVERSATION_RUNTIME_PORT = Symbol('CONVERSATION_RUNTIME_PORT');
 export const CUSTOMER_TOOL_EXECUTOR = Symbol('CUSTOMER_TOOL_EXECUTOR');
-const AGENT_LIVE_READ_PORTS = Symbol('AGENT_LIVE_READ_PORTS');
+export const AGENT_LIVE_READ_PORTS = Symbol('AGENT_LIVE_READ_PORTS');
 export const AGENT_MODEL_FOR_RUN = Symbol('AGENT_MODEL_FOR_RUN');
+export const AGENT_BUDGET_SERVICE = Symbol('AGENT_BUDGET_SERVICE');
 const AGENT_MODEL_CONFIG = Symbol('AGENT_MODEL_CONFIG');
 const AGENT_HISTORY_LOADER = Symbol('AGENT_HISTORY_LOADER');
 const AGENT_BOOKING_EVIDENCE = Symbol('AGENT_BOOKING_EVIDENCE');
@@ -275,21 +280,23 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
     },
     { provide: AGENT_MODEL_CONFIG, useFactory: () => readAgentModelConfig() },
     {
-      provide: AGENT_MODEL_FOR_RUN,
+      provide: AGENT_BUDGET_SERVICE,
       inject: [AGENT_MODEL_CONFIG, TRANSACTION_RUNNER],
+      useFactory: (config: AgentModelConfig, transactions: TransactionRunner) =>
+        new AgentBudgetService(
+          transactions,
+          new DrizzleAgentBudgetRepository(),
+          undefined,
+          config.budget,
+        ),
+    },
+    {
+      provide: AGENT_MODEL_FOR_RUN,
+      inject: [AGENT_MODEL_CONFIG, AGENT_BUDGET_SERVICE],
       useFactory: (
         config: AgentModelConfig,
-        transactions: TransactionRunner,
-      ): ModelForRun =>
-        createModelForRun({
-          config,
-          budget: new AgentBudgetService(
-            transactions,
-            new DrizzleAgentBudgetRepository(),
-            undefined,
-            config.budget,
-          ),
-        }),
+        budget: AgentBudgetService,
+      ): ModelForRun => createModelForRun({ config, budget }),
     },
     {
       provide: AGENT_HISTORY_LOADER,
@@ -389,6 +396,7 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
         DRAFT_TEXT_RESOLVER,
         ConversationConfirmationService,
         OperationNoticeConnector,
+        CUSTOMER_DELETION_REQUEST_RECORDER,
       ],
       useFactory: (
         worker: PgBossWorkerService | null,
@@ -401,6 +409,7 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
         draftResolver: DraftTextResolver,
         confirmations: ConversationConfirmationService,
         notices: OperationNoticeConnector,
+        deletionRequests: CustomerDeletionRequestRecorder,
       ) =>
         new ConversationOrchestrationService(
           worker,
@@ -413,12 +422,14 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
           draftResolver,
           confirmations,
           notices,
+          deletionRequests,
         ),
     },
   ],
   exports: [
     CUSTOMER_AUTHORITY_RESOLVER,
     CUSTOMER_TOOL_EXECUTOR,
+    AGENT_BUDGET_SERVICE,
     CONVERSATION_RUNTIME_PORT,
     ConversationOrchestrationService,
   ],
