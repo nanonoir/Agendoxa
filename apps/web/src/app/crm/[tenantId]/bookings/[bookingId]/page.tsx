@@ -70,7 +70,7 @@ export default async function BookingDetailPage({ params }: Props) {
   const back = (
     <Link
       href={listHref}
-      className="text-sm font-medium text-muted underline-offset-4 hover:text-foreground hover:underline"
+      className="inline-flex min-h-11 items-center self-start text-sm font-medium text-muted underline-offset-4 hover:text-foreground hover:underline"
     >
       ← Reservas
     </Link>
@@ -169,7 +169,7 @@ function BookingData({
         <Link
           key="customer"
           href={customerHref}
-          className="font-medium underline underline-offset-4"
+          className="inline-flex min-h-11 items-center font-medium underline underline-offset-4"
         >
           {customer}
         </Link>
