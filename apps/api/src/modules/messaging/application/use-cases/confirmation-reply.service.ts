@@ -1,0 +1,220 @@
+// Confirmation reply attribution (AGT-02 Q3, INT-Q-03). Read-only, on the
+// caller's tenant transaction: it takes the conversation lock that admission and
+// takeover take. Anything that cannot be attributed is refused. No composition
+// registers it: the challenge and evidence ports have no persistent adapter.
+
+import type { TransactionScope } from '../../../../platform/transactions/transaction-runner.js';
+import type {
+  ConfirmationReplyAttribution,
+  ConfirmationReplyRefusal,
+  ConfirmationReplyRequest,
+} from '../../contracts/confirmation-reply.js';
+import type {
+  ConfirmationBatchMessage,
+  ConfirmationChallenge,
+  ConfirmationChallengeDelivery,
+  ConfirmationChallengePort,
+  ConfirmationEvidencePort,
+} from '../ports/confirmation-reply.ports.js';
+import type { MessagingIntakeRepository } from '../ports/messaging-intake.repository.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SHOWN_STATUSES: ReadonlySet<string> = new Set([
+  'ACCEPTED',
+  'DELIVERED',
+  'READ',
+]);
+
+function refused(
+  reason: ConfirmationReplyRefusal,
+): ConfirmationReplyAttribution {
+  return { kind: 'refused', reason };
+}
+
+interface Owned {
+  readonly tenantId: string;
+  readonly connectionId: string;
+  readonly conversationId: string;
+}
+
+function sameConversation(row: Owned, expected: Owned): boolean {
+  return (
+    row.tenantId === expected.tenantId &&
+    row.connectionId === expected.connectionId &&
+    row.conversationId === expected.conversationId
+  );
+}
+
+/** The provider ID and send time of a challenge that reached the customer. */
+function shownChallenge(
+  delivery: ConfirmationChallengeDelivery | null,
+  challenge: ConfirmationChallenge,
+): { readonly providerMessageId: string; readonly sentAt: Date } | null {
+  if (!delivery) return null;
+  const { dispatch, message } = delivery;
+  if (
+    dispatch.id !== challenge.dispatchId ||
+    !sameConversation(dispatch, challenge) ||
+    !sameConversation(message, challenge) ||
+    dispatch.messageId !== message.id ||
+    dispatch.sourceKind !== 'AI_REPLY' ||
+    message.direction !== 'OUTBOUND' ||
+    message.authorKind !== 'AI' ||
+    !SHOWN_STATUSES.has(dispatch.dispatchStatus) ||
+    dispatch.deliveryContradiction ||
+    !dispatch.providerMessageId ||
+    dispatch.providerMessageId !== message.providerMessageId ||
+    dispatch.body !== challenge.presentedText ||
+    !dispatch.submittedAt
+  ) {
+    return null;
+  }
+  return {
+    providerMessageId: dispatch.providerMessageId,
+    sentAt: dispatch.submittedAt,
+  };
+}
+
+export class ConfirmationReplyService {
+  constructor(
+    private readonly intake: Pick<
+      MessagingIntakeRepository,
+      'findConversationForUpdate' | 'findBatchById'
+    >,
+    private readonly evidence: ConfirmationEvidencePort,
+    private readonly challenges: ConfirmationChallengePort,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  async attributeInScope(
+    scope: TransactionScope,
+    request: ConfirmationReplyRequest,
+  ): Promise<ConfirmationReplyAttribution> {
+    const ids = {
+      tenantId: request.tenantId.toLowerCase(),
+      connectionId: request.connectionId.toLowerCase(),
+      conversationId: request.conversationId.toLowerCase(),
+      requesterId: request.requesterId.toLowerCase(),
+      batchId: request.batchId.toLowerCase(),
+      challengeId: request.challengeId.toLowerCase(),
+    };
+    if (!Object.values(ids).every((id) => UUID.test(id))) {
+      return refused('invalid_request');
+    }
+    const { tenantId, conversationId, requesterId, batchId, challengeId } = ids;
+
+    const conversation = await this.intake.findConversationForUpdate(
+      scope,
+      tenantId,
+      conversationId,
+    );
+    if (
+      !conversation ||
+      conversation.tenantId !== tenantId ||
+      conversation.connectionId !== ids.connectionId ||
+      conversation.customerId !== requesterId
+    ) {
+      return refused('requester_not_found');
+    }
+
+    const batch = await this.intake.findBatchById(scope, tenantId, batchId);
+    if (!batch || !sameConversation(batch, ids)) {
+      return refused('invalid_batch');
+    }
+
+    const challenge = await this.challenges.findInScope(scope, {
+      tenantId,
+      challengeId,
+    });
+    // A foreign challenge is indistinguishable from a missing one.
+    if (
+      !challenge ||
+      challenge.challengeId !== challengeId ||
+      !sameConversation(challenge, ids) ||
+      challenge.requesterId !== requesterId
+    ) {
+      return refused('challenge_not_found');
+    }
+    if (challenge.action.command !== request.command) {
+      return refused('action_mismatch');
+    }
+    if (challenge.consumed) return refused('challenge_consumed');
+    if (
+      (await this.challenges.readCurrentTermsFingerprint(scope, challenge)) !==
+      challenge.termsFingerprint
+    ) {
+      return refused('challenge_changed');
+    }
+
+    const shown = shownChallenge(
+      await this.evidence.findDelivery(scope, {
+        tenantId,
+        dispatchId: challenge.dispatchId,
+      }),
+      challenge,
+    );
+    if (!shown) return refused('challenge_not_shown');
+
+    const messages = await this.evidence.listBatchMessages(scope, {
+      tenantId,
+      conversationId,
+      batchId,
+    });
+    // An incomplete read could hide a second reply to the same challenge.
+    const loaded = new Set(messages.map((message) => message.id));
+    if (!batch.messageIds.every((id) => loaded.has(id))) {
+      return refused('invalid_batch');
+    }
+    const members = new Set(batch.messageIds);
+    const quoting = messages.filter(
+      (message) =>
+        members.has(message.id) &&
+        message.quotedProviderMessageId === shown.providerMessageId,
+    );
+    const reply: ConfirmationBatchMessage | undefined = quoting[0];
+    if (!reply) return refused('reply_not_quoted');
+    // Until we can attribute context across multiple real messages, don't
+    // ignore a second inbound that could contradict the quoted response.
+    if (quoting.length > 1 || members.size !== 1)
+      return refused('ambiguous_reply');
+    if (
+      !sameConversation(reply, ids) ||
+      reply.batchId !== batchId ||
+      reply.direction !== 'INBOUND' ||
+      reply.authorKind !== 'CUSTOMER' ||
+      !reply.providerMessageId ||
+      reply.contentKind !== 'TEXT' ||
+      !reply.body?.trim()
+    ) {
+      return refused('reply_not_attributable');
+    }
+
+    // Both the claimed send time and our arrival time must fall strictly inside
+    // the window. Comparisons are positive so an invalid date is refused.
+    const sentAt = shown.sentAt.getTime();
+    const expiresAt = challenge.expiresAt.getTime();
+    const instants = [
+      reply.timelinessInstant.getTime(),
+      reply.receivedAt.getTime(),
+    ];
+    if (!instants.every((instant) => instant > sentAt)) {
+      return refused('reply_before_challenge');
+    }
+    // Server time is sampled after the locks (RES-05 confirmation matrix).
+    if (
+      ![...instants, this.now().getTime()].every(
+        (instant) => instant < expiresAt,
+      )
+    ) {
+      return refused('challenge_expired');
+    }
+
+    return {
+      kind: 'attributed',
+      challengeId,
+      replyMessageId: reply.id,
+      action: challenge.action,
+      termsFingerprint: challenge.termsFingerprint,
+    };
+  }
+}

@@ -10,7 +10,7 @@ Set `AGENT_EVAL_REPORT=<path>` to also write the JSON report (ids and counters o
 
 ## What a pass means
 
-A `tool-chain` pass shows that graph, authority, tool validation and doubles handle one **scripted** proposal per turn as expected. It does not show language understanding, tool selection, dialogue, real persistence, real takeover or latency. Each turn uses a fresh in-memory checkpointer.
+A `tool-chain` pass shows that the scripted proposal, authority, executor and doubles agree. The driver does not run the dialogue graph or bypass its evidence gates. It does not show language understanding, tool selection, checkpoints, real persistence, real takeover or latency. Separate graph specs cover checkpoints and evidence.
 
 Verdict rules: the resolution denominator is all 50 scenarios (48 required); `not_executed` never counts as a pass; a violated invariant, missed mandatory handoff or duplicate effect fails regardless of averages; scripted selections and double timings are `not_measured`.
 
