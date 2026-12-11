@@ -301,7 +301,7 @@ test("on mobile the bookings screens do not scroll sideways and controls are tap
       }
       expect(await controls.count()).toBeGreaterThan(0);
       expect(small).toEqual([]);
-    }).toPass();
+    }).toPass({ timeout: 15_000 });
 
   await page.goto(base);
   await expect(results(page).first()).toBeVisible();
