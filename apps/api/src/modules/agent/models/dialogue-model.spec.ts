@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { BaseMessage } from '@langchain/core/messages';
-import type {
-  ModelInput,
+import {
+  type ModelInput,
+  type ModelPort,
+  ModelNotCalled,
   ModelTransientFailure,
+  RunModelRetry,
 } from '../runtime/model-port.js';
 import { resolveAgentProfile } from '../runtime/model-profile.js';
 import { emptyBookingMemory } from '../runtime/runtime-state.js';
-import type { SlotSelection } from '../tools/contracts.js';
+import type {
+  CustomerBookingStatus,
+  SlotSelection,
+} from '../tools/contracts.js';
 import { DialogueModel, type ChatCompletion } from './dialogue-model.js';
 import { matchName, pickSlots, searchRange } from './dialogue-references.js';
 
@@ -59,13 +65,14 @@ function context(patch: Partial<ModelInput> = {}): ModelInput {
   };
 }
 
-function scripted(...replies: readonly (string | [string, object?])[]) {
+function scripted(...replies: readonly (string | [string, object?] | Error)[]) {
   const seen: { messages: readonly BaseMessage[]; isRetry: boolean }[] = [];
   let next = 0;
   const model = new DialogueModel({
     complete(messages, { isRetry }): Promise<ChatCompletion> {
       seen.push({ messages, isRetry });
       const reply = replies[next++]!;
+      if (reply instanceof Error) return Promise.reject(reply);
       return Promise.resolve(
         typeof reply === 'string'
           ? { text: reply, toolCall: null }
@@ -73,9 +80,9 @@ function scripted(...replies: readonly (string | [string, object?])[]) {
       );
     },
   });
-  const ask = (input = context()) =>
-    model.interpret(profile, new AbortController().signal, input);
-  return { ask, seen };
+  const ask = (input = context(), port: ModelPort = model) =>
+    port.interpret(profile, new AbortController().signal, input);
+  return { ask, model, seen };
 }
 
 const found = (...slots: SlotSelection[]) => ({
@@ -366,6 +373,105 @@ describe('dialogue model', () => {
       },
     });
   });
+
+  it.each([
+    { slots: [ELEVEN], error: 'malformed' },
+    {
+      slots: [ELEVEN],
+      error: 'malformed',
+      request:
+        '¿Qué turnos tengo? Además, ¿hay lugar para otro corte a las 10?',
+    },
+    { slots: [], error: 'malformed' },
+    { slots: [TEN], error: 'exact' },
+    { slots: [ELEVEN], error: 'budget' },
+    { slots: [ELEVEN], error: 'unconfirmed', status: 'HOLD' },
+    { slots: [ELEVEN], error: 'unconfirmed', status: 'PENDING_PAYMENT_REVIEW' },
+  ] satisfies {
+    slots: SlotSelection[];
+    error: string;
+    status?: CustomerBookingStatus;
+    request?: string;
+  }[])(
+    'keeps the original appointment after a malformed retry only when the requested time was absent ($error, $slots)',
+    async ({
+      slots,
+      error,
+      status,
+      request = 'Quiero mover mi turno a las 10.',
+    }) => {
+      const malformed = new ModelTransientFailure('malformed_output');
+      const { ask, model, seen } = scripted(
+        ['ver_mis_turnos'],
+        [
+          'buscar_horarios',
+          { servicio: 'Corte', desde: '2026-12-12', hora: '10:00' },
+        ],
+        malformed,
+        error === 'budget' ? new ModelNotCalled('budget_exhausted') : malformed,
+      );
+      const retry = new RunModelRetry(model);
+      const booking = {
+        ...emptyBookingMemory(),
+        change: { manageable: [BOOKING], pending: null },
+      };
+      const history = [{ author: 'CUSTOMER' as const, text: request }];
+      await expect(ask(context({ history }), retry)).resolves.toMatchObject({
+        proposal: { name: 'listOwnBookings' },
+      });
+      await expect(
+        ask(
+          context({
+            toolCalls: 1,
+            booking,
+            history,
+            toolOutcome: {
+              kind: 'ok',
+              tool: 'listOwnBookings',
+              value: {
+                items: [
+                  {
+                    id: BOOKING,
+                    serviceName: 'Corte',
+                    resourceName: 'Martín',
+                    startAt: '2026-12-11T13:00:00.000Z',
+                    endAt: '2026-12-11T13:30:00.000Z',
+                    status: status ?? 'CONFIRMED',
+                  },
+                ],
+              },
+            },
+          }),
+          retry,
+        ),
+      ).resolves.toMatchObject({ proposal: { name: 'findFreeSlots' } });
+      const response = ask(
+        context({
+          toolCalls: 2,
+          booking,
+          history,
+          toolOutcome: found(...slots),
+        }),
+        retry,
+      );
+      if (error !== 'malformed') {
+        await expect(response).rejects.toMatchObject({
+          code: error === 'budget' ? 'budget_exhausted' : 'malformed_output',
+        });
+      } else {
+        await expect(response).resolves.toEqual({
+          kind: 'reply',
+          text: 'No encontré ese horario. No hice cambios en tus turnos. ¿Querés que busque otro horario?',
+        });
+      }
+      expect(seen.map(({ isRetry }) => isRetry)).toEqual([
+        false,
+        false,
+        false,
+        true,
+      ]);
+    },
+  );
 });
 
 describe('dialogue references', () => {
