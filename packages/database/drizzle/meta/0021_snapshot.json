@@ -1,6 +1,6 @@
 {
-  "id": "f31cb14a-89c9-4160-b284-be06bea79b22",
-  "prevId": "568e008a-33f7-4d26-ae45-ee74f92fe3f3",
+  "id": "baa1a078-9400-4483-9379-5f35c7763c91",
+  "prevId": "dbb803cd-842f-4402-a8e4-a18bfb4d9d9a",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2097,6 +2097,24 @@
           "notNull": true,
           "default": "'RESERVED'"
         },
+        "admission_id": {
+          "name": "admission_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pending_notice_booking_id": {
+          "name": "pending_notice_booking_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pending_notice_confirmed_at": {
+          "name": "pending_notice_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "input_fingerprint": {
           "name": "input_fingerprint",
           "type": "text",
@@ -2117,6 +2135,55 @@
         }
       },
       "indexes": {
+        "booking_operations_pending_notice_order_idx": {
+          "name": "booking_operations_pending_notice_order_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "pending_notice_confirmed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "operation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"booking_operation_results\".\"pending_notice_confirmed_at\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "booking_operations_tenant_operation_idx": {
+          "name": "booking_operations_tenant_operation_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "operation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "booking_operations_due_results_idx": {
           "name": "booking_operations_due_results_idx",
           "columns": [
@@ -2155,6 +2222,21 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
+        },
+        "booking_operations_pending_notice_booking_fk": {
+          "name": "booking_operations_pending_notice_booking_fk",
+          "tableFrom": "booking_operation_results",
+          "tableTo": "bookings",
+          "columnsFrom": [
+            "tenant_id",
+            "pending_notice_booking_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -2171,6 +2253,14 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "booking_operations_pending_notice_consistent": {
+          "name": "booking_operations_pending_notice_consistent",
+          "value": "(\n        (\"booking_operation_results\".\"pending_notice_confirmed_at\" IS NULL AND \"booking_operation_results\".\"pending_notice_booking_id\" IS NULL)\n        OR (\n          \"booking_operation_results\".\"pending_notice_confirmed_at\" IS NOT NULL AND isfinite(\"booking_operation_results\".\"pending_notice_confirmed_at\")\n          AND \"booking_operation_results\".\"pending_notice_booking_id\" IS NOT NULL\n          AND \"booking_operation_results\".\"admission_id\" IS NOT NULL AND \"booking_operation_results\".\"state\" = 'RECORDED'\n          AND \"booking_operation_results\".\"command\" <> 'createHold' AND (\"booking_operation_results\".\"result\"->>'kind' = 'ok') IS TRUE\n        )\n      )"
+        },
+        "booking_operations_expired_admission_cleared": {
+          "name": "booking_operations_expired_admission_cleared",
+          "value": "\"booking_operation_results\".\"state\" <> 'EXPIRED' OR \"booking_operation_results\".\"admission_id\" IS NULL"
+        },
         "booking_operations_fingerprint_format": {
           "name": "booking_operations_fingerprint_format",
           "value": "\"booking_operation_results\".\"input_fingerprint\" IS NULL OR \"booking_operation_results\".\"input_fingerprint\" ~ '^[0-9a-f]{64}$'"
@@ -4697,296 +4787,6 @@
         "agent_batch_histories_projection_nonempty": {
           "name": "agent_batch_histories_projection_nonempty",
           "value": "CASE WHEN jsonb_typeof(\"agent_batch_histories\".\"projection\") = 'array' THEN jsonb_array_length(\"agent_batch_histories\".\"projection\") > 0 ELSE false END"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.agent_budget_attempts": {
-      "name": "agent_budget_attempts",
-      "schema": "",
-      "columns": {
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "attempt_id": {
-          "name": "attempt_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "month": {
-          "name": "month",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "price_version": {
-          "name": "price_version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "input_micro_usd_per_million": {
-          "name": "input_micro_usd_per_million",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "output_micro_usd_per_million": {
-          "name": "output_micro_usd_per_million",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "max_input_tokens": {
-          "name": "max_input_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "max_output_tokens": {
-          "name": "max_output_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "is_retry": {
-          "name": "is_retry",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reserved_micro_usd": {
-          "name": "reserved_micro_usd",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "cost_micro_usd": {
-          "name": "cost_micro_usd",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "input_tokens": {
-          "name": "input_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "output_tokens": {
-          "name": "output_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "agent_budget_attempts_month_fk": {
-          "name": "agent_budget_attempts_month_fk",
-          "tableFrom": "agent_budget_attempts",
-          "tableTo": "agent_budget_months",
-          "columnsFrom": [
-            "tenant_id",
-            "month"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "month"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "agent_budget_attempts_pk": {
-          "name": "agent_budget_attempts_pk",
-          "columns": [
-            "tenant_id",
-            "attempt_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "agent_budget_attempts_state_valid": {
-          "name": "agent_budget_attempts_state_valid",
-          "value": "\"agent_budget_attempts\".\"state\" IN ('reserved', 'unknown', 'settled')"
-        },
-        "agent_budget_attempts_usage_matches_state": {
-          "name": "agent_budget_attempts_usage_matches_state",
-          "value": "num_nonnulls(\"agent_budget_attempts\".\"cost_micro_usd\", \"agent_budget_attempts\".\"input_tokens\", \"agent_budget_attempts\".\"output_tokens\") = CASE WHEN \"agent_budget_attempts\".\"state\" = 'settled' THEN 3 ELSE 0 END"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.agent_budget_months": {
-      "name": "agent_budget_months",
-      "schema": "",
-      "columns": {
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "month": {
-          "name": "month",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reserved_micro_usd": {
-          "name": "reserved_micro_usd",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "settled_micro_usd": {
-          "name": "settled_micro_usd",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "alerted_at": {
-          "name": "alerted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "retries": {
-          "name": "retries",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "settled_attempts": {
-          "name": "settled_attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "unknown_attempts": {
-          "name": "unknown_attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "rejected_attempts": {
-          "name": "rejected_attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "succeeded": {
-          "name": "succeeded",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "transient_failures": {
-          "name": "transient_failures",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "invalid_outputs": {
-          "name": "invalid_outputs",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "failures": {
-          "name": "failures",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "input_tokens": {
-          "name": "input_tokens",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "output_tokens": {
-          "name": "output_tokens",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "latency_ms_total": {
-          "name": "latency_ms_total",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "agent_budget_months_tenant_fk": {
-          "name": "agent_budget_months_tenant_fk",
-          "tableFrom": "agent_budget_months",
-          "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "agent_budget_months_pk": {
-          "name": "agent_budget_months_pk",
-          "columns": [
-            "tenant_id",
-            "month"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "agent_budget_months_first_day": {
-          "name": "agent_budget_months_first_day",
-          "value": "EXTRACT(DAY FROM \"agent_budget_months\".\"month\") = 1"
-        },
-        "agent_budget_months_amounts_nonnegative": {
-          "name": "agent_budget_months_amounts_nonnegative",
-          "value": "\"agent_budget_months\".\"reserved_micro_usd\" >= 0 AND \"agent_budget_months\".\"settled_micro_usd\" >= 0"
         }
       },
       "isRLSEnabled": false
