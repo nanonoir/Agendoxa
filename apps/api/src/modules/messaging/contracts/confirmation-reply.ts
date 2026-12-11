@@ -83,6 +83,8 @@ export type ConfirmationVerification =
       readonly replyMessageId: string;
       readonly termsFingerprint: string;
       readonly lateAccepted: boolean;
+      /** What the customer was asked about, as stored. */
+      readonly action: ConfirmationAction;
     }
   | {
       readonly kind: 'refused';
@@ -92,6 +94,8 @@ export type ConfirmationVerification =
 export type ConfirmationVerificationRequest = ConfirmationReplyRequest & {
   /** Required when the confirmation carries a late consequence. */
   readonly lateAcceptanceId?: string;
+  /** What is about to run; it must be what the customer was asked about. */
+  readonly target?: ConfirmationAction;
 };
 
 export interface IssueConfirmationInput {

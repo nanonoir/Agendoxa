@@ -18,7 +18,10 @@ import type {
   NewConversationAdmission,
 } from '../ports/conversation-admission.repository.js';
 import type { MessagingIntakeRepository } from '../ports/messaging-intake.repository.js';
-import type { ConversationConfirmationService } from './conversation-confirmation.service.js';
+import {
+  type ConversationConfirmationService,
+  isSameAction,
+} from './conversation-confirmation.service.js';
 import type { HandoffControlsService } from './handoff-controls.service.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -70,7 +73,11 @@ function toAdmission(
     (confirmationId !== null && !UUID.test(confirmationId)) ||
     // A hold takes no proof: a supplied one is a caller mistake.
     (command === 'createHold' &&
-      (request.confirmation || request.lateAcceptance)) ||
+      (request.confirmation || request.lateAcceptance || request.target)) ||
+    // Comparing a target with itself rejects a malformed one.
+    (request.target &&
+      (request.target.command !== command ||
+        !isSameAction(request.target, request.target))) ||
     !OPERATION_FINGERPRINT.test(inputFingerprint)
   ) {
     return null;
@@ -137,7 +144,10 @@ export class ConversationAdmissionService {
     scope: TransactionScope,
     request: ConversationAdmissionRequest,
   ): Promise<ConversationAdmission> {
-    if (request.command !== 'createHold' && !request.confirmation) {
+    if (
+      request.command !== 'createHold' &&
+      (!request.confirmation || !request.target)
+    ) {
       return refused('proof_required');
     }
     const admission = toAdmission(request);
@@ -216,6 +226,7 @@ export class ConversationAdmissionService {
       batchId: admission.batchId,
       challengeId: confirmationId,
       command: admission.command,
+      target: request.target!,
       ...(request.currentTermsFingerprint !== undefined
         ? { currentTermsFingerprint: request.currentTermsFingerprint }
         : {}),
@@ -272,6 +283,9 @@ export class ConversationAdmissionService {
           confirmationId: stored.confirmationId,
         })
       : null;
+    if (confirmation && !isSameAction(confirmation.action, request.target!)) {
+      return refused('operation_id_conflict');
+    }
     const lateAcceptanceId = request.lateAcceptance?.lateAcceptanceId;
     if (
       confirmation?.lateAcceptanceId &&

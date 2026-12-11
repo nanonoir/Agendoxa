@@ -403,6 +403,7 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
       operationId: randomUUID(),
       inputFingerprint: 'a'.repeat(64),
       confirmation: { confirmationId: input.confirmationId },
+      target: input.action,
       replyId,
     };
   }
@@ -484,6 +485,7 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
       replyMessageId: request.replyId,
       termsFingerprint: TERMS,
       lateAccepted: false,
+      action: shown.input.action,
     });
     expect((await confirmation(shown.input)).consumedAt).toBeNull();
 
@@ -620,7 +622,14 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
         { confirmation: { confirmationId: foreign.input.confirmationId } },
         'confirmation_invalid',
       ],
-      [{ command: 'confirmHoldWithoutDeposit' }, 'confirmation_invalid'],
+      [{ command: 'confirmHoldWithoutDeposit' }, 'invalid_request'],
+      [
+        {
+          command: 'confirmHoldWithoutDeposit',
+          target: actionFor('confirmHoldWithoutDeposit'),
+        },
+        'confirmation_invalid',
+      ],
       [
         {
           confirmation: {
@@ -638,6 +647,83 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
     }
     expect(await admitted(ids)).toHaveLength(0);
     expect((await confirmation(shown.input)).consumedAt).toBeNull();
+  });
+
+  it('admits only the booking the customer accepted', async () => {
+    const ids = await seed();
+    const shown = await present(ids, 'cancelOwnBooking');
+    const request = await answer(ids, shown.input);
+    const { target, ...withoutTarget } = request;
+    const otherBooking = actionFor('cancelOwnBooking');
+
+    expect(await admit(withoutTarget)).toEqual(refused('proof_required'));
+    expect(
+      await admit({
+        ...request,
+        target: { command: 'cancelOwnBooking', bookingId: 'otro' },
+      }),
+    ).toEqual(refused('invalid_request'));
+    expect(await admit({ ...request, target: otherBooking })).toEqual(
+      refused('confirmation_invalid'),
+    );
+    expect(await verify({ ...request, target: otherBooking })).toEqual(
+      refused('action_mismatch'),
+    );
+    expect(await admitted(ids)).toHaveLength(0);
+    expect((await confirmation(shown.input)).consumedAt).toBeNull();
+
+    const accepted: ConversationAdmissionRequest = {
+      ...request,
+      target: {
+        command: 'cancelOwnBooking',
+        bookingId: target!.bookingId.toUpperCase(),
+      },
+    };
+    const first = await admit(accepted);
+    expect(first).toMatchObject({ kind: 'admitted', replayed: false });
+    expect(await admit({ ...request, target: otherBooking })).toEqual(
+      refused('operation_id_conflict'),
+    );
+    expect(await admit(request)).toEqual({ ...first, replayed: true });
+  });
+
+  it('admits only the slot the customer accepted', async () => {
+    const ids = await seed();
+    const shown = await present(ids, 'rescheduleOwnBooking');
+    const request = await answer(ids, shown.input);
+    const action = shown.input.action;
+    if (action.command !== 'rescheduleOwnBooking') throw new Error('fixture');
+    const withSlot = (
+      change: Partial<typeof action.slot>,
+    ): ConversationAdmissionRequest => ({
+      ...request,
+      target: { ...action, slot: { ...action.slot, ...change } },
+    });
+    const others = [
+      withSlot({ startAt: '2026-12-20T14:00:00.000Z' }),
+      withSlot({ serviceId: randomUUID() }),
+      withSlot({ resource: { mode: 'ANY' } }),
+      withSlot({
+        resource: { mode: 'SPECIFIC', resourceId: randomUUID() },
+      }),
+    ];
+
+    for (const other of others) {
+      expect(await admit(other)).toEqual(refused('confirmation_invalid'));
+    }
+    expect(await admitted(ids)).toHaveLength(0);
+    expect((await confirmation(shown.input)).consumedAt).toBeNull();
+
+    // The same instant written with the business offset.
+    const sameInstant = withSlot({ startAt: '2026-12-20T10:00:00-03:00' });
+    expect(await admit(sameInstant)).toMatchObject({
+      kind: 'admitted',
+      replayed: false,
+    });
+    for (const other of others) {
+      expect(await admit(other)).toEqual(refused('operation_id_conflict'));
+    }
+    expect(await admit(request)).toMatchObject({ replayed: true });
   });
 
   it('does not accept a refusal as consent', async () => {

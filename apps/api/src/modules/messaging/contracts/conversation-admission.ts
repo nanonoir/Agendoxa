@@ -1,3 +1,5 @@
+import type { ConfirmationAction } from './confirmation-reply.js';
+
 /**
  * Messaging-owned admission of one business mutation (AGT-02 Q3, INT-Q-03).
  *
@@ -31,6 +33,11 @@ export interface ConversationAdmissionRequest {
     readonly sourceMessageIds?: readonly string[];
   };
   readonly lateAcceptance?: { readonly lateAcceptanceId: string };
+  /**
+   * The booking and slot about to be changed. Required with `confirmation`,
+   * refused by `createHold`, and it must be what the customer accepted.
+   */
+  readonly target?: ConfirmationAction;
   /** Terms in force now, read from their owner. */
   readonly currentTermsFingerprint?: string;
 }

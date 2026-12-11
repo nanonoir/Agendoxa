@@ -70,6 +70,27 @@ function canonicalAction(
   };
 }
 
+/** IDs compare case-insensitively and slot starts as instants. */
+export function isSameAction(
+  left: ConfirmationAction,
+  right: ConfirmationAction,
+): boolean {
+  const comparable = (action: ConfirmationAction) => {
+    const canonical = canonicalAction(action);
+    if (canonical?.command !== 'rescheduleOwnBooking') return canonical;
+    const { slot } = canonical;
+    return {
+      ...canonical,
+      slot: { ...slot, startAt: Date.parse(slot.startAt) },
+    };
+  };
+  const expected = comparable(left);
+  return (
+    expected !== null &&
+    JSON.stringify(expected) === JSON.stringify(comparable(right))
+  );
+}
+
 function toRecord(input: IssueConfirmationInput): NewConfirmationRecord | null {
   const tenantId = uuid(input.tenantId);
   const confirmationId = uuid(input.confirmationId);
@@ -331,8 +352,9 @@ export class ConversationConfirmationService {
   }
 
   /**
-   * Read-only: the reply is attributable, explicitly affirmative and, when the
-   * confirmation carries a late consequence, names that same acceptance.
+   * Read-only: the reply is attributable, explicitly affirmative, about the
+   * given target if any and, when the confirmation carries a late consequence,
+   * names that same acceptance.
    */
   async verifyReplyInScope(
     scope: TransactionScope,
@@ -340,6 +362,9 @@ export class ConversationConfirmationService {
   ): Promise<ConfirmationVerification> {
     const attribution = await this.attribution.attributeInScope(scope, request);
     if (attribution.kind === 'refused') return attribution;
+    if (request.target && !isSameAction(attribution.action, request.target)) {
+      return { kind: 'refused', reason: 'action_mismatch' };
+    }
 
     const tenantId = request.tenantId.toLowerCase();
     const messages = await this.evidence.listBatchMessages(scope, {
@@ -372,6 +397,7 @@ export class ConversationConfirmationService {
       replyMessageId: attribution.replyMessageId,
       termsFingerprint: attribution.termsFingerprint,
       lateAccepted: record.lateAcceptanceId !== null,
+      action: attribution.action,
     };
   }
 
