@@ -5,6 +5,7 @@ export * from './availability.js';
 export * from './bookings.js';
 export * from './messaging.js';
 export * from './agent-history.js';
+export * from './messaging-admissions.js';
 export * from './platform.js';
 export * from './audit.js';
 export * from './notifications.js';

@@ -189,7 +189,7 @@ describe('versioned core persistence', () => {
     const result = await pool.query<{ table_name: string }>(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
-    expect(result.rows).toHaveLength(34);
+    expect(result.rows).toHaveLength(35);
     expect(result.rows.map((row) => row.table_name)).toEqual(
       expect.arrayContaining([
         'audit_events',
@@ -197,6 +197,7 @@ describe('versioned core persistence', () => {
         'login_security_incidents',
         'booking_operation_results',
         'conversation_artifacts',
+        'conversation_admissions',
         'agent_batch_histories',
         'internal_notices',
       ]),
@@ -236,11 +237,13 @@ describe('versioned core persistence', () => {
   });
 
   it('can apply the same migration chain twice without changing the schema', async () => {
+    const tables = () =>
+      pool.query<{ table_name: string }>(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name",
+      );
+    const before = (await tables()).rows;
     await migrate(drizzle(pool), { migrationsFolder });
-    const result = await pool.query<{ count: number }>(
-      "SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
-    );
-    expect(result.rows[0].count).toBe(34);
+    expect((await tables()).rows).toEqual(before);
   });
 
   it('provides a typed Drizzle connection and releases its pool', async () => {

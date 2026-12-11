@@ -24,6 +24,11 @@ export {
 export { MessagingWorkerService } from './application/use-cases/messaging-worker.service.js';
 export * from './application/ports/index.js';
 export * from './application/ports/conversation-artifact.repository.js';
+export { ConversationAdmissionService } from './application/use-cases/conversation-admission.service.js';
+export type {
+  ConversationAdmission,
+  ConversationAdmissionRequest,
+} from './contracts/conversation-admission.js';
 export * from './application/ports/channel-connection.repository.js';
 export * from './application/ports/conversations-query.repository.js';
 export * from './application/ports/customer-identity.port.js';

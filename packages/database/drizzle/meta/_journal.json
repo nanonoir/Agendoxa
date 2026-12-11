@@ -148,6 +148,13 @@
       "when": 1797017117352,
       "tag": "0020_agent-history-snapshots",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797017204666,
+      "tag": "0021_conversation-admissions",
+      "breakpoints": true
     }
   ]
 }
