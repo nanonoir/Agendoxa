@@ -23,11 +23,18 @@ check() {
   fi
 }
 
-status() { curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$@"; }
-header() { curl -s -D - -o /dev/null --max-time 15 "${@:2}" | tr -d '\r' | awk -v h="$1" 'tolower($1) == tolower(h) ":" { $1 = ""; sub(/^ /, ""); print; exit }'; }
+# Disposable staging uses a locally issued certificate and has no HTTP edge:
+# SMOKE_STAGING=1 adds --insecure and skips the HTTP->HTTPS redirect check.
+curl_args=(-s --max-time 15)
+[[ "${SMOKE_STAGING:-0}" == 1 ]] && curl_args+=(--insecure)
+
+status() { curl "${curl_args[@]}" -o /dev/null -w '%{http_code}' "$@"; }
+header() { curl "${curl_args[@]}" -D - -o /dev/null "${@:2}" | tr -d '\r' | awk -v h="$1" 'tolower($1) == tolower(h) ":" { $1 = ""; sub(/^ /, ""); print; exit }'; }
 
 check "home page" '^200$' "$(status "$base/")"
-check "http redirects to https" '^30[18]$' "$(status "http://${base#https://}/")"
+if [[ "${SMOKE_STAGING:-0}" != 1 ]]; then
+  check "http redirects to https" '^30[18]$' "$(status "http://${base#https://}/")"
+fi
 check "HSTS header" 'max-age=[1-9][0-9]*' "$(header strict-transport-security "$base/")"
 check "public API routed to NestJS" '^(200|404)$' "$(status "$base/api/v1/public/businesses/onflowlabs")"
 check "public API problem content type" 'application/(problem\+)?json' "$(header content-type "$base/api/v1/public/businesses/__missing__")"

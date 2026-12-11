@@ -24,10 +24,10 @@ staging_db="${db}_restore_${stamp,,}"
 previous_db="${db}_before_restore_${stamp,,}"
 
 log "stopping application containers"
-compose --profile app stop api web >/dev/null 2>&1 || true
+compose --profile app stop api web
 
 log "restoring into $staging_db"
-psql_bootstrap <<SQL
+psql_maintenance <<SQL
 CREATE DATABASE "$staging_db" TEMPLATE template0 OWNER agendoxa_bootstrap;
 SQL
 docker exec -i "$AGENDOXA_PG_CONTAINER" sh -c \
@@ -35,11 +35,12 @@ docker exec -i "$AGENDOXA_PG_CONTAINER" sh -c \
   <"$backup/database.dump"
 
 log "swapping databases (previous kept as $previous_db)"
-psql_bootstrap <<SQL
-SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-  WHERE datname = '$db' AND pid <> pg_backend_pid();
+psql_maintenance >/dev/null <<SQL
+ALTER DATABASE "$db" WITH ALLOW_CONNECTIONS false;
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$db';
 ALTER DATABASE "$db" RENAME TO "$previous_db";
 ALTER DATABASE "$staging_db" RENAME TO "$db";
+ALTER DATABASE "$previous_db" WITH ALLOW_CONNECTIONS true;
 SQL
 # Database-level ACLs are not part of pg_dump: reapply them.
 apply_roles

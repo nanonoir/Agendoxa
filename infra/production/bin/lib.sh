@@ -31,7 +31,12 @@ require_sha() {
 }
 
 compose() {
-  docker compose -p "$AGENDOXA_PROJECT" -f "$COMPOSE_FILE_PATH" "$@"
+  # Image tags need a release; default to the one currently recorded.
+  if [[ -z "${AGENDOXA_RELEASE:-}" && -s "$AGENDOXA_STATE_DIR/current-release" ]]; then
+    AGENDOXA_RELEASE="$(cat "$AGENDOXA_STATE_DIR/current-release")"
+  fi
+  AGENDOXA_RELEASE="${AGENDOXA_RELEASE:-none}" \
+    docker compose -p "$AGENDOXA_PROJECT" -f "$COMPOSE_FILE_PATH" "$@"
 }
 
 # Read one KEY from an env file without sourcing it (values may contain shell
@@ -47,6 +52,13 @@ env_value() {
 psql_bootstrap() {
   docker exec -i "$@" "$AGENDOXA_PG_CONTAINER" sh -c \
     'exec psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+}
+
+# Same, connected to the `postgres` maintenance database (create/rename the
+# application database).
+psql_maintenance() {
+  docker exec -i "$AGENDOXA_PG_CONTAINER" sh -c \
+    'exec psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres'
 }
 
 # psql inside the PostgreSQL container as a named login over TCP loopback.

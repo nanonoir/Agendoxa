@@ -42,6 +42,6 @@ exec docker run --rm -it \
   -v /etc/passwd:/etc/passwd:ro \
   -v /etc/group:/etc/group:ro \
   -v "$operators:$operators:ro" \
-  --log-driver none \
+  --log-driver none --no-healthcheck \
   "agendoxa-api:$release" \
   node dist/modules/identity/adapters/in/cli/operator.cli.js
