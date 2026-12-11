@@ -1,14 +1,47 @@
-import type { DraftToolOutcome } from '../tools/contracts.js';
+import { setTimeout } from 'node:timers/promises';
+import type {
+  DraftToolOutcome,
+  EnabledToolName,
+  SlotSelection,
+} from '../tools/contracts.js';
 import type { AgentBusinessContext } from './business-clock.js';
-import type { ModelHistoryMessage } from './history-budget.js';
+import type {
+  AgentCustomerProfile,
+  AgentDirectory,
+  ModelHistoryMessage,
+} from './history-budget.js';
 import type { ResolvedProfile } from './model-profile.js';
 import type { BookingMemory } from './runtime-state.js';
 
-export type HandoffRequest = 'human_requested' | 'deletion_requested';
+export type HandoffRequest =
+  'human_requested' | 'deletion_requested' | 'monetary_consequence';
+
+/** What the customer named and the backend could not match to a reference. */
+export type UnresolvedReference =
+  | 'service_not_found'
+  | 'professional_not_found'
+  | 'option_not_offered'
+  | 'booking_not_selected'
+  | 'nothing_to_confirm';
 
 export type ModelTurn =
-  /** `discardPending` drops offered options after a refusal or topic change. */
-  | { readonly kind: 'reply'; readonly discardPending?: boolean }
+  /**
+   * `discardPending` drops offered options after a refusal or topic change.
+   * `text` is wording only: the backend renders results, and lists `offer`
+   * itself after checking it against the slots found in this run.
+   */
+  | {
+      readonly kind: 'reply';
+      readonly discardPending?: boolean;
+      readonly text?: string;
+      readonly offer?: readonly SlotSelection[];
+    }
+  /** Spends one tool call without executing anything, and feeds back. */
+  | {
+      readonly kind: 'unresolved';
+      readonly tool: EnabledToolName;
+      readonly reason: UnresolvedReference;
+    }
   | { readonly kind: 'proposal'; readonly proposal: unknown }
   | { readonly kind: 'handoff'; readonly cause: HandoffRequest };
 
@@ -19,6 +52,9 @@ export interface ModelInput {
   readonly booking: BookingMemory;
   readonly history: readonly ModelHistoryMessage[];
   readonly business?: AgentBusinessContext;
+  /** Authorized names used to resolve references; not shown as an answer. */
+  readonly directory?: AgentDirectory;
+  readonly customer?: AgentCustomerProfile;
 }
 
 /** Provider output is a proposal, never authority to execute a tool. */
@@ -30,15 +66,35 @@ export interface ModelPort {
   ): Promise<ModelTurn>;
 }
 
-type TransientModelError = 'unavailable' | 'rate_limited';
+type TransientModelError = 'unavailable' | 'rate_limited' | 'malformed_output';
+
+/** No call was made, and retrying this run cannot change that. */
+export class ModelNotCalled extends Error {
+  constructor(
+    readonly code: 'budget_exhausted' | 'not_eligible' | 'not_configured',
+  ) {
+    super(code);
+    this.name = 'ModelNotCalled';
+  }
+}
 
 /** Adapter-normalized errors only; never includes provider payloads. */
 export class ModelTransientFailure extends Error {
-  constructor(readonly code: TransientModelError) {
+  constructor(
+    readonly code: TransientModelError,
+    readonly options: {
+      /** Safe turn to use when no attempt is left. */
+      readonly fallback?: ModelTurn;
+      readonly retryAfterMs?: number;
+    } = {},
+  ) {
     super(code);
     this.name = 'ModelTransientFailure';
   }
 }
+
+/** A longer provider wait does not fit the run. */
+const MAX_RETRY_WAIT_MS = 5_000;
 
 /**
  * One instance per execution, not per model call. The caller must persist any
@@ -48,7 +104,13 @@ export class ModelTransientFailure extends Error {
 export class RunModelRetry implements ModelPort {
   private used = false;
 
-  constructor(private readonly model: ModelPort) {}
+  constructor(
+    private readonly model: ModelPort,
+    private readonly options: {
+      readonly maxRetries?: number;
+      readonly onRetry?: () => void;
+    } = {},
+  ) {}
 
   async interpret(
     profile: ResolvedProfile,
@@ -59,10 +121,30 @@ export class RunModelRetry implements ModelPort {
     try {
       return await this.model.interpret(profile, signal, ...input);
     } catch (error) {
-      if (!(error instanceof ModelTransientFailure) || this.used) throw error;
+      if (!(error instanceof ModelTransientFailure)) throw error;
+      const { fallback, retryAfterMs = 0 } = error.options;
+      if (
+        this.used ||
+        this.options.maxRetries === 0 ||
+        retryAfterMs > MAX_RETRY_WAIT_MS
+      ) {
+        if (fallback) return fallback;
+        throw error;
+      }
       signal.throwIfAborted();
       this.used = true;
-      return this.model.interpret(profile, signal, ...input);
+      if (retryAfterMs > 0) await setTimeout(retryAfterMs, null, { signal });
+      this.options.onRetry?.();
+      try {
+        return await this.model.interpret(profile, signal, ...input);
+      } catch (again) {
+        const safe =
+          again instanceof ModelTransientFailure
+            ? (again.options.fallback ?? fallback)
+            : undefined;
+        if (safe) return safe;
+        throw again;
+      }
     }
   }
 }

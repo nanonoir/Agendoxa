@@ -1,0 +1,185 @@
+// What the model reads: compact Spanish, no IDs, no internal labels.
+
+import { toLocalMoment } from '../runtime/local-time.js';
+import type { ModelInput, UnresolvedReference } from '../runtime/model-port.js';
+import type { DraftToolOutcome, SlotSelection } from '../tools/contracts.js';
+import { dayLabel } from '../runtime/local-time.js';
+import { FOUND_NUMBER_BASE, upcomingDays } from './dialogue-references.js';
+
+const names = (items: readonly { readonly name: string }[] | undefined) =>
+  items?.map(({ name }) => name).join(', ') || 'sin datos';
+
+const serviceName = (input: ModelInput, id: string) =>
+  input.directory?.services.find((service) => service.id === id)?.name ??
+  'el servicio elegido';
+
+export function describeSlot(input: ModelInput, slot: SlotSelection): string {
+  const { day, time } = toLocalMoment(
+    slot.startAt,
+    input.business?.timezone ?? 'UTC',
+  );
+  const { resource } = slot;
+  const professional =
+    resource.mode === 'SPECIFIC'
+      ? input.directory?.professionals.find(
+          ({ id }) => id === resource.resourceId,
+        )?.name
+      : undefined;
+  return `${day} ${time}${professional ? ` con ${professional}` : ''}`;
+}
+
+function pendingLines(input: ModelInput): string[] {
+  const { hold, change, offered, stage, startAt, serviceId, resource } =
+    input.booking;
+  const lines: string[] = [];
+  if (offered.length > 0)
+    lines.push(
+      `OPCIONES OFRECIDAS de ${serviceName(input, offered[0]!.serviceId)}: ${offered
+        .map((slot, index) => `${index + 1}) ${describeSlot(input, slot)}`)
+        .join('; ')}`,
+    );
+  const pending = change?.pending;
+  if (pending)
+    lines.push(
+      pending.action.kind === 'CANCEL'
+        ? 'PENDIENTE DE CONFIRMAR: la cancelación del turno que se le mostró.'
+        : `PENDIENTE DE CONFIRMAR: mover su turno al ${describeSlot(input, pending.action.slot)}.`,
+    );
+  else if (hold && startAt && serviceId && resource)
+    lines.push(
+      hold.payment === 'NOT_REQUIRED'
+        ? `PENDIENTE DE CONFIRMAR: reserva de ${serviceName(input, serviceId)}, ${describeSlot(input, { serviceId, resource, startAt })}.`
+        : 'Hay un horario guardado que necesita seña: lo confirma el personal.',
+    );
+  else if (stage === 'hold_expired')
+    lines.push('La reserva temporal venció: hay que buscar horarios otra vez.');
+  if (lines.length === 0) {
+    if (stage === 'choosing_slot' && serviceId)
+      lines.push(
+        `Venía buscando horarios de ${serviceName(input, serviceId)}.`,
+      );
+    lines.push('No hay nada pendiente de confirmar.');
+  }
+  return lines;
+}
+
+export function renderContext(input: ModelInput): string {
+  const { business, customer } = input;
+  const lines = ['CONTEXTO (datos verificados)'];
+  if (business)
+    lines.push(
+      `Negocio: ${business.name}. Hoy es ${dayLabel(business.localDate)} y son las ${business.localTime}.`,
+      `Fechas: ${upcomingDays(business.localDate)}.`,
+    );
+  if (customer) {
+    const facts = [
+      customer.fullName ?? 'nombre sin registrar',
+      `cliente desde ${customer.customerSince.slice(0, 10)}`,
+      `${customer.completedCount} visitas`,
+      customer.usualService && `suele pedir ${customer.usualService}`,
+      customer.usualProfessional &&
+        `suele atenderse con ${customer.usualProfessional}`,
+      `${customer.upcomingCount} turnos próximos`,
+    ].filter(Boolean);
+    lines.push(`Cliente: ${facts.join('; ')}.`);
+  }
+  return [...lines, ...pendingLines(input)].join('\n');
+}
+
+const UNRESOLVED: Record<UnresolvedReference, (input: ModelInput) => string> = {
+  service_not_found: (input) =>
+    `Ningún servicio coincide claramente. Servicios: ${names(input.directory?.services)}. Preguntá cuál quiere.`,
+  professional_not_found: (input) =>
+    `Ese profesional no atiende por acá. Profesionales: ${names(input.directory?.professionals)}.`,
+  option_not_offered: () =>
+    'Ese número no corresponde a una opción válida. Buscá u ofrecé horarios.',
+  booking_not_selected: () =>
+    'No está claro cuál turno. Mostrale sus turnos y preguntá cuál.',
+  nothing_to_confirm: () =>
+    'No hay nada pendiente de confirmar. No digas que se hizo algo; preguntá qué necesita.',
+};
+
+const REFUSED: Record<string, string> = {
+  inactive_service: 'Ese servicio no se ofrece en este momento.',
+  inactive_resource: 'Ese profesional no está atendiendo.',
+  incompatible_resource: 'Ese profesional no hace ese servicio.',
+  range_too_large: 'El rango es muy largo: buscá hasta 14 días.',
+  invalid_arguments: 'Los datos no son válidos: revisá las fechas.',
+};
+
+/** `shown` are the slots this result added, with their first number. */
+export function renderResult(
+  input: ModelInput,
+  outcome: DraftToolOutcome,
+  shown: {
+    readonly exact: boolean;
+    readonly first: number;
+    readonly slots: readonly { selection: SlotSelection; price: string }[];
+  } | null,
+): string {
+  if (outcome.kind === 'refused') {
+    const unresolved =
+      outcome.reason !== undefined && Object.hasOwn(UNRESOLVED, outcome.reason)
+        ? UNRESOLVED[outcome.reason as UnresolvedReference]
+        : undefined;
+    return (
+      unresolved?.(input) ??
+      REFUSED[outcome.reason ?? ''] ??
+      'No se encontró o no se puede hacer. Decilo sin inventar el motivo.'
+    );
+  }
+  switch (outcome.tool) {
+    case 'getBusinessInformation': {
+      const { name, informationalHours } = outcome.value;
+      return `${name}. Horario: ${informationalHours.join('; ') || 'no informado'}.`;
+    }
+    case 'listServices':
+      return outcome.value.items.length
+        ? `Servicios: ${outcome.value.items
+            .map(
+              ({ name, durationMinutes, price }) =>
+                `${name}, ${durationMinutes} min, $${price}`,
+            )
+            .join(
+              '; ',
+            )}. Profesionales: ${names(input.directory?.professionals)}.`
+        : 'No hay servicios disponibles por este canal.';
+    case 'findFreeSlots': {
+      if (!shown?.slots.length)
+        return 'No hay horarios libres en esas fechas. Proponé otra fecha.';
+      const list = shown.slots
+        .map(
+          ({ selection }, index) =>
+            `${FOUND_NUMBER_BASE + shown.first + index}) ${describeSlot(input, selection)}`,
+        )
+        .join('; ');
+      return `${shown.exact ? 'Horarios libres' : 'No hay justo lo pedido; lo más cercano'}: ${list}. Precio $${shown.slots[0]!.price}. Ahora usá ofrecer_horarios (o reprogramar_turno si está moviendo un turno a un horario que ya pidió).`;
+    }
+    case 'listOwnBookings':
+      return outcome.value.items.length
+        ? `Turnos: ${outcome.value.items
+            .slice(0, 5)
+            .map(
+              (
+                { serviceName, resourceName, startAt, attendeeName, status },
+                index,
+              ) => {
+                const { day, time } = toLocalMoment(
+                  startAt,
+                  input.business?.timezone ?? 'UTC',
+                );
+                const state =
+                  status === 'CONFIRMED'
+                    ? 'confirmado'
+                    : status === 'HOLD'
+                      ? 'sin confirmar'
+                      : 'en revisión del personal';
+                return `${index + 1}) ${serviceName} ${day} ${time} con ${resourceName}${attendeeName ? ` para ${attendeeName}` : ''}, ${state}`;
+              },
+            )
+            .join('; ')}.`
+        : 'No tiene turnos vigentes por este canal.';
+    default:
+      return 'Hecho.';
+  }
+}

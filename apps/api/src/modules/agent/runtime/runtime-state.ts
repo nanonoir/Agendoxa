@@ -26,6 +26,8 @@ export const CONVERSATION_STATE_VERSION = 3 as const;
 /** Sequential tool invocations per execution, replays included. */
 export const MAX_TOOL_CALLS = 8;
 export const MAX_OFFERED_SLOTS = 5;
+/** Found slots a reply may choose its offer from, within one run. */
+export const MAX_CANDIDATE_SLOTS = 60;
 
 export interface PendingHold {
   readonly batchId: Uuid;
@@ -243,6 +245,8 @@ export function applyToolOutcome(
     }
     return {
       ...settled,
+      // Its confirmation is now the last one asked.
+      change: { ...settled.change, pending: null },
       intent: 'book',
       stage: 'awaiting_confirmation',
       serviceId: slot.serviceId,
@@ -260,6 +264,27 @@ export function applyToolOutcome(
       },
     };
   }
+  if (
+    proposal.name === 'prepareCustomerAction' &&
+    proposal.arguments.action.kind === 'CONFIRM_HOLD'
+  ) {
+    const { hold } = settled;
+    if (hold?.bookingId !== proposal.arguments.action.bookingId) return settled;
+    if (outcome.kind === 'ok' && outcome.tool === 'prepareCustomerAction')
+      return {
+        ...settled,
+        change: { ...settled.change, pending: null },
+        hold: {
+          ...hold,
+          batchId,
+          confirmationId: outcome.value.confirmationId,
+        },
+      };
+    return outcome.kind === 'refused' &&
+      (outcome.code === 'conflict' || outcome.code === 'not_found')
+      ? discardBookingChoices(settled)
+      : settled;
+  }
   if (proposal.name === 'confirmHoldWithoutDeposit') {
     if (
       outcome.kind === 'ok' &&
@@ -276,17 +301,18 @@ export function applyToolOutcome(
   return settled;
 }
 
-export function projectSlots(items: readonly SlotSelection[]): SlotSelection[] {
-  return items
-    .slice(0, MAX_OFFERED_SLOTS)
-    .map(({ serviceId, resource, startAt }) => ({
-      serviceId,
-      resource:
-        resource.mode === 'ANY'
-          ? { mode: 'ANY' }
-          : { mode: 'SPECIFIC', resourceId: resource.resourceId },
-      startAt,
-    }));
+export function projectSlots(
+  items: readonly SlotSelection[],
+  limit = MAX_OFFERED_SLOTS,
+): SlotSelection[] {
+  return items.slice(0, limit).map(({ serviceId, resource, startAt }) => ({
+    serviceId,
+    resource:
+      resource.mode === 'ANY'
+        ? { mode: 'ANY' }
+        : { mode: 'SPECIFIC', resourceId: resource.resourceId },
+    startAt,
+  }));
 }
 
 /**
@@ -404,6 +430,8 @@ export const ConversationState = new StateSchema({
       'context_unusable',
       'human_requested',
       'deletion_requested',
+      'monetary_consequence',
+      'tool_failure',
     ])
     .default('invalid_response'),
   booking: z
@@ -411,6 +439,8 @@ export const ConversationState = new StateSchema({
       (value) => typeof value === 'object' && value !== null,
     )
     .default(emptyBookingMemory),
+  /** The reply has wording held only in memory; without it, do not answer. */
+  authored: z.boolean().default(false),
   /** Id confirmed by the artifact owner; never the draft or summary text. */
   artifactId: z.string().default(''),
 });
