@@ -15,16 +15,43 @@ import {
   parseToolProposal,
   type CustomerToolExecutor,
   type DraftToolOutcome,
+  type SlotSelection,
 } from '../tools/index.js';
+import { sanitizeRefusal } from '../tools/projections.js';
+import type { BudgetedHistory } from './history-budget.js';
+import type { HandoffRequest, ModelInput, ModelPort } from './model-port.js';
 import { resolveAgentProfile, type ResolvedProfile } from './model-profile.js';
 import { ScriptedModel } from './scripted-model.js';
 import {
   CONVERSATION_STATE_VERSION,
   ConversationState,
+  MAX_TOOL_CALLS,
+  applyToolOutcome,
   batchFingerprint,
   conversationThreadKey,
+  discardBookingChoices,
+  expireBookingMemory,
+  groundingRefusal,
+  isMutation,
+  isUpgradableState,
+  projectSlots,
+  recordOperationIntent,
+  slotKey,
+  type BookingMemory,
   type ConversationUpdate,
 } from './runtime-state.js';
+
+export type SummaryCause =
+  'invalid_response' | 'context_unusable' | HandoffRequest;
+
+/**
+ * Seam for authorized, budgeted history. The result goes to the model and is
+ * never checkpointed.
+ */
+export type HistoryLoader = (
+  batch: ConversationBatch,
+  signal: AbortSignal,
+) => Promise<BudgetedHistory>;
 
 /**
  * The owner of drafts and summaries. An id is returned only after its content
@@ -34,48 +61,157 @@ export interface ArtifactProducer {
   prepareDraft(
     batch: ConversationBatch,
     toolOutcome: DraftToolOutcome | null,
-  ): string | null | Promise<string | null>;
+  ): PreparedDraft | null | Promise<PreparedDraft | null>;
   prepareSummary(
     batch: ConversationBatch,
-    cause: 'invalid_response',
+    cause: SummaryCause,
   ): string | null | Promise<string | null>;
 }
+
+type PreparedDraft =
+  string | { id: string; offeredSlots: readonly SlotSelection[] };
+
+/** True only for owner-verified persisted evidence from the current inbound
+ * batch, bound to the same requester/scope and an earlier delivered offer or
+ * unexpired challenge. A model proposal or draft alone is not evidence. */
+export type BookingEvidence = (
+  batch: ConversationBatch,
+  action:
+    | {
+        kind: 'selection';
+        slot: SlotSelection;
+        offer: NonNullable<BookingMemory['offer']>;
+      }
+    | { kind: 'confirmation'; hold: NonNullable<BookingMemory['hold']> },
+  signal: AbortSignal,
+) => boolean | Promise<boolean>;
 
 export type ConversationControlScope = Readonly<
   Pick<
     ConversationBatch['context'],
-    'tenantId' | 'connectionId' | 'conversationId' | 'controlRevision'
+    | 'tenantId'
+    | 'connectionId'
+    | 'conversationId'
+    | 'requesterId'
+    | 'controlRevision'
   >
 >;
 
 export function conversationControlScope(
   batch: ConversationBatch,
 ): ConversationControlScope {
-  const { tenantId, connectionId, conversationId, controlRevision } =
-    batch.context;
+  const {
+    tenantId,
+    connectionId,
+    conversationId,
+    requesterId,
+    controlRevision,
+  } = batch.context;
   return Object.freeze({
     tenantId,
     connectionId,
     conversationId,
+    requesterId,
     controlRevision,
   });
+}
+
+/**
+ * Fail-closed control check inside the run budget: only `true` enables, and a
+ * throw or rejection propagates. `expired` is not a denial. A check still
+ * pending at the deadline is abandoned, not cancelled.
+ */
+export async function askControl(
+  check: () => boolean | Promise<boolean>,
+  signal: AbortSignal | undefined,
+  remainingMs: number,
+): Promise<'enabled' | 'disabled' | 'expired'> {
+  if (remainingMs <= 0 || signal?.aborted) return 'expired';
+  try {
+    const limit = AbortSignal.timeout(Math.ceil(remainingMs));
+    const value = await bounded(
+      signal ? AbortSignal.any([signal, limit]) : limit,
+      check,
+    );
+    return value === true ? 'enabled' : 'disabled';
+  } catch (error) {
+    if (error === expiredWait) return 'expired';
+    throw error;
+  }
+}
+
+const expiredWait = Symbol('expired wait');
+
+async function bounded<T>(
+  signal: AbortSignal,
+  run: () => T | Promise<T>,
+): Promise<T> {
+  if (signal.aborted) throw expiredWait;
+  let abort!: () => void;
+  const expiry = new Promise<never>((_, reject) => {
+    abort = () => reject(expiredWait);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    return await Promise.race([
+      expiry,
+      Promise.resolve().then(() => {
+        if (signal.aborted) throw expiredWait;
+        return run();
+      }),
+    ]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
 }
 
 export interface GraphRuntimeOptions {
   checkpointer: BaseCheckpointSaver;
   profile: unknown;
-  model?: ScriptedModel;
+  model?: ModelPort;
+  history?: HistoryLoader;
   tools?: CustomerToolExecutor;
   artifacts?: ArtifactProducer | null;
-  control?: (scope: ConversationControlScope) => boolean;
+  bookingEvidence?: BookingEvidence;
+  /** Reject on technical failure; `false` means the control was withdrawn. */
+  control?: (scope: ConversationControlScope) => boolean | Promise<boolean>;
   budgetMs?: number;
   now?: () => number;
   /** Test-only pause after a valid proposal and before tool execution. */
   interruptBeforeTool?: boolean;
 }
 
-const timeout = { route: 'failed', failureCode: 'timeout' } as const;
-const fallback = { route: 'handoff', failureCode: 'invalid_response' } as const;
+const timeout = {
+  route: 'failed',
+  failureCode: 'timeout',
+  pendingTool: null,
+} as const;
+const fallback = {
+  route: 'handoff',
+  handoffCause: 'invalid_response',
+  pendingTool: null,
+} as const;
+const unavailable = { route: 'failed', failureCode: 'unavailable' } as const;
+const SUPERSEDING_REASONS = new Set([
+  'control_superseded',
+  'takeover_active',
+  'connection_paused',
+  'connection_retired',
+  'ai_disabled',
+]);
+const requiresBookingEvidence = (name: DraftToolOutcome['tool']) =>
+  name === 'createHold' || name === 'confirmHoldWithoutDeposit';
+
+interface RunContext {
+  cancel?: unknown;
+  batch?: ConversationBatch;
+  tools?: CustomerToolExecutor;
+  requestId?: unknown;
+  artifacts?: ArtifactProducer | null;
+  history?: HistoryLoader;
+  bookingEvidence?: BookingEvidence;
+  scratch?: { outcome?: DraftToolOutcome };
+}
 
 /** Deterministic backend operationId across replays of the same batch/step (D3A). */
 export function deriveBatchOperationId(
@@ -102,102 +238,250 @@ export function deadlineClockTick(deadlineAt: string): number | undefined {
 
 export function compileConversationGraph(
   checkpointer: BaseCheckpointSaver,
-  model: ScriptedModel,
+  model: ModelPort,
   profile: ResolvedProfile,
   now = Date.now,
 ) {
-  const stop = (
+  const stop = async (
     state: typeof ConversationState.State,
     context: Record<string, unknown> | undefined,
-  ): ConversationUpdate | undefined => {
+  ): Promise<ConversationUpdate | undefined> => {
     const { cancel: signal, checkControl, deadlineMs } = context ?? {};
     if (!(signal instanceof AbortSignal))
       return { route: 'failed', failureCode: 'unavailable' };
-    if (
-      signal.aborted ||
-      now() >=
-        Math.min(
-          state.deadlineMs,
-          typeof deadlineMs === 'number' ? deadlineMs : Infinity,
-        )
-    )
-      return timeout;
+    const limit = Math.min(
+      state.deadlineMs,
+      typeof deadlineMs === 'number' ? deadlineMs : Infinity,
+    );
+    if (signal.aborted || now() >= limit) return timeout;
+    if (typeof checkControl !== 'function') return;
     try {
-      if (typeof checkControl === 'function' && checkControl() !== true)
-        return { route: 'superseded' };
+      const answer = await askControl(
+        checkControl as () => boolean | Promise<boolean>,
+        signal,
+        limit - now(),
+      );
+      if (answer === 'disabled') return { route: 'superseded' };
+      if (answer === 'expired' || signal.aborted || now() >= limit)
+        return timeout;
     } catch {
       return { route: 'failed', failureCode: 'unavailable' };
     }
   };
 
-  // Runs inside the node that decides a reply or handoff, so a checkpoint never
-  // records that route before the owner confirmed the artifact write.
+  // The artifact is confirmed by the same node that ends the run, so a finished
+  // checkpoint never records a reply or handoff without its stored artifact.
   const materialize = async (
     state: typeof ConversationState.State,
     context: Record<string, unknown> | undefined,
-    update: ConversationUpdate,
   ): Promise<ConversationUpdate> => {
-    const { artifacts, batch } = (context ?? {}) as {
-      artifacts?: ArtifactProducer | null;
-      batch?: ConversationBatch;
-    };
-    if (!artifacts || !batch) return update;
-    const stopped = stop(state, context);
-    if (stopped) return { ...update, ...stopped };
+    const stopped = await stop(state, context);
+    if (stopped) return stopped;
+    const { artifacts, batch, cancel, scratch } = (context ?? {}) as RunContext;
+    if (!artifacts || !batch || !(cancel instanceof AbortSignal)) return {};
     try {
-      const artifactId =
-        update.route === 'handoff'
-          ? await artifacts.prepareSummary(batch, fallback.failureCode)
-          : await artifacts.prepareDraft(batch, update.toolOutcome ?? null);
-      if (artifactId) return { ...update, artifactId };
-    } catch {
+      const draft = await bounded(cancel, () =>
+        state.route === 'handoff'
+          ? artifacts.prepareSummary(batch, state.handoffCause)
+          : artifacts.prepareDraft(
+              batch,
+              state.toolOutcome?.kind === 'refused'
+                ? state.toolOutcome
+                : (scratch?.outcome ?? null),
+            ),
+      );
+      const limit =
+        (context?.deadlineMs as number | undefined) ?? state.deadlineMs;
+      if (cancel.aborted || now() >= Math.min(limit, state.deadlineMs))
+        return timeout;
+      if (typeof draft === 'string' && draft) return { artifactId: draft };
+      if (draft && typeof draft === 'object' && draft.id) {
+        const keys = new Set(state.candidates.map(slotKey));
+        const offered = projectSlots(draft.offeredSlots).filter((slot) =>
+          keys.has(slotKey(slot)),
+        );
+        return {
+          artifactId: draft.id,
+          ...(offered.length && state.toolOutcome?.kind !== 'refused'
+            ? {
+                booking: {
+                  ...state.booking,
+                  offered,
+                  offer: { batchId: batch.batchId, artifactId: draft.id },
+                },
+              }
+            : {}),
+        };
+      }
+    } catch (error) {
+      if (error === expiredWait) return timeout;
       // Same safe route as a producer that cannot confirm the write.
     }
-    return { ...update, route: 'failed', failureCode: 'unavailable' };
+    return unavailable;
   };
 
+  const verify = (
+    state: typeof ConversationState.State,
+    context: RunContext,
+    proposal: NonNullable<typeof state.pendingTool>,
+  ) => {
+    const { batch, bookingEvidence, cancel } = context;
+    const { hold, offer } = state.booking;
+    const action =
+      proposal.name === 'createHold' && offer
+        ? { kind: 'selection' as const, offer, slot: proposal.arguments.slot }
+        : proposal.name === 'confirmHoldWithoutDeposit' && hold
+          ? { kind: 'confirmation' as const, hold }
+          : null;
+    if (
+      !batch ||
+      !bookingEvidence ||
+      !action ||
+      !(cancel instanceof AbortSignal)
+    )
+      return false;
+    return bounded(cancel, () => bookingEvidence(batch, action, cancel));
+  };
+
+  const next =
+    <const T extends string>(routes: Partial<Record<string, T>>) =>
+    (state: typeof ConversationState.State) =>
+      routes[state.route] ?? END;
+
   return new StateGraph(ConversationState)
-    .addNode('interpret', async (state, runtime) => {
-      const signal = runtime.context?.cancel;
-      const stopped = stop(state, runtime.context);
+    .addNode('loadContext', async (state, runtime) => {
+      return (
+        (await stop(state, runtime.context)) ?? {
+          booking: expireBookingMemory(state.booking, now()),
+        }
+      );
+    })
+    .addNode('checkControl', async (state, runtime) => {
+      return (await stop(state, runtime.context)) ?? { route: 'run' as const };
+    })
+    .addNode('reason', async (state, runtime) => {
+      const stopped = await stop(state, runtime.context);
       if (stopped) return stopped;
-      if (!(signal instanceof AbortSignal))
-        return { route: 'failed', failureCode: 'unavailable' };
+      const {
+        cancel: signal,
+        batch,
+        history,
+        scratch,
+      } = (runtime.context ?? {}) as RunContext;
+      if (!(signal instanceof AbortSignal)) return unavailable;
+      let messages: ModelInput['history'] = [];
+      let business: ModelInput['business'];
+      if (history && batch) {
+        let loaded: BudgetedHistory;
+        // A failed read is a technical failure, not a reason to hand off.
+        try {
+          loaded = await bounded(signal, () => history(batch, signal));
+        } catch {
+          return (await stop(state, runtime.context)) ?? unavailable;
+        }
+        const early = await stop(state, runtime.context);
+        if (early) return early;
+        if (loaded.kind === 'unusable')
+          return { route: 'handoff', handoffCause: 'context_unusable' };
+        messages = loaded.messages;
+        business = loaded.business;
+      }
       try {
-        const turn = await model.interpret(profile, signal);
-        const late = stop(state, runtime.context);
+        const turn = await bounded(signal, () =>
+          model.interpret(profile, signal, {
+            toolCalls: state.toolCalls,
+            toolOutcome: scratch?.outcome ?? null,
+            booking: state.booking,
+            history: messages,
+            business,
+          }),
+        );
+        const late = await stop(state, runtime.context);
         if (late) return late;
         if (turn.kind === 'reply')
-          return materialize(state, runtime.context, { route: 'reply' });
+          return {
+            route: 'reply',
+            ...(turn.discardPending
+              ? {
+                  booking: discardBookingChoices(state.booking),
+                  candidates: [],
+                }
+              : {}),
+          };
+        if (
+          turn.kind === 'handoff' &&
+          (turn.cause === 'human_requested' ||
+            turn.cause === 'deletion_requested')
+        )
+          return {
+            route: 'handoff',
+            handoffCause: turn.cause,
+            booking: discardBookingChoices(state.booking),
+          };
+        if (turn.kind !== 'proposal') return fallback;
         const parsed = parseToolProposal(turn.proposal);
         return parsed.ok
           ? { route: 'tool', pendingTool: parsed.proposal }
-          : materialize(state, runtime.context, fallback);
+          : fallback;
       } catch (error: unknown) {
-        if (error instanceof Error && error.name === 'AbortError')
+        if (
+          error === expiredWait ||
+          (error instanceof Error && error.name === 'AbortError')
+        )
           return timeout;
-        return (
-          stop(state, runtime.context) ??
-          materialize(state, runtime.context, fallback)
-        );
+        return (await stop(state, runtime.context)) ?? fallback;
       }
     })
-    .addNode('tool', async (state, runtime) => {
-      const stopped = stop(state, runtime.context);
+    .addNode('validateAction', async (state, runtime) => {
+      const stopped = await stop(state, runtime.context);
+      if (stopped) return stopped;
+      const context = (runtime.context ?? {}) as RunContext;
+      const { batch } = context;
+      const proposal = state.pendingTool;
+      if (!proposal || !batch) return { ...unavailable, pendingTool: null };
+      if (state.toolCalls >= MAX_TOOL_CALLS) return fallback;
+      let refusal = groundingRefusal(state.booking, proposal, batch, now());
+      if (!refusal && requiresBookingEvidence(proposal.name)) {
+        try {
+          if ((await verify(state, context, proposal)) !== true)
+            refusal = {
+              code: 'conflict',
+              reason: 'customer_evidence_required',
+            };
+          const late = await stop(state, runtime.context);
+          if (late) return late;
+          refusal ??= groundingRefusal(state.booking, proposal, batch, now());
+        } catch (error) {
+          return error === expiredWait ? timeout : unavailable;
+        }
+      }
+      if (refusal)
+        return {
+          route: 'reply',
+          pendingTool: null,
+          candidates: [],
+          toolOutcome: { kind: 'refused', tool: proposal.name, ...refusal },
+        };
+      return {
+        booking: recordOperationIntent(
+          state.booking,
+          batch,
+          proposal,
+          deriveBatchOperationId(batch, state.toolCalls),
+        ),
+      };
+    })
+    .addNode('executeTool', async (state, runtime) => {
+      const stopped = await stop(state, runtime.context);
       if (stopped) return stopped;
       const proposal = state.pendingTool;
-      const context = runtime.context as
-        | {
-            cancel?: unknown;
-            batch?: ConversationBatch;
-            tools?: CustomerToolExecutor;
-            requestId?: unknown;
-          }
-        | undefined;
-      const signal = context?.cancel;
-      const batch = context?.batch;
-      const tools = context?.tools;
-      const requestId = context?.requestId;
+      const {
+        cancel: signal,
+        batch,
+        tools,
+        requestId,
+        scratch,
+      } = (runtime.context ?? {}) as RunContext;
       if (
         !proposal ||
         !(signal instanceof AbortSignal) ||
@@ -205,90 +489,159 @@ export function compileConversationGraph(
         !tools ||
         typeof requestId !== 'string'
       ) {
-        return {
-          route: 'failed',
-          failureCode: 'unavailable',
-          pendingTool: null,
-        };
+        return { ...unavailable, pendingTool: null };
       }
 
       const toolCalls = state.toolCalls + 1;
       const operationId = deriveBatchOperationId(batch, state.toolCalls);
       try {
-        const result = await tools.execute(
-          proposal.name,
-          proposal.arguments,
-          { customer: batch.context, requestId, operationId },
-          signal,
+        if (requiresBookingEvidence(proposal.name)) {
+          const grounded = () =>
+            groundingRefusal(
+              { ...state.booking, unresolved: null },
+              proposal,
+              batch,
+              now(),
+            );
+          if (grounded()) return { ...unavailable, pendingTool: null };
+          // Recheck after the durable intent write, including on replay.
+          // An already-admitted operation remains available for reconciliation.
+          if (
+            (await verify(
+              state,
+              (runtime.context ?? {}) as RunContext,
+              proposal,
+            )) !== true
+          )
+            return { ...unavailable, pendingTool: null };
+          const late = await stop(state, runtime.context);
+          if (late) return late;
+          if (grounded()) return { ...unavailable, pendingTool: null };
+        }
+        const result = await bounded(signal, () =>
+          tools.execute(
+            proposal.name,
+            proposal.arguments,
+            { customer: batch.context, requestId, operationId },
+            signal,
+          ),
         );
-        const late = stop(state, runtime.context);
-        if (late) return { ...late, pendingTool: null };
-        if (result.kind === 'ok') {
-          return materialize(state, runtime.context, {
-            route: 'reply',
-            pendingTool: null,
-            toolOutcome: {
-              kind: 'ok',
-              tool: proposal.name,
-              value: result.value,
-            } as DraftToolOutcome,
-            toolCalls,
-          });
-        }
+        const refusal =
+          result.kind === 'refused'
+            ? sanitizeRefusal(result.error, requestId)
+            : null;
+        const toolOutcome =
+          result.kind === 'ok'
+            ? ({
+                kind: 'ok',
+                tool: proposal.name,
+                value: result.value,
+              } as DraftToolOutcome)
+            : ({
+                kind: 'refused',
+                tool: proposal.name,
+                code: refusal?.code ?? 'internal',
+                reason: refusal?.reason,
+              } as const);
+        const booking = applyToolOutcome(
+          state.booking,
+          proposal,
+          toolOutcome,
+          operationId,
+          batch.batchId,
+        );
         if (
-          result.error.reason === 'control_superseded' ||
-          result.error.reason === 'takeover_active' ||
-          result.error.reason === 'connection_paused' ||
-          result.error.reason === 'connection_retired' ||
-          result.error.reason === 'ai_disabled'
-        ) {
-          return { route: 'superseded', pendingTool: null, toolCalls };
-        }
-        if (
-          result.error.code === 'external_dependency' ||
-          result.error.code === 'internal' ||
-          result.error.code === 'unauthorized' ||
-          result.error.code === 'forbidden'
-        ) {
-          return {
-            route: 'failed',
-            failureCode: 'unavailable',
-            pendingTool: null,
-            toolCalls,
-          };
-        }
-        return materialize(state, runtime.context, {
-          route: 'reply',
-          pendingTool: null,
-          toolOutcome: {
-            kind: 'refused',
-            tool: proposal.name,
-            code: result.error.code,
-            ...(result.error.reason !== undefined
-              ? { reason: result.error.reason }
-              : {}),
-          },
+          toolOutcome.kind === 'ok' &&
+          isMutation(proposal.name) &&
+          booking.unresolved
+        )
+          return { ...unavailable, pendingTool: null, toolCalls };
+        if (scratch) scratch.outcome = toolOutcome;
+        return {
+          booking,
+          toolOutcome:
+            toolOutcome.kind === 'ok'
+              ? { kind: 'ok', tool: toolOutcome.tool }
+              : toolOutcome,
           toolCalls,
-        });
+          ...(toolOutcome.kind === 'ok' && toolOutcome.tool === 'findFreeSlots'
+            ? {
+                candidates: projectSlots(
+                  toolOutcome.value.items
+                    .slice(0, 50)
+                    .map((item) => item.selection),
+                ),
+              }
+            : {}),
+        };
       } catch (error: unknown) {
-        if (error instanceof Error && error.name === 'AbortError') {
-          return { ...timeout, pendingTool: null };
+        if (
+          error === expiredWait ||
+          (error instanceof Error && error.name === 'AbortError')
+        ) {
+          return { ...timeout, toolCalls };
         }
         return (
-          stop(state, runtime.context) ?? {
-            route: 'failed',
-            failureCode: 'unavailable',
+          (await stop(state, runtime.context)) ?? {
+            ...unavailable,
             pendingTool: null,
             toolCalls,
           }
         );
       }
     })
-    .addEdge(START, 'interpret')
-    .addConditionalEdges('interpret', (state) =>
-      state.route === 'tool' ? 'tool' : END,
+    .addNode('updateState', async (state, runtime) => {
+      const proposal = state.pendingTool;
+      const outcome = state.toolOutcome;
+      if (!proposal || !outcome) return { ...unavailable, pendingTool: null };
+      const recorded = { pendingTool: null };
+      const discarded = { ...recorded, toolOutcome: null };
+      const late = await stop(state, runtime.context);
+      if (late) return { ...discarded, ...late };
+      if (outcome.kind === 'refused') {
+        if (outcome.reason && SUPERSEDING_REASONS.has(outcome.reason))
+          return { ...discarded, route: 'superseded' };
+        if (
+          outcome.code === 'external_dependency' ||
+          outcome.code === 'internal' ||
+          outcome.code === 'unauthorized' ||
+          outcome.code === 'forbidden'
+        )
+          return { ...discarded, ...unavailable };
+        return { ...recorded, route: 'reply' };
+      }
+      // Only reads feed back. A command or prepared action needs the customer
+      // to see it, so one batch can never both hold and confirm.
+      const feedsBack =
+        !isMutation(proposal.name) && proposal.name !== 'prepareCustomerAction';
+      return { ...recorded, route: feedsBack ? 'run' : 'reply' };
+    })
+    .addNode('prepareReply', (state, runtime) =>
+      materialize(state, runtime.context),
     )
-    .addEdge('tool', END)
+    .addNode('handoff', (state, runtime) => materialize(state, runtime.context))
+    .addEdge(START, 'loadContext')
+    .addConditionalEdges('loadContext', next({ run: 'checkControl' }))
+    .addConditionalEdges('checkControl', next({ run: 'reason' }))
+    .addConditionalEdges(
+      'reason',
+      next({
+        tool: 'validateAction',
+        reply: 'prepareReply',
+        handoff: 'handoff',
+      }),
+    )
+    .addConditionalEdges(
+      'validateAction',
+      next({ tool: 'executeTool', reply: 'prepareReply', handoff: 'handoff' }),
+    )
+    .addConditionalEdges('executeTool', next({ tool: 'updateState' }))
+    .addConditionalEdges(
+      'updateState',
+      next({ run: 'checkControl', reply: 'prepareReply' }),
+    )
+    .addEdge('prepareReply', END)
+    .addEdge('handoff', END)
     .compile({ checkpointer });
 }
 
@@ -297,11 +650,13 @@ export function threadRunConfig(
   cancel: AbortSignal,
   execution?: {
     deadlineMs?: number;
-    checkControl?: () => boolean;
+    checkControl?: () => boolean | Promise<boolean>;
     batch?: ConversationBatch;
     tools?: CustomerToolExecutor;
     requestId?: string;
     artifacts?: ArtifactProducer | null;
+    history?: HistoryLoader;
+    bookingEvidence?: BookingEvidence;
   },
 ) {
   // Do not abort the graph runner: let the cooperative node write a terminal
@@ -309,7 +664,9 @@ export function threadRunConfig(
   return {
     configurable: { thread_id: threadId },
     durability: 'sync' as const,
-    context: { cancel, ...execution },
+    // Above the longest bounded path: five nodes per tool call plus the exits.
+    recursionLimit: MAX_TOOL_CALLS * 5 + 10,
+    context: { cancel, ...execution, scratch: {} },
   };
 }
 
@@ -327,7 +684,9 @@ export function initialConversationState(
     failureCode: '',
     pendingTool: null,
     toolOutcome: null,
+    candidates: [],
     toolCalls: 0,
+    handoffCause: 'invalid_response',
     artifactId: '',
   };
 }
@@ -454,7 +813,7 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
     if (deadline === undefined) return failed('invalid_response');
     let deadlineMs = Math.min(
       deadline,
-      startedAt + (this.options.budgetMs ?? 30_000),
+      startedAt + Math.min(this.options.budgetMs ?? 30_000, 30_000),
     );
     const { tenantId, conversationId, controlRevision } = batch.context;
     const scope = conversationControlScope(batch);
@@ -466,7 +825,14 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
     try {
       const thread = await this.inspectThread(tenantId, conversationId);
       if (this.now() >= deadlineMs) return failed('timeout');
-      if (thread.exists && thread.values.version !== CONVERSATION_STATE_VERSION)
+      if (
+        thread.exists &&
+        thread.values.version !== CONVERSATION_STATE_VERSION &&
+        (mode === 'resume' ||
+          thread.values.batchId?.toLowerCase() ===
+            batch.batchId.toLowerCase() ||
+          !isUpgradableState(thread))
+      )
         return failed('unavailable');
       if (mode === 'resume') {
         const persisted = thread.values;
@@ -481,8 +847,14 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
           return failed('unavailable');
         deadlineMs = Math.min(deadlineMs, persisted.deadlineMs);
         if (persisted.failureCode === 'timeout') return failed('timeout');
-        if (!checkControl()) return { kind: 'superseded' };
-        if (this.now() >= deadlineMs) return failed('timeout');
+        const control = await askControl(
+          checkControl,
+          signal,
+          deadlineMs - this.now(),
+        );
+        if (control === 'disabled') return { kind: 'superseded' };
+        if (control === 'expired' || this.now() >= deadlineMs)
+          return failed('timeout');
         if (!thread.unfinished) return failed('unavailable');
       } else if (thread.unfinished) return failed('unavailable');
 
@@ -503,14 +875,22 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
             tools: this.options.tools,
             requestId: randomUUID(),
             artifacts: this.options.artifacts,
+            history: this.options.history,
+            bookingEvidence: this.options.bookingEvidence,
           }),
           ...(mode === 'new' && this.options.interruptBeforeTool
-            ? { interruptBefore: ['tool'] }
+            ? { interruptBefore: ['executeTool'] }
             : {}),
         },
       );
-      if (state.route === 'superseded' || !checkControl())
-        return { kind: 'superseded' };
+      if (state.route === 'superseded') return { kind: 'superseded' };
+      const control = await askControl(
+        checkControl,
+        cancel,
+        deadlineMs - this.now(),
+      );
+      if (control === 'disabled') return { kind: 'superseded' };
+      if (control === 'expired') return failed('timeout');
       if (cancel.aborted || this.now() >= deadlineMs) return failed('timeout');
       if (state.route === 'failed')
         return failed(state.failureCode || 'unavailable');

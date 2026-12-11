@@ -41,16 +41,11 @@ it('distinguishes two conversations with the same control revision', async () =>
     await expect(runtime.execute(replyBatch)).resolves.toMatchObject({
       kind: 'reply_prepared',
     });
-    for (const { tenantId, connectionId, conversationId, controlRevision } of [
+    for (const { sourceMessageIds: _, ...scope } of [
       blocked.context,
       replyBatch.context,
     ]) {
-      expect(control).toHaveBeenCalledWith({
-        tenantId,
-        connectionId,
-        conversationId,
-        controlRevision,
-      });
+      expect(control).toHaveBeenCalledWith(scope);
     }
     expect(prepareDraft).toHaveBeenCalledOnce();
   } finally {
@@ -344,7 +339,7 @@ it.each([1, 2])(
         await runtime.purge(replyBatch.context);
       }
       await expect(runtime.execute(newer)).resolves.toMatchObject(prepared);
-      expect(model.calls).toBe(1);
+      expect(model.calls).toBe(2);
       expect(execute).toHaveBeenCalledTimes(1);
       expect(prepareDraft).toHaveBeenCalledTimes(1);
     } finally {
@@ -414,7 +409,7 @@ it('preserves inconsistent pending state instead of retiring it for a newer batc
     new MismatchedSaver(),
   );
   try {
-    saver.loseFrom(6);
+    saver.loseFrom(20);
     await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
     saver.restore();
     const { config } = await read();
@@ -432,7 +427,7 @@ it('preserves inconsistent pending state instead of retiring it for a newer batc
     ).resolves.toEqual(failed);
     await expect(read()).resolves.toMatchObject({ config });
     await expect(saver.getTuple(config)).resolves.toEqual(before);
-    expect(model.calls).toBe(1);
+    expect(model.calls).toBe(2);
     // Only the original attempt prepared its draft, before the lost write.
     expect(prepareDraft).toHaveBeenCalledOnce();
   } finally {
@@ -443,30 +438,40 @@ it('preserves inconsistent pending state instead of retiring it for a newer batc
 it('does not retire expired work without the original trusted batch', async () => {
   const { saver, model, prepareDraft, clock, runtime, read } = cutRuntime(null);
   try {
-    saver.loseFrom(6);
+    saver.loseFrom(20);
     await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
     saver.restore();
     const before = await read();
     clock.now += 1_000;
     await expect(runtime.execute(newer)).resolves.toEqual(failed);
     await expect(read()).resolves.toEqual(before);
-    expect(model.calls).toBe(1);
+    expect(model.calls).toBe(2);
     expect(prepareDraft).toHaveBeenCalledOnce();
   } finally {
     await runtime.shutdown();
   }
 });
 
-// `cut` is the first write lost. Calculator order: put(input), writes(input),
-// put(step 0), writes(interpret), put(step 1), writes(tool), put(step 2).
+// `cut` is the first write lost. Order: put(input), writes(input), put(step 0),
+// then writes/put for loadContext (4), checkControl (6), reason (8),
+// validateAction (10), executeTool (12), updateState (14), checkControl (16),
+// reason (18) and prepareReply (20).
 it.each([
-  { cut: 2, next: ['__start__'], tasks: ['__start__'], modelCalls: 1 },
-  { cut: 3, next: [], tasks: ['__start__'], modelCalls: 1 },
-  { cut: 4, next: ['interpret'], tasks: ['interpret'], modelCalls: 2 },
-  { cut: 5, next: [], tasks: ['interpret'], modelCalls: 1 },
-  // The tool step runs again: its owner must hand the same artifact back.
-  { cut: 6, next: ['tool'], tasks: ['tool'], modelCalls: 1, drafts: 2 },
-  { cut: 7, next: [], tasks: ['tool'], modelCalls: 1 },
+  { cut: 2, next: ['__start__'], tasks: ['__start__'], modelCalls: 2 },
+  { cut: 3, next: [], tasks: ['__start__'], modelCalls: 2 },
+  { cut: 8, next: ['reason'], tasks: ['reason'], modelCalls: 3 },
+  { cut: 9, next: [], tasks: ['reason'], modelCalls: 2 },
+  { cut: 12, next: ['executeTool'], tasks: ['executeTool'], modelCalls: 2 },
+  { cut: 13, next: [], tasks: ['executeTool'], modelCalls: 2 },
+  // The reply step runs again: its owner must hand the same artifact back.
+  {
+    cut: 20,
+    next: ['prepareReply'],
+    tasks: ['prepareReply'],
+    modelCalls: 2,
+    drafts: 2,
+  },
+  { cut: 21, next: [], tasks: ['prepareReply'], modelCalls: 2 },
 ])(
   'resumes unfinished work when writes are lost from number $cut',
   async ({ cut, next, tasks, modelCalls, drafts = 1 }) => {
@@ -482,9 +487,11 @@ it.each([
 
       await expect(runtime.resume(replyBatch)).resolves.toMatchObject(prepared);
       expect(prepareDraft.mock.calls).toEqual(
-        Array.from({ length: drafts }, () => [
+        Array.from({ length: drafts }, (_, index) => [
           replyBatch,
-          expectedServicesOutcome,
+          cut === 13 || (cut === 20 && index === 1)
+            ? null
+            : expectedServicesOutcome,
         ]),
       );
       expect(model.calls).toBe(modelCalls);
@@ -502,7 +509,7 @@ it.each([
 it('fails a finished reply it cannot prove and does not recreate its artifact', async () => {
   const { saver, model, prepareDraft, runtime, read } = cutRuntime();
   try {
-    saver.loseWrites(3);
+    saver.loseWrites(10);
     await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
     saver.restore();
     await expect(read()).resolves.toMatchObject({
@@ -513,14 +520,14 @@ it('fails a finished reply it cannot prove and does not recreate its artifact', 
     await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
     await expect(runtime.resume(replyBatch)).resolves.toEqual(failed);
     expect(prepareDraft).toHaveBeenCalledOnce();
-    expect(model.calls).toBe(1);
+    expect(model.calls).toBe(2);
   } finally {
     await runtime.shutdown();
   }
 });
 
 it.each(
-  [2, 3, 4, 5, 6, 7].flatMap((cut) =>
+  [2, 3, 8, 9, 12, 13, 20, 21].flatMap((cut) =>
     (['expired', 'revoked'] as const).map((reason) => ({ cut, reason })),
   ),
 )(
@@ -540,9 +547,9 @@ it.each(
       await expect(runtime.resume(newer)).resolves.toEqual(failed);
 
       await expect(runtime.execute(newer)).resolves.toMatchObject(prepared);
-      // From write 6 on, the old tool step had already prepared its draft.
+      // From write 20 on, the old reply step had already prepared its draft.
       expect(prepareDraft.mock.calls).toEqual(
-        (cut >= 6 ? [old, newer] : [newer]).map((batch) => [
+        (cut >= 20 ? [old, newer] : [newer]).map((batch) => [
           batch,
           expectedServicesOutcome,
         ]),
@@ -562,7 +569,7 @@ it.each(
         oldOutcomes.push(
           tuple.checkpoint.channel_values['toolOutcome'] ?? null,
         );
-      expect(oldOutcomes.some((outcome) => outcome !== null)).toBe(cut === 7);
+      expect(oldOutcomes.some((outcome) => outcome !== null)).toBe(cut >= 13);
     } finally {
       await runtime.shutdown();
     }
@@ -578,10 +585,10 @@ it('does not run a newer input under the previous batch identity', async () => {
     saver.restore();
     await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
     await expect(runtime.resume(replyBatch)).resolves.toEqual(failed);
-    expect(model.calls).toBe(1);
+    expect(model.calls).toBe(2);
     await expect(runtime.resume(newer)).resolves.toMatchObject(prepared);
     expect(prepareDraft).toHaveBeenCalledTimes(2);
-    expect(model.calls).toBe(2);
+    expect(model.calls).toBe(4);
   } finally {
     await runtime.shutdown();
   }
@@ -592,7 +599,7 @@ it('retires a pending timeout before its deadline passes', async () => {
   const aborted = Object.assign(new Error('cancelled'), { name: 'AbortError' });
   vi.spyOn(model, 'interpret').mockRejectedValueOnce(aborted);
   try {
-    saver.loseFrom(5);
+    saver.loseFrom(9);
     await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
     saver.restore();
     await expect(runtime.execute(newer)).resolves.toMatchObject(prepared);

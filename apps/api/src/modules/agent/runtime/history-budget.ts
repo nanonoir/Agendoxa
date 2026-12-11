@@ -19,6 +19,7 @@ export type BudgetedHistory =
   | {
       readonly kind: 'ready';
       readonly messages: readonly ModelHistoryMessage[];
+      readonly business?: AgentBusinessContext;
     }
   | {
       readonly kind: 'unusable';
@@ -73,3 +74,4 @@ export function budgetHistory(
   }
   return { kind: 'ready', messages: best };
 }
+import type { AgentBusinessContext } from './business-clock.js';

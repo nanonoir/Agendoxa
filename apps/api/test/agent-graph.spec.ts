@@ -99,13 +99,13 @@ it('persists only validated tool proposal before execution and resumes without c
   const graph = compileConversationGraph(checkpointer, model, profile, now);
   await graph.invoke(initialConversationState(replyBatch, now() + 5_000), {
     ...config,
-    interruptBefore: ['tool'],
+    interruptBefore: ['executeTool'],
   });
   const snapshot = await graph.getState(config);
   expect(snapshot).toMatchObject({
-    next: ['tool'],
+    next: ['executeTool'],
     values: {
-      version: 2,
+      version: 3,
       pendingTool: { name: 'listServices', arguments: {} },
       toolCalls: 0,
     },
@@ -126,18 +126,9 @@ it('persists only validated tool proposal before execution and resumes without c
     toolOutcome: {
       kind: 'ok',
       tool: 'listServices',
-      value: {
-        items: [
-          {
-            id: SERVICE_ID,
-            name: 'Corte',
-            durationMinutes: 30,
-            price: '8000.00',
-          },
-        ],
-      },
     },
   });
   expect(JSON.stringify(resumed)).not.toContain('INTERNAL-GRAPH-SENTINEL');
-  expect(model.calls).toBe(1);
+  // One call proposed the tool; the second closed the run after its result.
+  expect(model.calls).toBe(2);
 });

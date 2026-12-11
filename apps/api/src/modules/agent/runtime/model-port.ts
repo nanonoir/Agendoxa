@@ -1,12 +1,33 @@
+import type { DraftToolOutcome } from '../tools/contracts.js';
+import type { AgentBusinessContext } from './business-clock.js';
+import type { ModelHistoryMessage } from './history-budget.js';
 import type { ResolvedProfile } from './model-profile.js';
+import type { BookingMemory } from './runtime-state.js';
+
+export type HandoffRequest = 'human_requested' | 'deletion_requested';
 
 export type ModelTurn =
-  | { readonly kind: 'reply' }
-  | { readonly kind: 'proposal'; readonly proposal: unknown };
+  /** `discardPending` drops offered options after a refusal or topic change. */
+  | { readonly kind: 'reply'; readonly discardPending?: boolean }
+  | { readonly kind: 'proposal'; readonly proposal: unknown }
+  | { readonly kind: 'handoff'; readonly cause: HandoffRequest };
+
+/** Backend-owned context for one reasoning step. Carries no authority. */
+export interface ModelInput {
+  readonly toolCalls: number;
+  readonly toolOutcome: DraftToolOutcome | null;
+  readonly booking: BookingMemory;
+  readonly history: readonly ModelHistoryMessage[];
+  readonly business?: AgentBusinessContext;
+}
 
 /** Provider output is a proposal, never authority to execute a tool. */
 export interface ModelPort {
-  interpret(profile: ResolvedProfile, signal: AbortSignal): Promise<ModelTurn>;
+  interpret(
+    profile: ResolvedProfile,
+    signal: AbortSignal,
+    input?: ModelInput,
+  ): Promise<ModelTurn>;
 }
 
 type TransientModelError = 'unavailable' | 'rate_limited';
@@ -32,15 +53,16 @@ export class RunModelRetry implements ModelPort {
   async interpret(
     profile: ResolvedProfile,
     signal: AbortSignal,
+    ...input: [input?: ModelInput]
   ): Promise<ModelTurn> {
     signal.throwIfAborted();
     try {
-      return await this.model.interpret(profile, signal);
+      return await this.model.interpret(profile, signal, ...input);
     } catch (error) {
       if (!(error instanceof ModelTransientFailure) || this.used) throw error;
       signal.throwIfAborted();
       this.used = true;
-      return this.model.interpret(profile, signal);
+      return this.model.interpret(profile, signal, ...input);
     }
   }
 }

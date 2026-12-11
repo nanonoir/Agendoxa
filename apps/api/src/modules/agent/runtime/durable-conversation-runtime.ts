@@ -12,6 +12,7 @@ import {
 import { ExecutionCheckpointSaver } from '../infrastructure/checkpoints/execution-checkpoint-saver.js';
 import {
   GraphConversationRuntime,
+  askControl,
   conversationControlScope,
   deadlineClockTick,
   type GraphRuntimeOptions,
@@ -20,6 +21,7 @@ import {
   CONVERSATION_STATE_VERSION,
   batchFingerprint,
   conversationThreadKey,
+  isUpgradableState,
 } from './runtime-state.js';
 
 export const DURABLE_RUNTIME_OPTIONS = Symbol('DURABLE_RUNTIME_OPTIONS');
@@ -128,14 +130,16 @@ export class DurableConversationRuntime
   }
 
   /** Pending work that can never be resumed. Unknown state stays blocked. */
-  private isAbandoned(
+  private async isAbandoned(
     state: Awaited<
       ReturnType<GraphConversationRuntime['inspectThread']>
     >['values'],
     scope: PurgeContext,
     batchId: string,
     now: number,
-  ): boolean {
+    signal: AbortSignal,
+    remainingMs: number,
+  ): Promise<boolean> {
     const { version, deadlineMs, controlRevision, failureCode } = state;
     if (
       version !== CONVERSATION_STATE_VERSION ||
@@ -158,10 +162,13 @@ export class DurableConversationRuntime
       batchFingerprint(pending.batch) !== state.fingerprint
     )
       return false;
-    const enabled = this.options.control(
-      conversationControlScope(pending.batch),
+    if (failureCode === 'timeout' || now >= deadlineMs) return true;
+    const control = await askControl(
+      () => this.options.control(conversationControlScope(pending.batch)),
+      signal,
+      remainingMs,
     );
-    return failureCode === 'timeout' || now >= deadlineMs || !enabled;
+    return control === 'disabled';
   }
 
   private acquire<T>(thread: string, body: () => Promise<T>) {
@@ -187,7 +194,7 @@ export class DurableConversationRuntime
     const { tenantId, conversationId } = scope;
     const deadlineMs = Math.min(
       deadlineClockTick(batch.deadlineAt) ?? startedAt,
-      startedAt + (this.options.budgetMs ?? 30_000),
+      startedAt + Math.min(this.options.budgetMs ?? 30_000, 30_000),
     );
     const thread = conversationThreadKey(tenantId, conversationId);
     const id = batch.batchId.toLowerCase();
@@ -198,6 +205,10 @@ export class DurableConversationRuntime
     const exhausted = () => linked.aborted || now() >= deadlineMs;
     const work = this.acquire<RuntimeOutcome>(thread, async () => {
       this.aborts.add(abort);
+      const timer = setTimeout(
+        () => abort.abort(),
+        Math.max(0, Math.ceil(deadlineMs - now())),
+      );
       try {
         if (this.closing) abort.abort();
         return await this.saver.run(thread, id, async () => {
@@ -208,7 +219,11 @@ export class DurableConversationRuntime
           );
           const state = stored.values;
           if (exhausted()) return failed('timeout');
-          if (stored.exists && state.version !== CONVERSATION_STATE_VERSION)
+          if (
+            stored.exists &&
+            state.version !== CONVERSATION_STATE_VERSION &&
+            !isUpgradableState(stored)
+          )
             return failed('unavailable');
           if (
             stored.exists &&
@@ -219,7 +234,13 @@ export class DurableConversationRuntime
                   state.batchId.toLowerCase() !== stored.batchId)))
           )
             return failed('unavailable');
-          if (!this.options.control(scope)) return { kind: 'superseded' };
+          const control = await askControl(
+            () => this.options.control(scope),
+            linked,
+            deadlineMs - now(),
+          );
+          if (control === 'disabled') return { kind: 'superseded' };
+          if (control === 'expired' || exhausted()) return failed('timeout');
           if (stored.batchId === id) {
             if (stored.retired) return { kind: 'superseded' };
             if (
@@ -245,12 +266,14 @@ export class DurableConversationRuntime
           if (stored.unfinished) {
             if (
               !stored.batchId ||
-              !this.isAbandoned(
+              !(await this.isAbandoned(
                 state,
                 { tenantId, conversationId },
                 stored.batchId,
                 now(),
-              )
+                linked,
+                deadlineMs - now(),
+              ))
             )
               return failed('unavailable');
           }
@@ -271,6 +294,7 @@ export class DurableConversationRuntime
       } catch {
         return failed('unavailable');
       } finally {
+        clearTimeout(timer);
         this.aborts.delete(abort);
       }
     });
