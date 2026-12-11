@@ -25,7 +25,7 @@ export const DIALOGUE_TOOL_SCHEMAS = {
       .nullish(),
   }),
   ofrecer_horarios: z.strictObject({
-    opciones: z.array(z.number().int().min(1)).min(1).max(10),
+    opciones: z.array(z.number().int().min(1)).min(1).max(30),
     mensaje: z.string().trim().max(400).nullish(),
   }),
   reservar: z.strictObject({
@@ -57,7 +57,15 @@ export const HANDOFF_REASONS: Record<
 };
 
 const text = (description: string) => ({ type: 'string', description });
+const optionalTextParam = (description: string) => ({
+  type: ['string', 'null'],
+  description,
+});
 const number = (description: string) => ({ type: 'integer', description });
+const optionalNumberParam = (description: string) => ({
+  type: ['integer', 'null'],
+  description,
+});
 const define = (
   name: DialogueToolName,
   description: string,
@@ -86,10 +94,13 @@ export const DIALOGUE_TOOLS = [
     {
       servicio: text('Nombre del servicio como lo dijo el cliente'),
       desde: text('AAAA-MM-DD'),
-      hasta: text('AAAA-MM-DD, igual a desde si es un solo día'),
-      profesional: text('Solo si el cliente nombró a alguien'),
-      franja: { type: 'string', enum: ['mañana', 'tarde', 'noche'] },
-      hora: text('HH:MM, solo si pidió una hora puntual'),
+      hasta: optionalTextParam('AAAA-MM-DD, igual a desde si es un solo día'),
+      profesional: optionalTextParam('Solo si el cliente nombró a alguien'),
+      franja: {
+        type: ['string', 'null'],
+        enum: ['mañana', 'tarde', 'noche', null],
+      },
+      hora: optionalTextParam('HH:MM, solo si pidió una hora puntual'),
     },
     ['servicio', 'desde'],
   ),
@@ -102,7 +113,9 @@ export const DIALOGUE_TOOLS = [
         items: { type: 'integer' },
         description: 'Números de la búsqueda, hasta 5',
       },
-      mensaje: text('Frase breve de introducción, sin repetir horarios'),
+      mensaje: optionalTextParam(
+        'Frase breve de introducción, sin repetir horarios',
+      ),
     },
     ['opciones'],
   ),
@@ -111,26 +124,35 @@ export const DIALOGUE_TOOLS = [
     'El cliente eligió una opción ya ofrecida.',
     {
       opcion: number('Número de la opción ofrecida'),
-      para: text('Nombre de quien asiste, solo si no es el cliente'),
+      para: optionalTextParam(
+        'Nombre de quien asiste, solo si no es el cliente',
+      ),
     },
     ['opcion'],
   ),
   define('ver_mis_turnos', 'Turnos vigentes del cliente.'),
-  define('cancelar_turno', 'Prepara la cancelación de un turno listado.', {
-    turno: number('Número en ver_mis_turnos'),
-  }),
+  define(
+    'cancelar_turno',
+    'Prepara la cancelación de un turno listado (solo si NO hay una cancelación PENDIENTE DE CONFIRMAR).',
+    {
+      turno: optionalNumberParam('Número en ver_mis_turnos'),
+    },
+  ),
   define(
     'reprogramar_turno',
-    'Prepara el cambio de un turno listado a un horario encontrado u ofrecido.',
+    'Prepara el cambio de un turno listado a un horario nuevo (solo si NO hay una reprogramación PENDIENTE DE CONFIRMAR).',
     {
-      turno: number('Número en ver_mis_turnos'),
+      turno: optionalNumberParam('Número en ver_mis_turnos'),
       opcion: number('Número del horario nuevo'),
     },
     ['opcion'],
   ),
-  define('confirmar', 'El cliente aceptó lo que está pendiente de confirmar.'),
+  define(
+    'confirmar',
+    'Ejecuta lo que está PENDIENTE DE CONFIRMAR en el CONTEXTO (reserva, cancelación o cambio) cuando el cliente acepta.',
+  ),
   define('descartar', 'El cliente no quiere seguir con lo pendiente.', {
-    mensaje: text('Respuesta breve para el cliente'),
+    mensaje: optionalTextParam('Respuesta breve para el cliente'),
   }),
   define(
     'derivar',

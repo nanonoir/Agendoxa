@@ -42,13 +42,13 @@ function pendingLines(input: ModelInput): string[] {
   if (pending)
     lines.push(
       pending.action.kind === 'CANCEL'
-        ? 'PENDIENTE DE CONFIRMAR: la cancelación del turno que se le mostró.'
-        : `PENDIENTE DE CONFIRMAR: mover su turno al ${describeSlot(input, pending.action.slot)}.`,
+        ? 'PENDIENTE DE CONFIRMAR (usá confirmar si acepta, descartar si rechaza): la cancelación del turno que se le mostró.'
+        : `PENDIENTE DE CONFIRMAR (usá confirmar si acepta, descartar si rechaza): mover su turno al ${describeSlot(input, pending.action.slot)}.`,
     );
   else if (hold && startAt && serviceId && resource)
     lines.push(
       hold.payment === 'NOT_REQUIRED'
-        ? `PENDIENTE DE CONFIRMAR: reserva de ${serviceName(input, serviceId)}, ${describeSlot(input, { serviceId, resource, startAt })}.`
+        ? `PENDIENTE DE CONFIRMAR (usá confirmar si acepta, descartar si rechaza): reserva de ${serviceName(input, serviceId)}, ${describeSlot(input, { serviceId, resource, startAt })}.`
         : 'Hay un horario guardado que necesita seña: lo confirma el personal.',
     );
   else if (stage === 'hold_expired')
@@ -157,7 +157,14 @@ export function renderResult(
             `${FOUND_NUMBER_BASE + shown.first + index}) ${describeSlot(input, selection)}`,
         )
         .join('; ');
-      return `${shown.exact ? 'Horarios libres' : 'No hay justo lo pedido; lo más cercano'}: ${list}. Precio $${shown.slots[0]!.price}. Ahora usá ofrecer_horarios (o reprogramar_turno si está moviendo un turno a un horario que ya pidió).`;
+      const rescheduling =
+        (input.booking.change?.manageable.length ?? 0) > 0 && shown.exact;
+      const nextStep = rescheduling
+        ? 'Si el cliente pidió mover su turno a uno de estos horarios, llamá AHORA reprogramar_turno con ese número (no uses ofrecer_horarios). Si es un turno nuevo, usá ofrecer_horarios.'
+        : shown.exact
+          ? 'Ahora usá ofrecer_horarios (o reprogramar_turno si está moviendo un turno a un horario que ya pidió).'
+          : 'Ahora elegí hasta 5 de estos números y usá ofrecer_horarios (no busques de nuevo el mismo día).';
+      return `${shown.exact ? 'Horarios libres' : 'No hay justo lo pedido; lo más cercano'}: ${list}. Precio $${shown.slots[0]!.price}. ${nextStep}`;
     }
     case 'listOwnBookings':
       return outcome.value.items.length

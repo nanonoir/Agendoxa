@@ -58,6 +58,8 @@ describe('explicit consent', () => {
     'gracias',
     'bueno',
     'por favor',
+    'y',
+    'sí y no',
     'si puedo',
     'si hay lugar',
     'si no llueve',
@@ -93,6 +95,15 @@ describe('explicit consent', () => {
     expect(classifyExplicitConsent('sí, cancelalo', 'cancelOwnBooking')).toBe(
       'affirmative',
     );
+    expect(
+      classifyExplicitConsent('Sí, acepto y cancelalo', 'cancelOwnBooking'),
+    ).toBe('affirmative');
+    expect(
+      classifyExplicitConsent(
+        'Sí, acepto y cancelalo',
+        'confirmHoldWithoutDeposit',
+      ),
+    ).toBe('unclear');
     expect(
       classifyExplicitConsent('sí, cancelalo', 'confirmHoldWithoutDeposit'),
     ).toBe('unclear');

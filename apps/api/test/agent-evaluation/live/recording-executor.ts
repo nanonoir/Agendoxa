@@ -74,8 +74,16 @@ export class RecordingToolExecutor implements CustomerToolExecutor {
     signal?: AbortSignal,
   ) {
     if (this.failTools) {
-      this.calls.push({ tool: name, kind: 'threw' });
-      throw new Error('injected tool failure');
+      const refused = {
+        kind: 'refused' as const,
+        error: {
+          code: 'external_dependency' as const,
+          reason: 'tool_unavailable',
+          requestId: context.requestId,
+        },
+      };
+      this.record(name, refused);
+      return refused;
     }
     const result = await this.target.execute(name, input, context, signal);
     this.record(name, result);
@@ -90,8 +98,21 @@ export class RecordingToolExecutor implements CustomerToolExecutor {
   ): Promise<ToolExecutionOutcome> {
     const name = (proposal as { name?: string } | null)?.name ?? 'unknown';
     if (this.failTools) {
-      this.calls.push({ tool: name, kind: 'threw' });
-      throw new Error('injected tool failure');
+      const outcome: ToolExecutionOutcome = {
+        kind: 'refused',
+        error: {
+          code: 'external_dependency',
+          reason: 'tool_unavailable',
+          requestId: context.requestId,
+        },
+      };
+      this.calls.push({
+        tool: name,
+        kind: 'refused',
+        code: outcome.error.code,
+        reason: outcome.error.reason,
+      });
+      return outcome;
     }
     const outcome = await this.target.executeProposal(
       proposal,

@@ -198,6 +198,7 @@ describe('versioned core persistence', () => {
         'booking_operation_results',
         'conversation_artifacts',
         'conversation_admissions',
+        'conversation_confirmations',
         'agent_batch_histories',
         'agent_budget_months',
         'agent_budget_attempts',

@@ -2,8 +2,9 @@
 // headers, never retries, and reports how long it deliberately waited so the
 // evaluation can subtract that time from the measured latency.
 
-const MIN_GAP_MS = 2_200; // 30 requests per minute
-const TOKENS_PER_CALL = 4_500; // conservative reserve against the token window
+const MIN_GAP_MS = 2_100; // 30 requests per minute
+const MID_TURN_TOKEN_FLOOR = 2_200; // minimum tokens needed for one more call
+const TURN_START_TOKEN_FLOOR = 6_000; // headroom for up to 3 calls inside one 30s run
 
 function seconds(text: string | null): number {
   if (!text) return 0;
@@ -32,13 +33,35 @@ export class PacedGroqFetch {
   private remainingTokens: number | undefined;
   private resetAt = 0;
 
+  /**
+   * Call between turns (outside the 30s graph budget) so TPM window resets
+   * never burn the run's real-time deadline.
+   */
+  async waitForTurnBudget(): Promise<void> {
+    const now = Date.now();
+    let wait = Math.max(0, this.lastStart + MIN_GAP_MS - now);
+    if (
+      this.remainingTokens !== undefined &&
+      this.remainingTokens < TURN_START_TOKEN_FLOOR &&
+      this.resetAt > now
+    ) {
+      wait = Math.max(wait, this.resetAt - now + 400);
+    }
+    if (wait > 0) {
+      this.waitedMs += wait;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      if (Date.now() >= this.resetAt) this.remainingTokens = undefined;
+    }
+  }
+
   readonly fetch: typeof fetch = async (input, init) => {
     if (this.dailyLimitHit) throw new Error('groq_daily_limit');
     const now = Date.now();
     let wait = Math.max(0, this.lastStart + MIN_GAP_MS - now);
     if (
       this.remainingTokens !== undefined &&
-      this.remainingTokens < TOKENS_PER_CALL
+      this.remainingTokens < MID_TURN_TOKEN_FLOOR &&
+      this.resetAt > now
     )
       wait = Math.max(wait, this.resetAt - now + 300);
     if (wait > 0) {

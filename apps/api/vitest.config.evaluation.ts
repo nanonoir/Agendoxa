@@ -8,7 +8,7 @@ export default defineConfig({
   test: {
     include: ['test/**/*.evaluation-spec.ts'],
     fileParallelism: false,
-    testTimeout: 600_000,
+    testTimeout: 2_400_000,
     hookTimeout: 120_000,
   },
 });
