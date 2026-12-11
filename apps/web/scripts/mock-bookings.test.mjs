@@ -13,6 +13,7 @@ import {
   createMockBookings,
   foreignTenantId,
 } from "./mock-bookings.mjs";
+import { customerDirectory, handleMockCustomers } from "./mock-customers.mjs";
 
 const fixture = JSON.parse(
   readFileSync(
@@ -29,10 +30,13 @@ let keys = 0;
 const newKey = () => `ope-02-test-key-${String(++keys).padStart(4, "0")}`;
 
 // Each test gets its own mock: created bookings and keys do not leak.
-async function serve(t) {
-  const handle = createMockBookings();
+async function serve(t, directory) {
+  const handle = createMockBookings(directory);
   const server = createServer(async (request, response) => {
-    if (!(await handle(request, response))) {
+    if (
+      !(await handle(request, response)) &&
+      !(directory && (await handleMockCustomers(request, response)))
+    ) {
       response.writeHead(599);
       response.end();
     }
@@ -296,4 +300,125 @@ test("creation validates the key and the body", async (t) => {
     }),
   );
   assert.equal(unknown.status, 404);
+});
+
+const customers = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../packages/shared/fixtures/customers.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
+const withNew = (newCustomer) => ({
+  ...createRequests.anyResource.value,
+  customer: { newCustomer },
+});
+
+test("a new customer gets a minimal record, with or without phone", async (t) => {
+  const get = await serve(t);
+  for (const newCustomer of [
+    { fullName: "Juan Pérez" },
+    { fullName: "Ana Nueva", phone: "+5491122334455" },
+  ]) {
+    const created = await get(...post(withNew(newCustomer)));
+    assert.equal(created.status, 201);
+    assert.equal(created.body.booking.status, "CONFIRMED");
+    assert.equal(created.body.booking.customer.fullName, newCustomer.fullName);
+    assert.notEqual(
+      created.body.booking.customer.id,
+      createResponses.anyResource.value.booking.customer.id,
+    );
+  }
+});
+
+test("a registered phone answers 409 and is stored for its key", async (t) => {
+  const get = await serve(t);
+  const problem = customers.problems.phoneAlreadyRegistered;
+  const key = newKey();
+  const body = withNew({ fullName: "Otra", phone: customers.customer.phone });
+  const taken = await get(...post(body, key));
+  assert.equal(taken.status, 409);
+  assert.deepEqual(taken.body, problem);
+  assert.deepEqual((await get(...post(body, key))).body, problem);
+  const { body: page } = await get(list({ limit: "100" }));
+  assert.ok(page.items.every(({ customer }) => customer.fullName !== "Otra"));
+
+  const phone = "+5491100000001";
+  const first = await get(...post(withNew({ fullName: "Uno", phone })));
+  assert.equal(first.status, 201);
+  const again = await get(...post(withNew({ fullName: "Dos", phone })));
+  assert.equal(again.status, 409);
+  assert.equal(again.body.reason, "phone_already_registered");
+});
+
+test("customerId and newCustomer together answer 400 validation", async (t) => {
+  const get = await serve(t);
+  const { customerId } = createRequests.anyResource.value.customer;
+  const newCustomer = { fullName: "Juan Pérez" };
+  for (const body of [
+    {
+      ...createRequests.anyResource.value,
+      customer: { customerId, newCustomer },
+    },
+    { ...createRequests.anyResource.value, newCustomer },
+  ]) {
+    const refused = await get(...post(body));
+    assert.equal(refused.status, 400);
+    assert.equal(problemSchema.parse(refused.body).code, "validation");
+  }
+});
+
+test("with the customer directory, new customers are read and searched there", async (t) => {
+  const get = await serve(t, customerDirectory);
+  const directory = `${bookingsTenantId}/customers`;
+  const idempotent = (body) => ({
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": newKey(),
+    },
+    body: JSON.stringify(body),
+  });
+  const phone = "+5491177770001";
+  for (const newCustomer of [
+    { fullName: "Sin Teléfono" },
+    { fullName: "Con Teléfono", phone },
+  ]) {
+    const created = await get(...post(withNew(newCustomer)));
+    assert.equal(created.status, 201);
+    const { id } = created.body.booking.customer;
+    const record = await get(`${directory}/${id}`);
+    assert.equal(record.status, 200);
+    assert.equal(record.body.fullName, newCustomer.fullName);
+    assert.equal(record.body.phone, newCustomer.phone ?? null);
+  }
+  const found = await get(`${directory}?query=${encodeURIComponent(phone)}`);
+  assert.deepEqual(
+    found.body.items.map(({ fullName }) => fullName),
+    ["Con Teléfono"],
+  );
+
+  const again = await get(...post(withNew({ fullName: "Otro", phone })));
+  assert.equal(again.status, 409);
+  assert.equal(again.body.reason, "phone_already_registered");
+  const byDirectory = await get(
+    directory,
+    idempotent({ fullName: "Otro", phone }),
+  );
+  assert.equal(byDirectory.status, 409);
+  const unchanged = await get(
+    `${directory}?query=${encodeURIComponent(phone)}`,
+  );
+  assert.deepEqual(unchanged.body, found.body);
+
+  const other = "+5491177770002";
+  assert.equal(
+    (await get(directory, idempotent({ fullName: "Directo", phone: other })))
+      .status,
+    201,
+  );
+  const taken = await get(...post(withNew({ fullName: "Otro", phone: other })));
+  assert.equal(taken.status, 409);
 });

@@ -2,13 +2,13 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { problemSchema, publicServiceListSchema } from "@agendoxa/shared";
 import { handleMockAgenda } from "./mock-agenda.mjs";
-import { bookingsTenantId, handleMockBookings } from "./mock-bookings.mjs";
+import { bookingsTenantId, createMockBookings } from "./mock-bookings.mjs";
 import { handleMockBookingPolicies } from "./mock-booking-policies.mjs";
 import { handleMockBookingsList } from "./mock-bookings-list.mjs";
 import { handleMockCalendars } from "./mock-calendars.mjs";
 import { handleMockCatalog } from "./mock-catalog.mjs";
 import { handleMockBusinessProfile } from "./mock-business-profile.mjs";
-import { handleMockCustomers } from "./mock-customers.mjs";
+import { customerDirectory, handleMockCustomers } from "./mock-customers.mjs";
 import { handleMockInternalNotices } from "./mock-internal-notices.mjs";
 import { handleMockFreeSlots } from "./mock-free-slots.mjs";
 import {
@@ -22,6 +22,8 @@ import {
   handleMockSessionMeFallback,
 } from "./mock-session.mjs";
 
+// A `newCustomer` booking lands in the OPE-04 customer directory.
+const handleMockBookings = createMockBookings(customerDirectory);
 const host = "127.0.0.1";
 const port = 3101;
 const catalogPath = /^\/api\/v1\/public\/businesses\/([^/]+)\/services$/;

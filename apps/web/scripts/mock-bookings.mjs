@@ -14,17 +14,29 @@ import {
 
 // OPE-02 booking mock over the shared proposal fixture, kept on its fixed
 // day (`now`) so its queries return its pages exactly. Each instance keeps
-// its own bookings and idempotency keys in memory.
-const fixture = JSON.parse(
-  readFileSync(
-    new URL(
-      "../../../packages/shared/fixtures/bookings.examples.json",
-      import.meta.url,
+// its own bookings, idempotency keys and new customers' phones in memory.
+const read = (name) =>
+  JSON.parse(
+    readFileSync(
+      new URL(`../../../packages/shared/fixtures/${name}`, import.meta.url),
+      "utf8",
     ),
-    "utf8",
-  ),
-);
+  );
+const fixture = read("bookings.examples.json");
 const { responses, createRequests, createResponses, problems } = fixture;
+// A `newCustomer` needs only bookings.create and gets a minimal record (name,
+// optional phone). A phone of an OPE-04 fixture customer, or of one created
+// here, answers 409 phone_already_registered and leaves that record as is.
+// With a customer directory (OPE-04 mock), its phones also answer 409 and
+// each new record is added to it under the booking's customer id.
+const customers = read("customers.json");
+const phoneAlreadyRegistered = customers.problems.phoneAlreadyRegistered;
+const customerPhones = [
+  customers.customer,
+  customers.blockedCustomer,
+  ...customers.page.items,
+  ...customers.lastPage.items,
+].flatMap(({ phone }) => (phone ? [phone] : []));
 const reference = responses.detail.value;
 const membershipId = reference.createdByMembershipId;
 // A creation copies the fixture's 201, including the resource it names when
@@ -225,13 +237,20 @@ async function readJson(request) {
   }
 }
 
-function createBooking(records, tenantId, input, retried) {
+function createBooking(state, tenantId, input, retried) {
+  const { records, phones, directory } = state;
   const known = [...records.values()].map(({ detail }) => detail.booking);
   const find = (pick, id) => known.find((booking) => pick(booking).id === id);
-  const customer =
-    "customerId" in input.customer
-      ? find((b) => b.customer, input.customer.customerId)?.customer
-      : { id: randomUUID(), fullName: input.customer.newCustomer.fullName };
+  const fresh = "newCustomer" in input.customer && input.customer.newCustomer;
+  if (
+    fresh &&
+    fresh.phone &&
+    (phones.has(fresh.phone) || directory?.phoneTaken(tenantId, fresh.phone))
+  )
+    return { status: 409, body: phoneAlreadyRegistered };
+  const customer = fresh
+    ? { id: randomUUID(), fullName: fresh.fullName }
+    : find((b) => b.customer, input.customer.customerId)?.customer;
   const serviceBooking = find((b) => b.service, input.serviceId);
   const resource = input.resourceId
     ? find((b) => b.resource, input.resourceId)?.resource
@@ -273,6 +292,8 @@ function createBooking(records, tenantId, input, retried) {
     updatedAt: now,
   });
   const { id } = detail.booking;
+  if (fresh && fresh.phone) phones.add(fresh.phone);
+  if (fresh) directory?.add(tenantId, { ...customer, phone: fresh.phone });
   records.set(id, {
     detail,
     events: [
@@ -321,12 +342,7 @@ async function postBooking(state, request, tenantId) {
     body.value,
   );
   const result = parsed.success
-    ? createBooking(
-        state.records,
-        tenantId,
-        parsed.data,
-        state.busy.has(key.data),
-      )
+    ? createBooking(state, tenantId, parsed.data, state.busy.has(key.data))
     : validation(parsed.error.issues);
   // A transient resource_busy is not stored, so the same key may retry.
   if (result.transient) state.busy.add(key.data);
@@ -334,8 +350,14 @@ async function postBooking(state, request, tenantId) {
   return result;
 }
 
-export function createMockBookings() {
-  const state = { records: seed(), keys: new Map(), busy: new Set() };
+export function createMockBookings(directory) {
+  const state = {
+    directory,
+    records: seed(),
+    keys: new Map(),
+    busy: new Set(),
+    phones: new Set(customerPhones),
+  };
   return async function handleMockBookings(request, response) {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const match = bookingsPath.exec(url.pathname);
@@ -367,5 +389,3 @@ export function createMockBookings() {
     );
   };
 }
-
-export const handleMockBookings = createMockBookings();
