@@ -1,3 +1,9 @@
+import type { RemainderWalkInRequest } from '@agendoxa/shared';
+import type { TransactionScope } from '../src/platform/transactions/transaction-runner.js';
+import { DrizzlePrivateRemainder } from '../src/modules/bookings/adapters/out/persistence/drizzle-private-remainder.js';
+import { DrizzleCrmBookingCustomers } from '../src/modules/customers/adapters/out/persistence/drizzle-crm-booking-customers.js';
+import type { BookingCustomerRestriction } from '../src/modules/customers/contracts/crm-booking-customers.js';
+import { CreateRemainderWalkIn } from '../src/workflows/application/use-cases/create-remainder-walk-in.js';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -2148,6 +2154,87 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
     );
   });
 
+  const rescheduleDetail: RescheduleBookingDetail = {
+    async read(scope, tenantId, bookingId) {
+      const tx = tenantTransactionOf(scope, tenantId);
+      const [row] = await tx
+        .select({
+          booking: bookings,
+          claim: slotClaims,
+          service: services.name,
+          resource: resources.name,
+          customer: customers.fullName,
+          currency: tenants.currency,
+        })
+        .from(bookings)
+        .innerJoin(
+          slotClaims,
+          and(
+            eq(slotClaims.bookingId, bookings.id),
+            eq(slotClaims.tenantId, tenantId),
+            eq(slotClaims.status, 'ACTIVE'),
+            eq(slotClaims.kind, 'BOOKING'),
+          ),
+        )
+        .innerJoin(
+          services,
+          and(
+            eq(services.id, bookings.serviceId),
+            eq(services.tenantId, tenantId),
+          ),
+        )
+        .innerJoin(
+          resources,
+          and(
+            eq(resources.id, slotClaims.resourceId),
+            eq(resources.tenantId, tenantId),
+          ),
+        )
+        .innerJoin(
+          customers,
+          and(
+            eq(customers.id, bookings.customerId),
+            eq(customers.tenantId, tenantId),
+          ),
+        )
+        .innerJoin(tenants, eq(tenants.id, tenantId))
+        .where(
+          and(eq(bookings.id, bookingId), eq(bookings.tenantId, tenantId)),
+        );
+      return {
+        currency: row.currency,
+        booking: {
+          booking: {
+            id: bookingId,
+            status: row.booking.status,
+            origin: row.booking.origin,
+            customer: { id: row.booking.customerId, fullName: row.customer },
+            attendeeName: row.booking.attendeeName,
+            service: { id: row.booking.serviceId, name: row.service },
+            resource: { id: row.claim.resourceId, name: row.resource },
+            startAt: row.claim.startAt.toISOString(),
+            endAt: row.claim.endAt.toISOString(),
+            agreedPrice: row.booking.agreedPrice,
+            requiredDeposit: row.booking.requiredDeposit,
+            depositState: 'NOT_REQUIRED',
+            supplementalDepositState: null,
+            pendingOperationalClose: false,
+            holdExpiresAt: row.booking.holdExpiresAt?.toISOString() ?? null,
+          },
+          attendeePhone: row.booking.attendeePhone,
+          noticeMinutes: row.booking.noticeSnapshot,
+          depositRefundPolicy: row.booking.depositRefundPolicySnapshot,
+          blockedException: row.booking.blockedException,
+          depositException: row.booking.depositException,
+          createdByMembershipId: row.booking.createdByMembershipId,
+          cancelReason: row.booking.cancelReason,
+          createdAt: row.booking.createdAt.toISOString(),
+          updatedAt: row.booking.updatedAt.toISOString(),
+        },
+      };
+    },
+  };
+
   describe('RES-04a rescheduling', () => {
     const repository = new DrizzleBookingRescheduleRepository(
       new DrizzleBookingCancellationRepository(observer),
@@ -2161,87 +2248,6 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
       'bookings.reschedule',
       'bookings.cancel',
     ]);
-
-    const detail: RescheduleBookingDetail = {
-      async read(scope, tenantId, bookingId) {
-        const tx = tenantTransactionOf(scope, tenantId);
-        const [row] = await tx
-          .select({
-            booking: bookings,
-            claim: slotClaims,
-            service: services.name,
-            resource: resources.name,
-            customer: customers.fullName,
-            currency: tenants.currency,
-          })
-          .from(bookings)
-          .innerJoin(
-            slotClaims,
-            and(
-              eq(slotClaims.bookingId, bookings.id),
-              eq(slotClaims.tenantId, tenantId),
-              eq(slotClaims.status, 'ACTIVE'),
-              eq(slotClaims.kind, 'BOOKING'),
-            ),
-          )
-          .innerJoin(
-            services,
-            and(
-              eq(services.id, bookings.serviceId),
-              eq(services.tenantId, tenantId),
-            ),
-          )
-          .innerJoin(
-            resources,
-            and(
-              eq(resources.id, slotClaims.resourceId),
-              eq(resources.tenantId, tenantId),
-            ),
-          )
-          .innerJoin(
-            customers,
-            and(
-              eq(customers.id, bookings.customerId),
-              eq(customers.tenantId, tenantId),
-            ),
-          )
-          .innerJoin(tenants, eq(tenants.id, tenantId))
-          .where(
-            and(eq(bookings.id, bookingId), eq(bookings.tenantId, tenantId)),
-          );
-        return {
-          currency: row.currency,
-          booking: {
-            booking: {
-              id: bookingId,
-              status: row.booking.status,
-              origin: row.booking.origin,
-              customer: { id: row.booking.customerId, fullName: row.customer },
-              attendeeName: row.booking.attendeeName,
-              service: { id: row.booking.serviceId, name: row.service },
-              resource: { id: row.claim.resourceId, name: row.resource },
-              startAt: row.claim.startAt.toISOString(),
-              endAt: row.claim.endAt.toISOString(),
-              agreedPrice: row.booking.agreedPrice,
-              requiredDeposit: row.booking.requiredDeposit,
-              depositState: 'NOT_REQUIRED',
-              supplementalDepositState: null,
-              pendingOperationalClose: false,
-              holdExpiresAt: row.booking.holdExpiresAt?.toISOString() ?? null,
-            },
-            attendeePhone: row.booking.attendeePhone,
-            noticeMinutes: row.booking.noticeSnapshot,
-            depositRefundPolicy: row.booking.depositRefundPolicySnapshot,
-            blockedException: row.booking.blockedException,
-            depositException: row.booking.depositException,
-            createdByMembershipId: row.booking.createdByMembershipId,
-            cancelReason: row.booking.cancelReason,
-            createdAt: row.booking.createdAt.toISOString(),
-            updatedAt: row.booking.updatedAt.toISOString(),
-          },
-        };
-      },
-    };
 
     function workflow(
       options: {
@@ -2258,7 +2264,7 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
         options.writes ?? repository,
         options.preparer ?? claims,
         bookedPairPolicy,
-        detail,
+        rescheduleDetail,
         async () => options.admin ?? false,
         () => new Date(options.now ?? early),
       );
@@ -3465,51 +3471,61 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
       },
     );
 
-    it('rechecks the replacement claim after a concurrent reschedule commits', async () => {
-      const data = await fixture();
-      const id = await create(data);
-      const { tenantId } = data.context;
-      const moved = startingAt(data, '2031-06-10T19:00:00Z').booking;
-      const [winner, loser] = await compete(
-        (tx) =>
-          tx.runInTenant(tenantId, async (scope) => {
-            // RES-04a rescheduling is pending. Stage the guarded slot replacement.
-            const original = await repository.lock(scope, tenantId, id);
-            expect(original?.claim).not.toBeNull();
-            const active = tenantTransactionOf(scope, tenantId);
-            await active
-              .update(slotClaims)
-              .set({
-                status: 'CLOSED',
-                closedAt: new Date(start),
-                closeReason: 'RESCHEDULED',
-              })
-              .where(eq(slotClaims.id, original!.claim!.id));
-            await active.insert(slotClaims).values({
-              tenantId,
-              bookingId: id,
-              resourceId: moved.resourceId,
-              startAt: moved.startAt,
-              endAt: moved.endAt,
-            });
-          }),
-        () =>
-          commands(start).recordOutcome(data.context, id, {
+    it.each(['reschedule', 'outcome'])(
+      'serializes outcome against the real reschedule command (%s first)',
+      async (first) => {
+        const data = await fixture();
+        const id = await create(data);
+        const destination = '2031-06-10T19:00:00Z';
+        const record = (tx = runner) =>
+          commands(start, tx).recordOutcome(data.context, id, {
             outcome: 'COMPLETED',
-          }),
-      );
-      expect(winner.status).toBe('fulfilled');
-      expect(loser).toMatchObject({
-        status: 'rejected',
-        reason: { reason: 'too_early_for_outcome' },
-      });
-      const state = await bookingState(data);
-      expect(state.records).toMatchObject([{ status: 'CONFIRMED' }]);
-      expect(state.events).toMatchObject([{ eventType: 'CREATED' }]);
-      expect(
-        state.claims.filter(({ status }) => status === 'ACTIVE'),
-      ).toMatchObject([{ startAt: moved.startAt, kind: 'BOOKING' }]);
-    });
+          });
+        const move = (tx = runner) =>
+          new RescheduleBooking(
+            new FakePermissionChecker(['bookings.reschedule']),
+            tx,
+            new DrizzleBookingRescheduleRepository(
+              new DrizzleBookingCancellationRepository(observer),
+            ),
+            claims,
+            bookedPairPolicy,
+            rescheduleDetail,
+            async () => false,
+            () => new Date('2031-06-10T08:00:00Z'),
+          ).executeCrm(data.context, id, {
+            cause: 'CUSTOMER_REQUEST',
+            startAt: destination,
+            acceptLateConsequence: true,
+          });
+        const [winner, loser] =
+          first === 'reschedule'
+            ? await compete(move, record)
+            : await compete(record, move);
+        expect(winner.status).toBe('fulfilled');
+        expect(loser).toMatchObject({
+          status: 'rejected',
+          reason: {
+            reason:
+              first === 'reschedule'
+                ? 'too_early_for_outcome'
+                : 'state_changed',
+          },
+        });
+        const state = await bookingState(data);
+        expect(state.records).toMatchObject([
+          { status: first === 'reschedule' ? 'CONFIRMED' : 'COMPLETED' },
+        ]);
+        expect(state.events).toHaveLength(2);
+        expect(
+          state.claims.filter(({ status }) => status === 'ACTIVE'),
+        ).toMatchObject(
+          first === 'reschedule'
+            ? [{ startAt: new Date(destination), kind: 'BOOKING' }]
+            : [{ startAt: data.booking.startAt, kind: 'PRIVATE_REMAINDER' }],
+        );
+      },
+    );
 
     it('counts only current no-shows by requester and preserves an existing walk-in on both corrections', async () => {
       const data = await fixture({ closingTime: '18:00' });
@@ -3774,6 +3790,389 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
         [id],
       );
       expect(rows).toEqual([{ duration: '00:00:00.000001' }]);
+    });
+
+    describe('remainder walk-ins', () => {
+      const canBook = new FakePermissionChecker(['bookings.create']);
+      const bookingAt = '2031-06-10T18:15:00Z';
+      const restrictions = new Map<string, BookingCustomerRestriction>();
+      const customerPort = new DrizzleCrmBookingCustomers(
+        async (_scope, _tenantId, customerId) =>
+          restrictions.get(customerId) ?? 'NONE',
+      );
+
+      const reuse = (
+        transactions = runner,
+        read = async (
+          scope: TransactionScope,
+          tenantId: string,
+          bookingId: string,
+        ) => (await rescheduleDetail.read(scope, tenantId, bookingId)).booking,
+      ) =>
+        new CreateRemainderWalkIn(
+          canBook,
+          transactions,
+          customerPort,
+          new DrizzlePrivateRemainder(
+            new DrizzleBookingCancellationRepository(observer),
+            () => new Date(bookingAt),
+          ),
+          new CreatePreparedCrmBooking(
+            canBook,
+            transactions,
+            occupancy,
+            claims,
+          ),
+          async (scope, tenantId) => {
+            const [tenant] = await tenantTransactionOf(scope, tenantId)
+              .select({ mode: tenants.collectionMode })
+              .from(tenants)
+              .where(eq(tenants.id, tenantId));
+            return tenant.mode;
+          },
+          read,
+        );
+
+      async function remainder(
+        duration = 15,
+        outcome: 'COMPLETED' | 'NO_SHOW' = 'NO_SHOW',
+      ) {
+        const data = await fixture();
+        const setDuration = (minutes: number) =>
+          db
+            .update(services)
+            .set({ duration: minutes })
+            .where(eq(services.id, data.link.serviceId));
+        await setDuration(60);
+        const source = await create(data);
+        await commands(bookingAt).recordOutcome(data.context, source, {
+          outcome,
+        });
+        await setDuration(duration);
+        const input = (startAt: string): RemainderWalkInRequest => ({
+          customer: { customerId: data.booking.customerId },
+          serviceId: data.link.serviceId,
+          startAt: `2031-06-10T${startAt}:00Z`,
+        });
+        return { data, source, input };
+      }
+
+      async function activeFragments(data: Fixture, source: string) {
+        const { claims } = await bookingState(data);
+        return claims
+          .filter(
+            (claim) =>
+              claim.status === 'ACTIVE' && claim.kind === 'PRIVATE_REMAINDER',
+          )
+          .sort((a, b) => a.startAt.getTime() - b.startAt.getTime())
+          .map(({ bookingId, resourceId, startAt, endAt }) => {
+            expect(bookingId).toBe(source);
+            expect(resourceId).toBe(data.link.resourceId);
+            return [
+              startAt.toISOString().slice(11, 16),
+              endAt.toISOString().slice(11, 16),
+            ];
+          });
+      }
+
+      it.each([
+        { start: '18:15', duration: 45, fragments: [] },
+        { start: '18:15', duration: 15, fragments: [['18:30', '19:00']] },
+        { start: '18:45', duration: 15, fragments: [['18:15', '18:45']] },
+        {
+          start: '18:30',
+          duration: 15,
+          fragments: [
+            ['18:15', '18:30'],
+            ['18:45', '19:00'],
+          ],
+        },
+      ])(
+        'creates the walk-in at $start for $duration minutes and preserves leftover fragments',
+        async ({ start, duration, fragments }) => {
+          const { data, source, input } = await remainder(
+            duration,
+            start === '18:45' ? 'COMPLETED' : 'NO_SHOW',
+          );
+          const result = await reuse().execute(
+            data.context,
+            source,
+            input(start),
+          );
+          expect(result.booking).toMatchObject({
+            status: 'CONFIRMED',
+            origin: 'CRM',
+            resource: { id: data.link.resourceId },
+            agreedPrice: '7500.00',
+          });
+          expect(result.booking.id).not.toBe(source);
+          expect(await activeFragments(data, source)).toEqual(fragments);
+          const state = await bookingState(data);
+          expect(
+            state.claims.filter(
+              (claim) =>
+                claim.status === 'CLOSED' && claim.bookingId === source,
+            ),
+          ).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ kind: 'BOOKING' }),
+              expect.objectContaining({
+                kind: 'PRIVATE_REMAINDER',
+                closeReason: 'REMAINDER_REUSED',
+              }),
+            ]),
+          );
+          expect(state.events).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                bookingId: source,
+                eventType: 'REMAINDER_REUSED',
+                actorMembershipId: data.context.actor.membershipId,
+              }),
+              expect.objectContaining({
+                bookingId: result.booking.id,
+                eventType: 'CREATED',
+                actorMembershipId: data.context.actor.membershipId,
+              }),
+            ]),
+          );
+        },
+      );
+
+      it('rejects ranges outside or crossing the fragment and rolls back provisional customer creation', async () => {
+        const { data, source, input } = await remainder();
+        const before = await bookingState(data);
+        for (const start of ['18:10', '18:50', '19:00']) {
+          await expect(
+            reuse().execute(data.context, source, {
+              ...input(start),
+              customer: { newCustomer: { fullName: 'Walk-in' } },
+            }),
+          ).rejects.toMatchObject({ reason: 'not_in_private_remainder' });
+        }
+        expect(await bookingState(data)).toEqual(before);
+        expect(
+          await db
+            .select()
+            .from(customers)
+            .where(eq(customers.tenantId, data.context.tenantId)),
+        ).toHaveLength(1);
+      });
+
+      it.each([
+        [
+          '18:25',
+          'rejected',
+          [
+            ['18:15', '18:25'],
+            ['18:40', '19:00'],
+          ],
+        ],
+        [
+          '18:40',
+          'fulfilled',
+          [
+            ['18:15', '18:25'],
+            ['18:55', '19:00'],
+          ],
+        ],
+      ] as const)(
+        'serializes two requests when the second starts at %s',
+        async (secondStart, result, fragments) => {
+          const { data, source, input } = await remainder();
+          const [first, second] = await compete(
+            (tx) => reuse(tx).execute(data.context, source, input('18:25')),
+            () => reuse().execute(data.context, source, input(secondStart)),
+          );
+          expect(first.status).toBe('fulfilled');
+          expect(second.status).toBe(result);
+          if (result === 'rejected') {
+            expect(second).toMatchObject({
+              reason: { reason: 'not_in_private_remainder' },
+            });
+          }
+          expect(await activeFragments(data, source)).toEqual(fragments);
+          const { claims } = await bookingState(data);
+          expect(
+            claims.filter(
+              (claim) => claim.status === 'ACTIVE' && claim.kind === 'BOOKING',
+            ),
+          ).toHaveLength(result === 'fulfilled' ? 2 : 1);
+        },
+      );
+
+      it.each(['correction first', 'walk-in first'])(
+        'preserves the walk-in with concurrent outcome correction (%s)',
+        async (order) => {
+          const { data, source, input } = await remainder();
+          const correct = (tx = runner) =>
+            commands(bookingAt, tx).correctOutcome(data.context, source, {
+              outcome: 'COMPLETED',
+              reason: 'Attendance confirmed',
+            });
+          const walkIn = (tx = runner) =>
+            reuse(tx).execute(data.context, source, input('18:30'));
+          const settled =
+            order === 'correction first'
+              ? await compete(correct, walkIn)
+              : await compete(walkIn, correct);
+          expect(settled.map(({ status }) => status)).toEqual([
+            'fulfilled',
+            'fulfilled',
+          ]);
+          const { records, claims } = await bookingState(data);
+          expect(records).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ id: source, status: 'COMPLETED' }),
+              expect.objectContaining({ status: 'CONFIRMED', origin: 'CRM' }),
+            ]),
+          );
+          expect(
+            claims.filter(
+              (claim) => claim.status === 'ACTIVE' && claim.kind === 'BOOKING',
+            ),
+          ).toHaveLength(1);
+          expect(await activeFragments(data, source)).toEqual([
+            ['18:15', '18:30'],
+            ['18:45', '19:00'],
+          ]);
+        },
+      );
+
+      it('returns not_in_private_remainder for a terminal booking with no occupancy history', async () => {
+        const { data, input } = await remainder();
+        const id = randomUUID();
+        await db.insert(bookings).values({
+          id,
+          tenantId: data.context.tenantId,
+          customerId: data.booking.customerId,
+          serviceId: data.booking.serviceId,
+          status: 'COMPLETED',
+          origin: 'CRM',
+          agreedPrice: data.booking.agreedPrice,
+          collectionModeSnapshot: data.booking.collectionModeSnapshot,
+          noticeSnapshot: 0,
+          createdByMembershipId: data.context.actor.membershipId,
+        });
+        await expect(
+          reuse().execute(data.context, id, input('18:25')),
+        ).rejects.toMatchObject({ reason: 'not_in_private_remainder' });
+      });
+
+      it('rolls back the customer, walk-in, fragment changes and events when composition fails', async () => {
+        const { data, source, input } = await remainder();
+        const snapshot = await bookingState(data);
+        await expect(
+          reuse(runner, async () => {
+            throw new Error('detail failed');
+          }).execute(data.context, source, {
+            ...input('18:30'),
+            customer: { newCustomer: { fullName: 'New customer' } },
+          }),
+        ).rejects.toThrow('detail failed');
+        expect(await bookingState(data)).toEqual(snapshot);
+        expect(
+          await db
+            .select()
+            .from(customers)
+            .where(eq(customers.tenantId, data.context.tenantId)),
+        ).toHaveLength(1);
+      });
+
+      it('creates a named customer without a phone with bookings.create and refuses a duplicate phone', async () => {
+        const { data, source, input } = await remainder();
+        const phone = '+5493624000000';
+        await db
+          .update(customers)
+          .set({ phone })
+          .where(eq(customers.id, data.booking.customerId));
+        await expect(
+          reuse().execute(data.context, source, {
+            ...input('18:25'),
+            customer: { newCustomer: { fullName: 'Existing phone', phone } },
+          }),
+        ).rejects.toMatchObject({ reason: 'phone_already_registered' });
+        const result = await reuse().execute(data.context, source, {
+          ...input('18:25'),
+          customer: { newCustomer: { fullName: 'New customer' } },
+        });
+        expect(result.booking.customer).toMatchObject({
+          fullName: 'New customer',
+        });
+        const [customer] = await db
+          .select()
+          .from(customers)
+          .where(eq(customers.id, result.booking.customer.id));
+        expect(customer).toMatchObject({
+          tenantId: data.context.tenantId,
+          phone: null,
+        });
+      });
+
+      it('reuses the restriction checks for existing customers and scopes lookups by tenant', async () => {
+        const { data, source, input } = await remainder();
+        const foreign = await fixture();
+        const request = input('18:25');
+        const before = await bookingState(data);
+        await expect(
+          reuse().execute(data.context, source, {
+            ...request,
+            customer: { customerId: foreign.booking.customerId },
+          }),
+        ).rejects.toMatchObject({ reason: 'not_found' });
+        await expect(
+          reuse().execute(foreign.context, source, request),
+        ).rejects.toMatchObject({ reason: 'not_found' });
+        restrictions.set(data.booking.customerId, 'FULL_PREPAYMENT');
+        await expect(
+          reuse().execute(data.context, source, request),
+        ).rejects.toMatchObject({ reason: 'deposit_required' });
+        restrictions.set(data.booking.customerId, 'BLOCKED');
+        await expect(
+          reuse().execute(data.context, source, request),
+        ).rejects.toMatchObject({
+          reason: 'customer_blocked_requires_acknowledgement',
+        });
+        expect(await bookingState(data)).toEqual(before);
+        const booked = await reuse().execute(data.context, source, {
+          ...request,
+          acknowledgeBlockedCustomer: true,
+        });
+        expect(booked.blockedException).toBe(true);
+        expect(restrictions.get(data.booking.customerId)).toBe('BLOCKED');
+      });
+
+      it('honors effective deposit policy and service-resource compatibility', async () => {
+        const { data, source, input } = await remainder();
+        const before = await bookingState(data);
+        await db.insert(bookingPolicies).values({
+          tenantId: data.context.tenantId,
+          scope: 'TENANT',
+          depositMode: 'FIXED',
+          depositValue: '500.00',
+        });
+        await expect(
+          reuse().execute(data.context, source, input('18:25')),
+        ).rejects.toMatchObject({ reason: 'deposit_required' });
+        await db
+          .delete(bookingPolicies)
+          .where(eq(bookingPolicies.tenantId, data.context.tenantId));
+        const serviceId = randomUUID();
+        await db.insert(services).values({
+          id: serviceId,
+          tenantId: data.context.tenantId,
+          name: 'Incompatible',
+          duration: 15,
+          price: '1000.00',
+        });
+        await expect(
+          reuse().execute(data.context, source, {
+            ...input('18:25'),
+            serviceId,
+          }),
+        ).rejects.toMatchObject({ reason: 'incompatible_resource' });
+        expect(await bookingState(data)).toEqual(before);
+      });
     });
   });
 });

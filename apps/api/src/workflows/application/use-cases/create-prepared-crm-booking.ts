@@ -26,6 +26,12 @@ export interface CrmBookingPreparation {
   acknowledgeBlockedCustomer?: boolean;
 }
 
+type ScopedCrmBookingPreparation = Omit<CrmBookingPreparation, 'booking'> & {
+  booking: Omit<CrmBookingPreparation['booking'], 'agreedPrice'> & {
+    agreedPrice?: string;
+  };
+};
+
 export class CreatePreparedCrmBooking {
   constructor(
     private readonly permissions: PermissionChecker,
@@ -45,56 +51,69 @@ export class CreatePreparedCrmBooking {
     await this.permissions.require(context, 'bookings.create');
     return this.transactions.runInTenant(context.tenantId, async (scope) => {
       const facts = await prepare(scope, context);
-      const blocked = facts.customerRestriction === 'BLOCKED';
-      if (blocked && facts.acknowledgeBlockedCustomer !== true) {
-        throw new BookingChangeError(
-          'customer_blocked_requires_acknowledgement',
-        );
-      }
-      if (facts.customerRestriction === 'FULL_PREPAYMENT') {
-        throw new BookingChangeError('deposit_required');
-      }
-
-      const { resourceId, startAt, ...terms } = facts.booking;
-      const claim = await this.claims.prepare(
-        scope,
-        { kind: 'crm', context },
-        terms.customerId,
-        {
-          serviceId: terms.serviceId,
-          resource:
-            resourceId === null
-              ? { mode: 'ANY' }
-              : { mode: 'SPECIFIC', resourceId },
-          startAt,
-        },
-        { requireNoDeposit: true },
-      );
-      if (claim.kind === 'refused') {
-        switch (claim.reason) {
-          case 'inactive_service':
-          case 'inactive_resource':
-          case 'incompatible_resource':
-          case 'not_found':
-            throw new BookingSelectionError(claim.reason);
-          case 'invalid_query':
-            throw new BookingSelectionError('not_found');
-          default:
-            throw new BookingChangeError(claim.reason);
-        }
-      }
-
-      return this.occupancy.execute(
-        scope,
-        context,
-        {
-          ...terms,
-          blockedException: blocked,
-          noticeSnapshot: claim.terms.noticeSnapshot,
-          depositRefundPolicySnapshot: claim.terms.depositRefundPolicySnapshot,
-        },
-        claim,
-      );
+      const { bookingId } = await this.createInScope(scope, context, facts);
+      return bookingId;
     });
+  }
+
+  /** Used after a coordinator has checked bookings.create on this scope. */
+  async createInScope(
+    scope: TransactionScope,
+    context: TenantContext,
+    facts: ScopedCrmBookingPreparation,
+    privateRemainderEnd?: Date,
+  ) {
+    const blocked = facts.customerRestriction === 'BLOCKED';
+    if (blocked && facts.acknowledgeBlockedCustomer !== true) {
+      throw new BookingChangeError('customer_blocked_requires_acknowledgement');
+    }
+    if (facts.customerRestriction === 'FULL_PREPAYMENT') {
+      throw new BookingChangeError('deposit_required');
+    }
+
+    const { resourceId, startAt, ...terms } = facts.booking;
+    const claim = await this.claims.prepare(
+      scope,
+      { kind: 'crm', context },
+      terms.customerId,
+      {
+        serviceId: terms.serviceId,
+        resource:
+          resourceId === null
+            ? { mode: 'ANY' }
+            : { mode: 'SPECIFIC', resourceId },
+        startAt,
+      },
+      privateRemainderEnd
+        ? { requireNoDeposit: true, privateRemainderEnd }
+        : { requireNoDeposit: true },
+    );
+    if (claim.kind === 'refused') {
+      switch (claim.reason) {
+        case 'inactive_service':
+        case 'inactive_resource':
+        case 'incompatible_resource':
+        case 'not_found':
+          throw new BookingSelectionError(claim.reason);
+        case 'invalid_query':
+          throw new BookingSelectionError('not_found');
+        default:
+          throw new BookingChangeError(claim.reason);
+      }
+    }
+
+    const bookingId = await this.occupancy.execute(
+      scope,
+      context,
+      {
+        ...terms,
+        agreedPrice: terms.agreedPrice ?? claim.terms.basePrice,
+        blockedException: blocked,
+        noticeSnapshot: claim.terms.noticeSnapshot,
+        depositRefundPolicySnapshot: claim.terms.depositRefundPolicySnapshot,
+      },
+      claim,
+    );
+    return { bookingId, claim };
   }
 }

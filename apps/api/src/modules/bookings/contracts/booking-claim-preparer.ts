@@ -41,6 +41,8 @@ export type BookingClaimPreparation =
 
 export interface BookingClaimPreparationOptions {
   readonly requireNoDeposit?: boolean;
+  /** Inclusive upper bound for the end within a locked private fragment. */
+  readonly privateRemainderEnd?: Date;
   /** The caller holds both the booking and this exact active claim in scope. */
   readonly replacing?: { readonly bookingId: string; readonly claimId: string };
 }
