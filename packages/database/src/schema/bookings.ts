@@ -238,6 +238,11 @@ export const bookingOperationResults = pgTable(
     command: bookingOperationCommand('command').notNull(),
     operationId: uuid('operation_id').notNull(),
     state: bookingOperationState('state').notNull().default('RESERVED'),
+    admissionId: uuid('admission_id'),
+    pendingNoticeBookingId: uuid('pending_notice_booking_id'),
+    pendingNoticeConfirmedAt: timestamp('pending_notice_confirmed_at', {
+      withTimezone: true,
+    }),
     inputFingerprint: text('input_fingerprint'),
     result: jsonb('result'),
     expiresAt: timestamp('expires_at', { withTimezone: true }),
@@ -251,6 +256,35 @@ export const bookingOperationResults = pgTable(
       columns: [t.tenantId, t.requesterId],
       foreignColumns: [customers.tenantId, customers.id],
     }).onDelete('restrict'),
+
+    foreignKey({
+      name: 'booking_operations_pending_notice_booking_fk',
+      columns: [t.tenantId, t.pendingNoticeBookingId],
+      foreignColumns: [bookings.tenantId, bookings.id],
+    }).onDelete('restrict'),
+    index('booking_operations_pending_notice_order_idx')
+      .on(t.tenantId, t.pendingNoticeConfirmedAt, t.operationId)
+      .where(sql`${t.pendingNoticeConfirmedAt} IS NOT NULL`),
+    uniqueIndex('booking_operations_tenant_operation_idx').on(
+      t.tenantId,
+      t.operationId,
+    ),
+    check(
+      'booking_operations_pending_notice_consistent',
+      sql`(
+        (${t.pendingNoticeConfirmedAt} IS NULL AND ${t.pendingNoticeBookingId} IS NULL)
+        OR (
+          ${t.pendingNoticeConfirmedAt} IS NOT NULL AND isfinite(${t.pendingNoticeConfirmedAt})
+          AND ${t.pendingNoticeBookingId} IS NOT NULL
+          AND ${t.admissionId} IS NOT NULL AND ${t.state} = 'RECORDED'
+          AND ${t.command} <> 'createHold' AND (${t.result}->>'kind' = 'ok') IS TRUE
+        )
+      )`,
+    ),
+    check(
+      'booking_operations_expired_admission_cleared',
+      sql`${t.state} <> 'EXPIRED' OR ${t.admissionId} IS NULL`,
+    ),
     index('booking_operations_due_results_idx')
       .on(t.tenantId, t.expiresAt)
       .where(sql`${t.state} = 'RECORDED'`),
