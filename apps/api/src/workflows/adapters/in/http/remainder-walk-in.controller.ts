@@ -2,23 +2,23 @@ import {
   Body,
   Controller,
   Header,
-  Headers,
   Inject,
   NotFoundException,
   Param,
   Post,
   Req,
 } from '@nestjs/common';
-import {
-  idempotencyKeySchema,
-  remainderWalkInRequestSchema,
-  uuidSchema,
-} from '@agendoxa/shared';
+import { remainderWalkInRequestSchema, uuidSchema } from '@agendoxa/shared';
 import type { Request } from 'express';
+import { describeBookingMutation } from '../../../../modules/bookings/adapters/in/http/describe-booking-mutation.js';
 import { BookingChangeError } from '../../../../modules/bookings/contracts/booking-change-error.js';
 import { BookingSelectionError } from '../../../../modules/bookings/contracts/crm-booking-occupancy.js';
 import { BookingCustomerRefused } from '../../../../modules/customers/contracts/crm-booking-customers.js';
 import { DomainProblemException } from '../../../../platform/http/domain-problem.js';
+import {
+  HTTP_IDEMPOTENCY,
+  type HttpIdempotency,
+} from '../../../../platform/http/idempotency/index.js';
 import {
   parseRequest,
   RequestValidationException,
@@ -29,7 +29,6 @@ import {
   type CancellationRequestContext,
 } from './booking-cancellation.controller.js';
 
-// Registered only in tests pending the private CRM route composition.
 @Controller('tenants/:tenantId/bookings/:bookingId/remainder-walk-ins')
 export class RemainderWalkInController {
   constructor(
@@ -37,6 +36,7 @@ export class RemainderWalkInController {
     private readonly requestContext: CancellationRequestContext,
     @Inject(CreateRemainderWalkIn)
     private readonly command: CreateRemainderWalkIn,
+    @Inject(HTTP_IDEMPOTENCY) private readonly idempotency: HttpIdempotency,
   ) {}
 
   @Post()
@@ -45,7 +45,6 @@ export class RemainderWalkInController {
     @Req() request: Request,
     @Param('tenantId') tenant: string,
     @Param('bookingId') booking: string,
-    @Headers('idempotency-key') key: string | undefined,
     @Body() body: unknown,
   ) {
     const tenantId = parseRequest(
@@ -60,20 +59,41 @@ export class RemainderWalkInController {
       booking,
       '/bookingId',
     ).toLowerCase();
-    parseRequest(idempotencyKeySchema, key, '/headers/Idempotency-Key');
-    const input = parseRequest(remainderWalkInRequestSchema, body, '');
-    if (input.attendeeName?.includes('\u0000')) {
-      throw new RequestValidationException([
-        {
-          path: '/attendeeName',
-          message: 'Name must not contain a null character',
-        },
-      ]);
-    }
-
     try {
-      return await this.command.execute(context, bookingId, input);
+      const result = await this.idempotency.execute({
+        context,
+        operation: 'bookings.remainder-walk-in',
+        get request() {
+          return describeBookingMutation(request, bookingId);
+        },
+        payload: body,
+        authorize: () => this.command.requireCreate(context),
+        authorizeInScope: (scope) =>
+          this.command.requireCreateInScope(scope, context),
+        run: async (scope) => {
+          const input = parseRequest(remainderWalkInRequestSchema, body, '');
+          if (input.attendeeName?.includes('\u0000')) {
+            throw new RequestValidationException([
+              {
+                path: '/attendeeName',
+                message: 'Name must not contain a null character',
+              },
+            ]);
+          }
+          return {
+            status: 201,
+            body: await this.command.executeInScope(
+              scope,
+              context,
+              bookingId,
+              input,
+            ),
+          };
+        },
+      });
+      return result.body;
     } catch (error) {
+      // Map business refusals after rollback so PLT-01 does not strip their reasons.
       if (
         error instanceof BookingChangeError ||
         error instanceof BookingSelectionError

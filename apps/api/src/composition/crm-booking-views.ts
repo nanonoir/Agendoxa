@@ -44,16 +44,22 @@ export class CrmBookingViews {
     bookingId: string,
     scope?: TransactionScope,
   ): Promise<BookingDetail> {
-    const { tenantId } = context;
-    const record = scope
-      ? await this.bookings.getInScope(scope, tenantId, bookingId)
-      : await this.bookings.get(context, bookingId);
+    if (scope) return this.getInScope(scope, context.tenantId, bookingId);
+    const record = await this.bookings.get(context, bookingId);
+    return this.detail(context.tenantId, record);
+  }
+
+  async getInScope(
+    scope: TransactionScope,
+    tenantId: string,
+    bookingId: string,
+  ) {
+    const record = await this.bookings.getInScope(scope, tenantId, bookingId);
     return this.detail(tenantId, record, scope);
   }
 
   async read(scope: TransactionScope, tenantId: string, bookingId: string) {
-    const record = await this.bookings.getInScope(scope, tenantId, bookingId);
-    const booking = await this.detail(tenantId, record, scope);
+    const booking = await this.getInScope(scope, tenantId, bookingId);
     const [tenant] = await tenantTransactionOf(scope, tenantId)
       .select({ currency: tenants.currency })
       .from(tenants)

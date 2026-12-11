@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   availabilityCalendars,
+  availabilityExceptions,
   availabilityRules,
   bookingEvents,
   bookings,
@@ -20,6 +21,7 @@ import {
   bookingDetailSchema,
   bookingEventListSchema,
   bookingPageSchema,
+  confirmedCrmBookingWithoutDepositSchema,
   freeSlotListSchema,
   rescheduleResultSchema,
   resourceWindowsSchema,
@@ -88,6 +90,14 @@ const changeRoutes = [
   [
     'outcome-correction',
     { outcome: 'NO_SHOW', reason: 'Asistencia verificada' },
+  ],
+  [
+    'remainder-walk-ins',
+    {
+      customer: { customerId: a.customerId },
+      serviceId: a.serviceId,
+      startAt: at('11:00').toISOString(),
+    },
   ],
 ] as const;
 const reads = [
@@ -613,6 +623,80 @@ describe('private CRM routes through the runtime composition', () => {
         actorMembershipId: b.membershipId,
       }),
     );
+  });
+
+  it('creates and replays a single walk-in from the private remainder', async () => {
+    const source = { ...b, bookingId: randomUUID() };
+    const minute = 60_000;
+    const now = Date.now();
+    const startAt = new Date(now - 10 * minute);
+    const endAt = new Date(now + 90 * minute);
+    const walkInStart = new Date(now + 10 * minute);
+    await seedBooking(source, startAt, endAt);
+    const [calendar] = await db
+      .select({ id: availabilityCalendars.id })
+      .from(availabilityCalendars)
+      .where(eq(availabilityCalendars.tenantId, b.tenantId));
+    await db.insert(availabilityExceptions).values({
+      tenantId: b.tenantId,
+      calendarId: calendar!.id,
+      kind: 'OPENING',
+      startAt,
+      endAt,
+      createdByMembershipId: b.membershipId,
+    });
+
+    const headers = {
+      ...sessionB,
+      Origin: origin,
+      'Idempotency-Key': randomUUID(),
+    };
+    await api()
+      .post(`${detail(source)}/outcome`)
+      .set(headers)
+      .send({ outcome: 'COMPLETED' })
+      .expect(200);
+    const body = {
+      customer: { newCustomer: { fullName: 'Cliente del remanente' } },
+      serviceId: b.serviceId,
+      startAt: walkInStart.toISOString(),
+    };
+    const path = `${detail(source)}/remainder-walk-ins`;
+    await api()
+      .post(path)
+      .set({ ...headers, ...sessionA })
+      .send(body)
+      .expect(404);
+    const submit = () => api().post(path).set(headers).send(body);
+    const created = await submit()
+      .expect(201)
+      .expect('Cache-Control', 'no-store');
+    const result = confirmedCrmBookingWithoutDepositSchema.parse(created.body);
+    expect(result.booking).toMatchObject({
+      customer: { fullName: body.customer.newCustomer.fullName },
+      resource: { id: b.resourceId },
+      startAt: body.startAt,
+    });
+    expect(result.booking.id).not.toBe(source.bookingId);
+    expect((await submit().expect(201)).body).toEqual(result);
+
+    const sourceEvents = await db
+      .select()
+      .from(bookingEvents)
+      .where(eq(bookingEvents.bookingId, source.bookingId));
+    expect(
+      sourceEvents.filter(({ eventType }) => eventType === 'REMAINDER_REUSED'),
+    ).toHaveLength(1);
+    const claims = await db
+      .select()
+      .from(slotClaims)
+      .where(eq(slotClaims.bookingId, source.bookingId));
+    expect(
+      claims.filter(
+        ({ status, kind }) =>
+          status === 'ACTIVE' && kind === 'PRIVATE_REMAINDER',
+      ),
+    ).toHaveLength(2);
   });
 
   it('rejects a revoked membership with an otherwise valid session', async () => {

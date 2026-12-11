@@ -1,5 +1,6 @@
 import { type DynamicModule, Module } from '@nestjs/common';
-import type { DatabaseConnection } from '@agendoxa/database';
+import { tenants, type DatabaseConnection } from '@agendoxa/database';
+import { eq } from 'drizzle-orm';
 import {
   DATABASE_CONNECTION,
   DatabaseModule,
@@ -20,17 +21,23 @@ import {
 import { DrizzleBookingCancellationRepository } from '../modules/bookings/adapters/out/persistence/drizzle-booking-cancellation-repository.js';
 import { DrizzleBookingOutcomeRepository } from '../modules/bookings/adapters/out/persistence/drizzle-booking-outcome-repository.js';
 import { DrizzleBookingRescheduleRepository } from '../modules/bookings/adapters/out/persistence/drizzle-booking-reschedule-repository.js';
+import { DrizzlePrivateRemainder } from '../modules/bookings/adapters/out/persistence/drizzle-private-remainder.js';
 import { BookingOutcomes } from '../modules/bookings/application/use-cases/booking-outcomes.js';
 import {
   BOOKING_CLAIM_PREPARER,
   type BookingClaimPreparer,
 } from '../modules/bookings/contracts/booking-claim-preparer.js';
+import {
+  CRM_BOOKING_OCCUPANCY,
+  type CrmBookingOccupancy,
+} from '../modules/bookings/contracts/crm-booking-occupancy.js';
 import { BookingsModule } from '../modules/bookings/index.js';
 import {
   BOOKED_PAIR_POLICY_READER,
   type BookedPairPolicyReader,
 } from '../modules/catalog/contracts/effective-booking-policy-reader.js';
 import { CatalogModule } from '../modules/catalog/index.js';
+import { DrizzleCrmBookingCustomers } from '../modules/customers/adapters/out/persistence/drizzle-crm-booking-customers.js';
 import {
   ADMIN_AUTHORITY,
   type AdminAuthority,
@@ -45,6 +52,7 @@ import {
   type TenantContext,
 } from '../platform/context/tenant-context.js';
 import { httpIdempotencyProvider } from '../platform/http/idempotency/index.js';
+import { tenantTransactionOf } from '../platform/transactions/drizzle-transaction-runner.js';
 import {
   TRANSACTION_RUNNER,
   type TransactionRunner,
@@ -56,7 +64,10 @@ import {
   CANCELLATION_REQUEST_CONTEXT,
 } from '../workflows/adapters/in/http/booking-cancellation.controller.js';
 import { BookingRescheduleController } from '../workflows/adapters/in/http/booking-reschedule.controller.js';
+import { RemainderWalkInController } from '../workflows/adapters/in/http/remainder-walk-in.controller.js';
 import { CancelBooking } from '../workflows/application/use-cases/cancel-booking.js';
+import { CreatePreparedCrmBooking } from '../workflows/application/use-cases/create-prepared-crm-booking.js';
+import { CreateRemainderWalkIn } from '../workflows/application/use-cases/create-remainder-walk-in.js';
 import { RescheduleBooking } from '../workflows/application/use-cases/reschedule-booking.js';
 import { CrmBookingReadsController } from './crm-booking-reads.controller.js';
 import { CrmBookingViews } from './crm-booking-views.js';
@@ -75,6 +86,15 @@ async function isAdmin(
   }
 }
 
+async function readCollectionMode(scope: TransactionScope, tenantId: string) {
+  const [tenant] = await tenantTransactionOf(scope, tenantId)
+    .select({ mode: tenants.collectionMode })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId));
+  if (!tenant) throw new Error('Booking tenant is missing');
+  return tenant.mode;
+}
+
 @Module({
   imports: [BookingsModule, CatalogModule, DatabaseModule, TenantsModule],
   controllers: [
@@ -84,6 +104,7 @@ async function isAdmin(
     BookingCancellationController,
     BookingRescheduleController,
     BookingOutcomeController,
+    RemainderWalkInController,
   ],
   providers: [
     CrmBookingViews,
@@ -172,6 +193,41 @@ async function isAdmin(
           new DrizzleBookingOutcomeRepository(),
         ),
       inject: [PERMISSION_CHECKER, TRANSACTION_RUNNER],
+    },
+    {
+      provide: CreateRemainderWalkIn,
+      useFactory: (
+        permissions: PermissionChecker,
+        transactions: TransactionRunner,
+        bookings: DrizzleBookingCancellationRepository,
+        occupancy: CrmBookingOccupancy,
+        claims: BookingClaimPreparer,
+        views: CrmBookingViews,
+      ) =>
+        new CreateRemainderWalkIn(
+          permissions,
+          transactions,
+          // No persisted customer restrictions exist until CLI-01.
+          new DrizzleCrmBookingCustomers(async () => 'NONE'),
+          new DrizzlePrivateRemainder(bookings),
+          new CreatePreparedCrmBooking(
+            permissions,
+            transactions,
+            occupancy,
+            claims,
+          ),
+          readCollectionMode,
+          (scope, tenantId, bookingId) =>
+            views.getInScope(scope, tenantId, bookingId),
+        ),
+      inject: [
+        PERMISSION_CHECKER,
+        TRANSACTION_RUNNER,
+        DrizzleBookingCancellationRepository,
+        CRM_BOOKING_OCCUPANCY,
+        BOOKING_CLAIM_PREPARER,
+        CrmBookingViews,
+      ],
     },
   ],
 })
