@@ -133,5 +133,5 @@ test("on mobile the page does not scroll sideways and controls are tappable", as
     }
     expect(await controls.count()).toBeGreaterThan(5);
     expect(small).toEqual([]);
-  }).toPass();
+  }).toPass({ timeout: 15_000 });
 });
