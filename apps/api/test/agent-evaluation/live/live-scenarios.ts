@@ -1222,6 +1222,13 @@ export function buildLiveScenarios(): readonly LiveScenarioDef[] {
         ctx.select(t2, 'createHold');
         const id = createdHoldId(t2);
         ctx.contextCheck(Boolean(id), 'selection_matches_offered_option');
+        if (!id) {
+          const trace = [t1, t2].map(
+            (turn) =>
+              `${turn.outcome}(${turn.control.escalationReason ?? 'none'}):${turn.modelCalls.map(({ tool, outcome }) => `${tool}:${outcome}`).join(',')}`,
+          );
+          ctx.check(false, `selection_trace=${trace.join(' -> ')}`);
+        }
       },
     },
     {
