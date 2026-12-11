@@ -9,6 +9,7 @@ import { DatabaseModule } from './database/database.module.js';
 import { AgentModule } from './modules/agent/index.js';
 import { BookingsModule } from './modules/bookings/index.js';
 import { CatalogModule } from './modules/catalog/index.js';
+import { CustomersModule } from './modules/customers/index.js';
 import {
   IdentityModule,
   type IdentityConfig,
@@ -24,6 +25,7 @@ import { MessagingAgentWorkflowModule } from './workflows/messaging/messaging-ag
     AgentModule,
     CatalogModule,
     BookingsModule,
+    CustomersModule,
     MessagingModule,
     MessagingAgentWorkflowModule,
     // Public landing read: it never depends on the Identity runtime config.

@@ -118,10 +118,10 @@ export class CrmBookingViews {
     const now = Date.now();
     return records.map((row) => {
       const serviceName = catalog.services.get(row.serviceId);
-      const resourceName = catalog.resources.get(row.resourceId);
+      const resource = catalog.resources.get(row.resourceId);
       if (
         serviceName === undefined ||
-        resourceName === undefined ||
+        resource === undefined ||
         !customerNames.has(row.customerId)
       ) {
         throw new Error('Booking read references are missing');
@@ -136,7 +136,7 @@ export class CrmBookingViews {
         },
         attendeeName: row.attendeeName,
         service: { id: row.serviceId, name: serviceName },
-        resource: { id: row.resourceId, name: resourceName },
+        resource: { id: row.resourceId, name: resource.name },
         startAt: row.startAt.toISOString(),
         endAt: row.endAt.toISOString(),
         agreedPrice: row.agreedPrice,

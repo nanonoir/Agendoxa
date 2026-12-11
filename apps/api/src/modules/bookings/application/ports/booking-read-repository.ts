@@ -15,6 +15,13 @@ export type OwnBookingRow = Pick<
   'id' | 'serviceId' | 'resourceId' | 'startAt' | 'endAt' | 'attendeeName'
 > & { readonly status: OwnBooking['status'] };
 
+export interface CompletedVisitGroup {
+  readonly serviceId: string;
+  readonly resourceId: string;
+  readonly count: number;
+  readonly lastVisitAt: string;
+}
+
 export type BookingFilters = Omit<BookingListQuery, 'cursor' | 'limit'>;
 
 export interface BookingPosition {
@@ -47,6 +54,9 @@ export interface BookingReadRepository {
     query: OwnBookingsQuery,
     now: Date,
   ): Promise<readonly OwnBookingRow[]>;
+  findCompletedVisitGroups(
+    query: OwnBookingsQuery & { readonly resourceIds: readonly string[] },
+  ): Promise<readonly CompletedVisitGroup[]>;
   findEvents(
     tenantId: string,
     id: string,

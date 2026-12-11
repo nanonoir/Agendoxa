@@ -60,6 +60,7 @@ export class PrepareBookingClaim implements BookingClaimPreparer {
     {
       requireNoDeposit = false,
       replacing,
+      privateRemainderEnd,
     }: BookingClaimPreparationOptions = {},
   ): Promise<BookingClaimPreparation> {
     const target = resolveResourceSelectionScope(authority, selection.resource);
@@ -104,6 +105,9 @@ export class PrepareBookingClaim implements BookingClaimPreparer {
 
     const start = selection.startAt.getTime();
     const end = start + minutesToMilliseconds(catalog.durationMinutes);
+    if (privateRemainderEnd && end > privateRemainderEnd.getTime()) {
+      return refuse('not_in_private_remainder');
+    }
     const from = new Date(start);
     const to = new Date(end);
     const bounds = bookableBounds({ from, to });

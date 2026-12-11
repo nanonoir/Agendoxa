@@ -14,6 +14,7 @@ import {
   gt,
   gte,
   inArray,
+  isNull,
   lt,
   or,
   sql,
@@ -181,6 +182,35 @@ export class DrizzleBookingReadRepository
         ),
       )
       .orderBy(asc(claim.startAt), asc(bookings.id));
+  }
+
+  async findCompletedVisitGroups({
+    tenantId,
+    customerId,
+    resourceIds,
+  }: OwnBookingsQuery & { readonly resourceIds: readonly string[] }) {
+    const { db, claim } = this.bookingWithClaim(tenantId);
+    const latest = sql`max(${claim.startAt})`;
+    return db
+      .select({
+        serviceId: bookings.serviceId,
+        resourceId: claim.resourceId,
+        count: count(),
+        lastVisitAt: sql<string>`to_char(${latest} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+      })
+      .from(bookings)
+      .innerJoin(claim, eq(claim.bookingId, bookings.id))
+      .where(
+        and(
+          eq(bookings.tenantId, tenantId),
+          eq(bookings.customerId, customerId),
+          eq(bookings.status, 'COMPLETED'),
+          isNull(bookings.attendeeName),
+          inArray(claim.resourceId, resourceIds),
+        ),
+      )
+      .groupBy(bookings.serviceId, claim.resourceId)
+      .orderBy(desc(latest));
   }
 
   async findOwnBookings(

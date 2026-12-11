@@ -17,6 +17,16 @@ export class DrizzleBookingCatalogNamesReader implements BookingCatalogNamesRead
     private readonly connection: DatabaseConnection,
   ) {}
 
+  async listActiveResourceIds(tenantId: string) {
+    const rows = await this.connection.db
+      .select({ id: resources.id })
+      .from(resources)
+      .where(
+        and(eq(resources.tenantId, tenantId), eq(resources.isActive, true)),
+      );
+    return rows.map(({ id }) => id);
+  }
+
   async read(
     tenantId: string,
     {
@@ -35,7 +45,11 @@ export class DrizzleBookingCatalogNamesReader implements BookingCatalogNamesRead
         and(eq(services.tenantId, tenantId), inArray(services.id, serviceIds)),
       );
     const resourceQuery = db
-      .select({ id: resources.id, name: resources.name })
+      .select({
+        id: resources.id,
+        name: resources.name,
+        kind: resources.kind,
+      })
       .from(resources)
       .where(
         and(
@@ -43,12 +57,15 @@ export class DrizzleBookingCatalogNamesReader implements BookingCatalogNamesRead
           inArray(resources.id, resourceIds),
         ),
       );
+    // A guarded scope uses one PostgreSQL connection.
     const [serviceNames, resourceNames] = scope
       ? [await serviceQuery, await resourceQuery]
       : await Promise.all([serviceQuery, resourceQuery]);
     return {
       services: new Map(serviceNames.map(({ id, name }) => [id, name])),
-      resources: new Map(resourceNames.map(({ id, name }) => [id, name])),
+      resources: new Map(
+        resourceNames.map(({ id, name, kind }) => [id, { name, kind }]),
+      ),
     };
   }
 }
