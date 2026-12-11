@@ -15,6 +15,7 @@ export interface BookingOperationKey {
 
 export type BookingOperationObservation =
   | { readonly kind: 'none' }
+  | { readonly kind: 'operation_id_conflict' }
   | { readonly kind: 'retention_expired' }
   | { readonly kind: 'uncertain'; readonly inputFingerprint: string }
   | {
@@ -47,4 +48,49 @@ export interface BookingOperationStore {
     result: { readonly kind: 'ok' | 'refused' },
     expiresAt: Date,
   ): Promise<void>;
+}
+
+export const BOOKING_OPERATION_STORE = Symbol('BOOKING_OPERATION_STORE');
+
+export interface BookingOperationAdmission {
+  readonly admissionId: string;
+  readonly inputFingerprint: string;
+}
+
+export interface BookingOperationRecovery {
+  readonly admissionId: string;
+  readonly inputFingerprint?: string;
+}
+
+export interface AdmittedBookingOperationStore {
+  reserveAdmitted(
+    scope: TransactionScope,
+    key: BookingOperationKey,
+    admission: BookingOperationAdmission,
+    now: Date,
+  ): Promise<
+    | Exclude<BookingOperationObservation, { kind: 'none' }>
+    | { kind: 'reserved' }
+  >;
+  lookupAdmitted(
+    scope: TransactionScope,
+    key: BookingOperationKey,
+    admission: BookingOperationRecovery,
+    now: Date,
+  ): Promise<BookingOperationObservation>;
+  /** Confirmation, cancellation and reschedule successes require a notice fact. */
+  recordAdmitted(
+    scope: TransactionScope,
+    key: BookingOperationKey,
+    admission: BookingOperationAdmission,
+    result: { readonly kind: 'ok' | 'refused' },
+    expiresAt: Date,
+    notice?: { readonly bookingId: string; readonly confirmedAt: Date },
+  ): Promise<void>;
+  expireResults(
+    scope: TransactionScope,
+    tenantId: string,
+    now: Date,
+    limit: number,
+  ): Promise<number>;
 }
