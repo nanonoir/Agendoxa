@@ -1,3 +1,4 @@
+import { inArray } from 'drizzle-orm';
 import { createDatabase, runTransaction } from '../src/client.js';
 import {
   availabilityCalendars,
@@ -49,6 +50,10 @@ try {
         })),
       )
       .onConflictDoNothing();
+    const grantedPermissions = await tx
+      .select({ id: permissions.id })
+      .from(permissions)
+      .where(inArray(permissions.key, capabilities));
 
     const businesses = [
       {
@@ -120,16 +125,16 @@ try {
       await tx
         .insert(rolePermissions)
         .values(
-          capabilities.flatMap((_, permission) => [
+          grantedPermissions.flatMap(({ id: permissionId }) => [
             {
               tenantId,
               roleId: adminId,
-              permissionId: seedId(10 + permission),
+              permissionId,
             },
             {
               tenantId,
               roleId: staffId,
-              permissionId: seedId(10 + permission),
+              permissionId,
             },
           ]),
         )
