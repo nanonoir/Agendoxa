@@ -57,6 +57,7 @@ import {
   type ChannelConnectionRepository,
 } from './application/ports/channel-connection.repository.js';
 import { CONVERSATION_ARTIFACT_REPOSITORY } from './application/ports/conversation-artifact.repository.js';
+import { DrizzleConversationAdmissionRepository } from './adapters/out/persistence/drizzle-conversation-admission.repository.js';
 import {
   CONVERSATIONS_QUERY_REPOSITORY,
   type ConversationsQueryRepository,
@@ -85,6 +86,7 @@ import {
 import { ChannelConnectionsService } from './application/use-cases/channel-connections.service.js';
 import { ConversationsService } from './application/use-cases/conversations.service.js';
 import { HandoffControlsService } from './application/use-cases/handoff-controls.service.js';
+import { ConversationAdmissionService } from './application/use-cases/conversation-admission.service.js';
 import { MessagingWorkerService } from './application/use-cases/messaging-worker.service.js';
 import { OutboundDispatchService } from './application/use-cases/outbound-dispatch.service.js';
 import { WebhookIntakeService } from './application/use-cases/webhook-intake.service.js';
@@ -163,6 +165,25 @@ function buildOptionalWahaBundle(
     WahaWebhookController,
   ],
   providers: [
+    {
+      provide: ConversationAdmissionService,
+      inject: [
+        HandoffControlsService,
+        CHANNEL_CONNECTION_REPOSITORY,
+        MESSAGING_INTAKE_REPOSITORY,
+      ],
+      useFactory: (
+        controls: HandoffControlsService,
+        connections: ChannelConnectionRepository,
+        intake: MessagingIntakeRepository,
+      ) =>
+        new ConversationAdmissionService(
+          controls,
+          connections,
+          intake,
+          new DrizzleConversationAdmissionRepository(),
+        ),
+    },
     {
       provide: CREDENTIAL_CIPHER,
       useFactory: () => resolveCredentialCipher(),
@@ -400,6 +421,7 @@ function buildOptionalWahaBundle(
     },
   ],
   exports: [
+    ConversationAdmissionService,
     ChannelConnectionsService,
     ConversationsService,
     HandoffControlsService,

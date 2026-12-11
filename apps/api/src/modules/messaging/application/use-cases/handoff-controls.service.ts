@@ -634,78 +634,89 @@ export class HandoffControlsService {
     readonly requesterId: string;
     readonly controlRevision: string;
   }): Promise<ConversationAuthorityResolution> {
-    const now = this.now();
     try {
-      return await this.transactions.runInTenant(
-        input.tenantId,
-        async (scope): Promise<ConversationAuthorityResolution> => {
-          const conn = await this.connections.findById(
-            scope,
-            input.tenantId,
-            input.connectionId,
-          );
-          if (!conn) {
-            return { kind: 'denied', reason: 'unauthorized_connection' };
-          }
-          if (conn.lifecycle === 'RETIRED') {
-            return { kind: 'denied', reason: 'connection_retired' };
-          }
-          if (conn.lifecycle === 'PAUSED') {
-            return { kind: 'denied', reason: 'connection_paused' };
-          }
-
-          const conversation = await this.intake.findConversationForUpdate(
-            scope,
-            input.tenantId,
-            input.conversationId,
-          );
-          if (
-            !conversation ||
-            conversation.connectionId !== conn.id ||
-            conversation.customerId !== input.requesterId
-          ) {
-            return { kind: 'denied', reason: 'requester_not_found' };
-          }
-
-          const tenantAi = await this.intake.readTenantAiState(
-            scope,
-            input.tenantId,
-          );
-          const tenantAiOn =
-            tenantAi.aiEnabled &&
-            (!tenantAi.aiDisabledUntil ||
-              tenantAi.aiDisabledUntil.getTime() <= now.getTime());
-          if (!tenantAiOn || !conn.aiEnabled) {
-            return { kind: 'denied', reason: 'ai_disabled' };
-          }
-
-          if (conversation.controlMode === 'HUMAN') {
-            return { kind: 'denied', reason: 'takeover_active' };
-          }
-
-          if (`rev-${conversation.controlRevision}` !== input.controlRevision) {
-            return { kind: 'denied', reason: 'control_superseded' };
-          }
-
-          const resourceScope: ConversationAuthorityScope =
-            conn.scope.kind === 'RESOURCES'
-              ? { kind: 'RESTRICTED', resourceIds: conn.scope.resourceIds }
-              : { kind: 'GENERAL' };
-
-          // Per ADR-0003: ambiguity-only suspension blocks automatic WhatsApp
-          // communication at dispatch, NOT business authority or admission.
-          return {
-            kind: 'authorized',
-            scope: resourceScope,
-            controlState: conversation.ambiguitySuspended
-              ? 'AMBIGUITY_SUSPENDED'
-              : 'ACTIVE',
-            canAdmitNewMutations: true,
-          };
-        },
+      return await this.transactions.runInTenant(input.tenantId, (scope) =>
+        this.resolveConversationAuthorityInScope(scope, input),
       );
     } catch {
       return { kind: 'unavailable' };
     }
+  }
+
+  /**
+   * Same check on a caller-owned tenant transaction, so admission shares the
+   * decision and the conversation lock. Errors propagate to the caller.
+   */
+  async resolveConversationAuthorityInScope(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly connectionId: string;
+      readonly conversationId: string;
+      readonly requesterId: string;
+      readonly controlRevision: string;
+    },
+  ): Promise<ConversationAuthorityResolution> {
+    const now = this.now();
+    const conn = await this.connections.findById(
+      scope,
+      input.tenantId,
+      input.connectionId,
+    );
+    if (!conn) {
+      return { kind: 'denied', reason: 'unauthorized_connection' };
+    }
+    if (conn.lifecycle === 'RETIRED') {
+      return { kind: 'denied', reason: 'connection_retired' };
+    }
+    if (conn.lifecycle === 'PAUSED') {
+      return { kind: 'denied', reason: 'connection_paused' };
+    }
+
+    const conversation = await this.intake.findConversationForUpdate(
+      scope,
+      input.tenantId,
+      input.conversationId,
+    );
+    if (
+      !conversation ||
+      conversation.connectionId !== conn.id ||
+      conversation.customerId !== input.requesterId
+    ) {
+      return { kind: 'denied', reason: 'requester_not_found' };
+    }
+
+    const tenantAi = await this.intake.readTenantAiState(scope, input.tenantId);
+    const tenantAiOn =
+      tenantAi.aiEnabled &&
+      (!tenantAi.aiDisabledUntil ||
+        tenantAi.aiDisabledUntil.getTime() <= now.getTime());
+    if (!tenantAiOn || !conn.aiEnabled) {
+      return { kind: 'denied', reason: 'ai_disabled' };
+    }
+
+    if (conversation.controlMode === 'HUMAN') {
+      return { kind: 'denied', reason: 'takeover_active' };
+    }
+
+    if (`rev-${conversation.controlRevision}` !== input.controlRevision) {
+      return { kind: 'denied', reason: 'control_superseded' };
+    }
+
+    const resourceScope: ConversationAuthorityScope =
+      conn.scope.kind === 'RESOURCES'
+        ? { kind: 'RESTRICTED', resourceIds: conn.scope.resourceIds }
+        : { kind: 'GENERAL' };
+
+    // Per ADR-0003: ambiguity-only suspension blocks automatic WhatsApp
+    // communication at dispatch, NOT business authority or admission.
+    return {
+      kind: 'authorized',
+      scope: resourceScope,
+      controlState: conversation.ambiguitySuspended
+        ? 'AMBIGUITY_SUSPENDED'
+        : 'ACTIVE',
+      canAdmitNewMutations: true,
+    };
   }
 }
