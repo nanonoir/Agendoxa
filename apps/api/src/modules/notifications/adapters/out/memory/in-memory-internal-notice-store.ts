@@ -1,61 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import type { AutomaticBookingOperation } from '@agendoxa/shared';
 import { DependencyUnavailableError } from '../../../../../platform/errors/dependency-unavailable.js';
 import type {
   InternalNoticeRecord,
   InternalOperationNotice,
 } from '../../../contracts/internal-operation-notices.js';
-import {
-  InvalidNoticeCursorError,
-  type InternalNoticeStore,
-  type ListInternalNoticesStorePage,
-  type ListInternalNoticesStoreQuery,
-  type UpsertInternalNoticeResult,
+import type {
+  InternalNoticeStore,
+  ListInternalNoticesStorePage,
+  ListInternalNoticesStoreQuery,
+  UpsertInternalNoticeResult,
 } from '../../../application/ports/internal-notice-store.js';
-
-interface DecodedCursor {
-  readonly confirmedAt: string;
-  readonly id: string;
-  readonly filterKey: string;
-}
-
-function makeFilterKey(
-  operation?: AutomaticBookingOperation,
-  bookingId?: string,
-): string {
-  return `${operation ?? '*'}|${bookingId ?? '*'}`;
-}
-
-function encodeCursor(cursor: DecodedCursor): string {
-  return Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
-}
-
-function decodeCursor(raw: string, expectedFilterKey: string): DecodedCursor {
-  try {
-    const parsed: unknown = JSON.parse(
-      Buffer.from(raw, 'base64url').toString('utf8'),
-    );
-    if (
-      typeof parsed !== 'object' ||
-      parsed === null ||
-      Array.isArray(parsed)
-    ) {
-      throw new InvalidNoticeCursorError();
-    }
-    const { confirmedAt, id, filterKey } = parsed as Record<string, unknown>;
-    if (
-      typeof confirmedAt !== 'string' ||
-      typeof id !== 'string' ||
-      filterKey !== expectedFilterKey
-    ) {
-      throw new InvalidNoticeCursorError();
-    }
-    return { confirmedAt, id, filterKey };
-  } catch (error) {
-    if (error instanceof InvalidNoticeCursorError) throw error;
-    throw new InvalidNoticeCursorError();
-  }
-}
+import { decodeNoticeCursor, encodeNoticeCursor } from '../notice-cursor.js';
 
 /** Descending by confirmedAt (instant), then id descending for tie-breaking. */
 function compareNoticesDescending(
@@ -143,9 +98,8 @@ export class InMemoryInternalNoticeStore implements InternalNoticeStore {
         ),
       );
     }
-    const filterKey = makeFilterKey(query.operation, query.bookingId);
     const after = query.cursor
-      ? decodeCursor(query.cursor, filterKey)
+      ? decodeNoticeCursor(query.cursor, query)
       : undefined;
 
     const matching = [...this.byKey.values()]
@@ -164,13 +118,7 @@ export class InMemoryInternalNoticeStore implements InternalNoticeStore {
       .map((record) => ({ ...record }));
     const last = pageItems.at(-1);
     const nextCursor =
-      hasMore && last
-        ? encodeCursor({
-            confirmedAt: last.confirmedAt,
-            id: last.id,
-            filterKey,
-          })
-        : null;
+      hasMore && last ? encodeNoticeCursor(last, query) : null;
 
     return Promise.resolve({ items: pageItems, nextCursor });
   }

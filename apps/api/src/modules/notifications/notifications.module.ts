@@ -1,9 +1,14 @@
+import type { DatabaseConnection } from '@agendoxa/database';
 import { type FactoryProvider, Module } from '@nestjs/common';
+import {
+  DATABASE_CONNECTION,
+  DatabaseModule,
+} from '../../database/database.module.js';
 import {
   PERMISSION_CHECKER,
   type PermissionChecker,
 } from '../../platform/context/tenant-context.js';
-import { InMemoryInternalNoticeStore } from './adapters/out/memory/in-memory-internal-notice-store.js';
+import { DrizzleInternalNoticeStore } from './adapters/out/persistence/drizzle-internal-notice-store.js';
 import {
   INTERNAL_NOTICE_CLOCK,
   INTERNAL_NOTICE_STORE,
@@ -28,14 +33,17 @@ export const listInternalNoticesProvider: FactoryProvider<ListInternalNotices> =
 
 /**
  * Composition root of `notifications` (NOT-01 #117).
- * Uses `InMemoryInternalNoticeStore` until the PostgreSQL table migration is
- * coordinated with the open Drizzle migration chain. No I/O happens at startup.
+ * Uses the durable store. Importing this module does not publish historical
+ * outcomes, register a worker, or mount an HTTP route.
  */
 @Module({
+  imports: [DatabaseModule],
   providers: [
     {
       provide: INTERNAL_NOTICE_STORE,
-      useFactory: () => new InMemoryInternalNoticeStore(),
+      useFactory: (connection: DatabaseConnection) =>
+        new DrizzleInternalNoticeStore(connection),
+      inject: [DATABASE_CONNECTION],
     },
     {
       provide: INTERNAL_NOTICE_CLOCK,

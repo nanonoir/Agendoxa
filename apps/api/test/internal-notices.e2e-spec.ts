@@ -14,6 +14,7 @@ import {
   InternalNoticesController,
   type InternalNoticesRequestContext,
 } from '../src/modules/notifications/adapters/in/http/internal-notices.controller.js';
+import { DATABASE_CONNECTION } from '../src/database/database.module.js';
 import { InMemoryInternalNoticeStore } from '../src/modules/notifications/adapters/out/memory/in-memory-internal-notice-store.js';
 import { INTERNAL_NOTICE_STORE } from '../src/modules/notifications/application/ports/internal-notice-store.js';
 import { ProjectInternalNotice } from '../src/modules/notifications/application/use-cases/project-internal-notice.js';
@@ -119,6 +120,8 @@ describe('GET /api/v1/tenants/:tenantId/internal-notices (NOT-01 HTTP contract)'
         listInternalNoticesProvider,
       ],
     })
+      .overrideProvider(DATABASE_CONNECTION)
+      .useValue(null)
       .overrideProvider(INTERNAL_NOTICE_STORE)
       .useValue(store)
       .compile();
