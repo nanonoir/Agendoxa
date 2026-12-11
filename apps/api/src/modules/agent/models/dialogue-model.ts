@@ -109,7 +109,9 @@ export class DialogueModel implements ModelPort {
         error instanceof ModelTransientFailure &&
         error.code === 'malformed_output'
       ) {
-        const fallback = this.unavailableTimeAfterOwnBookingRead(input);
+        const fallback =
+          this.unavailableTimeAfterOwnBookingRead(input) ??
+          this.firstAvailabilityOffer(input);
         if (fallback) {
           throw new ModelTransientFailure(error.code, { fallback });
         }
@@ -146,6 +148,27 @@ export class DialogueModel implements ModelPort {
       };
     }
     return turn;
+  }
+
+  private firstAvailabilityOffer(input: ModelInput): ModelTurn | undefined {
+    if (
+      input.toolCalls !== 1 ||
+      this.steps[0]?.name !== 'buscar_horarios' ||
+      input.toolOutcome?.kind !== 'ok' ||
+      input.toolOutcome.tool !== 'findFreeSlots' ||
+      input.customer?.upcomingCount !== 0 ||
+      input.booking.hold ||
+      input.booking.unresolved ||
+      input.booking.change?.pending ||
+      input.booking.change?.manageable.length ||
+      this.found.length === 0
+    ) {
+      return undefined;
+    }
+    return {
+      kind: 'reply',
+      offer: this.found.slice(0, MAX_OFFER).map(({ selection }) => selection),
+    };
   }
 
   /** No change intent is inferred from reads, and no selectable offer is made. */

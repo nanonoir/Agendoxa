@@ -160,6 +160,53 @@ describe('dialogue model', () => {
     ).resolves.toEqual({ kind: 'reply', offer: [ELEVEN] });
   });
 
+  it.each([0, 1, undefined])(
+    'offers only discovered slots after a malformed retry for a customer without upcoming bookings (%s)',
+    async (upcomingCount) => {
+      const malformed = new ModelTransientFailure('malformed_output');
+      const { ask, model, seen } = scripted(
+        ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-12' }],
+        malformed,
+        malformed,
+      );
+      const retry = new RunModelRetry(model);
+      await expect(ask(context(), retry)).resolves.toMatchObject({
+        proposal: { name: 'findFreeSlots' },
+      });
+      const customer =
+        upcomingCount === undefined
+          ? undefined
+          : {
+              fullName: null,
+              customerSince: '2026-01-15T12:00:00.000Z',
+              completedCount: 0,
+              lastVisitAt: null,
+              usualService: null,
+              usualProfessional: null,
+              upcomingCount,
+            };
+      const response = ask(
+        context({
+          toolCalls: 1,
+          toolOutcome: found(TEN, ELEVEN),
+          ...(customer ? { customer } : {}),
+        }),
+        retry,
+      );
+      if (upcomingCount === 0) {
+        await expect(response).resolves.toEqual({
+          kind: 'reply',
+          offer: [TEN, ELEVEN],
+        });
+      } else {
+        await expect(response).rejects.toMatchObject({
+          code: 'malformed_output',
+        });
+      }
+      expect(seen.map(({ isRetry }) => isRetry)).toEqual([false, false, true]);
+    },
+  );
+
   it('never holds a slot the customer has not seen', async () => {
     const { ask } = scripted(
       ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-12' }],
