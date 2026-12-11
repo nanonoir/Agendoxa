@@ -179,7 +179,7 @@ Pendiente para el cierre global de AGT-02 y #119. La evidencia posterior está e
 
 ## Handoff local · 11 de diciembre de 2026
 
-**Retoma D7 en `test/122-live-50-scenarios`:** la corrección offline `6cb1b20` superó la segunda revisión y las pruebas focalizadas de ese corte en Node 24. La [matriz incremental AGT-04](agt-04-d7-live-evidence.md) registra los 50 escenarios sin repetir el lote completo; F7 sigue abierto. Se conservan las `size-exceptions` autorizadas y los límites de los dobles.
+**Retoma D7 en `test/122-live-50-scenarios`:** la corrección offline `6cb1b20` superó la segunda revisión y las pruebas focalizadas de ese corte en Node 24. `986038f` resolvió el fallo live de `C04` sin cambiar la autorización ni emitir una mutación. La [matriz incremental AGT-04](agt-04-d7-live-evidence.md) registra los 50 escenarios sin repetir el lote completo; F7 sigue abierto. Se conservan las `size-exceptions` autorizadas y los límites de los dobles.
 
 **Retomar en `feat/120-messaging-context-runtime`.** La rama reúne la pila local sobre `97c0d0b`, con `b442cce` como último commit de pruebas de la implementación y `8b9e10e` como preservación de notas de `.env.example` ya existentes. El ejemplo no acredita que las variables nuevas se lean en runtime ni habilita proveedores. F0/Q3/Q4 están registrados en `docs/AGT-lane-c-reconciled` (`b79d229`). No repetir I1–I7 ni tratar los dobles como integraciones reales.
 

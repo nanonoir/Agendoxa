@@ -165,10 +165,58 @@ describe('dialogue model', () => {
     { upcomingCount: 1, canOffer: false },
     { upcomingCount: undefined, canOffer: false },
     { upcomingCount: 0, canOffer: false, emptySearch: true },
-    { upcomingCount: 0, canOffer: false, manageable: [BOOKING] },
-  ])(
+    {
+      upcomingCount: 0,
+      canOffer: false,
+      bookingPatch: { change: { manageable: [BOOKING], pending: null } },
+    },
+    {
+      upcomingCount: 0,
+      canOffer: false,
+      bookingPatch: {
+        hold: {
+          batchId: BATCH,
+          bookingId: BOOKING,
+          confirmationId: CONFIRMATION,
+          expiresAt: TEN.startAt,
+          payment: 'NOT_REQUIRED',
+        },
+      },
+    },
+    {
+      upcomingCount: 0,
+      canOffer: false,
+      bookingPatch: {
+        change: {
+          manageable: [],
+          pending: {
+            batchId: BATCH,
+            action: { kind: 'CANCEL', bookingId: BOOKING },
+            confirmationId: CONFIRMATION,
+            lateAcceptanceId: null,
+          },
+        },
+      },
+    },
+    {
+      upcomingCount: 0,
+      canOffer: false,
+      bookingPatch: {
+        unresolved: {
+          tool: 'createHold',
+          operationId: BATCH,
+          inputFingerprint: 'previous-operation',
+        },
+      },
+    },
+  ] satisfies {
+    upcomingCount: number | undefined;
+    canOffer: boolean;
+    emptySearch?: boolean;
+    bookingPatch?: Partial<ModelInput['booking']>;
+  }[])(
     'offers only verified choices for a new booking after a malformed retry (%o)',
-    async ({ upcomingCount, canOffer, emptySearch, manageable }) => {
+    async ({ upcomingCount, canOffer, emptySearch, bookingPatch }) => {
       const malformed = new ModelTransientFailure('malformed_output');
       const { ask, model, seen } = scripted(
         ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-12' }],
@@ -195,14 +243,7 @@ describe('dialogue model', () => {
         context({
           toolCalls: 1,
           toolOutcome: emptySearch ? found() : found(TEN, ELEVEN),
-          ...(manageable
-            ? {
-                booking: {
-                  ...emptyBookingMemory(),
-                  change: { manageable, pending: null },
-                },
-              }
-            : {}),
+          booking: { ...emptyBookingMemory(), ...bookingPatch },
           ...(customer ? { customer } : {}),
         }),
         retry,
