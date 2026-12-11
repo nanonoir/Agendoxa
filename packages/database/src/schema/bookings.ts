@@ -265,9 +265,10 @@ export const bookingOperationResults = pgTable(
     index('booking_operations_pending_notice_order_idx')
       .on(t.tenantId, t.pendingNoticeConfirmedAt, t.operationId)
       .where(sql`${t.pendingNoticeConfirmedAt} IS NOT NULL`),
-    uniqueIndex('booking_operations_pending_notice_identity_idx')
-      .on(t.tenantId, t.operationId)
-      .where(sql`${t.pendingNoticeConfirmedAt} IS NOT NULL`),
+    uniqueIndex('booking_operations_tenant_operation_idx').on(
+      t.tenantId,
+      t.operationId,
+    ),
     check(
       'booking_operations_pending_notice_consistent',
       sql`(

@@ -4,10 +4,10 @@ import { tenantTransactionOf } from '../../../../../platform/transactions/drizzl
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import type {
   AdmittedBookingOperationStore,
-  AdmittedOperationObservation,
   BookingOperationAdmission,
   BookingOperationKey,
   BookingOperationObservation,
+  BookingOperationRecovery,
   BookingOperationStore,
 } from '../../../contracts/booking-operation-store.js';
 import type {
@@ -101,19 +101,15 @@ export class DrizzleBookingOperationStore
     key: BookingOperationKey,
     now: Date,
   ): Promise<BookingOperationObservation> {
-    const observation = await this.observe(scope, key, now);
-    // Legacy callers cannot recover results associated with a Messaging admission.
-    return observation.kind === 'operation_id_conflict'
-      ? { kind: 'retention_expired' }
-      : observation;
+    return this.observe(scope, key, now);
   }
 
   async lookupAdmitted(
     scope: TransactionScope,
     key: BookingOperationKey,
-    admission: BookingOperationAdmission,
+    admission: BookingOperationRecovery,
     now: Date,
-  ): Promise<AdmittedOperationObservation> {
+  ): Promise<BookingOperationObservation> {
     return this.observe(scope, key, now, admission);
   }
 
@@ -121,15 +117,30 @@ export class DrizzleBookingOperationStore
     scope: TransactionScope,
     key: BookingOperationKey,
     now: Date,
-    admission?: BookingOperationAdmission,
-  ): Promise<AdmittedOperationObservation> {
+    admission?: BookingOperationRecovery,
+  ): Promise<BookingOperationObservation> {
     const tx = tenantTransactionOf(scope, key.tenantId);
-    const [row] = await tx.select().from(records).where(match(key));
+    const [row] = await tx
+      .select()
+      .from(records)
+      .where(
+        and(
+          eq(records.tenantId, key.tenantId),
+          eq(records.operationId, key.operationId),
+        ),
+      );
     if (!row) return { kind: 'none' };
+    if (
+      row.requesterId !== key.requesterId.toLowerCase() ||
+      row.command !== key.command
+    ) {
+      return { kind: 'operation_id_conflict' };
+    }
     if (row.state === 'EXPIRED') return { kind: 'retention_expired' };
     if (
       row.admissionId !== (admission?.admissionId.toLowerCase() ?? null) ||
-      (admission && row.inputFingerprint !== admission.inputFingerprint)
+      (admission?.inputFingerprint !== undefined &&
+        row.inputFingerprint !== admission.inputFingerprint)
     ) {
       return { kind: 'operation_id_conflict' };
     }

@@ -282,29 +282,45 @@ describe('booking operation foundation on PostgreSQL', () => {
     );
     await runner.runInTenant(f.tenantId, async (scope) => {
       const messaging = admissionDouble({
-        kind: 'already_admitted',
+        kind: 'admitted',
         admissionId: identity.admissionId,
       });
-      const admitted = await messaging.admitInScope(scope, {
+      const lookup = {
         tenantId: f.tenantId,
         requesterCustomerId: f.requesterId,
         connectionId: randomUUID(),
         conversationId: randomUUID(),
         command: key.command,
         operationId: key.operationId,
-        inputFingerprint: identity.inputFingerprint,
-        controlRevision: 'takeover-revision',
+      };
+      await expect(
+        messaging.findAdmissionInScope(scope, lookup),
+      ).resolves.toEqual({ kind: 'none' });
+      await expect(
+        messaging.admitInScope(scope, {
+          ...lookup,
+          inputFingerprint: identity.inputFingerprint,
+          controlRevision: 'rev-1',
+        }),
+      ).resolves.toEqual({
+        kind: 'admitted',
+        admissionId: identity.admissionId,
       });
-      if (admitted.kind !== 'already_admitted')
+      const admitted = await messaging.findAdmissionInScope(scope, lookup);
+      if (admitted.kind !== 'found')
         throw new Error('Expected existing admission');
       await expect(
         operations.lookupAdmitted(
           scope,
           key,
-          { ...identity, admissionId: admitted.admissionId },
+          { admissionId: admitted.admissionId },
           confirmedAt,
         ),
-      ).resolves.toMatchObject({ kind: 'recorded', result });
+      ).resolves.toMatchObject({
+        kind: 'recorded',
+        inputFingerprint: identity.inputFingerprint,
+        result,
+      });
       for (const different of [
         { ...identity, admissionId: randomUUID() },
         { ...identity, inputFingerprint: 'b'.repeat(64) },
@@ -316,6 +332,62 @@ describe('booking operation foundation on PostgreSQL', () => {
           operations.reserveAdmitted(scope, key, different, confirmedAt),
         ).resolves.toEqual({ kind: 'operation_id_conflict' });
       }
+    });
+  });
+  it('keeps operation IDs unique within a tenant after compaction', async () => {
+    const owner = await fixture();
+    const outside = await fixture();
+    const { key, identity } = await record(owner, 'createHold', 1);
+    const differentRequester = randomUUID();
+    await connection.db
+      .insert(customers)
+      .values({ tenantId: owner.tenantId, id: differentRequester });
+    const otherCommand = { ...key, command: 'cancelOwnBooking' } as const;
+    const otherRequester = { ...key, requesterId: differentRequester };
+
+    await runner.runInTenant(owner.tenantId, async (scope) => {
+      expect(
+        await operations.reserveAdmitted(
+          scope,
+          otherCommand,
+          identity,
+          confirmedAt,
+        ),
+      ).toEqual({ kind: 'operation_id_conflict' });
+      expect(
+        await operations.expireResults(scope, owner.tenantId, expiresAt, 10),
+      ).toBe(1);
+      expect(
+        await operations.lookupAdmitted(scope, key, identity, expiresAt),
+      ).toEqual({ kind: 'retention_expired' });
+      for (const conflictingKey of [otherCommand, otherRequester]) {
+        expect(
+          await operations.reserveAdmitted(
+            scope,
+            conflictingKey,
+            identity,
+            expiresAt,
+          ),
+        ).toEqual({ kind: 'operation_id_conflict' });
+      }
+    });
+    await expect(
+      connection.pool.query(
+        'INSERT INTO booking_operation_results (tenant_id, requester_id, command, operation_id, input_fingerprint) VALUES ($1, $2, $3, $4, $5)',
+        [
+          otherRequester.tenantId,
+          otherRequester.requesterId,
+          otherCommand.command,
+          key.operationId,
+          identity.inputFingerprint,
+        ],
+      ),
+    ).rejects.toMatchObject({
+      code: '23505',
+      constraint: 'booking_operations_tenant_operation_idx',
+    });
+    await expect(record(outside, 'createHold', 1)).resolves.toMatchObject({
+      key: { operationId: key.operationId },
     });
   });
 });

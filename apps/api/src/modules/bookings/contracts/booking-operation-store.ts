@@ -15,6 +15,7 @@ export interface BookingOperationKey {
 
 export type BookingOperationObservation =
   | { readonly kind: 'none' }
+  | { readonly kind: 'operation_id_conflict' }
   | { readonly kind: 'retention_expired' }
   | { readonly kind: 'uncertain'; readonly inputFingerprint: string }
   | {
@@ -56,8 +57,10 @@ export interface BookingOperationAdmission {
   readonly inputFingerprint: string;
 }
 
-export type AdmittedOperationObservation =
-  BookingOperationObservation | { readonly kind: 'operation_id_conflict' };
+export interface BookingOperationRecovery {
+  readonly admissionId: string;
+  readonly inputFingerprint?: string;
+}
 
 export interface AdmittedBookingOperationStore {
   reserveAdmitted(
@@ -66,15 +69,15 @@ export interface AdmittedBookingOperationStore {
     admission: BookingOperationAdmission,
     now: Date,
   ): Promise<
-    | Exclude<AdmittedOperationObservation, { kind: 'none' }>
+    | Exclude<BookingOperationObservation, { kind: 'none' }>
     | { kind: 'reserved' }
   >;
   lookupAdmitted(
     scope: TransactionScope,
     key: BookingOperationKey,
-    admission: BookingOperationAdmission,
+    admission: BookingOperationRecovery,
     now: Date,
-  ): Promise<AdmittedOperationObservation>;
+  ): Promise<BookingOperationObservation>;
   /** Confirmation, cancellation and reschedule successes require a notice fact. */
   recordAdmitted(
     scope: TransactionScope,
