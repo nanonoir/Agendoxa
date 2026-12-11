@@ -2,6 +2,8 @@
 // headers, never retries, and reports how long it deliberately waited so the
 // evaluation can subtract that time from the measured latency.
 
+import { setTimeout } from 'node:timers/promises';
+
 const MIN_GAP_MS = 2_100; // 30 requests per minute
 const MID_TURN_TOKEN_FLOOR = 2_200; // minimum tokens needed for one more call
 const TURN_START_TOKEN_FLOOR = 6_000; // headroom for up to 3 calls inside one 30s run
@@ -48,9 +50,17 @@ export class PacedGroqFetch {
       wait = Math.max(wait, this.resetAt - now + 400);
     }
     if (wait > 0) {
-      this.waitedMs += wait;
-      await new Promise((resolve) => setTimeout(resolve, wait));
+      await this.wait(wait);
       if (Date.now() >= this.resetAt) this.remainingTokens = undefined;
+    }
+  }
+
+  private async wait(ms: number, signal?: AbortSignal): Promise<void> {
+    const started = performance.now();
+    try {
+      await setTimeout(ms, undefined, { signal });
+    } finally {
+      this.waitedMs += performance.now() - started;
     }
   }
 
@@ -64,10 +74,11 @@ export class PacedGroqFetch {
       this.resetAt > now
     )
       wait = Math.max(wait, this.resetAt - now + 300);
-    if (wait > 0) {
-      this.waitedMs += wait;
-      await new Promise((resolve) => setTimeout(resolve, wait));
-    }
+    const signal =
+      init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    signal?.throwIfAborted();
+    if (wait > 0) await this.wait(wait, signal);
+    signal?.throwIfAborted();
     this.lastStart = Date.now();
     this.requests += 1;
     const response = await fetch(input, init);

@@ -1,6 +1,6 @@
 # AGT-03b — Cancelar y reprogramar por conversación
 
-**Estado:** diálogo F3b con dobles; I10/F5 y aceptación F7 abiertas. Base `origin/develop` `97c0d0b`; sin comandos reales para el agente.
+**Estado:** diálogo F3b con dobles en la [pila de borradores](agt-04-agent-qualification.md) sobre `origin/develop` `1222943`. I10/F5 y F7 abiertos; sin comandos comerciales habilitados para el agente.
 
 ## Objetivo y contexto
 
@@ -25,6 +25,11 @@ D1/D2 se aplican al cambio igual que a una confirmación: Mensajería acredita r
 - [x] F0: contrastar #121, RES-04a y la cobertura simulada de I6–I7.
 - [x] Aprobación y actualización de dependencias.
 - [x] Estado de diálogo local (`5866d66`) para seleccionar reservas propias, recordar una preparación de otro lote, exigir destino y aceptación tardía coincidentes, y descartar la preparación al resolver o abandonar. El grafo exige además evidencia del dueño para cancelar o reprogramar; las pruebas con dobles no sustituyen las reglas de Reservas.
-- [ ] Mensajería debe acreditar y consumir una respuesta real y, cuando aplique, `lateAcceptanceId` sobre los términos mostrados. RES-04a debe validar vigencia, alcance de ambos extremos y resultado durable; probar rollback, turno original preservado y recuperación sin efecto/aviso duplicado. No declarar #121 completo con fixtures ni con la frontera provisional.
+- [x] Mensajería persiste, atribuye y consume atómicamente confirmaciones y aceptaciones tardías (`636992e`, `fd03743`, conjunción `y` en `explicit-consent.ts`); `OperationNoticeConnector` proyecta avisos internos durables desde resultados confirmados sin agregar otro job `pg-boss` (`2b4a258`, `85d7937`). Optimizaciones de prompt/herramientas (`agt-prompt-4`) y 50/50 deterministas `ScriptedModel` validadas. Nota D7: las evaluaciones con Groq no acreditan el comportamiento específico de GPT-6 Luna ni la integración comercial real.
+- [ ] Pendiente para cerrar #121: conectar la fachada comercial real de `prepareCustomerAction`, la composición definitiva de `RES-04a` con Mensajería/Reservas, la fuente durable oficial de avisos pendientes (`PendingBookingNotices`) y acreditar los umbrales según la [evaluación incremental D7](agt-04-agent-qualification.md). No declarar #121 completo con el doble de preparación.
 
-**Rama local:** `feat/121-booking-change-dialogue` (`5866d66`), incluida en la rama de retoma. `b442cce` comprueba que evidencia ausente o rechazada impide llamar a cancelación, y verifica las referencias exactas enviadas al puerto. Pasaron 3/3 del helper y 50 pruebas del corte final de runtime/presentador (incluye las nuevas regresiones, no se suma al total previo). Ver [handoff](agt-02-authorized-agent-tools.md#handoff-local--11-de-diciembre-de-2026).
+En la [retoma incremental](agt-04-d7-live-evidence.md), `C04` pasó tras la corrección `986038f`: respondió y conservó el turno original sin mutaciones. `P14` pasó en live con `agt-prompt-4`; la corrección offline verificó que recupera el cambio ya comprometido con un solo efecto y un solo aviso.
+
+**Publicación:** `origin/develop` `1222943` no agrega la fachada de preparación; cancelación y reprogramación reales siguen detrás del harness hasta completar el flujo de admisión/recuperación. La fuente de avisos pendientes sigue fuera de `develop` ([#254](https://github.com/nanonoir/Agendoxa/pull/254)).
+
+**Rama local:** `feat/121-booking-change-dialogue` (`5866d66`), incluida en la rama de retoma (todas las ramas actuales del carril C cuentan con `size-exception` autorizada por el usuario). `b442cce` comprueba que evidencia ausente o rechazada impide llamar a cancelación, y verifica las referencias exactas enviadas al puerto. Ver [handoff](agt-02-authorized-agent-tools.md#handoff-local--11-de-diciembre-de-2026) y [AGT-04](agt-04-agent-qualification.md).

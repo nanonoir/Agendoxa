@@ -90,7 +90,7 @@ export class DialogueModel implements ModelPort {
   constructor(private readonly client: DialogueClient) {}
 
   async interpret(
-    _profile: ResolvedProfile,
+    profile: ResolvedProfile,
     signal: AbortSignal,
     input?: ModelInput,
   ): Promise<ModelTurn> {
@@ -99,10 +99,26 @@ export class DialogueModel implements ModelPort {
     const messages = this.messages(input);
     const isRetry = this.lastAttempt === input.toolCalls;
     this.lastAttempt = input.toolCalls;
-    const { text, toolCall } = await this.client.complete(messages, {
-      signal,
-      isRetry,
-    });
+    let completion: ChatCompletion;
+    try {
+      completion = await this.client.complete(messages, { signal, isRetry });
+    } catch (error) {
+      if (
+        profile.provider === 'groq' &&
+        isRetry &&
+        error instanceof ModelTransientFailure &&
+        error.code === 'malformed_output'
+      ) {
+        const fallback =
+          this.unavailableTimeAfterOwnBookingRead(input) ??
+          this.firstAvailabilityOffer(input);
+        if (fallback) {
+          throw new ModelTransientFailure(error.code, { fallback });
+        }
+      }
+      throw error;
+    }
+    const { text, toolCall } = completion;
     if (!toolCall) {
       return this.reply(text, input, messages);
     }
@@ -132,6 +148,66 @@ export class DialogueModel implements ModelPort {
       };
     }
     return turn;
+  }
+
+  private firstAvailabilityOffer(input: ModelInput): ModelTurn | undefined {
+    if (
+      input.toolCalls !== 1 ||
+      this.steps[0]?.name !== 'buscar_horarios' ||
+      input.toolOutcome?.kind !== 'ok' ||
+      input.toolOutcome.tool !== 'findFreeSlots' ||
+      input.customer?.upcomingCount !== 0 ||
+      input.booking.hold ||
+      input.booking.unresolved ||
+      input.booking.change?.pending ||
+      input.booking.change?.manageable.length ||
+      this.found.length === 0
+    ) {
+      return undefined;
+    }
+    return {
+      kind: 'reply',
+      text: 'Para un turno nuevo, estas son las opciones disponibles:',
+      offer: this.found.slice(0, MAX_OFFER).map(({ selection }) => selection),
+    };
+  }
+
+  /** No change intent is inferred from reads, and no selectable offer is made. */
+  private unavailableTimeAfterOwnBookingRead(
+    input: ModelInput,
+  ): ModelTurn | undefined {
+    const search = this.steps[input.toolCalls - 1];
+    const ownBookings = this.steps[input.toolCalls - 2];
+    const result = input.toolOutcome;
+    const change = input.booking.change;
+    if (
+      input.toolCalls !== 2 ||
+      ownBookings?.name !== 'ver_mis_turnos' ||
+      search?.name !== 'buscar_horarios' ||
+      !search.preference.time ||
+      result?.kind !== 'ok' ||
+      result.tool !== 'findFreeSlots' ||
+      !change ||
+      change.pending ||
+      !this.bookings?.some(
+        ({ id, status }) =>
+          status === 'CONFIRMED' && change.manageable.includes(id),
+      ) ||
+      !input.business
+    ) {
+      return undefined;
+    }
+    const requestedTime = search.preference.time;
+    const { timezone } = input.business;
+    const exact = result.value.items.some(
+      ({ selection }) =>
+        toLocalMoment(selection.startAt, timezone).time === requestedTime,
+    );
+    if (exact) return undefined;
+    return {
+      kind: 'reply',
+      text: 'No encontré ese horario. No hice cambios en tus turnos. ¿Querés que busque otro horario?',
+    };
   }
 
   /** Idempotent per step: a retry of the same step adds nothing. */

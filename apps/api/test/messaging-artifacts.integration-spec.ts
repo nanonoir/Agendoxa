@@ -640,6 +640,27 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
     expect(cust?.deletionRequestedAt).toBeInstanceOf(Date);
     expect(cust?.deletionDueAt).toBeInstanceOf(Date);
     expect(cust?.anonymizedAt).toBeNull();
+    // Repeated invocation is idempotent and preserves original timestamps.
+    const recorder = new DrizzleCustomerDeletionRequestRecorder();
+    await expect(
+      transactions.runInTenant(deletionBatch.context.tenantId, (scope) =>
+        recorder.recordDeletionRequestInScope(scope, {
+          tenantId: deletionBatch.context.tenantId,
+          customerId: deletionBatch.context.requesterId,
+          now: new Date(Date.now() + 60_000),
+        }),
+      ),
+    ).resolves.toEqual({ recorded: false });
+    const [afterReplay] = await database.db
+      .select()
+      .from(customers)
+      .where(eq(customers.id, deletionBatch.context.requesterId));
+    expect(afterReplay?.deletionRequestedAt?.getTime()).toBe(
+      cust?.deletionRequestedAt?.getTime(),
+    );
+    expect(afterReplay?.deletionDueAt?.getTime()).toBe(
+      cust?.deletionDueAt?.getTime(),
+    );
     expect(escalateDeletion).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ reason: 'REQUESTED' }),
