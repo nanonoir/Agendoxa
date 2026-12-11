@@ -15,11 +15,33 @@ export type CountHistoryTokens = (
   messages: readonly ModelHistoryMessage[],
 ) => number;
 
+/** Names the connection may use, with the IDs the model never sees. */
+export interface AgentDirectory {
+  readonly services: readonly { readonly id: string; readonly name: string }[];
+  readonly professionals: readonly {
+    readonly id: string;
+    readonly name: string;
+  }[];
+}
+
+/** Verified facts about the requester. No restriction labels or contact data. */
+export interface AgentCustomerProfile {
+  readonly fullName: string | null;
+  readonly customerSince: string;
+  readonly completedCount: number;
+  readonly lastVisitAt: string | null;
+  readonly usualService: string | null;
+  readonly usualProfessional: string | null;
+  readonly upcomingCount: number;
+}
+
 export type BudgetedHistory =
   | {
       readonly kind: 'ready';
       readonly messages: readonly ModelHistoryMessage[];
       readonly business?: AgentBusinessContext;
+      readonly directory?: AgentDirectory;
+      readonly customer?: AgentCustomerProfile;
     }
   | {
       readonly kind: 'unusable';

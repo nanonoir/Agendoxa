@@ -16,16 +16,22 @@ import {
   type CustomerToolExecutor,
   type DraftToolOutcome,
   type SlotSelection,
+  type ToolProposal,
 } from '../tools/index.js';
 import { sanitizeRefusal } from '../tools/projections.js';
 import type { BudgetedHistory } from './history-budget.js';
 import type { PreparedChange } from './booking-change-dialogue.js';
-import type { HandoffRequest, ModelInput, ModelPort } from './model-port.js';
+import {
+  ModelNotCalled,
+  type HandoffRequest,
+  type ModelPort,
+} from './model-port.js';
 import { resolveAgentProfile, type ResolvedProfile } from './model-profile.js';
 import { ScriptedModel } from './scripted-model.js';
 import {
   CONVERSATION_STATE_VERSION,
   ConversationState,
+  MAX_CANDIDATE_SLOTS,
   MAX_TOOL_CALLS,
   applyToolOutcome,
   batchFingerprint,
@@ -43,7 +49,7 @@ import {
 } from './runtime-state.js';
 
 export type SummaryCause =
-  'invalid_response' | 'context_unusable' | HandoffRequest;
+  'invalid_response' | 'context_unusable' | 'tool_failure' | HandoffRequest;
 
 /**
  * Seam for authorized, budgeted history. The result goes to the model and is
@@ -54,6 +60,14 @@ export type HistoryLoader = (
   signal: AbortSignal,
 ) => Promise<BudgetedHistory>;
 
+/** Model wording plus the authorized context the backend renders it with. */
+export interface ReplyDraft {
+  readonly text?: string;
+  readonly offer?: readonly SlotSelection[];
+  readonly notice?: 'clarify';
+  readonly context?: Extract<BudgetedHistory, { kind: 'ready' }>;
+}
+
 /**
  * The owner of drafts and summaries. An id is returned only after its content
  * is confirmed stored; a replayed step must get the same id back.
@@ -62,6 +76,7 @@ export interface ArtifactProducer {
   prepareDraft(
     batch: ConversationBatch,
     toolOutcome: DraftToolOutcome | null,
+    reply?: ReplyDraft,
   ): PreparedDraft | null | Promise<PreparedDraft | null>;
   prepareSummary(
     batch: ConversationBatch,
@@ -74,7 +89,8 @@ type PreparedDraft =
 
 /** True only for owner-verified persisted evidence from the current inbound
  * batch, bound to the same requester/scope and an earlier delivered offer or
- * unexpired challenge. A model proposal or draft alone is not evidence. */
+ * unexpired challenge. A model proposal or draft alone is not evidence.
+ * `unclear` admits nothing either: the same terms are presented again. */
 export type BookingEvidence = (
   batch: ConversationBatch,
   action:
@@ -86,7 +102,7 @@ export type BookingEvidence = (
     | { kind: 'confirmation'; hold: NonNullable<BookingMemory['hold']> }
     | { kind: 'booking_change'; change: PreparedChange },
   signal: AbortSignal,
-) => boolean | Promise<boolean>;
+) => boolean | 'unclear' | Promise<boolean | 'unclear'>;
 
 export type ConversationControlScope = Readonly<
   Pick<
@@ -171,6 +187,10 @@ export interface GraphRuntimeOptions {
   checkpointer: BaseCheckpointSaver;
   profile: unknown;
   model?: ModelPort;
+  /** One instance per execution, for retry, budget and tenant policies. */
+  modelForRun?: (batch: ConversationBatch) => ModelPort;
+  /** May only lower the contractual maximum. */
+  maxToolCalls?: number;
   history?: HistoryLoader;
   tools?: CustomerToolExecutor;
   artifacts?: ArtifactProducer | null;
@@ -211,7 +231,14 @@ interface RunContext {
   artifacts?: ArtifactProducer | null;
   history?: HistoryLoader;
   bookingEvidence?: BookingEvidence;
-  scratch?: { outcome?: DraftToolOutcome };
+  model?: ModelPort;
+  scratch?: {
+    outcome?: DraftToolOutcome;
+    reply?: Omit<ReplyDraft, 'context'>;
+    loaded?: Extract<BudgetedHistory, { kind: 'ready' }>;
+    /** Every slot found in this run; the checkpoint keeps a bounded prefix. */
+    found?: readonly SlotSelection[];
+  };
 }
 
 function lacksSuccessfulToolOutcome(
@@ -223,6 +250,24 @@ function lacksSuccessfulToolOutcome(
     marker?.kind === 'ok' &&
     (scratch?.outcome?.kind !== 'ok' || scratch.outcome.tool !== marker.tool)
   );
+}
+
+/** Re-presents the pending action; its owner issues a fresh confirmation. */
+function askAgain(
+  state: typeof ConversationState.State,
+  proposal: ToolProposal,
+): ToolProposal | null {
+  const { hold, change } = state.booking;
+  const action =
+    proposal.name === 'confirmHoldWithoutDeposit' && hold
+      ? ({ kind: 'CONFIRM_HOLD', bookingId: hold.bookingId } as const)
+      : proposal.name === 'cancelOwnBooking' ||
+          proposal.name === 'rescheduleOwnBooking'
+        ? change?.pending?.action
+        : undefined;
+  return action
+    ? { name: 'prepareCustomerAction', arguments: { action } }
+    : null;
 }
 
 /** Deterministic backend operationId across replays of the same batch/step (D3A). */
@@ -253,6 +298,7 @@ export function compileConversationGraph(
   model: ModelPort,
   profile: ResolvedProfile,
   now = Date.now,
+  maxToolCalls = MAX_TOOL_CALLS,
 ) {
   const stop = async (
     state: typeof ConversationState.State,
@@ -292,7 +338,11 @@ export function compileConversationGraph(
     const { artifacts, batch, cancel, scratch } = (context ?? {}) as RunContext;
     // A checkpointed success marker has no payload. The owner may recover a
     // stored artifact independently; never create a generic replacement.
-    if (state.route === 'reply' && lacksSuccessfulToolOutcome(state, scratch))
+    if (
+      state.route === 'reply' &&
+      (lacksSuccessfulToolOutcome(state, scratch) ||
+        (state.authored && !scratch?.reply))
+    )
       return unavailable;
     if (!artifacts || !batch || !(cancel instanceof AbortSignal)) return {};
     try {
@@ -304,6 +354,9 @@ export function compileConversationGraph(
               state.toolOutcome?.kind === 'refused'
                 ? state.toolOutcome
                 : (scratch?.outcome ?? null),
+              ...(scratch?.reply || scratch?.loaded
+                ? [{ ...scratch.reply, context: scratch.loaded }]
+                : []),
             ),
       );
       const limit =
@@ -312,7 +365,7 @@ export function compileConversationGraph(
         return timeout;
       if (typeof draft === 'string' && draft) return { artifactId: draft };
       if (draft && typeof draft === 'object' && draft.id) {
-        const keys = new Set(state.candidates.map(slotKey));
+        const keys = new Set((scratch?.found ?? state.candidates).map(slotKey));
         const offered = projectSlots(draft.offeredSlots).filter((slot) =>
           keys.has(slotKey(slot)),
         );
@@ -386,13 +439,12 @@ export function compileConversationGraph(
         cancel: signal,
         batch,
         history,
+        model: runModel,
         scratch,
       } = (runtime.context ?? {}) as RunContext;
       if (!(signal instanceof AbortSignal)) return unavailable;
       if (lacksSuccessfulToolOutcome(state, scratch)) return unavailable;
-      let messages: ModelInput['history'] = [];
-      let business: ModelInput['business'];
-      if (history && batch) {
+      if (history && batch && !scratch?.loaded) {
         let loaded: BudgetedHistory;
         // A failed read is a technical failure, not a reason to hand off.
         try {
@@ -402,26 +454,59 @@ export function compileConversationGraph(
         }
         const early = await stop(state, runtime.context);
         if (early) return early;
-        if (loaded.kind === 'unusable')
-          return { route: 'handoff', handoffCause: 'context_unusable' };
-        messages = loaded.messages;
-        business = loaded.business;
+        if (loaded.kind === 'unusable') {
+          if (loaded.reason !== 'required_history_over_budget' || !scratch)
+            return { route: 'handoff', handoffCause: 'context_unusable' };
+          // The customer can restate it; act on nothing meanwhile.
+          scratch.reply = { notice: 'clarify' };
+          return { route: 'reply', authored: true };
+        }
+        if (scratch) scratch.loaded = loaded;
       }
+      const loaded = scratch?.loaded;
       try {
         const turn = await bounded(signal, () =>
-          model.interpret(profile, signal, {
+          (runModel ?? model).interpret(profile, signal, {
             toolCalls: state.toolCalls,
-            toolOutcome: scratch?.outcome ?? null,
+            toolOutcome:
+              scratch?.outcome ??
+              (state.toolOutcome?.kind === 'refused'
+                ? state.toolOutcome
+                : null),
             booking: state.booking,
-            history: messages,
-            business,
+            history: loaded?.messages ?? [],
+            business: loaded?.business,
+            ...(loaded?.directory ? { directory: loaded.directory } : {}),
+            ...(loaded?.customer ? { customer: loaded.customer } : {}),
           }),
         );
         const late = await stop(state, runtime.context);
         if (late) return late;
-        if (turn.kind === 'reply')
+        if (turn.kind === 'unresolved') {
+          if (state.toolCalls >= maxToolCalls) return fallback;
+          const toolOutcome = {
+            kind: 'refused',
+            tool: turn.tool,
+            code: 'not_found',
+            reason: turn.reason,
+          } as const;
+          if (scratch) scratch.outcome = toolOutcome;
+          return { toolOutcome, toolCalls: state.toolCalls + 1 };
+        }
+        if (turn.kind === 'reply') {
+          const known = new Set(
+            (scratch?.found ?? state.candidates).map(slotKey),
+          );
+          const offer = turn.offer?.filter((slot) => known.has(slotKey(slot)));
+          const authored = Boolean(turn.text || offer?.length);
+          if (authored && scratch)
+            scratch.reply = {
+              ...(turn.text ? { text: turn.text } : {}),
+              ...(offer?.length ? { offer } : {}),
+            };
           return {
             route: 'reply',
+            authored,
             ...(turn.discardPending
               ? {
                   booking: discardBookingChoices(state.booking),
@@ -429,10 +514,12 @@ export function compileConversationGraph(
                 }
               : {}),
           };
+        }
         if (
           turn.kind === 'handoff' &&
           (turn.cause === 'human_requested' ||
-            turn.cause === 'deletion_requested')
+            turn.cause === 'deletion_requested' ||
+            turn.cause === 'monetary_consequence')
         )
           return {
             route: 'handoff',
@@ -450,6 +537,8 @@ export function compileConversationGraph(
           (error instanceof Error && error.name === 'AbortError')
         )
           return timeout;
+        if (error instanceof ModelNotCalled)
+          return (await stop(state, runtime.context)) ?? unavailable;
         return (await stop(state, runtime.context)) ?? fallback;
       }
     })
@@ -460,17 +549,21 @@ export function compileConversationGraph(
       const { batch } = context;
       const proposal = state.pendingTool;
       if (!proposal || !batch) return { ...unavailable, pendingTool: null };
-      if (state.toolCalls >= MAX_TOOL_CALLS) return fallback;
+      if (state.toolCalls >= maxToolCalls) return fallback;
       let refusal = groundingRefusal(state.booking, proposal, batch, now());
       if (!refusal && requiresBookingEvidence(proposal.name)) {
         try {
-          if ((await verify(state, context, proposal)) !== true)
+          const proof = await verify(state, context, proposal);
+          const late = await stop(state, runtime.context);
+          if (late) return late;
+          const again = proof === 'unclear' && askAgain(state, proposal);
+          // Nothing runs on doubtful consent: show the same terms once more.
+          if (again) return { pendingTool: again };
+          if (proof !== true)
             refusal = {
               code: 'conflict',
               reason: 'customer_evidence_required',
             };
-          const late = await stop(state, runtime.context);
-          if (late) return late;
           refusal ??= groundingRefusal(state.booking, proposal, batch, now());
         } catch (error) {
           return error === expiredWait ? timeout : unavailable;
@@ -578,6 +671,15 @@ export function compileConversationGraph(
         )
           return { ...unavailable, pendingTool: null, toolCalls };
         if (scratch) scratch.outcome = toolOutcome;
+        if (
+          scratch &&
+          toolOutcome.kind === 'ok' &&
+          toolOutcome.tool === 'findFreeSlots'
+        )
+          scratch.found = [
+            ...(scratch.found ?? []),
+            ...toolOutcome.value.items.map((item) => item.selection),
+          ];
         return {
           booking,
           toolOutcome:
@@ -589,6 +691,7 @@ export function compileConversationGraph(
             ? {
                 candidates: projectSlots(
                   toolOutcome.value.items.map((item) => item.selection),
+                  MAX_CANDIDATE_SLOTS,
                 ),
               }
             : {}),
@@ -620,14 +723,23 @@ export function compileConversationGraph(
       if (outcome.kind === 'refused') {
         if (outcome.reason && SUPERSEDING_REASONS.has(outcome.reason))
           return { ...discarded, route: 'superseded' };
+        if (outcome.code === 'unauthorized' || outcome.code === 'forbidden')
+          return { ...discarded, ...unavailable };
+        // BR-AGT-06: a broken tool ends with a person, not with silence.
         if (
           outcome.code === 'external_dependency' ||
-          outcome.code === 'internal' ||
-          outcome.code === 'unauthorized' ||
-          outcome.code === 'forbidden'
+          outcome.code === 'internal'
         )
-          return { ...discarded, ...unavailable };
-        return { ...recorded, route: 'reply' };
+          return {
+            ...discarded,
+            route: 'handoff',
+            handoffCause: 'tool_failure',
+          };
+        // Nothing ran on a refused read, so the dialogue can go on from it.
+        const readable =
+          !isMutation(proposal.name) &&
+          proposal.name !== 'prepareCustomerAction';
+        return { ...recorded, route: readable ? 'run' : 'reply' };
       }
       // Only reads feed back. A command or prepared action needs the customer
       // to see it, so one batch can never both hold and confirm.
@@ -645,6 +757,8 @@ export function compileConversationGraph(
     .addConditionalEdges(
       'reason',
       next({
+        // An unresolved reference: reason again with it in view.
+        run: 'checkControl',
         tool: 'validateAction',
         reply: 'prepareReply',
         handoff: 'handoff',
@@ -676,6 +790,7 @@ export function threadRunConfig(
     artifacts?: ArtifactProducer | null;
     history?: HistoryLoader;
     bookingEvidence?: BookingEvidence;
+    model?: ModelPort;
   },
 ) {
   // Do not abort the graph runner: let the cooperative node write a terminal
@@ -706,6 +821,7 @@ export function initialConversationState(
     candidates: [],
     toolCalls: 0,
     handoffCause: 'invalid_response',
+    authored: false,
     artifactId: '',
   };
 }
@@ -730,6 +846,7 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
       options.model ?? new ScriptedModel(),
       resolveAgentProfile(options.profile),
       this.now,
+      Math.min(options.maxToolCalls ?? MAX_TOOL_CALLS, MAX_TOOL_CALLS),
     );
   }
 
@@ -896,6 +1013,9 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
             artifacts: this.options.artifacts,
             history: this.options.history,
             bookingEvidence: this.options.bookingEvidence,
+            ...(this.options.modelForRun
+              ? { model: this.options.modelForRun(batch) }
+              : {}),
           }),
           ...(mode === 'new' && this.options.interruptBeforeTool
             ? { interruptBefore: ['executeTool'] }
