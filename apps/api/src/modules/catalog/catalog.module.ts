@@ -35,6 +35,7 @@ import type { ServiceResourceSelectionReader } from './application/ports/service
 import { CheckServiceResourceCompatibility } from './application/use-cases/check-service-resource-compatibility.js';
 import { CatalogAdminService } from './application/use-cases/catalog-admin.service.js';
 import { ListActiveServices } from './application/use-cases/list-active-services.js';
+import { ACTIVE_SERVICES_READER } from './contracts/active-services-reader.js';
 import { ReadEffectiveBookingPolicy } from './application/use-cases/read-effective-booking-policy.js';
 import { ReadEffectiveResourceWindows } from './application/use-cases/read-effective-resource-windows.js';
 import { BOOKING_CATALOG_NAMES_READER } from './contracts/booking-catalog-names-reader.js';
@@ -127,6 +128,7 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
         new ListActiveServices(services),
       inject: [SERVICE_CATALOG_REPOSITORY],
     },
+    { provide: ACTIVE_SERVICES_READER, useExisting: ListActiveServices },
     {
       provide: SERVICE_RESOURCE_COMPATIBILITY,
       useFactory: (selection: ServiceResourceSelectionReader) =>
@@ -141,6 +143,7 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
     },
   ],
   exports: [
+    ACTIVE_SERVICES_READER,
     BOOKED_PAIR_POLICY_READER,
     BOOKING_CATALOG_NAMES_READER,
     CATALOG_AVAILABILITY_READER,
