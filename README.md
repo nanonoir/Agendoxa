@@ -157,7 +157,7 @@ pnpm --filter @agendoxa/shared build                           # si falta packag
 pnpm --filter @agendoxa/web test:e2e
 ```
 
-Antes de correrlas cerrá `mock:api` y `next dev` de `apps/web`: el web solo usa los mocks con `API_BASE_URL=http://127.0.0.1:3101`, y Next.js no permite dos `next dev` sobre el mismo proyecto. Si alguno sigue abierto, la corrida falla de inmediato en lugar de reutilizarlo. `pnpm test:e2e` desde la raíz corre por Turbo estas pruebas y las E2E de la API. Ante un fallo, la traza queda en `apps/web/test-results/` (`pnpm --filter @agendoxa/web exec playwright show-trace <ruta>`).
+Antes de correrlas cerrá `mock:api` y `next dev` de `apps/web`: el web solo usa los mocks con `API_BASE_URL=http://127.0.0.1:3101`, y Next.js no permite dos `next dev` sobre el mismo proyecto. Si alguno sigue abierto, la corrida falla de inmediato en lugar de reutilizarlo. [`bookings.spec.ts`](apps/web/e2e/bookings.spec.ts) recorre además las reservas de OPE-02 con los mocks de reservas y clientes (lista, detalle, turnos con cliente existente y nuevo, errores del contrato y Club Norte sin `bookings.create`); cada prueba usa nombres y teléfonos propios de su proyecto y repetición. `pnpm test:e2e` desde la raíz corre por Turbo estas pruebas y las E2E de la API. Ante un fallo, la traza queda en `apps/web/test-results/` (`pnpm --filter @agendoxa/web exec playwright show-trace <ruta>`).
 
 #### Reservas con datos de prueba (OPE-02)
 
