@@ -548,3 +548,35 @@ it('composes the configured fake profile fail-closed without external providers 
     vi.unstubAllEnvs();
   }
 });
+
+it('routes unrecoverable tool failures from updateState to handoff with cause tool_failure', async () => {
+  const prepareSummary = vi.fn(() => SUMMARY_ID);
+  const failingTools = {
+    execute: vi.fn(async (_name, _args, meta) => ({
+      kind: 'refused' as const,
+      error: {
+        code: 'external_dependency' as const,
+        reason: 'tool_unavailable',
+        requestId: meta.requestId,
+      },
+    })),
+    executeProposal: vi.fn(),
+  };
+  const executor = runtime({
+    model: new ScriptedModel({
+      kind: 'proposal',
+      proposal: { name: 'listServices', arguments: {} },
+    }),
+    tools: failingTools,
+    profile: profile('tools'),
+    artifacts: { prepareDraft: vi.fn(() => DRAFT_ID), prepareSummary },
+  });
+  await expect(executor.execute(replyBatch)).resolves.toEqual({
+    kind: 'handed_off',
+    summaryId: SUMMARY_ID,
+  });
+  expect(prepareSummary).toHaveBeenCalledExactlyOnceWith(
+    replyBatch,
+    'tool_failure',
+  );
+});

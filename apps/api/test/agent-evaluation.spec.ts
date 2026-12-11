@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { evaluate } from './agent-evaluation/evaluate.js';
+import { offlineFullScriptedDriver } from './agent-evaluation/offline-dialogue-driver.js';
 import { offlineScriptedDriver } from './agent-evaluation/offline-driver.js';
 import {
   grade,
@@ -212,4 +213,37 @@ it('applies thresholds without averaging away an invariant', () => {
       model,
     ).verdicts.latency,
   ).toBe('fail');
+});
+
+it('runs all 50 deterministic scenarios offline with ScriptedModel and reports not_measured for model selection and latency', async () => {
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockRejectedValue(new Error('network is not allowed'));
+  try {
+    const report = await evaluate(offlineFullScriptedDriver);
+    expect(report.results.filter((r) => r.status === 'failed')).toEqual([]);
+    expect(report.summary).toEqual({
+      scenarios: 50,
+      passed: 50,
+      failed: 0,
+      notExecuted: 0,
+      requiredPasses: 48,
+      mandatoryHandoffs: { total: 5, passed: 5 },
+      verdicts: {
+        criticalInvariants: 'pass',
+        mandatoryHandoffs: 'pass',
+        duplicateEffects: 'pass',
+        toolSelection: 'not_measured',
+        resolution: 'pass',
+        latency: 'not_measured',
+      },
+      qualification: 'incomplete',
+    });
+    expect(await evaluate(offlineFullScriptedDriver)).toEqual(report);
+    const reseeded = await evaluate(offlineFullScriptedDriver, 'other-seed');
+    expect(reseeded.results).toEqual(report.results);
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    fetch.mockRestore();
+  }
 });

@@ -729,7 +729,11 @@ export function compileConversationGraph(
       if (outcome.kind === 'refused') {
         if (outcome.reason && SUPERSEDING_REASONS.has(outcome.reason))
           return { ...discarded, route: 'superseded' };
-        if (outcome.code === 'unauthorized' || outcome.code === 'forbidden')
+        if (
+          outcome.code === 'unauthorized' ||
+          outcome.code === 'forbidden' ||
+          outcome.reason === 'authority_unavailable'
+        )
           return { ...discarded, ...unavailable };
         // BR-AGT-06: a broken tool ends with a person, not with silence.
         if (
@@ -777,7 +781,7 @@ export function compileConversationGraph(
     .addConditionalEdges('executeTool', next({ tool: 'updateState' }))
     .addConditionalEdges(
       'updateState',
-      next({ run: 'checkControl', reply: 'prepareReply' }),
+      next({ run: 'checkControl', reply: 'prepareReply', handoff: 'handoff' }),
     )
     .addEdge('prepareReply', END)
     .addEdge('handoff', END)
