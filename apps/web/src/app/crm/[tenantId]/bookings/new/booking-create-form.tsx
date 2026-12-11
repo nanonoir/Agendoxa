@@ -16,7 +16,9 @@ import {
   attemptAfter,
   attemptFor,
   bookingBody,
+  CUSTOMER_SEARCH_HINT,
   createFailureCopy,
+  customerSearch,
   slotStarts,
   type Attempt,
 } from "./booking-create.mjs";
@@ -93,8 +95,14 @@ export function BookingCreateForm({
 
   function search(event: React.FormEvent) {
     event.preventDefault();
+    const checked = customerSearch(query);
+    if (!checked.ok) {
+      setCustomers(null);
+      setSearchNotice(checked.message);
+      return;
+    }
     startSearch(async () => {
-      const result = await searchCustomersAction(tenantId, query);
+      const result = await searchCustomersAction(tenantId, checked.query ?? "");
       setCustomers(result.ok ? result.value : null);
       setSearchNotice(
         result.ok ? null : "No pudimos buscar clientes. Probá de nuevo.",
@@ -192,7 +200,9 @@ export function BookingCreateForm({
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Nombre o teléfono"
+                maxLength={100}
+                aria-describedby="booking-customer-hint"
+                placeholder="Ej. Lucía o +5493794..."
                 className={fieldClass}
               />
               <button
@@ -203,6 +213,9 @@ export function BookingCreateForm({
                 Buscar
               </button>
             </form>
+            <p id="booking-customer-hint" className="text-xs text-muted">
+              {CUSTOMER_SEARCH_HINT}
+            </p>
             {searchNotice ? <p role="alert">{searchNotice}</p> : null}
             {customers?.length === 0 ? (
               <p className="text-muted">

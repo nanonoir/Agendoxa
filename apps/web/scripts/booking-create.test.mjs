@@ -2,13 +2,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import { idempotencyKeySchema } from "@agendoxa/shared";
+import {
+  customerListQuerySchema,
+  idempotencyKeySchema,
+} from "@agendoxa/shared";
 import { bookingFailure } from "../src/lib/api/bookings-contract.mjs";
 import {
   attemptAfter,
   attemptFor,
   bookingBody,
   createFailureCopy,
+  CUSTOMER_SEARCH_HINT,
+  customerSearch,
   slotStarts,
 } from "../src/app/crm/[tenantId]/bookings/new/booking-create.mjs";
 import { createMockBookings } from "./mock-bookings.mjs";
@@ -165,4 +170,28 @@ test("against the mock, resource_busy retries with the same key", async (t) => {
   const created = await post(retry);
   assert.equal(created.status, 201);
   assert.equal(created.body.blockedException, true);
+});
+
+test("the customer search is checked before calling the API", () => {
+  assert.deepEqual(customerSearch("   "), { ok: true, query: undefined });
+  for (const text of ["a", " + ", "ñ"]) {
+    const result = customerSearch(text);
+    assert.equal(result.ok, false, text);
+    assert.match(result.message, /al menos 2 caracteres/);
+  }
+  assert.match(CUSTOMER_SEARCH_HINT, /al menos 2 caracteres/);
+  assert.match(CUSTOMER_SEARCH_HINT, /empezá con \+/);
+  const tooLong = customerSearch("a".repeat(101));
+  assert.equal(tooLong.ok, false);
+  assert.match(tooLong.message, /100 caracteres/);
+  for (const text of ["Lu", " +549 ", "a".repeat(100), "😀😀"]) {
+    const result = customerSearch(text);
+    assert.equal(result.ok, true, text);
+    assert.ok(
+      customerListQuerySchema.safeParse({ query: result.query }).success,
+    );
+  }
+  assert.deepEqual(customerSearch(" +549 "), { ok: true, query: "+549" });
+  // Counted in characters, like the contract: 1 emoji is 2 UTF-16 units.
+  assert.equal(customerSearch("😀").ok, false);
 });

@@ -5,6 +5,7 @@ import {
   bookingEventListSchema,
   bookingPageSchema,
   createCrmBookingWithoutDepositRequestSchema,
+  customerListQuerySchema,
   freeSlotListSchema,
   freeSlotsQuerySchema,
   idempotencyKeySchema,
@@ -194,9 +195,13 @@ export async function searchBookingCustomers(
   tenantId: string,
   query: string,
 ): Promise<BookingResult<CustomerSummary[]>> {
+  // The form checks it first; an out-of-range search never reaches the API.
+  const trimmed = query.trim() || undefined;
+  if (!customerListQuerySchema.safeParse({ query: trimmed }).success)
+    return { ok: false, failure: { kind: "validation", errors: [] } };
   try {
     const page = await listCustomers(tenantId, {
-      query: query.trim() || undefined,
+      query: trimmed,
       limit: 10,
       enabled: bookingsMockEnabled(),
     });
