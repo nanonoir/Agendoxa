@@ -1,0 +1,56 @@
+{
+  "http_request_cache_settings": [
+    {
+      "ref": "agendoxa-no-cache",
+      "description": "Agendoxa: never cache API, CRM or personalized responses; only immutable Next.js assets may be cached",
+      "expression": "(http.host eq \"agendoxa.onflowlabs.com\" and not starts_with(http.request.uri.path, \"/_next/static/\"))",
+      "action": "set_cache_settings",
+      "action_parameters": { "cache": false }
+    }
+  ],
+  "http_response_headers_transform": [
+    {
+      "ref": "agendoxa-security-headers",
+      "description": "Agendoxa: HSTS and baseline security headers for the subdomain only",
+      "expression": "(http.host eq \"agendoxa.onflowlabs.com\")",
+      "action": "rewrite",
+      "action_parameters": {
+        "headers": {
+          "Strict-Transport-Security": {
+            "operation": "set",
+            "value": "max-age=31536000"
+          },
+          "X-Content-Type-Options": { "operation": "set", "value": "nosniff" },
+          "X-Frame-Options": { "operation": "set", "value": "DENY" },
+          "Referrer-Policy": {
+            "operation": "set",
+            "value": "strict-origin-when-cross-origin"
+          }
+        }
+      }
+    }
+  ],
+  "http_config_settings": [
+    {
+      "ref": "agendoxa-strict-tls",
+      "description": "Agendoxa: strict TLS for the subdomain",
+      "expression": "(http.host eq \"agendoxa.onflowlabs.com\")",
+      "action": "set_config",
+      "action_parameters": { "ssl": "strict", "automatic_https_rewrites": true }
+    }
+  ],
+  "http_ratelimit": [
+    {
+      "ref": "agendoxa-login-rate-limit",
+      "description": "Agendoxa: per-IP limit on CRM sign-in attempts (complements the in-process admission limiter)",
+      "expression": "(http.host eq \"agendoxa.onflowlabs.com\" and http.request.uri.path eq \"/api/v1/session\")",
+      "action": "block",
+      "ratelimit": {
+        "characteristics": ["ip.src", "cf.colo.id"],
+        "period": 10,
+        "requests_per_period": 8,
+        "mitigation_timeout": 10
+      }
+    }
+  ]
+}
