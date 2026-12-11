@@ -6,3 +6,4 @@ export * from './bookings.js';
 export * from './messaging.js';
 export * from './platform.js';
 export * from './audit.js';
+export * from './notifications.js';
