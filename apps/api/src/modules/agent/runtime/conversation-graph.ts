@@ -142,7 +142,7 @@ export async function askControl(
 
 const expiredWait = Symbol('expired wait');
 
-async function bounded<T>(
+export async function bounded<T>(
   signal: AbortSignal,
   run: () => T | Promise<T>,
 ): Promise<T> {
@@ -213,6 +213,17 @@ interface RunContext {
   scratch?: { outcome?: DraftToolOutcome };
 }
 
+function lacksSuccessfulToolOutcome(
+  state: typeof ConversationState.State,
+  scratch: RunContext['scratch'],
+): boolean {
+  const marker = state.toolOutcome;
+  return (
+    marker?.kind === 'ok' &&
+    (scratch?.outcome?.kind !== 'ok' || scratch.outcome.tool !== marker.tool)
+  );
+}
+
 /** Deterministic backend operationId across replays of the same batch/step (D3A). */
 export function deriveBatchOperationId(
   batch: ConversationBatch,
@@ -278,6 +289,10 @@ export function compileConversationGraph(
     const stopped = await stop(state, context);
     if (stopped) return stopped;
     const { artifacts, batch, cancel, scratch } = (context ?? {}) as RunContext;
+    // A checkpointed success marker has no payload. The owner may recover a
+    // stored artifact independently; never create a generic replacement.
+    if (state.route === 'reply' && lacksSuccessfulToolOutcome(state, scratch))
+      return unavailable;
     if (!artifacts || !batch || !(cancel instanceof AbortSignal)) return {};
     try {
       const draft = await bounded(cancel, () =>
@@ -369,6 +384,7 @@ export function compileConversationGraph(
         scratch,
       } = (runtime.context ?? {}) as RunContext;
       if (!(signal instanceof AbortSignal)) return unavailable;
+      if (lacksSuccessfulToolOutcome(state, scratch)) return unavailable;
       let messages: ModelInput['history'] = [];
       let business: ModelInput['business'];
       if (history && batch) {
@@ -567,9 +583,7 @@ export function compileConversationGraph(
           ...(toolOutcome.kind === 'ok' && toolOutcome.tool === 'findFreeSlots'
             ? {
                 candidates: projectSlots(
-                  toolOutcome.value.items
-                    .slice(0, 50)
-                    .map((item) => item.selection),
+                  toolOutcome.value.items.map((item) => item.selection),
                 ),
               }
             : {}),

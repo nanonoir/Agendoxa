@@ -20,7 +20,7 @@ export const CONVERSATION_STATE_VERSION = 3 as const;
 
 /** Sequential tool invocations per execution, replays included. */
 export const MAX_TOOL_CALLS = 8;
-const MAX_OFFERED_SLOTS = 50;
+export const MAX_OFFERED_SLOTS = 5;
 
 export interface PendingHold {
   readonly batchId: Uuid;
@@ -279,17 +279,22 @@ export function isUpgradableState(thread: {
   unfinished: boolean;
   retired: boolean;
 }): boolean {
-  const { version, route, toolOutcome } = thread.values as {
+  const { version, route, pendingTool, toolOutcome } = thread.values as {
     version?: unknown;
     route?: unknown;
+    pendingTool?: unknown;
     toolOutcome?: { reason?: unknown } | null;
   };
-  const ended =
-    thread.retired ||
-    route === 'reply' ||
-    route === 'handoff' ||
+  // v2 cleared the proposal without recording a result or incrementing
+  // toolCalls on some late/aborted returns, even after a command ran.
+  if (
+    route === 'failed' ||
     route === 'superseded' ||
-    route === 'failed';
+    route === 'tool' ||
+    pendingTool != null
+  )
+    return false;
+  const ended = thread.retired || route === 'reply' || route === 'handoff';
   return (
     version === 2 &&
     !thread.unfinished &&

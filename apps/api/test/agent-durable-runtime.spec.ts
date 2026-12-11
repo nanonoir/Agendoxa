@@ -1,6 +1,9 @@
 import { emptyCheckpoint, MemorySaver } from '@langchain/langgraph';
 import { ExecutionCheckpointSaver } from '../src/modules/agent/infrastructure/checkpoints/execution-checkpoint-saver.js';
-import { DurableConversationRuntime } from '../src/modules/agent/runtime/durable-conversation-runtime.js';
+import {
+  DurableConversationRuntime,
+  type DurableRuntimeOptions,
+} from '../src/modules/agent/runtime/durable-conversation-runtime.js';
 import { conversationThreadKey } from '../src/modules/agent/runtime/runtime-state.js';
 import { ScriptedModel } from '../src/modules/agent/runtime/scripted-model.js';
 import { CentralizedCustomerToolExecutor } from '../src/modules/agent/tools/index.js';
@@ -15,6 +18,7 @@ import {
 
 const failed = { kind: 'failed', failure: { code: 'unavailable' } };
 const superseded = { kind: 'superseded' };
+const timeout = { kind: 'failed', failure: { code: 'timeout' } };
 
 it('distinguishes two conversations with the same control revision', async () => {
   const blocked = {
@@ -80,6 +84,60 @@ it('shares one budget across the durable and graph checkpoint reads', async () =
     expect(model.calls).toBe(0);
     expect(prepareDraft).not.toHaveBeenCalled();
   } finally {
+    await runtime.shutdown();
+  }
+});
+
+it('returns timeout while a checkpoint write is blocked, without releasing its fence', async () => {
+  const entered = gate();
+  const release = gate();
+  const persisted = vi.fn();
+  class BlockedWriteSaver extends MemorySaver {
+    override async put(...args: Parameters<MemorySaver['put']>) {
+      if (args[2].source === 'input') {
+        entered.resolve();
+        await release.promise;
+        const config = await super.put(...args);
+        persisted();
+        return config;
+      }
+      return super.put(...args);
+    }
+  }
+  const close = vi.fn(() => Promise.resolve());
+  const model = new ScriptedModel();
+  const prepareDraft = vi.fn(() => DRAFT_ID);
+  const runtime = new DurableConversationRuntime({
+    resources: { saver: new BlockedWriteSaver(), close },
+    profile: { provider: 'fake', model: 'scripted-v1', profile: 'direct' },
+    now: () => Date.parse(CLOCK),
+    budgetMs: 150,
+    model,
+    control: () => true,
+    authorizePurge: () => true,
+    artifacts: { prepareDraft, prepareSummary: () => null },
+  });
+  const work = runtime.execute(replyBatch);
+  try {
+    await entered.promise;
+    await expect(work).resolves.toEqual(timeout);
+    expect(persisted).not.toHaveBeenCalled();
+    await expect(runtime.execute(newer)).resolves.toEqual(failed);
+    await expect(runtime.resume(replyBatch)).resolves.toEqual(failed);
+    await expect(runtime.purge(replyBatch.context)).rejects.toMatchObject({
+      reason: 'busy',
+    });
+    const closed = runtime.shutdown();
+    await Promise.resolve();
+    expect(close).not.toHaveBeenCalled();
+    release.resolve();
+    await closed;
+    expect(persisted).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(model.calls).toBe(0);
+    expect(prepareDraft).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
     await runtime.shutdown();
   }
 });
@@ -246,6 +304,9 @@ const expectedServicesOutcome = {
 function cutRuntime(
   pending: typeof replyBatch | null = replyBatch,
   saver = new CutSaver(),
+  resolvePendingBatch: DurableRuntimeOptions['resolvePendingBatch'] = ({
+    batchId,
+  }) => (pending?.batchId === batchId ? pending : undefined),
 ) {
   const model = new ScriptedModel();
   const prepareDraft = vi.fn(() => DRAFT_ID);
@@ -284,8 +345,7 @@ function cutRuntime(
     authorizePurge: ({ tenantId, conversationId }) =>
       tenantId === replyBatch.context.tenantId &&
       conversationId === replyBatch.context.conversationId,
-    resolvePendingBatch: ({ batchId }) =>
-      pending?.batchId === batchId ? pending : undefined,
+    resolvePendingBatch,
     artifacts: { prepareDraft, prepareSummary: () => null },
   });
   const { tenantId, conversationId } = replyBatch.context;
@@ -347,6 +407,58 @@ it.each([1, 2])(
     }
   },
 );
+
+it.each([
+  { route: 'failed', failureCode: 'timeout', toolCalls: 0 },
+  { route: 'failed', failureCode: 'unavailable', toolCalls: 1 },
+  { route: 'superseded', failureCode: '', toolCalls: 0 },
+])('preserves an ambiguous terminal v2 checkpoint: %j', async (terminal) => {
+  const { runtime, saver, model, tools, prepareDraft } = cutRuntime();
+  const { tenantId, conversationId } = replyBatch.context;
+  const config = {
+    configurable: {
+      thread_id: conversationThreadKey(tenantId, conversationId),
+      checkpoint_ns: '',
+    },
+  };
+  const values = {
+    version: 2,
+    batchId: replyBatch.batchId,
+    // v2 could clear these even when a command was admitted.
+    pendingTool: null,
+    toolOutcome: null,
+    ...terminal,
+  };
+  const versions = Object.fromEntries(
+    Object.keys(values).map((key) => [key, 1]),
+  );
+  const metadata = {
+    source: 'loop' as const,
+    step: 1,
+    parents: {},
+    agentBatchId: replyBatch.batchId,
+  };
+  try {
+    await saver.put(
+      config,
+      {
+        ...emptyCheckpoint(),
+        channel_values: values,
+        channel_versions: versions,
+      },
+      metadata,
+    );
+    const before = await saver.getTuple(config);
+    const execute = vi.spyOn(tools, 'execute');
+    await expect(runtime.execute(newer)).resolves.toEqual(failed);
+    expect(model.calls).toBe(0);
+    expect(execute).not.toHaveBeenCalled();
+    expect(prepareDraft).not.toHaveBeenCalled();
+    await expect(saver.getTuple(config)).resolves.toEqual(before);
+  } finally {
+    await runtime.shutdown();
+  }
+});
 
 it.each([false, true])(
   'retries a new batch after input-only retirement and a failed write (prior completed batch: %s)',
@@ -452,6 +564,82 @@ it('does not retire expired work without the original trusted batch', async () =
   }
 });
 
+it('retires an owner-recovered draft before the deadline without rerunning its batch', async () => {
+  let batch = { ...replyBatch, deadlineAt: '2099-01-01T00:00:00Z' };
+  const resolve = vi.fn(async () => ({
+    batch,
+    proof: 'artifact_materialized' as const,
+  }));
+  const { saver, model, prepareDraft, runtime, tools } = cutRuntime(
+    null,
+    new CutSaver(),
+    resolve,
+  );
+  const execute = vi.spyOn(tools, 'execute');
+  try {
+    saver.loseFrom(20);
+    await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
+    saver.restore();
+    await expect(runtime.execute(newer)).resolves.toEqual(failed);
+    batch = replyBatch;
+    await expect(runtime.execute(newer)).resolves.toMatchObject(prepared);
+    expect(resolve).toHaveBeenLastCalledWith(
+      {
+        tenantId: replyBatch.context.tenantId,
+        conversationId: replyBatch.context.conversationId,
+        batchId: replyBatch.batchId,
+      },
+      expect.any(AbortSignal),
+    );
+    await expect(runtime.resume(replyBatch)).resolves.toEqual(failed);
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(model.calls).toBe(4);
+    expect(prepareDraft.mock.calls).toEqual([
+      [replyBatch, expectedServicesOutcome],
+      [newer, expectedServicesOutcome],
+    ]);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+it('preserves an unresolved mutation through owner-proven terminal retirement', async () => {
+  const { saver, model, prepareDraft, runtime, read, tools } = cutRuntime(
+    null,
+    new CutSaver(),
+    async () => ({ batch: replyBatch, proof: 'terminal' }),
+  );
+  const operation = {
+    kind: 'proposal',
+    proposal: {
+      name: 'cancelOwnBooking',
+      arguments: { bookingId: SERVICE_ID, confirmationId: RESOURCE_ID },
+    },
+  } as const;
+  vi.spyOn(model, 'interpret').mockResolvedValue(operation);
+  const execute = vi
+    .spyOn(tools, 'execute')
+    .mockRejectedValueOnce(new Error('result unavailable'));
+  try {
+    saver.loseFrom(12);
+    await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
+    saver.restore();
+    const unresolved = (await read()).values.booking?.unresolved;
+    expect(unresolved).toMatchObject({ tool: 'cancelOwnBooking' });
+    await expect(runtime.execute(newer)).resolves.toMatchObject(prepared);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(newer, {
+      kind: 'refused',
+      tool: 'cancelOwnBooking',
+      code: 'conflict',
+      reason: 'reconciliation_required',
+    });
+    expect((await read()).values.booking?.unresolved).toEqual(unresolved);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
 // `cut` is the first write lost. Order: put(input), writes(input), put(step 0),
 // then writes/put for loadContext (4), checkControl (6), reason (8),
 // validateAction (10), executeTool (12), updateState (14), checkControl (16),
@@ -462,20 +650,20 @@ it.each([
   { cut: 8, next: ['reason'], tasks: ['reason'], modelCalls: 3 },
   { cut: 9, next: [], tasks: ['reason'], modelCalls: 2 },
   { cut: 12, next: ['executeTool'], tasks: ['executeTool'], modelCalls: 2 },
-  { cut: 13, next: [], tasks: ['executeTool'], modelCalls: 2 },
-  // The reply step runs again: its owner must hand the same artifact back.
+  { cut: 13, next: [], tasks: ['executeTool'], modelCalls: 1, drafts: 0 },
+  // The runtime has no payload or owner-proven artifact on this resume.
   {
     cut: 20,
     next: ['prepareReply'],
     tasks: ['prepareReply'],
     modelCalls: 2,
-    drafts: 2,
   },
   { cut: 21, next: [], tasks: ['prepareReply'], modelCalls: 2 },
 ])(
   'resumes unfinished work when writes are lost from number $cut',
   async ({ cut, next, tasks, modelCalls, drafts = 1 }) => {
-    const { saver, model, prepareDraft, runtime, read } = cutRuntime();
+    const { saver, model, prepareDraft, runtime, read, tools } = cutRuntime();
+    const execute = vi.spyOn(tools, 'execute');
     try {
       saver.loseFrom(cut);
       await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
@@ -485,20 +673,22 @@ it.each([
       expect(stored.tasks.map((task) => task.name)).toEqual(tasks);
       await expect(runtime.execute(newer)).resolves.toEqual(failed);
 
-      await expect(runtime.resume(replyBatch)).resolves.toMatchObject(prepared);
+      const lostOutcome = cut === 13 || cut === 20;
+      await expect(runtime.resume(replyBatch)).resolves.toMatchObject(
+        lostOutcome ? failed : prepared,
+      );
       expect(prepareDraft.mock.calls).toEqual(
-        Array.from({ length: drafts }, (_, index) => [
+        Array.from({ length: drafts }, () => [
           replyBatch,
-          cut === 13 || (cut === 20 && index === 1)
-            ? null
-            : expectedServicesOutcome,
+          expectedServicesOutcome,
         ]),
       );
+      expect(execute).toHaveBeenCalledTimes(cut === 12 ? 2 : 1);
       expect(model.calls).toBe(modelCalls);
       await expect(read()).resolves.toMatchObject({
         next: [],
         tasks: [],
-        values: { toolCalls: 1 },
+        values: { toolCalls: 1, route: lostOutcome ? 'failed' : 'reply' },
       });
     } finally {
       await runtime.shutdown();

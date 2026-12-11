@@ -13,6 +13,7 @@ import { ExecutionCheckpointSaver } from '../infrastructure/checkpoints/executio
 import {
   GraphConversationRuntime,
   askControl,
+  bounded,
   conversationControlScope,
   deadlineClockTick,
   type GraphRuntimeOptions,
@@ -42,6 +43,13 @@ type PurgeContext = Pick<
   'tenantId' | 'conversationId'
 >;
 
+type PendingBatchResolution =
+  | ConversationBatch
+  | {
+      batch: ConversationBatch;
+      proof: 'terminal' | 'artifact_materialized';
+    };
+
 export type DurableRuntimeOptions = Omit<
   GraphRuntimeOptions,
   'checkpointer' | 'control'
@@ -50,10 +58,15 @@ export type DurableRuntimeOptions = Omit<
   maxConnections?: number;
   resources?: CheckpointResources;
   control: NonNullable<GraphRuntimeOptions['control']>;
-  /** The batch owner may supply the original trusted batch for pending retirement. */
+  /** Read-only owner lookup. Supply the original trusted batch, optionally
+   * with durable proof that it is terminal or its exact artifact is stored. */
   resolvePendingBatch?: (
     scope: Readonly<PurgeContext & { batchId: string }>,
-  ) => ConversationBatch | undefined;
+    signal: AbortSignal,
+  ) =>
+    | PendingBatchResolution
+    | undefined
+    | Promise<PendingBatchResolution | undefined>;
   /** Provided by the owner after authorizing conversation retirement. */
   authorizePurge?: (scope: Readonly<PurgeContext>) => boolean;
 };
@@ -123,22 +136,24 @@ export class DurableConversationRuntime
   shutdown() {
     this.closing ??= Promise.resolve().then(async () => {
       for (const active of this.aborts) active.abort();
+      // Callers may have timed out, but a checkpoint query may still commit.
+      // Wait for scopes to seal and drain before closing the shared pool.
       await Promise.allSettled(this.active.values());
       await this.resources.close();
     });
     return this.closing;
   }
 
-  /** Pending work that can never be resumed. Unknown state stays blocked. */
-  private async isAbandoned(
+  /** Pending work that never needs to run again. Unknown state stays blocked. */
+  private async canRetirePending(
     state: Awaited<
       ReturnType<GraphConversationRuntime['inspectThread']>
     >['values'],
     scope: PurgeContext,
     batchId: string,
-    now: number,
+    now: () => number,
     signal: AbortSignal,
-    remainingMs: number,
+    callerDeadlineMs: number,
   ): Promise<boolean> {
     const { version, deadlineMs, controlRevision, failureCode } = state;
     if (
@@ -148,9 +163,11 @@ export class DurableConversationRuntime
       typeof controlRevision !== 'string'
     )
       return false;
-    const pending = acceptConversationBatch(
-      this.options.resolvePendingBatch?.({ ...scope, batchId }),
+    const resolution = await bounded(signal, () =>
+      this.options.resolvePendingBatch?.({ ...scope, batchId }, signal),
     );
+    const ownerProof = resolution && 'proof' in resolution ? resolution : null;
+    const pending = acceptConversationBatch(ownerProof?.batch ?? resolution);
     if (
       !pending.ok ||
       pending.batch.batchId.toLowerCase() !== batchId ||
@@ -162,11 +179,17 @@ export class DurableConversationRuntime
       batchFingerprint(pending.batch) !== state.fingerprint
     )
       return false;
-    if (failureCode === 'timeout' || now >= deadlineMs) return true;
+    if (
+      ownerProof?.proof === 'terminal' ||
+      ownerProof?.proof === 'artifact_materialized' ||
+      failureCode === 'timeout' ||
+      now() >= deadlineMs
+    )
+      return true;
     const control = await askControl(
       () => this.options.control(conversationControlScope(pending.batch)),
       signal,
-      remainingMs,
+      callerDeadlineMs - now(),
     );
     return control === 'disabled';
   }
@@ -192,7 +215,7 @@ export class DurableConversationRuntime
     const batch = accepted.batch;
     const scope = conversationControlScope(batch);
     const { tenantId, conversationId } = scope;
-    const deadlineMs = Math.min(
+    let deadlineMs = Math.min(
       deadlineClockTick(batch.deadlineAt) ?? startedAt,
       startedAt + Math.min(this.options.budgetMs ?? 30_000, 30_000),
     );
@@ -203,12 +226,16 @@ export class DurableConversationRuntime
       ? AbortSignal.any([signal, abort.signal])
       : abort.signal;
     const exhausted = () => linked.aborted || now() >= deadlineMs;
-    const work = this.acquire<RuntimeOutcome>(thread, async () => {
-      this.aborts.add(abort);
-      const timer = setTimeout(
+    if (exhausted()) return failed('timeout');
+    let timer: ReturnType<typeof setTimeout>;
+    const armDeadline = () => {
+      clearTimeout(timer);
+      timer = setTimeout(
         () => abort.abort(),
         Math.max(0, Math.ceil(deadlineMs - now())),
       );
+    };
+    const work = this.acquire<RuntimeOutcome>(thread, async () => {
       try {
         if (this.closing) abort.abort();
         return await this.saver.run(thread, id, async () => {
@@ -234,6 +261,18 @@ export class DurableConversationRuntime
                   state.batchId.toLowerCase() !== stored.batchId)))
           )
             return failed('unavailable');
+          if (
+            stored.batchId === id &&
+            stored.unfinished &&
+            state.fingerprint === batchFingerprint(batch) &&
+            typeof state.deadlineMs === 'number' &&
+            Number.isFinite(state.deadlineMs) &&
+            state.deadlineMs < deadlineMs
+          ) {
+            deadlineMs = state.deadlineMs;
+            if (exhausted()) return failed('timeout');
+            armDeadline();
+          }
           const control = await askControl(
             () => this.options.control(scope),
             linked,
@@ -266,13 +305,13 @@ export class DurableConversationRuntime
           if (stored.unfinished) {
             if (
               !stored.batchId ||
-              !(await this.isAbandoned(
+              !(await this.canRetirePending(
                 state,
                 { tenantId, conversationId },
                 stored.batchId,
-                now(),
+                now,
                 linked,
-                deadlineMs - now(),
+                deadlineMs,
               ))
             )
               return failed('unavailable');
@@ -292,12 +331,22 @@ export class DurableConversationRuntime
           return this.graph.execute(batch, linked, startedAt);
         });
       } catch {
-        return failed('unavailable');
+        return failed(exhausted() ? 'timeout' : 'unavailable');
       } finally {
         clearTimeout(timer);
         this.aborts.delete(abort);
       }
     });
-    return work ?? failed('unavailable');
+    if (!work) return failed('unavailable');
+    this.aborts.add(abort);
+    armDeadline();
+    // Only the caller's wait is bounded. `active` tracks the real operation,
+    // including the saver drain, so neither a new run nor purge can race it.
+    try {
+      const outcome = await bounded(linked, () => work);
+      return exhausted() ? failed('timeout') : outcome;
+    } catch {
+      return failed(exhausted() ? 'timeout' : 'unavailable');
+    }
   }
 }
