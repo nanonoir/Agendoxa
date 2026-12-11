@@ -441,6 +441,21 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
     });
     const draftId = await newStore().prepareDraft(batch, null);
     await expect(batchRow(batch)).resolves.toMatchObject({ status: 'RUNNING' });
+    const resolvePending = resolvePendingAgentBatch(
+      transactions,
+      new DrizzleMessagingIntakeRepository(database.db),
+      newStore(),
+    );
+    const lookup = () =>
+      resolvePending(
+        {
+          tenantId: batch.context.tenantId,
+          conversationId: batch.context.conversationId,
+          batchId: batch.batchId,
+        },
+        new AbortController().signal,
+      );
+    await expect(lookup()).resolves.toEqual(batch);
     await reconcile().run();
     await expect(batchRow(batch)).resolves.toMatchObject({ status: 'READY' });
     const runBatch = vi.fn();
@@ -457,21 +472,12 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
       draftId,
     });
     await expect(artifactsOf(batch)).resolves.toHaveLength(1);
-    const resolvePending = resolvePendingAgentBatch(
-      transactions,
-      new DrizzleMessagingIntakeRepository(database.db),
-      newStore(),
-    );
-    await expect(
-      resolvePending(
-        {
-          tenantId: batch.context.tenantId,
-          conversationId: batch.context.conversationId,
-          batchId: batch.batchId,
-        },
-        new AbortController().signal,
-      ),
-    ).resolves.toEqual({ batch, proof: 'terminal' });
+    await expect(lookup()).resolves.toEqual({ batch, proof: 'terminal' });
+    await database.db
+      .update(conversationBatches)
+      .set({ draftId: randomUUID() })
+      .where(eq(conversationBatches.id, batch.batchId));
+    await expect(lookup()).resolves.toEqual(batch);
   });
 
   it('persists the summary before escalating and recovers it exactly', async () => {

@@ -605,85 +605,119 @@ it('retires an owner-recovered draft before the deadline without rerunning its b
   }
 });
 
-it('preserves an unresolved mutation through owner-proven terminal retirement', async () => {
-  const { saver, model, prepareDraft, runtime, read, tools } = cutRuntime(
-    null,
-    new CutSaver(),
-    async () => ({ batch: replyBatch, proof: 'terminal' }),
-    (_batch, evidence) => evidence.kind === 'booking_change',
-  );
-  const operation = {
-    kind: 'proposal',
-    proposal: {
-      name: 'cancelOwnBooking',
-      arguments: { bookingId: SERVICE_ID, confirmationId: RESOURCE_ID },
-    },
-  } as const;
-  vi.spyOn(model, 'interpret')
-    .mockResolvedValueOnce({
-      kind: 'proposal',
-      proposal: { name: 'listOwnBookings', arguments: {} },
-    })
-    .mockResolvedValueOnce({ kind: 'reply' })
-    .mockResolvedValueOnce({
+it.each(['confirmed', 'absent', 'refused'] as const)(
+  'uses owner evidence and preserves an unresolved mutation on retirement (%s)',
+  async (mode) => {
+    const evidence = vi.fn(
+      (
+        ...args: Parameters<
+          NonNullable<DurableRuntimeOptions['bookingEvidence']>
+        >
+      ) => mode === 'confirmed' && args[1].kind === 'booking_change',
+    );
+    const { saver, model, prepareDraft, runtime, read, tools } = cutRuntime(
+      null,
+      new CutSaver(),
+      async () => ({ batch: replyBatch, proof: 'terminal' }),
+      mode === 'absent' ? undefined : evidence,
+    );
+    const operation = {
       kind: 'proposal',
       proposal: {
-        name: 'prepareCustomerAction',
-        arguments: { action: { kind: 'CANCEL', bookingId: SERVICE_ID } },
+        name: 'cancelOwnBooking',
+        arguments: { bookingId: SERVICE_ID, confirmationId: RESOURCE_ID },
       },
-    })
-    .mockResolvedValue(operation);
-  const execute = vi
-    .spyOn(tools, 'execute')
-    .mockResolvedValueOnce({
-      kind: 'ok',
-      value: {
-        items: [
-          {
-            id: SERVICE_ID,
-            serviceName: 'Corte',
-            resourceName: 'Recurso',
-            startAt: '2026-12-12T12:00:00Z',
-            endAt: '2026-12-12T12:30:00Z',
-            status: 'CONFIRMED',
+    } as const;
+    vi.spyOn(model, 'interpret')
+      .mockResolvedValueOnce({
+        kind: 'proposal',
+        proposal: { name: 'listOwnBookings', arguments: {} },
+      })
+      .mockResolvedValueOnce({ kind: 'reply' })
+      .mockResolvedValueOnce({
+        kind: 'proposal',
+        proposal: {
+          name: 'prepareCustomerAction',
+          arguments: { action: { kind: 'CANCEL', bookingId: SERVICE_ID } },
+        },
+      })
+      .mockResolvedValue(operation);
+    const execute = vi
+      .spyOn(tools, 'execute')
+      .mockResolvedValueOnce({
+        kind: 'ok',
+        value: {
+          items: [
+            {
+              id: SERVICE_ID,
+              serviceName: 'Corte',
+              resourceName: 'Recurso',
+              startAt: '2026-12-12T12:00:00Z',
+              endAt: '2026-12-12T12:30:00Z',
+              status: 'CONFIRMED',
+            },
+          ],
+        },
+      })
+      .mockResolvedValueOnce({
+        kind: 'ok',
+        value: { confirmationId: RESOURCE_ID, summary: 'Cancelación' },
+      })
+      .mockRejectedValueOnce(new Error('result unavailable'));
+    try {
+      for (const suffix of ['ab', 'ac']) {
+        await expect(
+          runtime.execute({
+            ...replyBatch,
+            batchId: `00000000-0000-4000-8000-0000000000${suffix}`,
+          }),
+        ).resolves.toMatchObject(prepared);
+      }
+      prepareDraft.mockClear();
+      execute.mockClear();
+      if (mode !== 'confirmed') {
+        await expect(runtime.execute(replyBatch)).resolves.toMatchObject(
+          prepared,
+        );
+        expect(execute).not.toHaveBeenCalled();
+        expect(prepareDraft).toHaveBeenCalledWith(
+          replyBatch,
+          expect.objectContaining({ reason: 'customer_evidence_required' }),
+        );
+        return;
+      }
+      saver.loseFrom(12);
+      await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
+      expect(evidence).toHaveBeenCalledWith(
+        replyBatch,
+        {
+          kind: 'booking_change',
+          change: {
+            batchId: '00000000-0000-4000-8000-0000000000ac',
+            action: { kind: 'CANCEL', bookingId: SERVICE_ID },
+            confirmationId: RESOURCE_ID,
+            lateAcceptanceId: null,
           },
-        ],
-      },
-    })
-    .mockResolvedValueOnce({
-      kind: 'ok',
-      value: { confirmationId: RESOURCE_ID, summary: 'Cancelación' },
-    })
-    .mockRejectedValueOnce(new Error('result unavailable'));
-  try {
-    for (const suffix of ['ab', 'ac']) {
-      await expect(
-        runtime.execute({
-          ...replyBatch,
-          batchId: `00000000-0000-4000-8000-0000000000${suffix}`,
-        }),
-      ).resolves.toMatchObject(prepared);
+        },
+        expect.any(AbortSignal),
+      );
+      saver.restore();
+      const unresolved = (await read()).values.booking?.unresolved;
+      expect(unresolved).toMatchObject({ tool: 'cancelOwnBooking' });
+      await expect(runtime.execute(newer)).resolves.toMatchObject(prepared);
+      expect(execute).toHaveBeenCalledOnce();
+      expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(newer, {
+        kind: 'refused',
+        tool: 'cancelOwnBooking',
+        code: 'conflict',
+        reason: 'reconciliation_required',
+      });
+      expect((await read()).values.booking?.unresolved).toEqual(unresolved);
+    } finally {
+      await runtime.shutdown();
     }
-    prepareDraft.mockClear();
-    execute.mockClear();
-    saver.loseFrom(12);
-    await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
-    saver.restore();
-    const unresolved = (await read()).values.booking?.unresolved;
-    expect(unresolved).toMatchObject({ tool: 'cancelOwnBooking' });
-    await expect(runtime.execute(newer)).resolves.toMatchObject(prepared);
-    expect(execute).toHaveBeenCalledOnce();
-    expect(prepareDraft).toHaveBeenCalledExactlyOnceWith(newer, {
-      kind: 'refused',
-      tool: 'cancelOwnBooking',
-      code: 'conflict',
-      reason: 'reconciliation_required',
-    });
-    expect((await read()).values.booking?.unresolved).toEqual(unresolved);
-  } finally {
-    await runtime.shutdown();
-  }
-});
+  },
+);
 
 // `cut` is the first write lost. Order: put(input), writes(input), put(step 0),
 // then writes/put for loadContext (4), checkControl (6), reason (8),
