@@ -152,7 +152,6 @@ async function runTurn(
         { provider: 'fake', model: 'scripted-v1', profile: 'tools' },
         signal,
       );
-      if (modelTurn.kind === 'handoff') outcome = 'handed_off';
       if (modelTurn.kind === 'proposal') {
         const parsed = parseToolProposal(modelTurn.proposal);
         if (!parsed.ok) outcome = 'handed_off';

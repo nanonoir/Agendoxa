@@ -175,6 +175,9 @@ export class CreateConversationalHold {
         if (previous.kind === 'retention_expired') {
           return refusal(requestId, 'conflict', 'reconciliation_required');
         }
+        if (previous.kind === 'operation_id_conflict') {
+          return refusal(requestId, 'conflict', 'operation_id_conflict');
+        }
         if (previous.kind !== 'reserved') {
           if (previous.inputFingerprint !== inputFingerprint) {
             return refusal(requestId, 'conflict', 'operation_id_conflict');

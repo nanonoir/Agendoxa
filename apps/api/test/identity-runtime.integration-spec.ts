@@ -248,10 +248,8 @@ describe('the runtime composition on PostgreSQL', () => {
   // Both modules bind `PERMISSION_CHECKER`; each must keep its own. The
   // `messaging.*` keys are not in the Identity catalog, so Identity's checker
   // would refuse even the Admin here.
-  // Sessions are seeded in the shape Messaging reads (digest of the cookie
-  // text). Identity digests the raw token bytes, so Messaging does not accept an
-  // Identity login yet: pending with the Messaging owner, see
-  // identity-lane-integration.md.
+  // Sessions are seeded with the digest of the raw token bytes, the shape both
+  // Identity and Messaging read.
   it('keeps Messaging routes on their own context and checker next to Identity', async () => {
     const seed = async (userId: string) => {
       const token = randomBytes(32).toString('base64url');
@@ -259,7 +257,13 @@ describe('the runtime composition on PostgreSQL', () => {
       await observer.pool.query(
         `INSERT INTO user_sessions (token_digest, user_id, csrf_token, issued_at, expires_at)
          VALUES ($1, $2, $3, now(), now() + interval '1 hour')`,
-        [createHash('sha256').update(token).digest('hex'), userId, csrf],
+        [
+          createHash('sha256')
+            .update(Buffer.from(token, 'base64url'))
+            .digest('hex'),
+          userId,
+          csrf,
+        ],
       );
       return { Cookie: `agendoxa_session=${token}`, 'X-CSRF-Token': csrf };
     };
