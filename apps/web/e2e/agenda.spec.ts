@@ -108,27 +108,30 @@ test("on mobile the page does not scroll sideways and controls are tappable", as
   await openToday(page);
   await expect(column(page, "Martín")).toBeVisible();
 
-  // The timeline scrolls inside its own region; the document must not.
-  const overflow = await page.evaluate(
-    () =>
-      document.documentElement.scrollWidth -
-      document.documentElement.clientWidth,
-  );
-  expect(overflow).toBe(0);
+  // Measured again until the layout settles, with the same criteria.
+  await expect(async () => {
+    // The timeline scrolls inside its own region; the document must not.
+    const overflow = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(0);
 
-  const controls = page
-    .getByRole("navigation", {
-      name: /^(Día|Profesionales|Secciones del CRM)$/,
-    })
-    .getByRole("link");
-  const small: string[] = [];
-  for (const control of await controls.all()) {
-    const box = await control.boundingBox();
-    if (!box || box.width < 44 || box.height < 44)
-      small.push(
-        `${await control.innerText()}: ${box ? `${box.width}x${box.height}` : "hidden"}`,
-      );
-  }
-  expect(await controls.count()).toBeGreaterThan(5);
-  expect(small).toEqual([]);
+    const controls = page
+      .getByRole("navigation", {
+        name: /^(Día|Profesionales|Secciones del CRM)$/,
+      })
+      .getByRole("link");
+    const small: string[] = [];
+    for (const control of await controls.all()) {
+      const box = await control.boundingBox();
+      if (!box || box.width < 44 || box.height < 44)
+        small.push(
+          `${await control.innerText()}: ${box ? `${box.width}x${box.height}` : "hidden"}`,
+        );
+    }
+    expect(await controls.count()).toBeGreaterThan(5);
+    expect(small).toEqual([]);
+  }).toPass();
 });

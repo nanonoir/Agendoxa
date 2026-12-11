@@ -70,7 +70,7 @@ export default async function BookingDetailPage({ params }: Props) {
   const back = (
     <Link
       href={listHref}
-      className="text-sm font-medium text-muted underline-offset-4 hover:text-foreground hover:underline"
+      className="inline-flex min-h-11 items-center self-start text-sm font-medium text-muted underline-offset-4 hover:text-foreground hover:underline"
     >
       ← Reservas
     </Link>
@@ -97,10 +97,13 @@ export default async function BookingDetailPage({ params }: Props) {
   return (
     <>
       {back}
-      <SectionHeader
-        title={formatCustomerName(booking.customer.fullName)}
-        description={`${day}, ${bookingTimes(booking, tz)} · ${booking.service.name}`}
-      />
+      {/* A long name without spaces (up to 120) breaks instead of overflowing. */}
+      <div className="min-w-0 [overflow-wrap:anywhere]">
+        <SectionHeader
+          title={formatCustomerName(booking.customer.fullName)}
+          description={`${day}, ${bookingTimes(booking, tz)} · ${booking.service.name}`}
+        />
+      </div>
       <div className="animate-enter space-y-4">
         <BookingData
           detail={detail.value}
@@ -169,7 +172,7 @@ function BookingData({
         <Link
           key="customer"
           href={customerHref}
-          className="font-medium underline underline-offset-4"
+          className="inline-flex min-h-11 max-w-full min-w-11 items-center font-medium underline underline-offset-4 [overflow-wrap:anywhere]"
         >
           {customer}
         </Link>
@@ -216,7 +219,9 @@ function BookingData({
         {rows.map(([term, value], index) => (
           <Fragment key={index}>
             <dt className="text-sm text-muted">{term}</dt>
-            <dd className="wrap-break-word max-sm:mb-1">{value}</dd>
+            <dd className="min-w-0 [overflow-wrap:anywhere] max-sm:mb-1">
+              {value}
+            </dd>
           </Fragment>
         ))}
       </dl>
