@@ -3,6 +3,7 @@ export class BookingChangeError extends Error {
     readonly reason:
       | 'slot_in_past'
       | 'slot_unavailable'
+      | 'not_in_private_remainder'
       | 'deposit_required'
       | 'booking_lead_not_met'
       | 'outside_open_hours'
