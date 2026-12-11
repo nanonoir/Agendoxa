@@ -141,6 +141,8 @@ PR 4 passed shared, database and API lint, typecheck and build, plus Prettier fo
 
 The live CFG-03 cut exercises the deployed HTTP composition with real sessions and an isolated PostgreSQL project. The tests save weekly rules and exceptions through the CRM endpoints, then check the resulting `GET /free-slots` response. They also cover a keyed retry, a reused key on a different resource, calendar archival, and opening removal with and without an active claim on an affected resource. A local browser smoke test uses the real API to create a resource calendar, save a rule ending at `24:00`, reload it and restore inheritance.
 
+The onboarding follow-up verified the operator console with the production PostgreSQL grants. Retrying the same slug kept the original empty calendar, and rolling back a failed audit left no calendar behind. Two executions of the development seed preserved the backfilled calendar ID and the number of weekly rules. The authenticated calendar response exposed the active resource calendar and excluded the archived one when used by the RES-03 consumer.
+
 ## Progress
 
 - [x] Read #89 and its owning sources. Merge current develop and check the RES-01 integration seam, the agenda contract and the migration tip.
@@ -152,8 +154,11 @@ The live CFG-03 cut exercises the deployed HTTP composition with real sessions a
 - [x] Connect the real scoped windows reader to CRM booking creation and cover the schedule and booking race.
 - [x] Deliver calendar commands and guarded exception deletion.
 - [x] Integrate real IAM and PLT-01 protection and connect CFG-03 to the real API.
-- [ ] Coordinate default-calendar provisioning for new businesses with IAM-01 and verify the deployed CFG-03 flow.
+- [x] Provision an empty base calendar when IAM-01 creates a business and reuse the existing calendar when seeding demo hours.
+- [ ] Verify the deployed CFG-03 flow.
 
 ## Final implementation outcome
 
-CRM bookings and free-slot searches read the saved calendars. CFG-03 uses the private catalog API. Migration `0025` installs the delegable `availability.manage` permission and backfills missing tenant calendars. Upgrade verification from migration `0024` preserved the existing tenant calendar ID and added the one missing calendar. Onboarding currently creates the tenant, Admin role and membership in one transaction without a calendar. The onboarding follow-up should use a Catalog initializer in that same transaction and grant the operator-console role the permissions needed to insert the default calendar.
+CRM bookings and free-slot searches read the saved calendars. CFG-03 uses the private catalog API. Migration `0025` installs the delegable `availability.manage` permission and backfills missing tenant calendars. Upgrade verification from migration `0024` preserved the existing tenant calendar ID and added the one missing calendar. The operator console uses IAM-01 onboarding to create the empty tenant calendar in the same transaction as the business, first Admin and audit events. The console's calendar grant only permits inserting the tenant and scope columns. The dev seed reuses the base calendar if one already exists.
+
+RES-03 parses `GET /calendars` with `calendarListSchema` and builds a set from each active `RESOURCE` item's `resourceId`. `AgendaView` uses this set to place tenant openings only on inheriting resources. Tenant blocks apply to every resource. [RES-03 PR #287](https://github.com/nanonoir/Agendoxa/pull/287)
