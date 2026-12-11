@@ -307,6 +307,7 @@ function cutRuntime(
   resolvePendingBatch: DurableRuntimeOptions['resolvePendingBatch'] = ({
     batchId,
   }) => (pending?.batchId === batchId ? pending : undefined),
+  bookingEvidence?: DurableRuntimeOptions['bookingEvidence'],
 ) {
   const model = new ScriptedModel();
   const prepareDraft = vi.fn(() => DRAFT_ID);
@@ -346,6 +347,7 @@ function cutRuntime(
       tenantId === replyBatch.context.tenantId &&
       conversationId === replyBatch.context.conversationId,
     resolvePendingBatch,
+    bookingEvidence,
     artifacts: { prepareDraft, prepareSummary: () => null },
   });
   const { tenantId, conversationId } = replyBatch.context;
@@ -608,6 +610,7 @@ it('preserves an unresolved mutation through owner-proven terminal retirement', 
     null,
     new CutSaver(),
     async () => ({ batch: replyBatch, proof: 'terminal' }),
+    (_batch, evidence) => evidence.kind === 'booking_change',
   );
   const operation = {
     kind: 'proposal',
@@ -616,11 +619,53 @@ it('preserves an unresolved mutation through owner-proven terminal retirement', 
       arguments: { bookingId: SERVICE_ID, confirmationId: RESOURCE_ID },
     },
   } as const;
-  vi.spyOn(model, 'interpret').mockResolvedValue(operation);
+  vi.spyOn(model, 'interpret')
+    .mockResolvedValueOnce({
+      kind: 'proposal',
+      proposal: { name: 'listOwnBookings', arguments: {} },
+    })
+    .mockResolvedValueOnce({ kind: 'reply' })
+    .mockResolvedValueOnce({
+      kind: 'proposal',
+      proposal: {
+        name: 'prepareCustomerAction',
+        arguments: { action: { kind: 'CANCEL', bookingId: SERVICE_ID } },
+      },
+    })
+    .mockResolvedValue(operation);
   const execute = vi
     .spyOn(tools, 'execute')
+    .mockResolvedValueOnce({
+      kind: 'ok',
+      value: {
+        items: [
+          {
+            id: SERVICE_ID,
+            serviceName: 'Corte',
+            resourceName: 'Recurso',
+            startAt: '2026-12-12T12:00:00Z',
+            endAt: '2026-12-12T12:30:00Z',
+            status: 'CONFIRMED',
+          },
+        ],
+      },
+    })
+    .mockResolvedValueOnce({
+      kind: 'ok',
+      value: { confirmationId: RESOURCE_ID, summary: 'Cancelación' },
+    })
     .mockRejectedValueOnce(new Error('result unavailable'));
   try {
+    for (const suffix of ['ab', 'ac']) {
+      await expect(
+        runtime.execute({
+          ...replyBatch,
+          batchId: `00000000-0000-4000-8000-0000000000${suffix}`,
+        }),
+      ).resolves.toMatchObject(prepared);
+    }
+    prepareDraft.mockClear();
+    execute.mockClear();
     saver.loseFrom(12);
     await expect(runtime.execute(replyBatch)).resolves.toEqual(failed);
     saver.restore();
