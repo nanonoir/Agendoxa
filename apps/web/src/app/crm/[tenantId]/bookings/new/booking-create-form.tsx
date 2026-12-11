@@ -6,11 +6,10 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { clock } from "../../agenda/agenda-time";
 import { formatCustomerName } from "../../customers/customer-copy";
-import { BOOKINGS_TIMEZONE } from "../booking-copy";
 import {
-  createBookingAction,
   freeSlotsAction,
   searchCustomersAction,
+  type createBookingAction,
 } from "./booking-actions";
 import {
   attemptAfter,
@@ -49,19 +48,28 @@ export function BookingCreateForm({
   initialDate,
   initialSlots,
   cancelHref,
+  timeZone,
+  canSearchCustomers,
+  createAction,
 }: {
   tenantId: string;
   services: ServiceOption[];
   initialDate: string;
   initialSlots: FreeSlot[] | null;
   cancelHref: string;
+  timeZone: string;
+  canSearchCustomers: boolean;
+  createAction: (
+    input: Parameters<typeof createBookingAction>[2],
+    key: string,
+  ) => ReturnType<typeof createBookingAction>;
 }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [customers, setCustomers] = useState<CustomerSummary[] | null>(null);
   const [customer, setCustomer] = useState<CustomerSummary | null>(null);
   // A new customer is created by POST /bookings itself (bookings.create).
-  const [isNew, setIsNew] = useState(false);
+  const [isNew, setIsNew] = useState(!canSearchCustomers);
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [searchNotice, setSearchNotice] = useState<string | null>(null);
@@ -100,6 +108,7 @@ export function BookingCreateForm({
   }
 
   function search(text: string) {
+    if (!canSearchCustomers) return;
     const checked = customerSearch(text);
     if (!checked.ok) {
       setCustomers(null);
@@ -140,13 +149,23 @@ export function BookingCreateForm({
     setAttempt(current);
     setNotice(null);
     startSave(async () => {
-      const result = await createBookingAction(tenantId, input, current.key);
+      const result = await createAction(input, current.key);
       if (result.ok) {
         router.push(`${cancelHref}/${result.value.bookingId}`);
         return;
       }
       setAttempt(attemptAfter(current, result.failure));
-      setNotice(createFailureCopy(result.failure));
+      const feedback = createFailureCopy(result.failure);
+      setNotice(
+        !canSearchCustomers && feedback.action === "use-existing"
+          ? {
+              message:
+                "Ese teléfono ya está registrado. La búsqueda de clientes existentes todavía no está disponible.",
+              action: "none",
+              label: "",
+            }
+          : feedback,
+      );
     });
   }
 
@@ -191,6 +210,7 @@ export function BookingCreateForm({
               <input
                 type="radio"
                 name="customerKind"
+                disabled={!value && !canSearchCustomers}
                 checked={isNew === value}
                 onChange={() => {
                   setIsNew(value);
@@ -202,6 +222,12 @@ export function BookingCreateForm({
             </label>
           ))}
         </fieldset>
+        {!canSearchCustomers && (
+          <p className="text-sm text-muted">
+            La búsqueda de clientes existentes todavía no está disponible. Podés
+            dar el turno con un cliente nuevo.
+          </p>
+        )}
         {isNew ? (
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1 text-sm font-medium">
@@ -426,7 +452,7 @@ export function BookingCreateForm({
                     onChange={() => setStartAt(start)}
                     className="sr-only"
                   />
-                  {clock(start, BOOKINGS_TIMEZONE)}
+                  {clock(start, timeZone)}
                 </label>
               ))}
             </div>

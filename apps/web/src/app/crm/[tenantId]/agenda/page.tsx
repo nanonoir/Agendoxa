@@ -14,6 +14,7 @@ import {
   getAgenda,
   getAgendaPermissions,
 } from "@/lib/api/agenda";
+import { bookingsEnabled } from "@/lib/api/bookings";
 import { ApiHttpError } from "@/lib/api/http-client";
 import {
   clock,
@@ -205,20 +206,13 @@ async function AgendaContent({ params, searchParams }: Props) {
               Día siguiente
             </Link>
           </nav>
-          {canCreate ? (
-            <div className="flex flex-col items-end gap-1">
-              <button
-                type="button"
-                aria-disabled="true"
-                aria-describedby="new-booking-note"
-                className="min-h-11 cursor-not-allowed rounded-md bg-accent px-4 text-sm font-semibold text-background opacity-60"
-              >
-                Nuevo turno
-              </button>
-              <p id="new-booking-note" className="text-xs text-muted">
-                Disponible con OPE-02
-              </p>
-            </div>
+          {canCreate && bookingsEnabled() ? (
+            <Link
+              href={`/crm/${tenantId}/bookings/new`}
+              className="press inline-flex min-h-11 items-center rounded-md bg-accent px-4 text-sm font-semibold text-background"
+            >
+              Nuevo turno
+            </Link>
           ) : null}
         </div>
 

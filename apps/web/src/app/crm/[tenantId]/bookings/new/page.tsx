@@ -2,13 +2,18 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SectionHeader } from "@/components/section-header";
 import {
+  bookingsEnabled,
   bookingsMockEnabled,
   getBookingPermissions,
+  getBookingTimezone,
   listBookableServices,
   listFreeSlots,
   listServiceResources,
 } from "@/lib/api/bookings";
+import { getCurrentSession } from "@/lib/api/session";
+import { localDate, readNow } from "../../agenda/agenda-time";
 import { BookingFailureNotice } from "../booking-failure";
+import { createBookingAction } from "./booking-actions";
 import { BookingCreateForm, type ServiceOption } from "./booking-create-form";
 
 type Props = PageProps<"/crm/[tenantId]/bookings/new">;
@@ -16,17 +21,21 @@ type Props = PageProps<"/crm/[tenantId]/bookings/new">;
 const linkClass =
   "press inline-flex min-h-11 items-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:border-accent";
 // The only day with free slots in the RES-02 fixture the mock serves.
-// TODO(RES-03 #92): start on the business's today once the real API answers.
 const FIXTURE_DAY = "2026-12-14";
 
 export default async function NewBookingPage({ params }: Props) {
-  if (!bookingsMockEnabled()) notFound();
+  if (!bookingsEnabled()) notFound();
   const { tenantId } = await params;
+  const canSearchCustomers = bookingsMockEnabled();
   const base = `/crm/${tenantId}/bookings`;
   const header = (
     <SectionHeader
       title="Nuevo turno"
-      description="Para un cliente registrado o uno nuevo. Queda confirmado al guardarlo."
+      description={
+        canSearchCustomers
+          ? "Para un cliente registrado o uno nuevo. Queda confirmado al guardarlo."
+          : "El turno queda confirmado al guardarlo."
+      }
     />
   );
   const failure = (
@@ -61,8 +70,21 @@ export default async function NewBookingPage({ params }: Props) {
       </>
     );
 
-  const services = await listBookableServices(tenantId);
+  const [services, zone, session] = await Promise.all([
+    listBookableServices(tenantId),
+    getBookingTimezone(tenantId),
+    canSearchCustomers ? null : getCurrentSession(),
+  ]);
   if (!services.ok) return failure(services.failure);
+  if (!zone.ok) return failure(zone.failure);
+  if (session?.kind === "unauthenticated")
+    return failure({ kind: "unauthenticated" });
+  if (session?.kind === "unavailable")
+    return failure({ kind: "unavailable", retryWithSameKey: true });
+  const userId = session?.session.user.id ?? null;
+  const date = canSearchCustomers
+    ? FIXTURE_DAY
+    : localDate(readNow(), zone.value);
   const options: ServiceOption[] = [];
   for (const service of services.value) {
     const resources = await listServiceResources(tenantId, service.id);
@@ -80,8 +102,8 @@ export default async function NewBookingPage({ params }: Props) {
   const slots = options[0]
     ? await listFreeSlots(tenantId, {
         serviceId: options[0].id,
-        from: FIXTURE_DAY,
-        to: FIXTURE_DAY,
+        from: date,
+        to: date,
       })
     : null;
 
@@ -91,9 +113,12 @@ export default async function NewBookingPage({ params }: Props) {
       <BookingCreateForm
         tenantId={tenantId}
         services={options}
-        initialDate={FIXTURE_DAY}
+        initialDate={date}
         initialSlots={!slots ? [] : slots.ok ? slots.value : null}
         cancelHref={base}
+        timeZone={zone.value}
+        canSearchCustomers={canSearchCustomers}
+        createAction={createBookingAction.bind(null, tenantId, userId)}
       />
     </>
   );

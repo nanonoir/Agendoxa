@@ -6,7 +6,7 @@ import {
   CrmTenantForbidden,
 } from "@/features/access/crm-access-gate";
 import { agendaEnabled } from "@/lib/api/agenda";
-import { bookingsMockEnabled } from "@/lib/api/bookings";
+import { bookingsEnabled } from "@/lib/api/bookings";
 import { customersMockEnabled } from "@/lib/api/customers";
 import {
   getCurrentSession,
@@ -36,9 +36,8 @@ function canShowAgendaNav(context: TenantContextView | null): boolean {
   return context === null || context.permissions.includes("schedule.view");
 }
 
-// Same rule for OPE-02's bookings until RES-03 (#92) ships GET /bookings.
 function canShowBookingsNav(context: TenantContextView | null): boolean {
-  if (!bookingsMockEnabled()) return false;
+  if (!bookingsEnabled()) return false;
   return context === null || context.permissions.includes("schedule.view");
 }
 
