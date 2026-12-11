@@ -253,17 +253,25 @@ describe('agent history (PostgreSQL)', () => {
     await db.db
       .update(outboundDispatches)
       .set({ dispatchStatus: 'ACCEPTED' })
-      .where(eq(outboundDispatches.providerMessageId, uncertain.providerMessageId!));
+      .where(
+        eq(outboundDispatches.providerMessageId, uncertain.providerMessageId!),
+      );
+    await expect(load()).resolves.toEqual(window);
+
     await db.db
       .update(outboundDispatches)
       .set({ deliveryContradiction: true })
+      .where(eq(outboundDispatches.providerMessageId, ai.providerMessageId!));
+    await expect(load()).resolves.toBeNull();
+    await db.db
+      .update(outboundDispatches)
+      .set({ deliveryContradiction: false })
       .where(eq(outboundDispatches.providerMessageId, ai.providerMessageId!));
     await db.db
       .update(messages)
       .set({ body: 'reconciled-body' })
       .where(eq(messages.id, crm.id!));
-
-    await expect(load()).resolves.toEqual(window);
+    await expect(load()).resolves.toBeNull();
   });
 
   it('fails closed for the wrong tenant, requester, conversation or connection', async () => {

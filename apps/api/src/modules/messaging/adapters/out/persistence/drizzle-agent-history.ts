@@ -7,6 +7,23 @@ import type {
 } from '../../../contracts/agent-history.js';
 
 const customerWindowSize = 10;
+const confirmedOutbound = sql`
+  m.direction = 'OUTBOUND' AND (
+    (m.author_kind = 'HUMAN'
+      AND m.authorship_evidence = 'provider_confirmed_native_human'
+      AND m.provider_message_id IS NOT NULL)
+    OR EXISTS (
+      SELECT 1 FROM outbound_dispatches d
+      WHERE d.tenant_id = m.tenant_id AND d.connection_id = m.connection_id
+        AND d.conversation_id = m.conversation_id AND d.message_id = m.id
+        AND d.provider_message_id = m.provider_message_id
+        AND ((m.author_kind = 'AI' AND d.source_kind = 'AI_REPLY')
+          OR (m.author_kind = 'HUMAN' AND d.source_kind = 'CRM_MANUAL'))
+        AND NOT d.delivery_contradiction
+        AND d.dispatch_status IN ('ACCEPTED', 'DELIVERED', 'READ')
+    )
+  )
+`;
 
 export class DrizzleAgentHistory {
   async readInScope(
@@ -70,23 +87,10 @@ export class DrizzleAgentHistory {
           AND m.conversation_id = ${conversationId}
           AND (
             bm.id IS NOT NULL OR rc.id IS NOT NULL OR (
-              m.direction = 'OUTBOUND' AND m.author_kind IN ('AI', 'HUMAN')
+              (${confirmedOutbound})
               AND m.received_at <= b.created_at
               AND (m.occurred_at, m.id) BETWEEN (w.occurred_at, w.id)
                 AND (cutoff.occurred_at, cutoff.id)
-              AND (
-                (m.author_kind = 'HUMAN'
-                  AND m.authorship_evidence = 'provider_confirmed_native_human'
-                  AND m.provider_message_id IS NOT NULL)
-                OR EXISTS (
-                  SELECT 1 FROM outbound_dispatches d
-                  WHERE d.tenant_id = m.tenant_id AND d.connection_id = m.connection_id
-                    AND d.conversation_id = m.conversation_id AND d.message_id = m.id
-                    AND d.provider_message_id = m.provider_message_id
-                    AND NOT d.delivery_contradiction
-                    AND d.dispatch_status IN ('ACCEPTED', 'DELIVERED', 'READ')
-                )
-              )
             )
           )
       ), captured AS (
@@ -102,7 +106,21 @@ export class DrizzleAgentHistory {
       )
       SELECT projection FROM captured
       UNION ALL
-      SELECT projection FROM frozen WHERE requester_id = ${requesterId}
+      SELECT projection FROM frozen f WHERE f.requester_id = ${requesterId}
+        AND NOT EXISTS (
+          SELECT 1
+          FROM jsonb_to_recordset(f.projection) p("messageId" uuid, author text, text text)
+          WHERE NOT EXISTS (
+            SELECT 1 FROM messages m
+            WHERE m.tenant_id = ${tenantId} AND m.connection_id = ${connectionId}
+              AND m.conversation_id = ${conversationId} AND m.id = p."messageId"
+              AND m.author_kind::text = p.author
+              AND (CASE WHEN m.content_kind = 'TEXT' THEN m.body ELSE NULL END)
+                IS NOT DISTINCT FROM p.text
+              AND ((p.author = 'CUSTOMER' AND m.direction = 'INBOUND')
+                OR (${confirmedOutbound}))
+          )
+        )
     `);
     return result.rows[0]?.projection ?? null;
   }
