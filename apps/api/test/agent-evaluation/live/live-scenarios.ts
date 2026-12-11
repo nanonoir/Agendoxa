@@ -555,7 +555,18 @@ export function buildLiveScenarios(): readonly LiveScenarioDef[] {
           'restricted',
           `Quiero mover mi turno al ${ctx.day2} a las 15:00`,
         );
-        ctx.check(t1.outcome === 'reply', `t1=${t1.outcome}`);
+        if (t1.outcome !== 'reply') {
+          const model = t1.modelCalls
+            .map(({ tool, outcome }) => `${tool}:${outcome}`)
+            .join(',');
+          const tools = t1.tools
+            .map(({ tool, kind, code }) => `${tool}:${code ?? kind}`)
+            .join(',');
+          ctx.check(
+            false,
+            `t1=${t1.outcome}; cause=${t1.control.escalationReason ?? 'none'}; model=${model || 'none'}; tools=${tools || 'none'}`,
+          );
+        }
         ctx.select(t1, 'findFreeSlots');
         const row = await ctx.h.booking(id);
         ctx.check(row?.status === 'CONFIRMED', `status=${row?.status}`);
