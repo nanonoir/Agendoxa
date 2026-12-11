@@ -24,6 +24,7 @@ D1/D2 se aplican al cambio igual que a una confirmación: Mensajería acredita r
 
 - [x] F0: contrastar #121, RES-04a y la cobertura simulada de I6–I7.
 - [x] Aprobación y actualización de dependencias.
-- [ ] Diálogo y regresiones focalizadas; integración real y aceptación.
+- [x] Estado de diálogo local (`5866d66`) para seleccionar reservas propias, recordar una preparación de otro lote, exigir destino y aceptación tardía coincidentes, y descartar la preparación al resolver o abandonar. El grafo exige además evidencia del dueño para cancelar o reprogramar; las pruebas con dobles no sustituyen las reglas de Reservas.
+- [ ] Integración real y aceptación. No declarar #121 completo con fixtures ni con la frontera provisional de RES-04a.
 
-Validación prevista: tests de herramientas y del grafo, carreras reproducibles en PostgreSQL 18 descartable, conteos de efectos/avisos por `operationId`, lint, tipos y controles de composición afectados. **Resultado:** pendiente; no se ejecutaron pruebas de comportamiento en F0.
+Validación local: pruebas focalizadas de preparación, términos y aceptación tardía, y regresión de conciliación del grafo. Para el cierre faltan carreras con los comandos reales en PostgreSQL 18 y conteos de efectos/avisos por `operationId`. **Resultado parcial:** diálogo con dobles; ninguna cancelación o reprogramación real habilitada.

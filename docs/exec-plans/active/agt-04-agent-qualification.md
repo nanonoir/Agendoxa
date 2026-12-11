@@ -28,10 +28,13 @@ Completar [#122](https://github.com/nanonoir/Agendoxa/issues/122) con [AGT-01](.
 
 - [x] F0: identificar criterios de #122, límites y gates; no hay evidencia de calificación.
 - [x] Aprobación para ejecutar los cortes locales.
+- [x] Base de F4 (`6d295f4`): puerto propio y política unitaria de reintento por ejecución; sin adaptadores externos instalados ni activados.
+- [x] Corte parcial de F6 (`263aa5c`, `cebbf0f`): 50 escenarios versionados, rúbrica y 7/7 checks offline. Se ejecutan 35 sobre el executor con `ScriptedModel`; no pasan por el grafo de diálogo ni eluden su evidencia. Los 15 restantes esperan sus drivers. El reporte devuelve `incomplete`, sin acreditar selección real ni latencia. Las correcciones de integridad de rúbrica pasaron revisión independiente.
+- [x] Base aislada de presupuesto F6 (`5b91b7a`, `b4380ef`, migración `0020`): reserva, corte, alerta consultable y métricas mensuales con tarifas fixture; 11 pruebas PostgreSQL. Aún no está conectada a llamadas del modelo ni a la entrega de alerta de OPS-03.
 - [ ] Validar offline; revisar integración; obtener autorizaciones explícitas para calificación paga y WhatsApp manual.
 
 Antes de clientes reales: [TD-06/TD-07](../tech-debt-tracker.md) (mitigar o aceptar explícitamente riesgo TD-06; un único ejecutor durable activo y sin solapamiento mientras TD-07 siga abierto), provisión y roles de checkpoints/jobs, evidencia MSG-03/INT-Q-04/05 y controles de activación de MSG-07, política de datos y procedimiento auditado de DAT-01. Coordinar con OPS-03 y DOC-03: el adaptador y los tests se pueden preparar localmente; la incorporación de proveedores externos al stack y el procesamiento real requieren registrar su alcance/decisión transversal y acuerdo de equipo según [DOC-03 §§1 y 6](../../design-docs/governance.md), sin reabrir la elección D6.
 
 No convertir la consulta legal externa en un requisito nuevo: G-3 deja pendiente el registro de la votación del equipo sobre BR-DAT-05/P-32, conserva las obligaciones de privacidad y exige reconocer, registrar y derivar la solicitud de borrado. La ventana de supresión de 30 días no es el plazo de replay comercial de D2.
 
-Validación prevista: tests focalizados, build/lint/tipos al tocar dependencias, pruebas PG18 del presupuesto y de recuperación, evaluación offline y revisión independiente. **Resultado:** pendiente; ninguna evaluación ni prueba de comportamiento ejecutada en F0.
+Validación local: evaluación offline reproducible, pruebas de presupuesto PostgreSQL 18 y revisión independiente. **Resultado parcial:** sin adaptadores Groq/OpenAI, calificación de las 50 conversaciones, evidencia de latencia real ni prueba manual. No se usaron APIs de modelo ni WhatsApp.

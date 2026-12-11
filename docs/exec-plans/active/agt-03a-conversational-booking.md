@@ -30,6 +30,11 @@ No extrapolar el flujo sin seña a cobros, comprobantes, preferencias, lista de 
 
 - [x] F0: revisar alcance de #120 y separar los contratos integrados de las capacidades faltantes.
 - [x] Aprobación del plan y actualización Q3/Q4 vía [AGT-02](agt-02-authorized-agent-tools.md).
+- [x] Base F1 de historial: captura autorizada y estable por lote (`87fd50b`, `a9549e7`, migración `0018`). Si cambia la evidencia de envío o el contenido capturado, falla cerrado, sin reconstrucción silenciosa. Revisión independiente y 3/3 PostgreSQL. El selector de presupuesto conserva lote y referencias imprescindibles sin truncamiento.
+- [x] Candidato del grafo único v3 (`cd81ead`, `3220399`): estado estructurado, espera del caller acotada, exclusividad hasta que termina el I/O y salida cerrada si el replay perdió la evidencia efímera. Los v2 ambiguos no migran a memoria vacía. El cierre del pool espera el drenaje; no se añadió cancelación PostgreSQL anticipada. Antes del piloto falta acreditar el rollout de checkpoints, incluidos el upgrade y la reversión de aplicación.
+- [x] Contexto en composición local (`6d73949`): negocio y fecha/hora en la zona del tenant, historial autorizado y control PostgreSQL para `ScriptedModel`; el contador por bytes es un límite conservador solo local, no evidencia del presupuesto real de 4.000 tokens. Falta el contador cualificado del proveedor y el perfil ampliado.
 - [ ] F1/F3 locales; integración y aceptación real.
 
-Validación prevista: pruebas focalizadas del grafo y políticas, regresión de checkpoints en PostgreSQL 18 descartable, `module-graph.spec.ts`, lint, tipos y build según impacto. Las evaluaciones con dobles etiquetan el modo y no acreditan fachadas reales. **Resultado:** pendiente; esta fase solo documenta.
+Validación: pruebas focalizadas del grafo y políticas, regresión de checkpoints en PostgreSQL 18 descartable, `module-graph.spec.ts`, lint, tipos y build. Las evaluaciones con dobles no acreditan fachadas reales. **Resultado parcial:** lectura y diálogo local; el flujo comercial real sigue pendiente.
+
+**Presupuesto de entrega:** `cd81ead` y `3220399` son checkpoints locales de implementación y endurecimiento. Su delta conjunto contra el predecesor es de 2.210 líneas manuales: no proponer la rama agregada como un solo PR. Separar una unidad estable de protección de checkpoints/replay antes de entregar el grafo, sin publicar un estado que omita las correcciones.

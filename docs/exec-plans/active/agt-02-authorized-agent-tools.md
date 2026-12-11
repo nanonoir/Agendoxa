@@ -1,6 +1,6 @@
 # AGT-02 — Herramientas y contexto autorizado
 
-**Estado:** **I1–I7 integrados con dobles** (#182–#185), no se rehacen. F0 aprobado por Nahuel y actualizado sobre `origin/develop` `97c0d0b`. I8 e I11 pueden avanzar; I9–I10 aún requieren integración real de los dueños. [#119](https://github.com/nanonoir/Agendoxa/issues/119) sigue abierto. Sin operaciones comerciales reales habilitadas para el agente.
+**Estado:** **I1–I7 integrados con dobles** (#182–#185). F0 aprobado por Nahuel sobre `origin/develop` `97c0d0b`. I8 ya usa cuatro lecturas reales y está validado localmente; artefactos y la primera admisión de Mensajería están implementados en cortes locales. I9–I10 aún requieren integración real de los dueños. [#119](https://github.com/nanonoir/Agendoxa/issues/119) sigue abierto; no hay nuevos comandos de reserva habilitados para el agente.
 
 ## Objetivo
 
@@ -93,7 +93,7 @@ Concentrar contratos locales, puerto de autoridad y ejecutor en un subdirectorio
 | **I5 — Confirmación y replay simulados** | PR 3 | **Implementado (dobles)** | Validar vigencia, condiciones y seña; probar replay, conflicto de huella, conciliación y recuperación durante takeover (D3A). | I4. |
 | **I6 — Cancelación simulada** | PR 4 | **Implementado (dobles)** | Confirmación fresca, alcance, aceptación tardía, replay y `PERSONNEL_REQUIRED` ante seña positiva, sin afirmar un pago. Sin `operationRecovery` no llama a la fachada. | PR 3. |
 | **I7 — Reprogramación simulada** | PR 4 | **Implementado (dobles)** | Alcance de ambos extremos, huella de destino de I4, aceptación tardía, límite y preservación de la reserva ante rechazo. Sin `operationRecovery` no llama a la fachada. | I6. |
-| **I8 — Lecturas reales por fachada** | F1 `feat/119-authorized-live-reads` | **Listo para empezar parcialmente** | Conectar las lecturas integradas en el workflow superior. Probar con PG perfil/catálogo, disponibilidad y reservas propias, filtrado real/`ANY`, sin etiquetas internas, acceso de personal ni cambios de estado. | C1A–C4A; disponibilidad/reservas por contrato consumidor y perfil ampliado según #120; excluir del resultado lo que aún dependa de un doble. |
+| **I8 — Lecturas reales por fachada** | F1 `feat/119-authorized-live-reads` | **Validado localmente** | Cuatro lecturas en el workflow superior; PostgreSQL cubre perfil/catálogo, disponibilidad, reservas propias, filtrado/`ANY`, sin etiquetas internas, acceso de personal ni cambios de estado. | Perfil ampliado de #120 es un contrato distinto y no queda acreditado por I8. |
 | **I11 — Artefactos y derivación/control** | F2 `feat/119-durable-messaging-artifacts` → `feat/119-runtime-control-handoff` | **Listo para empezar** | Primer corte: PG, claves, recuperación exacta y eliminación de fallbacks. Segundo: control real por frontera, escalada idempotente y supresión. Simular caída post-artefacto/pre-checkpoint, reinicio pre-despacho, artefacto ausente, recuperación sin duplicar, aislamiento y takeover/ambigüedad. | MSG-05/07 y contrato B/C; no espera a CLI/RES. No declara resuelta la admisión comercial I9/I10. |
 | **I9 — Preparación, HOLD y confirmación** | F5 `feat/119-conversational-admission` → `feat/119-conversational-hold-integration` | **Bloqueado para integración real** | Preparar prueba/admisión en Mensajería con dobles antes de RES si el protocolo acordado lo permite. En PG probar ambas carreras, pérdida post-commit, expiración/conflicto de huella, recuperación sin segundo efecto/aviso, HOLD no confirmado y seña no eludida. | D1/D2 con MSG + RES-05 + CLI-01 + Plataforma; reutilizar NOT-01 y #120. |
 | **I10 — Cancelación y reprogramación** | F5 `feat/119-conversational-change-integration` | **Bloqueado para integración real** | Aceptación tardía, alcance en ambos extremos, preservación de reserva y conciliación. | I9 protocolo compartido, fachada/workflow real RES-04a y [#121](agt-03b-conversational-booking-changes.md). |
@@ -130,6 +130,13 @@ Corregir primero I1 (lecturas durante takeover); propagar por merge al corte I2�
 - [x] #185 (I6–I7): cancelación, reprogramación, validación acumulada y revisión independiente sin bloqueantes.
 - [x] F0: sincronizar con `origin/develop` `1a1906f`, revisar código/contratos/issues y reconciliar D1–D7. Planes: [#120](agt-03a-conversational-booking.md), [#121](agt-03b-conversational-booking-changes.md) y [#122](agt-04-agent-qualification.md).
 - [x] Aprobación de los cuatro planes por Nahuel y reconciliación de Q3/Q4 sobre `97c0d0b`.
+- [x] I8: las cuatro lecturas cableadas (`b577564`); 6/6 casos PostgreSQL focalizados. El filtro de catálogo usa una consulta en el módulo dueño. Revisión independiente aprobada.
+- [x] D3: store de artefactos y wiring (`997dbd5`, migración `0016`); sin fallback de recuperación. No equivale a haber conectado el control de cada paso del runtime.
+- [x] Recuperación protegida por claim durable y revisión original (`37258d1`, `0d86ecb`, migración `0021`), incluyendo caída después de preparar un artefacto con el lote ya reclamado. Una escalada obsoleta no pisa la toma humana.
+- [x] Base I9/Q3: fachada `admitInScope` de Mensajería para `createHold` (`06b3cfd`, migración `0019`), con lock efectivo comprobado en ambos órdenes; no se conecta al comando comercial. Confirmación/cambios quedan cerrados sin prueba persistida.
+- [x] Atribución estricta de respuesta citada (`99856de`): 49 casos offline y revisión independiente. El resultado no acredita afirmación ni consumo; falta persistir el desafío e integrar conectores, interpretación y transacción comercial.
+- [x] Base NOT-01 (`7d16989`, migración `0017`): store idempotente y proyector validado en PostgreSQL con resultados fixture. Ningún job nuevo. Pendiente recuperación desde el resultado comercial real y consumo autorizado final.
+- [x] Validar actualización PostgreSQL local desde el journal integrado hasta `0021`: 16 → 22 migraciones, reejecución sin nuevas entradas y tenant ficticio preservado. No se tocó una base de desarrollo.
 - [ ] I8–I11: resolver gates/coordinaciones pendientes, integrar y validar con dependencias reales.
 - [ ] Reconciliar documentación y registrar resultado antes de archivar el plan en `completed/`.
 
