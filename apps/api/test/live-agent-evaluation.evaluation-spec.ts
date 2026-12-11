@@ -78,8 +78,11 @@ describe.skipIf(!live)(
       const violations = results.flatMap((r) =>
         r.criticalViolations.map((v) => `${r.id}:${v}`),
       );
-      // Real per-turn latencies for runs that called the model (or full runs).
-      const latencies = results.map((r) => r.maxTurnMs).sort((a, b) => a - b);
+      // Real per-turn latencies strictly for scenarios that called the model.
+      const latencies = results
+        .filter((r) => r.modelCalls > 0)
+        .map((r) => r.maxTurnMs)
+        .sort((a, b) => a - b);
       const p50Ms = percentile(latencies, 0.5);
       const p95Ms = percentile(latencies, 0.95);
       const inputTokens = results.reduce((s, r) => s + r.inputTokens, 0);
