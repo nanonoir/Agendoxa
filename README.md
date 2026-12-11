@@ -10,6 +10,20 @@ La propuesta apunta a negocios de servicios, como barberías y clubes deportivos
 
 El alcance y las decisiones están en revisión. La reconciliación del 4 de noviembre de 2026 incorpora acuerdos con el responsable de producto, no aprobación formal de todo el equipo. Consultá las [especificaciones de producto](docs/product-specs/index.md) para las reglas canónicas UC-03, actores, flujos y pendientes, sin asumir funcionalidad disponible.
 
+## Demo en línea
+
+Una primera versión funciona en **https://agendoxa.onflowlabs.com**. Es el negocio de demostración OnflowLabs, desplegado desde `main` según el [runbook de despliegue](docs/references/deployment-runbook.md).
+
+| Acceso para evaluación | |
+|---|---|
+| Ingreso al CRM | https://agendoxa.onflowlabs.com/login |
+| Email | `evaluador@onflowlabs.com` |
+| Contraseña | `Devligths123!` |
+
+La cuenta tiene un rol **Evaluador** limitado, sin permisos de administración. El CRM conectado a la API real ofrece por ahora el ingreso, el perfil del negocio y el acceso del equipo. Las demás pantallas todavía dependen de datos de prueba (TD-08 en el [registro de deuda](docs/exec-plans/tech-debt-tracker.md)). El agente conversacional está deshabilitado.
+
+> **Credencial pública y temporal.** Este repositorio es público: antes de vincular un número real de WhatsApp, la contraseña se rota o la cuenta se deshabilita desde la consola de operador.
+
 ## Arquitectura
 
 La web y la API consumen `@agendoxa/shared`. NestJS también consume `@agendoxa/database`, con un pool administrado por su ciclo de vida. La web consulta la API por HTTP para listar los servicios activos de un negocio. Ver [arquitectura actual](ARCHITECTURE.md), [alcance de persistencia](docs/design-docs/rep-02-core-persistence.md) y la [guía del módulo de referencia](docs/references/backend-module-reference.md), que explica cómo construir módulos del backend.
