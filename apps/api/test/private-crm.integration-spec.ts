@@ -30,7 +30,7 @@ import {
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { hash } from 'bcrypt';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
@@ -697,6 +697,216 @@ describe('private CRM routes through the runtime composition', () => {
           status === 'ACTIVE' && kind === 'PRIVATE_REMAINDER',
       ),
     ).toHaveLength(2);
+  });
+
+  describe('manual CRM booking', () => {
+    const path = `${base(a.tenantId)}/bookings`;
+    const slot = { serviceId: a.serviceId, resourceId: a.resourceId };
+    const existingCustomer = { customerId: a.customerId };
+
+    it('requires session, Origin, CSRF, bookings.create and a request key', async () => {
+      const body = {
+        ...slot,
+        customer: existingCustomer,
+        startAt: at('09:00').toISOString(),
+      };
+      const submit = () =>
+        api().post(path).set('Idempotency-Key', randomUUID()).send(body);
+      const badOrigin = await submit()
+        .set(sessionA)
+        .set('Origin', 'http://other.example.test')
+        .expect(403);
+      expect(badOrigin.body).toMatchObject({ reason: 'origin_not_allowed' });
+      const anonymous = await submit().set('Origin', origin).expect(401);
+      expect(anonymous.body).toMatchObject({ reason: 'session_required' });
+      const badCsrf = await submit()
+        .set('Cookie', sessionA.Cookie)
+        .set('Origin', origin)
+        .expect(403);
+      expect(badCsrf.body).toMatchObject({ reason: 'csrf_token_invalid' });
+      const denied = await submit()
+        .set(sessionB)
+        .set('Origin', origin)
+        .expect(403);
+      expect(denied.body).toMatchObject({ reason: 'missing_permission' });
+      const key = await api()
+        .post(path)
+        .set(sessionA)
+        .set('Origin', origin)
+        .send(body)
+        .expect(400);
+      expect(key.body).toMatchObject({
+        errors: [{ path: '/Idempotency-Key' }],
+      });
+    });
+
+    it('books an existing customer in the selected tenant and preserves attendee contact', async () => {
+      const body = {
+        ...slot,
+        customer: existingCustomer,
+        attendeeName: 'Acompañante',
+        attendeePhone: '+12025550112',
+        startAt: at('09:00').toISOString(),
+      };
+      const submit = (customer: typeof existingCustomer) =>
+        api()
+          .post(path)
+          .set(sessionA)
+          .set('Origin', origin)
+          .set('Idempotency-Key', randomUUID())
+          .send({ ...body, customer });
+      await submit({ customerId: b.customerId }).expect(404);
+      const response = await submit(existingCustomer)
+        .expect(201)
+        .expect('Cache-Control', 'no-store');
+      expect(bookingDetailSchema.parse(response.body)).toMatchObject({
+        booking: {
+          customer: { id: a.customerId },
+          resource: { id: a.resourceId },
+          status: 'CONFIRMED',
+          origin: 'CRM',
+          attendeeName: body.attendeeName,
+          endAt: at('09:30').toISOString(),
+        },
+        attendeePhone: body.attendeePhone,
+        createdByMembershipId: a.membershipId,
+      });
+    });
+
+    it('uses only bookings.create for a new customer and replays without duplicating it or the booking', async () => {
+      const grant = await pool.query<{
+        role_id: string;
+        permission_id: string;
+      }>(
+        `INSERT INTO role_permissions (tenant_id, role_id, permission_id)
+         SELECT m.tenant_id, m.role_id, p.id FROM tenant_memberships m CROSS JOIN permissions p
+         WHERE m.id = $1 AND p.key = 'bookings.create' RETURNING role_id, permission_id`,
+        [viewerMembership],
+      );
+      expect(grant.rowCount).toBe(1);
+      const body = {
+        ...slot,
+        resourceId: null,
+        customer: {
+          newCustomer: { fullName: 'Cliente OPE 02', phone: '+12025550113' },
+        },
+        startAt: at('11:30').toISOString(),
+      };
+      const bookingKey = randomUUID();
+      const submit = () =>
+        api()
+          .post(path)
+          .set(sessionB)
+          .set('Origin', origin)
+          .set('Idempotency-Key', bookingKey)
+          .send(body);
+      try {
+        const first = bookingDetailSchema.parse(
+          (await submit().expect(201)).body,
+        );
+        expect(first).toMatchObject({
+          booking: {
+            customer: { fullName: body.customer.newCustomer.fullName },
+            resource: { id: a.resourceId },
+            status: 'CONFIRMED',
+            agreedPrice: '2500.00',
+          },
+          createdByMembershipId: viewerMembership,
+        });
+        expect((await submit().expect(201)).body).toEqual(first);
+        const matches = await db
+          .select({ id: customers.id })
+          .from(customers)
+          .where(
+            and(
+              eq(customers.tenantId, a.tenantId),
+              eq(customers.phone, body.customer.newCustomer.phone),
+            ),
+          );
+        expect(matches).toEqual([{ id: first.booking.customer.id }]);
+        const created = await db
+          .select({ id: bookings.id })
+          .from(bookings)
+          .where(
+            and(
+              eq(bookings.tenantId, a.tenantId),
+              eq(bookings.customerId, first.booking.customer.id),
+            ),
+          );
+        expect(created).toEqual([{ id: first.booking.id }]);
+      } finally {
+        const { role_id, permission_id } = grant.rows[0]!;
+        await pool.query(
+          'DELETE FROM role_permissions WHERE tenant_id = $1 AND role_id = $2 AND permission_id = $3',
+          [a.tenantId, role_id, permission_id],
+        );
+      }
+    });
+
+    it('returns phone_already_registered for an existing phone in the tenant', async () => {
+      const phone = '+12025550114';
+      await db
+        .update(customers)
+        .set({ phone })
+        .where(eq(customers.id, b.customerId));
+      const response = await api()
+        .post(`${base(b.tenantId)}/bookings`)
+        .set(sessionB)
+        .set('Origin', origin)
+        .set('Idempotency-Key', randomUUID())
+        .send({
+          customer: { newCustomer: { fullName: 'Teléfono repetido', phone } },
+          serviceId: b.serviceId,
+          resourceId: b.resourceId,
+          startAt: at('09:00').toISOString(),
+        })
+        .expect(409);
+      expect(response.body).toMatchObject({
+        code: 'conflict',
+        reason: 'phone_already_registered',
+      });
+    });
+
+    it('rolls back the new customer when the slot is taken and preserves the reason on retry', async () => {
+      await seedBooking(
+        { ...a, bookingId: randomUUID() },
+        at('10:30'),
+        at('11:00'),
+      );
+      const fullName = 'Cliente revertido';
+      const body = {
+        ...slot,
+        customer: { newCustomer: { fullName } },
+        startAt: at('10:30').toISOString(),
+      };
+      const key = randomUUID();
+      const submit = () =>
+        api()
+          .post(path)
+          .set(sessionA)
+          .set('Origin', origin)
+          .set('Idempotency-Key', key)
+          .send(body);
+      for (const attempt of [
+        await submit().expect(409),
+        await submit().expect(409),
+      ]) {
+        expect(attempt.body).toMatchObject({
+          code: 'conflict',
+          reason: 'slot_unavailable',
+        });
+      }
+      const customer = await db
+        .select({ id: customers.id })
+        .from(customers)
+        .where(
+          and(
+            eq(customers.tenantId, a.tenantId),
+            eq(customers.fullName, fullName),
+          ),
+        );
+      expect(customer).toEqual([]);
+    });
   });
 
   it('rejects a revoked membership with an otherwise valid session', async () => {
