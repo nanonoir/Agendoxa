@@ -10,8 +10,9 @@ export const AGENT_MONTHLY_LIMIT_MICRO_USD = 15_000_000;
 export const AGENT_MONTHLY_ALERT_MICRO_USD =
   (AGENT_MONTHLY_LIMIT_MICRO_USD * 80) / 100;
 
-// The ceilings keep every amount and monthly total inside safe integers.
-const tokens = z.number().int().min(0).max(10_000_000);
+const tokenCeiling = z.number().int().min(0).max(10_000_000);
+// Reported usage can exceed the configured ceilings; fit the persisted integer.
+const reportedTokens = z.number().int().min(0).max(2_147_483_647);
 const rate = z.number().int().min(0).max(1_000_000_000);
 
 export const attemptRequestSchema = z.strictObject({
@@ -23,15 +24,18 @@ export const attemptRequestSchema = z.strictObject({
     outputMicroUsdPerMillion: rate,
   }),
   /** Limits the adapter must enforce on the call it makes. */
-  maxInputTokens: tokens,
-  maxOutputTokens: tokens,
+  maxInputTokens: tokenCeiling,
+  maxOutputTokens: tokenCeiling,
   isRetry: z.boolean(),
 });
 export type AttemptRequest = z.infer<typeof attemptRequestSchema>;
+export type AttemptLimits = Readonly<
+  Pick<AttemptRequest, 'maxInputTokens' | 'maxOutputTokens'>
+>;
 
 export const usageSchema = z.strictObject({
-  inputTokens: tokens,
-  outputTokens: tokens,
+  inputTokens: reportedTokens,
+  outputTokens: reportedTokens,
 });
 export type AttemptUsage = z.infer<typeof usageSchema>;
 
@@ -73,6 +77,7 @@ export interface BudgetMonth {
   reservedMicroUsd: number;
   /** Estimated from reported usage and the reserved price version. */
   settledMicroUsd: number;
+  /** First committed crossing of 80%, retained even when spend later drops. */
   alertedAt: Date | null;
   attempts: number;
   retries: number;
@@ -86,6 +91,13 @@ export interface BudgetMonth {
   inputTokens: number;
   outputTokens: number;
   latencyMsTotal: number;
+}
+
+/** Durable OPS-03 signal; deduplicate by (tenantId, month), not delivery time. */
+export interface MonthlyBudgetAlert {
+  tenantId: string;
+  month: string;
+  alertedAt: Date;
 }
 
 export interface BudgetAttempt {

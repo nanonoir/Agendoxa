@@ -1,6 +1,7 @@
 // Durable reserve/settle protocol. Each operation is one short tenant-guarded
 // transaction; the provider call happens between them, never inside one.
 
+import { Logger } from '@nestjs/common';
 import type {
   TransactionRunner,
   TransactionScope,
@@ -9,6 +10,7 @@ import {
   AGENT_MONTHLY_ALERT_MICRO_USD,
   AGENT_MONTHLY_LIMIT_MICRO_USD,
   type AgentBudgetRepository,
+  type AttemptLimits,
   type AttemptReport,
   type AttemptRequest,
   attemptRequestSchema,
@@ -17,6 +19,7 @@ import {
   type BudgetMonth,
   budgetMonthOf,
   costMicroUsd,
+  type MonthlyBudgetAlert,
   reportSchema,
   usageSchema,
 } from './contracts.js';
@@ -83,6 +86,8 @@ function recordReport(ledger: BudgetMonth, report: AttemptReport): void {
 }
 
 export class AgentBudgetService {
+  private readonly logger = new Logger(AgentBudgetService.name);
+
   constructor(
     private readonly transactions: TransactionRunner,
     private readonly repository: AgentBudgetRepository,
@@ -93,7 +98,13 @@ export class AgentBudgetService {
     tenantId: string,
     input: AttemptRequest,
   ): Promise<ReserveResult> {
-    const request = attemptRequestSchema.parse(input);
+    return this.reserveValidated(tenantId, attemptRequestSchema.parse(input));
+  }
+
+  private async reserveValidated(
+    tenantId: string,
+    request: AttemptRequest,
+  ): Promise<ReserveResult> {
     const amount = costMicroUsd(
       {
         inputTokens: request.maxInputTokens,
@@ -125,7 +136,10 @@ export class AgentBudgetService {
       const month = budgetMonthOf(this.now());
       const ledger = await this.ledger(scope, tenantId, month);
       const committed = ledger.reservedMicroUsd + ledger.settledMicroUsd;
-      if (committed + amount > AGENT_MONTHLY_LIMIT_MICRO_USD) {
+      if (
+        committed >= AGENT_MONTHLY_LIMIT_MICRO_USD ||
+        committed + amount > AGENT_MONTHLY_LIMIT_MICRO_USD
+      ) {
         ledger.rejectedAttempts += 1;
         await this.repository.saveMonth(scope, ledger);
         return { kind: 'rejected', reason: 'budget_exhausted' };
@@ -189,6 +203,22 @@ export class AgentBudgetService {
       }
 
       const cost = costMicroUsd(usage, attempt);
+      if (
+        usage.inputTokens > attempt.maxInputTokens ||
+        usage.outputTokens > attempt.maxOutputTokens
+      ) {
+        this.logger.warn({
+          event: 'agent_budget_usage_exceeded_limits',
+          tenantId,
+          month: attempt.month,
+          priceVersion: attempt.priceVersion,
+          maxInputTokens: attempt.maxInputTokens,
+          maxOutputTokens: attempt.maxOutputTokens,
+          ...usage,
+          reservedMicroUsd: attempt.reservedMicroUsd,
+          costMicroUsd: cost,
+        });
+      }
       const ledger = await this.ledger(scope, tenantId, attempt.month);
       ledger.reservedMicroUsd -= attempt.reservedMicroUsd;
       ledger.settledMicroUsd += cost;
@@ -242,14 +272,20 @@ export class AgentBudgetService {
   /**
    * Reserve, call once, then settle or retain. `call` returns `usage: null` when
    * the provider reported none; a thrown error also retains and is rethrown. A
-   * storage failure after the call leaves the reservation held.
+   * storage failure after the call leaves the reservation held. The callback is
+   * responsible for applying the supplied ceilings to the actual provider call.
+   * For durable alert consumption use `monthlyAlert`, not the result edge flag.
    */
   async runAttempt<T>(
     tenantId: string,
-    request: AttemptRequest,
-    call: () => Promise<{ value: T; usage: AttemptUsage | null }>,
+    input: AttemptRequest,
+    call: (limits: AttemptLimits) => Promise<{
+      value: T;
+      usage: AttemptUsage | null;
+    }>,
   ): Promise<AttemptRunResult<T>> {
-    const reservation = await this.reserve(tenantId, request);
+    const request = attemptRequestSchema.parse(input);
+    const reservation = await this.reserveValidated(tenantId, request);
     if (reservation.kind !== 'reserved') {
       return {
         kind: 'not_called',
@@ -267,7 +303,10 @@ export class AgentBudgetService {
     });
     let result: { value: T; usage: AttemptUsage | null };
     try {
-      result = await call();
+      result = await call({
+        maxInputTokens: request.maxInputTokens,
+        maxOutputTokens: request.maxOutputTokens,
+      });
     } catch (error) {
       // A failed write also leaves the reservation held; keep the call's error.
       await this.retainUnknown(
@@ -296,6 +335,25 @@ export class AgentBudgetService {
       );
     }
     return { kind: 'completed', value: result.value, alert };
+  }
+
+  /**
+   * Read-only signal for OPS-03, independent of model or settlement success.
+   * Poll known tenants/months and deduplicate by (tenantId, month). Read does
+   * not acknowledge delivery. Access control is the caller's.
+   */
+  async monthlyAlert(
+    tenantId: string,
+    month: string = budgetMonthOf(this.now()),
+  ): Promise<MonthlyBudgetAlert | null> {
+    const ledger = await this.monthlyMetrics(tenantId, month);
+    return ledger.alertedAt
+      ? {
+          tenantId: ledger.tenantId,
+          month: ledger.month,
+          alertedAt: ledger.alertedAt,
+        }
+      : null;
   }
 
   /** Aggregates for one month (default: current). Access control is the caller's. */

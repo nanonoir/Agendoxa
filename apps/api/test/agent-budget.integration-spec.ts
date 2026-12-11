@@ -10,16 +10,27 @@ import {
   type DatabaseConnection,
   tenants,
 } from '@agendoxa/database';
+import { Logger } from '@nestjs/common';
 import pg from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { AgentBudgetService } from '../src/modules/agent/budget/agent-budget.service.js';
 import type {
   AttemptReport,
   AttemptRequest,
+  BudgetAttempt,
 } from '../src/modules/agent/budget/contracts.js';
 import { DrizzleAgentBudgetRepository } from '../src/modules/agent/budget/drizzle-agent-budget.repository.js';
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
 import { DrizzleTransactionRunner } from '../src/platform/transactions/drizzle-transaction-runner.js';
+import type { TransactionScope } from '../src/platform/transactions/transaction-runner.js';
 
 const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
@@ -65,10 +76,10 @@ describe('tenant AI budget (PostgreSQL 18)', () => {
   let created = false;
 
   /** A new instance over the same database, as after a restart. */
-  const service = () =>
+  const service = (repository = new DrizzleAgentBudgetRepository()) =>
     new AgentBudgetService(
       new DrizzleTransactionRunner(database.pool, new DrizzleTenantGuard()),
-      new DrizzleAgentBudgetRepository(),
+      repository,
       () => clock,
     );
 
@@ -167,6 +178,121 @@ describe('tenant AI budget (PostgreSQL 18)', () => {
       reason: 'duplicate_attempt',
     });
     expect(calls).toBe(1);
+  });
+
+  it('rejects even a zero-cost call at exactly USD 15', async () => {
+    const id = await tenant();
+    const call = vi.fn(() => Promise.resolve({ value: 'ok', usage: usage(0) }));
+    expect(await budget.runAttempt(id, request(0), call)).toMatchObject({
+      kind: 'completed',
+    });
+    expect(await budget.reserve(id, request(15))).toMatchObject({
+      kind: 'reserved',
+    });
+    expect(await budget.runAttempt(id, request(0), call)).toEqual({
+      kind: 'not_called',
+      reason: 'budget_exhausted',
+    });
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('exposes the committed crossing after the model throws', async () => {
+    const id = await tenant();
+    await budget.reserve(id, request(11));
+    expect(await budget.monthlyAlert(id)).toBeNull();
+    const attempt = request(1);
+    await expect(
+      budget.runAttempt(id, attempt, () =>
+        Promise.reject(new Error('model unavailable')),
+      ),
+    ).rejects.toThrow('model unavailable');
+    const alert = { tenantId: id, month: '2026-03-01', alertedAt: clock };
+    expect(await service().monthlyAlert(id)).toEqual(alert);
+    clock = new Date('2026-04-01T00:00:00Z');
+    await budget.settle(id, attempt.attemptId, usage(0), report);
+    expect(await service().monthlyAlert(id)).toBeNull();
+    expect(await service().monthlyAlert(id, '2026-03-01')).toEqual(alert);
+  });
+
+  it('exposes the committed crossing after settlement rolls back', async () => {
+    class FailingSettlementRepository extends DrizzleAgentBudgetRepository {
+      override async saveAttempt(
+        scope: TransactionScope,
+        attempt: BudgetAttempt,
+      ) {
+        if (attempt.state === 'settled')
+          throw new Error('settlement unavailable');
+        await super.saveAttempt(scope, attempt);
+      }
+    }
+
+    const id = await tenant();
+    await budget.reserve(id, request(11));
+    expect(await budget.monthlyAlert(id)).toBeNull();
+    await expect(
+      service(new FailingSettlementRepository()).runAttempt(
+        id,
+        request(1),
+        () => Promise.resolve({ value: 'ok', usage: usage(0) }),
+      ),
+    ).rejects.toThrow('settlement unavailable');
+    expect(await service().monthlyMetrics(id)).toMatchObject({
+      reservedMicroUsd: 12 * USD,
+      settledAttempts: 0,
+    });
+    expect(await service().monthlyAlert(id)).toEqual({
+      tenantId: id,
+      month: '2026-03-01',
+      alertedAt: clock,
+    });
+  });
+
+  it('passes ceilings to the callback and warns without clamping reported usage', async () => {
+    const warn = vi
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => {});
+    try {
+      const id = await tenant();
+      const reported = { inputTokens: 16_000, outputTokens: 10_000_001 };
+      const call = vi.fn(() =>
+        Promise.resolve({ value: 'ok', usage: reported }),
+      );
+      expect(
+        await budget.runAttempt(id, request(10, { maxOutputTokens: 5 }), call),
+      ).toEqual({ kind: 'completed', value: 'ok', alert: true });
+      expect(call).toHaveBeenCalledWith({
+        maxInputTokens: 10_000,
+        maxOutputTokens: 5,
+      });
+      expect(warn).toHaveBeenCalledWith({
+        event: 'agent_budget_usage_exceeded_limits',
+        tenantId: id,
+        month: '2026-03-01',
+        priceVersion: 'fake-v1',
+        maxInputTokens: 10_000,
+        maxOutputTokens: 5,
+        ...reported,
+        reservedMicroUsd: 10 * USD,
+        costMicroUsd: 16 * USD,
+      });
+      expect(await service().monthlyMetrics(id)).toMatchObject({
+        reservedMicroUsd: 0,
+        settledMicroUsd: 16 * USD,
+        ...reported,
+      });
+      expect(await service().monthlyAlert(id)).toEqual({
+        tenantId: id,
+        month: '2026-03-01',
+        alertedAt: clock,
+      });
+      expect(await budget.runAttempt(id, request(0), call)).toEqual({
+        kind: 'not_called',
+        reason: 'budget_exhausted',
+      });
+      expect(call).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('settles each attempt once, also under concurrent retries', async () => {
