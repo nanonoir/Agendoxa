@@ -1,0 +1,22 @@
+# Local edge for disposable staging only (OPS-02). Emulates the Cloudflare
+# Tunnel ingress of cloudflared/config.yml with a locally trusted certificate:
+# webhooks blocked, /api/* -> NestJS, everything else -> Next.js, HSTS and no
+# caching of private responses. Never used on the VPS.
+{
+	auto_https disable_redirects
+	admin off
+}
+
+# The staging host maps its own port 18443 to 8443.
+https://localhost:8443, https://localhost:18443 {
+	tls internal
+	header Strict-Transport-Security "max-age=31536000"
+
+	@webhooks path_regexp ^/api/v1/webhooks(/.*)?$
+	respond @webhooks 404
+
+	@api path_regexp ^/api(/.*)?$
+	reverse_proxy @api agendoxa-api:3001
+
+	reverse_proxy agendoxa-web:3000
+}

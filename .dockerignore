@@ -1,0 +1,25 @@
+# Build context for infra/production/Dockerfile. Keep secrets, local state and
+# build outputs out of the context; images are built from source inside Docker.
+.git
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/coverage
+**/*.tsbuildinfo
+**/next-env.d.ts
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+**/*.log
+**/test-results
+**/playwright-report
+apps/web/playwright/.auth
+scripts/messaging-validation/.runtime
+.claude
+.github
+docs
+**/*.md

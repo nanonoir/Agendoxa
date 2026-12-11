@@ -1,0 +1,522 @@
+// One dialogue execution. The model picks functions by name and number; this
+// adapter maps them to AGT-02 proposals, which the graph still validates.
+
+import {
+  AIMessage,
+  HumanMessage,
+  SystemMessage,
+  ToolMessage,
+  type BaseMessage,
+} from '@langchain/core/messages';
+import type { z } from 'zod';
+import type { ResolvedProfile } from '../runtime/model-profile.js';
+import {
+  ModelTransientFailure,
+  type ModelInput,
+  type ModelPort,
+  type ModelTurn,
+  type UnresolvedReference,
+} from '../runtime/model-port.js';
+import { slotKey } from '../runtime/runtime-state.js';
+import { toLocalMoment } from '../runtime/local-time.js';
+import type {
+  CustomerAction,
+  CustomerBooking,
+  EnabledToolName,
+  SlotSelection,
+  ToolProposal,
+} from '../tools/contracts.js';
+import { DIALOGUE_SYSTEM_PROMPT } from './dialogue-prompt.js';
+import {
+  FOUND_NUMBER_BASE,
+  matchName,
+  pickSlots,
+  searchRange,
+  type FoundSlot,
+  type SlotPreference,
+} from './dialogue-references.js';
+import {
+  DIALOGUE_TOOL_SCHEMAS,
+  HANDOFF_REASONS,
+  type DialogueToolName,
+} from './dialogue-tools.js';
+import { renderContext, renderResult } from './dialogue-view.js';
+import { plainText, rejectReply } from './reply-guard.js';
+
+export interface ChatCompletion {
+  readonly text: string;
+  /** Only the first call: one sequential tool per step. */
+  readonly toolCall: { readonly name: string; readonly args: unknown } | null;
+}
+
+/** One provider call, already subject to eligibility, budget and metrics. */
+export interface DialogueClient {
+  complete(
+    messages: readonly BaseMessage[],
+    options: { readonly signal: AbortSignal; readonly isRetry: boolean },
+  ): Promise<ChatCompletion>;
+}
+
+interface Step {
+  readonly name: string;
+  readonly args: Record<string, unknown>;
+  readonly preference: SlotPreference;
+  result?: string;
+}
+
+type Args<K extends DialogueToolName> = z.infer<
+  (typeof DIALOGUE_TOOL_SCHEMAS)[K]
+>;
+
+const propose = (proposal: ToolProposal): ModelTurn => ({
+  kind: 'proposal',
+  proposal,
+});
+const unresolved = (
+  tool: EnabledToolName,
+  reason: UnresolvedReference,
+): ModelTurn => ({ kind: 'unresolved', tool, reason });
+const LIST_BOOKINGS = propose({ name: 'listOwnBookings', arguments: {} });
+const ANYONE = /^(cualquiera|indistinto|el que sea|no importa|quien sea)$/i;
+const HAS_TIME = /\d{1,2}[:.]\d{2}/;
+const MAX_OFFER = 5;
+
+export class DialogueModel implements ModelPort {
+  private readonly steps: Step[] = [];
+  private readonly found: FoundSlot[] = [];
+  private bookings: readonly CustomerBooking[] | null = null;
+  private lastAttempt = -1;
+
+  constructor(private readonly client: DialogueClient) {}
+
+  async interpret(
+    profile: ResolvedProfile,
+    signal: AbortSignal,
+    input?: ModelInput,
+  ): Promise<ModelTurn> {
+    if (!input?.business) throw new Error('Dialogue context is required');
+    this.observe(input);
+    const messages = this.messages(input);
+    const isRetry = this.lastAttempt === input.toolCalls;
+    this.lastAttempt = input.toolCalls;
+    let completion: ChatCompletion;
+    try {
+      completion = await this.client.complete(messages, { signal, isRetry });
+    } catch (error) {
+      if (
+        profile.provider === 'groq' &&
+        isRetry &&
+        error instanceof ModelTransientFailure &&
+        error.code === 'malformed_output'
+      ) {
+        const fallback =
+          this.unavailableTimeAfterOwnBookingRead(input) ??
+          this.firstAvailabilityOffer(input);
+        if (fallback) {
+          throw new ModelTransientFailure(error.code, { fallback });
+        }
+      }
+      throw error;
+    }
+    const { text, toolCall } = completion;
+    if (!toolCall) {
+      return this.reply(text, input, messages);
+    }
+    // gpt-oss may leak its channel marker into the function name.
+    const name = toolCall.name.split('<|')[0]!.trim();
+    const schema = Object.hasOwn(DIALOGUE_TOOL_SCHEMAS, name)
+      ? DIALOGUE_TOOL_SCHEMAS[name as DialogueToolName]
+      : undefined;
+    const parsed = schema?.safeParse(toolCall.args ?? {});
+    if (!parsed?.success) throw new ModelTransientFailure('malformed_output');
+    const turn = this.map(
+      name as DialogueToolName,
+      parsed.data,
+      input,
+      messages,
+    );
+    if (turn.kind === 'proposal' || turn.kind === 'unresolved') {
+      const args = parsed.data as Record<string, unknown>;
+      const search =
+        name === 'buscar_horarios'
+          ? (parsed.data as unknown as Args<'buscar_horarios'>)
+          : undefined;
+      this.steps[input.toolCalls] = {
+        name,
+        args,
+        preference: { part: search?.franja, time: search?.hora },
+      };
+    }
+    return turn;
+  }
+
+  private firstAvailabilityOffer(input: ModelInput): ModelTurn | undefined {
+    if (
+      input.toolCalls !== 1 ||
+      this.steps[0]?.name !== 'buscar_horarios' ||
+      input.toolOutcome?.kind !== 'ok' ||
+      input.toolOutcome.tool !== 'findFreeSlots' ||
+      input.customer?.upcomingCount !== 0 ||
+      input.booking.hold ||
+      input.booking.unresolved ||
+      input.booking.change?.pending ||
+      input.booking.change?.manageable.length ||
+      this.found.length === 0
+    ) {
+      return undefined;
+    }
+    return {
+      kind: 'reply',
+      text: 'Para un turno nuevo, estas son las opciones disponibles:',
+      offer: this.found.slice(0, MAX_OFFER).map(({ selection }) => selection),
+    };
+  }
+
+  /** No change intent is inferred from reads, and no selectable offer is made. */
+  private unavailableTimeAfterOwnBookingRead(
+    input: ModelInput,
+  ): ModelTurn | undefined {
+    const search = this.steps[input.toolCalls - 1];
+    const ownBookings = this.steps[input.toolCalls - 2];
+    const result = input.toolOutcome;
+    const change = input.booking.change;
+    if (
+      input.toolCalls !== 2 ||
+      ownBookings?.name !== 'ver_mis_turnos' ||
+      search?.name !== 'buscar_horarios' ||
+      !search.preference.time ||
+      result?.kind !== 'ok' ||
+      result.tool !== 'findFreeSlots' ||
+      !change ||
+      change.pending ||
+      !this.bookings?.some(
+        ({ id, status }) =>
+          status === 'CONFIRMED' && change.manageable.includes(id),
+      ) ||
+      !input.business
+    ) {
+      return undefined;
+    }
+    const requestedTime = search.preference.time;
+    const { timezone } = input.business;
+    const exact = result.value.items.some(
+      ({ selection }) =>
+        toLocalMoment(selection.startAt, timezone).time === requestedTime,
+    );
+    if (exact) return undefined;
+    return {
+      kind: 'reply',
+      text: 'No encontré ese horario. No hice cambios en tus turnos. ¿Querés que busque otro horario?',
+    };
+  }
+
+  /** Idempotent per step: a retry of the same step adds nothing. */
+  private observe(input: ModelInput): void {
+    const step = this.steps[input.toolCalls - 1];
+    const outcome = input.toolOutcome;
+    if (!step || step.result !== undefined || !outcome) return;
+    let shown = null;
+    if (outcome.kind === 'ok' && outcome.tool === 'findFreeSlots') {
+      const picked = pickSlots(
+        outcome.value.items,
+        step.preference,
+        input.business!.timezone,
+      );
+      shown = { ...picked, first: this.found.length + 1 };
+      this.found.push(...picked.slots);
+    }
+    if (outcome.kind === 'ok' && outcome.tool === 'listOwnBookings')
+      this.bookings = outcome.value.items.slice(0, MAX_OFFER);
+    step.result = renderResult(input, outcome, shown);
+  }
+
+  private messages(input: ModelInput): BaseMessage[] {
+    const messages: BaseMessage[] = [
+      new SystemMessage(DIALOGUE_SYSTEM_PROMPT),
+      ...input.history.map(({ author, text }) => {
+        const content = text?.trim() || '[mensaje sin texto: audio o imagen]';
+        if (author === 'CUSTOMER') return new HumanMessage(content);
+        return new AIMessage(
+          author === 'HUMAN' ? `[escribió el personal] ${content}` : content,
+        );
+      }),
+      new SystemMessage(renderContext(input)),
+    ];
+    let complete = true;
+    for (let index = 0; index < input.toolCalls; index++) {
+      const step = this.steps[index];
+      if (step?.result === undefined) {
+        complete = false;
+        continue;
+      }
+      const id = `call_${index}`;
+      messages.push(
+        new AIMessage({
+          content: '',
+          tool_calls: [{ id, name: step.name, args: step.args }],
+        }),
+        new ToolMessage({
+          content: step.result,
+          tool_call_id: id,
+          name: step.name,
+        }),
+      );
+    }
+    // A resumed run has no transcript, only its last refused result.
+    if (!complete && input.toolOutcome)
+      messages.push(
+        new SystemMessage(
+          `Resultado anterior: ${renderResult(input, input.toolOutcome, null)}`,
+        ),
+      );
+    return messages;
+  }
+
+  private rejection(
+    text: string,
+    input: ModelInput,
+    messages: readonly BaseMessage[],
+  ) {
+    return rejectReply(
+      text,
+      messages
+        .slice(1)
+        .map(({ text: content }) => content)
+        .join('\n'),
+      this.found.length > 0 || input.booking.offered.length > 0,
+    );
+  }
+
+  /** Wording that fails the check costs the run's retry, then is dropped. */
+  private reply(
+    raw: string,
+    input: ModelInput,
+    messages: readonly BaseMessage[],
+    extra: { readonly discardPending?: boolean } = {},
+  ): ModelTurn {
+    const text = plainText(raw);
+    const searched =
+      input.toolOutcome?.kind === 'ok' &&
+      input.toolOutcome.tool === 'findFreeSlots' &&
+      this.found.length > 0;
+    if (searched) return this.offerMentioned(text, input, messages);
+    if (this.rejection(text, input, messages))
+      throw new ModelTransientFailure('malformed_output', {
+        fallback: { kind: 'reply', ...extra },
+      });
+    return { kind: 'reply', text, ...extra };
+  }
+
+  private offer(
+    slots: readonly FoundSlot[],
+    intro: string | null | undefined,
+    input: ModelInput,
+    messages: readonly BaseMessage[],
+  ): ModelTurn {
+    const text = plainText(intro ?? '');
+    const usable =
+      text && !HAS_TIME.test(text) && !this.rejection(text, input, messages);
+    return {
+      kind: 'reply',
+      offer: slots.slice(0, MAX_OFFER).map(({ selection }) => selection),
+      ...(usable ? { text } : {}),
+    };
+  }
+
+  /** The model listed times itself: offer those, so they can be chosen. */
+  private offerMentioned(
+    text: string,
+    input: ModelInput,
+    messages: readonly BaseMessage[],
+  ): ModelTurn {
+    const { timezone } = input.business!;
+    const mentioned = this.found.filter(({ selection }) => {
+      const { time } = toLocalMoment(selection.startAt, timezone);
+      return text.includes(time) || text.includes(time.replace(/^0/, ''));
+    });
+    return this.offer(
+      mentioned.length > 0 ? mentioned : this.found,
+      text,
+      input,
+      messages,
+    );
+  }
+
+  private slot(number: number, input: ModelInput): SlotSelection | undefined {
+    return number > FOUND_NUMBER_BASE
+      ? this.found[number - FOUND_NUMBER_BASE - 1]?.selection
+      : input.booking.offered[number - 1];
+  }
+
+  private map(
+    name: DialogueToolName,
+    data: unknown,
+    input: ModelInput,
+    messages: readonly BaseMessage[],
+  ): ModelTurn {
+    switch (name) {
+      case 'ver_negocio':
+        return propose({ name: 'getBusinessInformation', arguments: {} });
+      case 'ver_servicios':
+        return propose({ name: 'listServices', arguments: {} });
+      case 'ver_mis_turnos':
+        return LIST_BOOKINGS;
+      case 'buscar_horarios':
+        return this.search(data as Args<'buscar_horarios'>, input);
+      case 'ofrecer_horarios': {
+        const { opciones, mensaje } = data as Args<'ofrecer_horarios'>;
+        const slots = [...new Set(opciones)].flatMap(
+          (number) => this.found[number - FOUND_NUMBER_BASE - 1] ?? [],
+        );
+        return slots.length > 0
+          ? this.offer(slots, mensaje, input, messages)
+          : unresolved('findFreeSlots', 'option_not_offered');
+      }
+      case 'reservar':
+        return this.reserve(data as Args<'reservar'>, input, messages);
+      case 'cancelar_turno':
+        return this.change(
+          (data as Args<'cancelar_turno'>).turno,
+          input,
+          () => ({
+            kind: 'CANCEL',
+          }),
+        );
+      case 'reprogramar_turno': {
+        const { turno, opcion } = data as Args<'reprogramar_turno'>;
+        const slot = this.slot(opcion, input);
+        return this.change(turno, input, () =>
+          slot ? { kind: 'RESCHEDULE', slot } : undefined,
+        );
+      }
+      case 'confirmar':
+        return this.confirm(input);
+      case 'descartar': {
+        const { mensaje } = data as Args<'descartar'>;
+        return this.reply(
+          mensaje || 'Listo, lo dejamos así. ¿Te ayudo con algo más?',
+          input,
+          messages,
+          { discardPending: true },
+        );
+      }
+      case 'derivar':
+        return {
+          kind: 'handoff',
+          cause: HANDOFF_REASONS[(data as Args<'derivar'>).motivo],
+        };
+    }
+  }
+
+  private search(
+    { servicio, profesional, desde, hasta }: Args<'buscar_horarios'>,
+    input: ModelInput,
+  ): ModelTurn {
+    const service = matchName(servicio, input.directory?.services ?? []);
+    if (!service) return unresolved('findFreeSlots', 'service_not_found');
+    const named = profesional && !ANYONE.test(profesional) ? profesional : null;
+    const professional = named
+      ? matchName(named, input.directory?.professionals ?? [])
+      : undefined;
+    if (named && !professional)
+      return unresolved('findFreeSlots', 'professional_not_found');
+    return propose({
+      name: 'findFreeSlots',
+      arguments: {
+        serviceId: service.id,
+        resource: professional
+          ? { mode: 'SPECIFIC', resourceId: professional.id }
+          : { mode: 'ANY' },
+        ...searchRange(input.business!.localDate, desde, hasta),
+      },
+    });
+  }
+
+  private reserve(
+    { opcion, para }: Args<'reservar'>,
+    input: ModelInput,
+    messages: readonly BaseMessage[],
+  ): ModelTurn {
+    const slot = this.slot(opcion, input);
+    if (!slot)
+      return input.booking.offered.length === 0 && input.booking.hold
+        ? this.confirm(input)
+        : unresolved('createHold', 'option_not_offered');
+    const offered = input.booking.offered.some(
+      (item) => slotKey(item) === slotKey(slot),
+    );
+    // The customer has not seen a slot found in this very run.
+    if (!offered)
+      return this.offer(
+        this.found.filter(({ selection }) => selection === slot),
+        null,
+        input,
+        messages,
+      );
+    return propose({
+      name: 'createHold',
+      arguments: { slot, ...(para ? { attendeeName: para } : {}) },
+    });
+  }
+
+  private change(
+    turno: number | null | undefined,
+    input: ModelInput,
+    action: () =>
+      | { kind: 'CANCEL' }
+      | { kind: 'RESCHEDULE'; slot: SlotSelection }
+      | undefined,
+  ): ModelTurn {
+    const manageable = input.booking.change?.manageable ?? [];
+    // References come from a list read in this dialogue, never from text.
+    if (manageable.length === 0)
+      return this.bookings
+        ? unresolved('prepareCustomerAction', 'booking_not_selected')
+        : LIST_BOOKINGS;
+    const bookingId =
+      manageable.length === 1 && !turno
+        ? manageable[0]
+        : manageable[(turno ?? 0) - 1];
+    if (!bookingId)
+      return this.bookings
+        ? unresolved('prepareCustomerAction', 'booking_not_selected')
+        : LIST_BOOKINGS;
+    const wanted = action();
+    if (!wanted)
+      return unresolved('prepareCustomerAction', 'option_not_offered');
+    return propose({
+      name: 'prepareCustomerAction',
+      arguments: { action: { ...wanted, bookingId } as CustomerAction },
+    });
+  }
+
+  private confirm({ booking }: ModelInput): ModelTurn {
+    const pending = booking.change?.pending;
+    if (pending) {
+      const { action, confirmationId, lateAcceptanceId } = pending;
+      const common = {
+        bookingId: action.bookingId,
+        confirmationId,
+        ...(lateAcceptanceId ? { lateAcceptanceId } : {}),
+      };
+      return action.kind === 'CANCEL'
+        ? propose({ name: 'cancelOwnBooking', arguments: common })
+        : propose({
+            name: 'rescheduleOwnBooking',
+            arguments: { ...common, slot: action.slot },
+          });
+    }
+    if (booking.hold)
+      return propose({
+        name: 'confirmHoldWithoutDeposit',
+        arguments: {
+          bookingId: booking.hold.bookingId,
+          confirmationId: booking.hold.confirmationId,
+        },
+      });
+    const [only, ...others] = booking.offered;
+    return only && others.length === 0
+      ? propose({ name: 'createHold', arguments: { slot: only } })
+      : unresolved('confirmHoldWithoutDeposit', 'nothing_to_confirm');
+  }
+}

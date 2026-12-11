@@ -1,0 +1,23 @@
+# Locally managed ingress for the dedicated Agendoxa tunnel (ADR-0006).
+# Same origin: /api/* -> NestJS, everything else -> Next.js. Internal WAHA
+# webhooks are never reachable from the public hostname: WAHA calls the API
+# over the private messaging network instead.
+tunnel: agendoxa
+credentials-file: /etc/cloudflared/credentials.json
+no-autoupdate: true
+metrics: 0.0.0.0:20241
+
+originRequest:
+  connectTimeout: 10s
+  noHappyEyeballs: true
+
+ingress:
+  - hostname: agendoxa.onflowlabs.com
+    path: ^/api/v1/webhooks(/.*)?$
+    service: http_status:404
+  - hostname: agendoxa.onflowlabs.com
+    path: ^/api(/.*)?$
+    service: http://agendoxa-api:3001
+  - hostname: agendoxa.onflowlabs.com
+    service: http://agendoxa-web:3000
+  - service: http_status:404
