@@ -51,7 +51,11 @@ const runtimeEnv = {
   IDENTITY_PUBLIC_ORIGIN: origin,
 };
 const CATALOG = [
+  'bookings.cancel',
+  'bookings.correct_outcome',
   'bookings.create',
+  'bookings.record_outcome',
+  'bookings.reschedule',
   'catalog.manage',
   'schedule.view',
   'tenant.manage',

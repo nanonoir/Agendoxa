@@ -46,11 +46,14 @@ export function customersMockEnabled(): boolean {
   );
 }
 
+// `enabled` lets another demo gate a read it shares, such as the customer
+// search of the OPE-02 booking form under its own flag.
 function tenantPath(
   tenantId: string,
   endpoint: string,
+  enabled = customersMockEnabled(),
 ): `/api/v1/tenants/${string}` {
-  if (!customersMockEnabled()) throw new ApiHttpError(404, undefined);
+  if (!enabled) throw new ApiHttpError(404, undefined);
   if (!uuidSchema.safeParse(tenantId).success) {
     throw new ApiHttpError(404, undefined);
   }
@@ -77,8 +80,9 @@ async function requestTenantJson(
   tenantId: string,
   endpoint: string,
   init?: Omit<RequestInit, "credentials" | "redirect" | "cache">,
+  enabled?: boolean,
 ): Promise<unknown> {
-  const path = tenantPath(tenantId, endpoint);
+  const path = tenantPath(tenantId, endpoint, enabled);
   const options = requestOptions(init);
   if (isLegacyUnauthenticatedDemo()) {
     return requestJson(path, { ...options, cache: "no-store" });
@@ -140,17 +144,24 @@ export async function listCustomers(
     query,
     cursor,
     limit = 25,
+    enabled,
   }: {
     query?: string;
     cursor?: string;
     limit?: number;
+    enabled?: boolean;
   } = {},
 ): Promise<CustomerPage> {
   const params = new URLSearchParams();
   if (query) params.set("query", query);
   if (cursor) params.set("cursor", cursor);
   params.set("limit", String(limit));
-  const data = await requestTenantJson(tenantId, `/customers?${params}`);
+  const data = await requestTenantJson(
+    tenantId,
+    `/customers?${params}`,
+    undefined,
+    enabled,
+  );
   return customerPageSchema.parse(data);
 }
 

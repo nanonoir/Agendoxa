@@ -2,13 +2,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import { idempotencyKeySchema } from "@agendoxa/shared";
+import {
+  customerListQuerySchema,
+  idempotencyKeySchema,
+} from "@agendoxa/shared";
 import { bookingFailure } from "../src/lib/api/bookings-contract.mjs";
 import {
   attemptAfter,
   attemptFor,
   bookingBody,
   createFailureCopy,
+  CUSTOMER_SEARCH_HINT,
+  customerSearch,
+  fieldsCopy,
   slotStarts,
 } from "../src/app/crm/[tenantId]/bookings/new/booking-create.mjs";
 import { createMockBookings } from "./mock-bookings.mjs";
@@ -55,6 +61,54 @@ test("an incomplete form names the fields to fix", () => {
     bookingBody({ customerId: "", serviceId: "", resourceId: "", startAt: "" }),
     { ok: false, fields: ["customer", "serviceId", "startAt"] },
   );
+});
+
+const customers = read("customers.json");
+const fresh = (newCustomer) => ({
+  serviceId: anyResource.serviceId,
+  resourceId: "",
+  startAt: anyResource.startAt,
+  newCustomer,
+});
+
+test("a new customer sends a trimmed name and a phone only when given", () => {
+  assert.deepEqual(
+    bookingBody(fresh({ fullName: "  Juan Pérez ", phone: " " })),
+    {
+      ok: true,
+      body: {
+        ...anyResource,
+        customer: { newCustomer: { fullName: "Juan Pérez" } },
+      },
+    },
+  );
+  const phoned = bookingBody(
+    fresh({ fullName: "Juan Pérez", phone: " +5491122334455 " }),
+  );
+  assert.deepEqual(phoned.ok && phoned.body.customer, {
+    newCustomer: { fullName: "Juan Pérez", phone: "+5491122334455" },
+  });
+  assert.equal(phoned.ok && "customerId" in phoned.body.customer, false);
+});
+
+test("a new customer's empty name or invalid phone is named", () => {
+  const blank = bookingBody(fresh({ fullName: "   ", phone: "" }));
+  assert.deepEqual(blank, { ok: false, fields: ["fullName"] });
+  assert.match(fieldsCopy(blank.ok ? [] : blank.fields), /nombre/);
+  const phone = bookingBody(fresh({ fullName: "Juan", phone: "11 2233" }));
+  assert.deepEqual(phone, { ok: false, fields: ["phone"] });
+  assert.match(fieldsCopy(phone.ok ? [] : phone.fields), /E\.164/);
+  assert.match(fieldsCopy(["customer"]), /cliente/);
+});
+
+test("a registered phone offers the existing customer with a new key", () => {
+  const problem = customers.problems.phoneAlreadyRegistered;
+  const failure = bookingFailure(problem.status, problem);
+  const copy = createFailureCopy(failure);
+  assert.equal(copy.action, "use-existing");
+  assert.equal(copy.label, "Usar el cliente existente");
+  assert.match(copy.message, /teléfono/);
+  assert.equal(attemptAfter(attemptFor(null, anyResource), failure), null);
 });
 
 test("one key per intended booking, a new one for a changed request", () => {
@@ -165,4 +219,70 @@ test("against the mock, resource_busy retries with the same key", async (t) => {
   const created = await post(retry);
   assert.equal(created.status, 201);
   assert.equal(created.body.blockedException, true);
+});
+
+test("the customer search is checked before calling the API", () => {
+  assert.deepEqual(customerSearch("   "), { ok: true, query: undefined });
+  for (const text of ["a", " + ", "ñ"]) {
+    const result = customerSearch(text);
+    assert.equal(result.ok, false, text);
+    assert.match(result.message, /al menos 2 caracteres/);
+  }
+  assert.match(CUSTOMER_SEARCH_HINT, /al menos 2 caracteres/);
+  assert.match(CUSTOMER_SEARCH_HINT, /empezá con \+/);
+  const tooLong = customerSearch("a".repeat(101));
+  assert.equal(tooLong.ok, false);
+  assert.match(tooLong.message, /100 caracteres/);
+  for (const text of ["Lu", " +549 ", "a".repeat(100), "😀😀"]) {
+    const result = customerSearch(text);
+    assert.equal(result.ok, true, text);
+    assert.ok(
+      customerListQuerySchema.safeParse({ query: result.query }).success,
+    );
+  }
+  assert.deepEqual(customerSearch(" +549 "), { ok: true, query: "+549" });
+  // Counted in characters, like the contract: 1 emoji is 2 UTF-16 units.
+  assert.equal(customerSearch("😀").ok, false);
+});
+
+test("against the mock, a new customer's phone is unique", async (t) => {
+  const handle = createMockBookings();
+  const server = createServer((request, response) => handle(request, response));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/api/v1/tenants/${tenantId}/bookings`;
+  const post = async (newCustomer) => {
+    const built = bookingBody(fresh(newCustomer));
+    assert.ok(built.ok);
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": attemptFor(null, built.body).key,
+      },
+      body: JSON.stringify(built.body),
+    });
+    return { status: response.status, body: await response.json() };
+  };
+
+  const taken = await post({
+    fullName: "Otra",
+    phone: customers.customer.phone,
+  });
+  assert.equal(taken.status, 409);
+  assert.equal(
+    createFailureCopy(bookingFailure(409, taken.body)).action,
+    "use-existing",
+  );
+  const created = await post({ fullName: "Juan", phone: "+5491122334455" });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.booking.customer.fullName, "Juan");
+  assert.equal(
+    (await post({ fullName: "Juan B", phone: "+5491122334455" })).status,
+    409,
+  );
+  assert.equal(
+    (await post({ fullName: "Sin teléfono", phone: "" })).status,
+    201,
+  );
 });

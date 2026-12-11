@@ -43,54 +43,71 @@ export class CreateRemainderWalkIn {
     sourceBookingId: string,
     input: RemainderWalkInRequest,
   ): Promise<BookingDetail> {
-    await this.permissions.require(context, 'bookings.create');
-    const { tenantId, actor } = context;
-    return this.transactions.runInTenant(tenantId, async (scope) => {
-      await this.permissions.requireInScope(scope, context, 'bookings.create');
-      if (input.deposit !== undefined || input.depositException !== undefined) {
-        throw new BookingChangeError('deposit_required');
-      }
-
-      const startAt = new Date(input.startAt);
-      const fragment = await this.remainders.take(
-        scope,
-        tenantId,
-        sourceBookingId,
-        startAt,
-      );
-      const { customerId, restriction } = await this.customers.resolve(
-        scope,
-        tenantId,
-        input.customer,
-      );
-      const { bookingId, claim } = await this.crmBooking.createInScope(
-        scope,
-        context,
-        {
-          booking: {
-            customerId,
-            serviceId: input.serviceId,
-            resourceId: fragment.resourceId,
-            startAt,
-            attendeeName: input.attendeeName,
-            collectionModeSnapshot: await this.collectionMode(scope, tenantId),
-          },
-          customerRestriction: restriction,
-          acknowledgeBlockedCustomer: input.acknowledgeBlockedCustomer,
-        },
-        fragment.endAt,
-      );
-      await this.remainders.split(scope, {
-        tenantId,
-        bookingId: sourceBookingId,
-        fragment,
-        startAt: claim.startAt,
-        endAt: claim.endAt,
-        memberId: actor.membershipId,
-      });
-      return confirmedCrmBookingWithoutDepositSchema.parse(
-        await this.detail(scope, tenantId, bookingId),
-      );
+    await this.requireCreate(context);
+    return this.transactions.runInTenant(context.tenantId, async (scope) => {
+      await this.requireCreateInScope(scope, context);
+      return this.executeInScope(scope, context, sourceBookingId, input);
     });
+  }
+
+  requireCreate(context: TenantContext) {
+    return this.permissions.require(context, 'bookings.create');
+  }
+
+  requireCreateInScope(scope: TransactionScope, context: TenantContext) {
+    return this.permissions.requireInScope(scope, context, 'bookings.create');
+  }
+
+  async executeInScope(
+    scope: TransactionScope,
+    context: TenantContext,
+    sourceBookingId: string,
+    input: RemainderWalkInRequest,
+  ): Promise<BookingDetail> {
+    const { tenantId, actor } = context;
+    if (input.deposit !== undefined || input.depositException !== undefined) {
+      throw new BookingChangeError('deposit_required');
+    }
+
+    const startAt = new Date(input.startAt);
+    const fragment = await this.remainders.take(
+      scope,
+      tenantId,
+      sourceBookingId,
+      startAt,
+    );
+    const { customerId, restriction } = await this.customers.resolve(
+      scope,
+      tenantId,
+      input.customer,
+    );
+    const { bookingId, claim } = await this.crmBooking.createInScope(
+      scope,
+      context,
+      {
+        booking: {
+          customerId,
+          serviceId: input.serviceId,
+          resourceId: fragment.resourceId,
+          startAt,
+          attendeeName: input.attendeeName,
+          collectionModeSnapshot: await this.collectionMode(scope, tenantId),
+        },
+        customerRestriction: restriction,
+        acknowledgeBlockedCustomer: input.acknowledgeBlockedCustomer,
+      },
+      fragment.endAt,
+    );
+    await this.remainders.split(scope, {
+      tenantId,
+      bookingId: sourceBookingId,
+      fragment,
+      startAt: claim.startAt,
+      endAt: claim.endAt,
+      memberId: actor.membershipId,
+    });
+    return confirmedCrmBookingWithoutDepositSchema.parse(
+      await this.detail(scope, tenantId, bookingId),
+    );
   }
 }

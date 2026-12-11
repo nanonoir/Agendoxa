@@ -4,7 +4,11 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { StatusChip, statusLabel } from "@/components/status-chip";
-import { bookingsMockEnabled, listBookings } from "@/lib/api/bookings";
+import {
+  bookingsMockEnabled,
+  getBookingPermissions,
+  listBookings,
+} from "@/lib/api/bookings";
 import { formatCustomerName } from "../customers/customer-copy";
 import { toCalendarInstant } from "../settings/calendars/calendar-dates";
 import { BOOKINGS_TIMEZONE, bookingDay, bookingTimes } from "./booking-copy";
@@ -49,13 +53,18 @@ async function BookingsContent({ params, searchParams }: Props) {
   const base = `/crm/${tenantId}/bookings`;
   const firstPage = bookingsHref(base, filters);
   const clearHref = bookingsHref(base, { limit: filters.limit });
-  const result = invalidRange(filters)
-    ? null
-    : await listBookings(tenantId, {
-        ...filters,
-        from: midnight(filters.from),
-        to: midnight(filters.to),
-      });
+  const [result, permissions] = await Promise.all([
+    invalidRange(filters)
+      ? null
+      : listBookings(tenantId, {
+          ...filters,
+          from: midnight(filters.from),
+          to: midnight(filters.to),
+        }),
+    getBookingPermissions(tenantId),
+  ]);
+  // Usability only: the API checks bookings.create again (API-DM-08).
+  const canCreate = permissions.ok && permissions.value.canCreate;
 
   let body: React.ReactNode;
   if (!result) {
@@ -139,9 +148,14 @@ async function BookingsContent({ params, searchParams }: Props) {
   return (
     <>
       <SectionHeader title="Reservas" description={description} />
-      {/* TODO(OPE-02 PR 4): when /bookings/new exists, read
-          getBookingPermissions(tenantId) next to listBookings and, with
-          canCreate, render a "Nuevo turno" link to `${base}/new` here. */}
+      {canCreate ? (
+        <Link
+          href={`${base}/new`}
+          className="press inline-flex min-h-11 items-center self-start rounded-md bg-accent px-4 text-sm font-semibold text-background"
+        >
+          Nuevo turno
+        </Link>
+      ) : null}
       <div className="animate-enter space-y-4">
         <FilterForm filters={filters} base={base} clearHref={clearHref} />
         {body}

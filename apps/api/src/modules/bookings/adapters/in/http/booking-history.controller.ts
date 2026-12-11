@@ -28,7 +28,6 @@ export interface BookingHistoryRequestContext {
   resolve(request: Request, tenantId: string): Promise<TenantContext>;
 }
 
-// Register with real tenant context and permissions in IAM-02.
 @Controller('tenants/:tenantId/bookings/:bookingId/events')
 export class BookingHistoryController {
   constructor(

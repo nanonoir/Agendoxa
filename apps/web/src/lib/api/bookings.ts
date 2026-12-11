@@ -5,13 +5,20 @@ import {
   bookingEventListSchema,
   bookingPageSchema,
   createCrmBookingWithoutDepositRequestSchema,
+  customerListQuerySchema,
+  freeSlotListSchema,
+  freeSlotsQuerySchema,
   idempotencyKeySchema,
+  resourceListSchema,
+  serviceListSchema,
   tenantContextViewSchema,
   uuidSchema,
   type BookingDetail,
   type BookingEvent,
   type BookingPage,
   type CreateCrmBookingWithoutDepositRequest,
+  type CustomerSummary,
+  type FreeSlotsQuery,
   type TenantContextView,
 } from "@agendoxa/shared";
 import {
@@ -20,6 +27,7 @@ import {
   type BookingFailure,
   type BookingListInput,
 } from "./bookings-contract.mjs";
+import { listCustomers } from "./customers";
 import { ApiHttpError, ApiNetworkError, requestJson } from "./http-client";
 import { getTenantAccess, isLegacyUnauthenticatedDemo } from "./session";
 
@@ -67,15 +75,19 @@ async function run<T>(
       value: parse(await requestJson(path, options)),
     };
   } catch (cause) {
-    if (cause instanceof ApiHttpError)
-      return { ok: false, failure: bookingFailure(cause.status, cause.body) };
-    if (cause instanceof ApiNetworkError)
-      return {
-        ok: false,
-        failure: { kind: "unavailable", retryWithSameKey: true },
-      };
-    throw cause;
+    return failed(cause);
   }
+}
+
+function failed(cause: unknown): { ok: false; failure: BookingFailure } {
+  if (cause instanceof ApiHttpError)
+    return { ok: false, failure: bookingFailure(cause.status, cause.body) };
+  if (cause instanceof ApiNetworkError)
+    return {
+      ok: false,
+      failure: { kind: "unavailable", retryWithSameKey: true },
+    };
+  throw cause;
 }
 
 // Which booking actions to offer. Hiding one is usability only: the API
@@ -147,6 +159,56 @@ export function getBookingEvents(
     bookingPath(tenantId, bookingId, "/events"),
     (data) => bookingEventListSchema.parse(data).items,
   );
+}
+
+// Reads of the manual booking form (CON-02 §7.3, §7.5). The free slots never
+// reserve (BR-DISP-04): the create command checks the choice again.
+export const listBookableServices = (tenantId: string) =>
+  run(tenantPath(tenantId, "/services"), (data) =>
+    serviceListSchema.parse(data).items.filter(({ isActive }) => isActive),
+  );
+
+export const listServiceResources = (tenantId: string, serviceId: string) =>
+  run(
+    uuidSchema.safeParse(serviceId).success
+      ? tenantPath(tenantId, `/services/${serviceId}/resources`)
+      : undefined,
+    (data) => resourceListSchema.parse(data).items,
+  );
+
+export function listFreeSlots(tenantId: string, query: FreeSlotsQuery) {
+  const valid = freeSlotsQuerySchema.safeParse(query);
+  const search = valid.success
+    ? new URLSearchParams(
+        Object.entries(valid.data).filter(([, v]) => v !== undefined),
+      )
+    : undefined;
+  return run(
+    search ? tenantPath(tenantId, `/free-slots?${search}`) : undefined,
+    (data) => freeSlotListSchema.parse(data).items,
+  );
+}
+
+// The same customer search as OPE-04 (CON-02 §7.6), under this flag. It
+// forwards the session, unlike the other reads here (TD-08).
+export async function searchBookingCustomers(
+  tenantId: string,
+  query: string,
+): Promise<BookingResult<CustomerSummary[]>> {
+  // The form checks it first; an out-of-range search never reaches the API.
+  const trimmed = query.trim() || undefined;
+  if (!customerListQuerySchema.safeParse({ query: trimmed }).success)
+    return { ok: false, failure: { kind: "validation", errors: [] } };
+  try {
+    const page = await listCustomers(tenantId, {
+      query: trimmed,
+      limit: 10,
+      enabled: bookingsMockEnabled(),
+    });
+    return { ok: true, value: page.items };
+  } catch (cause) {
+    return failed(cause);
+  }
 }
 
 // Needs bookings.create (API-DM-08), which getBookingPermissions reports as

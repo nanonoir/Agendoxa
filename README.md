@@ -147,6 +147,18 @@ Con el mock levantado, agregá `OPE_01_MOCK_AGENDA=1` a `apps/web/.env.local` ju
 
 La pantalla llega en un PR posterior de OPE-01. El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92), y la integración con el backend depende de ese issue.
 
+##### Pruebas de navegador de la agenda (Playwright)
+
+Las pruebas de [`apps/web/e2e`](apps/web/e2e) inician sesión como Admin con la cuenta demo del mock y recorren la agenda en Chromium con dos tamaños: mobile (390×844) y desktop (1280×800). Playwright levanta `mock:api` (3101) y `next dev` (3210) con los flags que necesitan y los cierra al terminar; no usan `apps/web/.env.local`.
+
+```bash
+pnpm --filter @agendoxa/web exec playwright install chromium   # una vez por máquina y por versión de Playwright
+pnpm --filter @agendoxa/shared build                           # si falta packages/shared/dist
+pnpm --filter @agendoxa/web test:e2e
+```
+
+Antes de correrlas cerrá `mock:api` y `next dev` de `apps/web`: el web solo usa los mocks con `API_BASE_URL=http://127.0.0.1:3101`, y Next.js no permite dos `next dev` sobre el mismo proyecto. Si alguno sigue abierto, la corrida falla de inmediato en lugar de reutilizarlo. `pnpm test:e2e` desde la raíz corre por Turbo estas pruebas y las E2E de la API. Ante un fallo, la traza queda en `apps/web/test-results/` (`pnpm --filter @agendoxa/web exec playwright show-trace <ruta>`).
+
 #### Reservas con datos de prueba (OPE-02)
 
 Con el mock levantado, agregá `OPE_02_MOCK_BOOKINGS=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`. Sin el flag, el adaptador de reservas responde `not_found` sin llamar a la API.
@@ -156,9 +168,11 @@ Con el mock levantado, agregá `OPE_02_MOCK_BOOKINGS=1` a `apps/web/.env.local` 
 - Sin sesión, `/me` es el de la agenda (solo `schedule.view`). Con `ACC_01_MOCK_SESSION=1` y una sesión iniciada, los permisos vienen del rol en mock-session, como en la agenda.
 - `POST /bookings` exige `Idempotency-Key` y responde `201` con el `BookingDetail` y `Location`. La misma clave con el mismo cuerpo repite la respuesta guardada; con otro cuerpo, `409 idempotency_key_reused`. Con `resourceId: null` asigna el recurso que nombra el fixture. Para ofrecer el alta hace falta `bookings.create`: iniciá sesión como Admin (`uno@example.com` o `ana@example.com` en Barbería Centro). El mock no revisa permisos en el `POST`.
 - Problemas de la demo: la clienta `ff2bd4f9-a327-4d92-92b2-6f50d4d850a4` está bloqueada y responde `422 customer_blocked_requires_acknowledgement` hasta reenviar con `acknowledgeBlockedCustomer: true` y una clave nueva. Escribir `deposit_required`, `booking_lead_not_met`, `outside_open_hours` o `slot_unavailable` como nombre del asistente devuelve ese problema; `resource_busy` falla solo el primer intento, y reintentar con la misma clave crea la reserva. Un cliente, servicio o recurso desconocido responde `404`.
+- `customer` lleva `customerId` o `newCustomer` (`fullName` obligatorio y `phone` E.164 opcional), nunca los dos: juntos responden `400 validation`. `newCustomer` crea una ficha mínima con solo `bookings.create`. Un teléfono de los clientes del fixture de OPE-04 ([`customers.json`](packages/shared/fixtures/customers.json), por ejemplo `+5493794111222`) o de un cliente nuevo creado antes en el mock responde `409 phone_already_registered`, que se guarda para su clave, y no modifica esa ficha. En `mock:api` la ficha nueva (con el id de la reserva, el nombre y el teléfono si vino) entra al directorio del mock de clientes de OPE-04: el enlace del detalle del turno la abre, la búsqueda por nombre o teléfono la encuentra, y un teléfono creado por una vía responde `409` en la otra.
 - Para el formulario de turno manual, el mock también sirve `GET /free-slots`, `GET /services` y `GET /services/{serviceId}/resources` de ese tenant con el fixture de RES-02 [`free-slots.examples.json`](packages/shared/fixtures/free-slots.examples.json): solo hay horarios libres de «Corte» el 14/12/2026 (Martín y Lucas). Los horarios son fijos: una reserva creada en el mock no los ocupa.
+- `/crm/{tenantId}/bookings/new` da un turno manual a un cliente existente con esos datos (arranca en el 14/12/2026). Escribir los motivos de la demo como «Quién asiste» muestra cada error con su acción. «Cliente nuevo» da el turno con un cliente nuevo; con un teléfono ya registrado ofrece «Usar el cliente existente», que vuelve a la búsqueda con ese teléfono (con `OPE_04_MOCK_CUSTOMERS=1` la búsqueda lo encuentra, también si se creó desde un turno).
 
-Las pantallas llegan en PR posteriores de OPE-02. El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92).
+El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92).
 
 #### Servicios y recursos con datos de prueba (CFG-02)
 

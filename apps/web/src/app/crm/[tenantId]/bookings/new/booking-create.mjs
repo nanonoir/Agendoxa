@@ -2,31 +2,44 @@ import { createCrmBookingWithoutDepositRequestSchema } from "@agendoxa/shared";
 
 // Pure logic of the OPE-02 manual booking form (CON-02 §7.5), kept apart for
 // its tests: the request body, the Idempotency-Key of each attempt and what
-// the person can do about each failure. Only an existing customer for now.
-// TODO(OPE-02 PR 4b): `newCustomer` waits for the backend's answer on
-// creating a customer inside POST /bookings; add it here and in the form then.
+// the person can do about each failure.
 
 /**
  * @typedef {{
- *   customerId: string,
+ *   customerId?: string,
+ *   newCustomer?: { fullName: string, phone?: string },
  *   serviceId: string,
  *   resourceId: string,
  *   startAt: string,
  *   attendeeName?: string,
  *   acknowledgeBlockedCustomer?: boolean,
  * }} BookingFormInput
- * An empty `resourceId` means any professional: the API assigns one.
+ * An empty `resourceId` means any professional: the API assigns one. With
+ * `newCustomer` the API creates a minimal record (name, optional E.164 phone)
+ * under bookings.create alone; it and `customerId` are never sent together.
  */
 
 /**
  * The POST /bookings body, or the fields to fix. The CRM never sends a HOLD:
  * the API creates the booking directly, without a deposit in this form.
  * @param {BookingFormInput} input
+ * @returns {{ ok: true, body: import("@agendoxa/shared").CreateCrmBookingWithoutDepositRequest }
+ *   | { ok: false, fields: string[] }}
+ * A new customer's invalid name or phone is named `fullName` or `phone`.
  */
 export function bookingBody(input) {
   const attendeeName = input.attendeeName?.trim();
+  const fresh = input.newCustomer;
+  const phone = fresh?.phone?.trim();
   const parsed = createCrmBookingWithoutDepositRequestSchema.safeParse({
-    customer: { customerId: input.customerId },
+    customer: fresh
+      ? {
+          newCustomer: {
+            fullName: fresh.fullName.trim(),
+            ...(phone ? { phone } : {}),
+          },
+        }
+      : { customerId: input.customerId ?? "" },
     serviceId: input.serviceId,
     resourceId: input.resourceId || null,
     startAt: input.startAt,
@@ -36,8 +49,39 @@ export function bookingBody(input) {
       : {}),
   });
   if (parsed.success) return { ok: true, body: parsed.data };
-  const fields = parsed.error.issues.map(({ path }) => String(path[0]));
+  const fields = parsed.error.issues.map(({ path }) =>
+    String(path[0] === "customer" && fresh ? path.at(-1) : path[0]),
+  );
   return { ok: false, fields: [...new Set(fields)] };
+}
+
+export const CUSTOMER_SEARCH_HINT =
+  "Ingresá al menos 2 caracteres para buscar por nombre, o empezá con + para buscar por prefijo telefónico (ej. +5493794...).";
+
+/**
+ * The customer search to send, checked before calling the API with the rule
+ * of `customerListQuerySchema` (2–100 characters): an empty search lists the
+ * first customers, anything else out of range says why instead. The form
+ * always shows CUSTOMER_SEARCH_HINT, which explains the + phone prefix.
+ * @param {string} text
+ * @returns {{ ok: true, query: string | undefined }
+ *   | { ok: false, message: string }}
+ */
+export function customerSearch(text) {
+  const query = text.trim();
+  const length = Array.from(query).length;
+  if (length === 0) return { ok: true, query: undefined };
+  if (length < 2)
+    return {
+      ok: false,
+      message: "Escribí al menos 2 caracteres para buscar.",
+    };
+  if (length > 100)
+    return {
+      ok: false,
+      message: "La búsqueda no puede superar los 100 caracteres.",
+    };
+  return { ok: true, query };
 }
 
 /** @typedef {{ key: string, body: string }} Attempt */
@@ -87,8 +131,20 @@ export function slotStarts(items, resourceId) {
 }
 
 /**
+ * What to tell before sending, for the fields bookingBody names.
+ * @param {string[]} fields
+ */
+export function fieldsCopy(fields) {
+  if (fields.includes("fullName"))
+    return "Escribí el nombre del cliente nuevo.";
+  if (fields.includes("phone"))
+    return "Ingresá un teléfono en formato E.164 (por ejemplo, +5491122334455) o dejalo vacío.";
+  return "Elegí el cliente, el servicio y un horario libre.";
+}
+
+/**
  * @typedef {"acknowledge" | "pick-slot" | "pick-service" | "retry"
- *   | "fix" | "sign-in" | "reload" | "none"} FailureAction
+ *   | "use-existing" | "fix" | "sign-in" | "reload" | "none"} FailureAction
  */
 
 /** @type {Record<string, [string, FailureAction, string]>} */
@@ -123,6 +179,11 @@ const refusals = {
     "El negocio está procesando otro cambio. Reintentá: no se va a duplicar el turno.",
     "retry",
     "Reintentar",
+  ],
+  phone_already_registered: [
+    "Ese teléfono ya es de un cliente del negocio. Buscalo y dale el turno a esa ficha.",
+    "use-existing",
+    "Usar el cliente existente",
   ],
   idempotency_request_in_progress: [
     "Este turno todavía se está guardando. Esperá unos segundos y reintentá.",

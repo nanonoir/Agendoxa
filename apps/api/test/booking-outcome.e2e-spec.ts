@@ -15,6 +15,10 @@ import type { BookingOutcomeRepository } from '../src/modules/bookings/applicati
 import { BookingOutcomes } from '../src/modules/bookings/application/use-cases/booking-outcomes.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
 import {
+  HTTP_IDEMPOTENCY,
+  type IdempotentCommand,
+} from '../src/platform/http/idempotency/index.js';
+import {
   FakePermissionChecker,
   memberContext,
 } from './doubles/tenant-context.double.js';
@@ -34,7 +38,7 @@ const bookingId = detail.booking.id;
 const member = memberContext();
 const path = `/api/v1/tenants/${member.tenantId}/bookings/${bookingId}`;
 
-describe('test-only CRM outcome routes', () => {
+describe('CRM outcome HTTP contract', () => {
   let app: INestApplication<App>;
   let status: BookingStatus;
   let now: Date;
@@ -56,10 +60,16 @@ describe('test-only CRM outcome routes', () => {
       status = update.outcome;
     },
   );
-  const get = vi.fn(async () => {
-    expect(transactions.events.at(-1)?.type).toBe('commit');
-    return { ...detail, booking: { ...detail.booking, status } };
-  });
+  const get = vi.fn(
+    async (
+      _context: typeof member,
+      _bookingId: string,
+      scope: Parameters<BookingOutcomeRepository['lock']>[0],
+    ) => {
+      transactions.use(scope, 'booking outcome detail', member.tenantId);
+      return { ...detail, booking: { ...detail.booking, status } };
+    },
+  );
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
@@ -79,6 +89,22 @@ describe('test-only CRM outcome routes', () => {
           useValue: { resolve: async () => member },
         },
         { provide: BOOKING_OUTCOME_DETAIL, useValue: { get } },
+        {
+          provide: HTTP_IDEMPOTENCY,
+          useValue: {
+            async execute(command: IdempotentCommand) {
+              await command.authorize();
+              expect(command.request.key).toBe('booking-outcome-example');
+              return transactions.runInTenant(
+                command.context.tenantId,
+                async (scope) => {
+                  await command.authorizeInScope(scope);
+                  return command.run(scope);
+                },
+              );
+            },
+          },
+        },
       ],
     }).compile();
     app = moduleRef.createNestApplication();
@@ -101,7 +127,7 @@ describe('test-only CRM outcome routes', () => {
       .set('Idempotency-Key', 'booking-outcome-example')
       .send(body);
 
-  it('composes detail after each write and checks its own permission', async () => {
+  it('composes detail in each write transaction and checks its own permission', async () => {
     const record = await submit('outcome', { outcome: 'NO_SHOW' })
       .expect(200)
       .expect('Cache-Control', 'no-store');
@@ -178,8 +204,10 @@ describe('test-only CRM outcome routes', () => {
     expect(lock).not.toHaveBeenCalled();
   });
 
-  it('keeps both routes out of AppModule', async () => {
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+  it('keeps both routes disabled without runtime Identity configuration', async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule.register(null)],
+    })
       .overrideProvider(DATABASE_CONNECTION)
       .useValue({ close: async () => {} })
       .compile();
