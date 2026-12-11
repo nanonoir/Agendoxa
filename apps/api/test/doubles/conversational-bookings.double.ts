@@ -340,6 +340,12 @@ export class ConversationalBookingsDouble implements PendingOperationNotices {
           { ...this.key(customer, tool), operationId },
           new Date(),
         );
+        if (found.kind === 'operation_id_conflict') {
+          return {
+            kind: 'uncertain' as const,
+            inputFingerprint: 'operation_id_conflict',
+          };
+        }
         if (found.kind !== 'recorded') return found;
         const stored = found.result as
           ToolResult<unknown> | { result: ToolResult<unknown> };
@@ -517,6 +523,16 @@ export class ConversationalBookingsDouble implements PendingOperationNotices {
           identity.inputFingerprint,
           new Date(),
         );
+        // A reused operation id with other input is surfaced as a recorded
+        // outcome under a foreign fingerprint, which recovery refuses as
+        // operation_id_conflict.
+        if (found.kind === 'operation_id_conflict') {
+          return {
+            kind: 'recorded' as const,
+            inputFingerprint: 'operation_id_conflict',
+            outcome: undefined as never,
+          };
+        }
         return found.kind === 'recorded'
           ? {
               kind: 'recorded' as const,
