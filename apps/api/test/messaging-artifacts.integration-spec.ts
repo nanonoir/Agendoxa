@@ -421,8 +421,27 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
 
   it('recovers a draft written before a crash without running again or duplicating the reply', async () => {
     const batch = await seedBatch();
-    // Crash after the artifact write: nothing else was committed.
+    // Persist the state left by TX1, then by artifact preparation. A process
+    // loss here leaves no TX2 write or outbound attempt.
+    await transactions.runInTenant(batch.context.tenantId, async (scope) => {
+      const intake = new DrizzleMessagingIntakeRepository(database.db);
+      const { tenantId, conversationId } = batch.context;
+      const now = new Date();
+      await intake.findConversationForUpdate(scope, tenantId, conversationId);
+      await intake.updateBatchStatus(scope, tenantId, batch.batchId, {
+        status: 'RUNNING',
+        claimId: randomUUID(),
+        now,
+      });
+      await intake.updateConversationState(scope, tenantId, conversationId, {
+        activeBatchId: batch.batchId,
+        now,
+      });
+    });
     const draftId = await newStore().prepareDraft(batch, null);
+    await expect(batchRow(batch)).resolves.toMatchObject({ status: 'RUNNING' });
+    await reconcile().run();
+    await expect(batchRow(batch)).resolves.toMatchObject({ status: 'READY' });
     const runBatch = vi.fn();
     const { run, enqueueAiReplyInScope } = orchestrate({ runBatch });
     await expect(run(batch)).resolves.toMatchObject({
