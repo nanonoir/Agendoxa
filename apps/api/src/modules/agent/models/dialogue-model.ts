@@ -167,6 +167,7 @@ export class DialogueModel implements ModelPort {
     }
     return {
       kind: 'reply',
+      text: 'Para un turno nuevo, estas son las opciones disponibles:',
       offer: this.found.slice(0, MAX_OFFER).map(({ selection }) => selection),
     };
   }

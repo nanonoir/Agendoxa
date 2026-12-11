@@ -160,9 +160,15 @@ describe('dialogue model', () => {
     ).resolves.toEqual({ kind: 'reply', offer: [ELEVEN] });
   });
 
-  it.each([0, 1, undefined])(
-    'offers only discovered slots after a malformed retry for a customer without upcoming bookings (%s)',
-    async (upcomingCount) => {
+  it.each([
+    { upcomingCount: 0, canOffer: true },
+    { upcomingCount: 1, canOffer: false },
+    { upcomingCount: undefined, canOffer: false },
+    { upcomingCount: 0, canOffer: false, emptySearch: true },
+    { upcomingCount: 0, canOffer: false, manageable: [BOOKING] },
+  ])(
+    'offers only verified choices for a new booking after a malformed retry (%o)',
+    async ({ upcomingCount, canOffer, emptySearch, manageable }) => {
       const malformed = new ModelTransientFailure('malformed_output');
       const { ask, model, seen } = scripted(
         ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-12' }],
@@ -188,14 +194,23 @@ describe('dialogue model', () => {
       const response = ask(
         context({
           toolCalls: 1,
-          toolOutcome: found(TEN, ELEVEN),
+          toolOutcome: emptySearch ? found() : found(TEN, ELEVEN),
+          ...(manageable
+            ? {
+                booking: {
+                  ...emptyBookingMemory(),
+                  change: { manageable, pending: null },
+                },
+              }
+            : {}),
           ...(customer ? { customer } : {}),
         }),
         retry,
       );
-      if (upcomingCount === 0) {
+      if (canOffer) {
         await expect(response).resolves.toEqual({
           kind: 'reply',
+          text: 'Para un turno nuevo, estas son las opciones disponibles:',
           offer: [TEN, ELEVEN],
         });
       } else {
