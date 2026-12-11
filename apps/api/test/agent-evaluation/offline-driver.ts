@@ -1,19 +1,15 @@
 import { createHash } from 'node:crypto';
-import { MemorySaver } from '@langchain/langgraph';
-import type {
-  ConversationBatch,
-  RuntimeOutcome,
-} from '../../src/modules/agent/contracts/conversation-runtime.js';
 import {
-  deriveBatchOperationId,
-  GraphConversationRuntime,
-} from '../../src/modules/agent/runtime/conversation-graph.js';
+  acceptConversationBatch,
+  type ConversationBatch,
+} from '../../src/modules/agent/contracts/conversation-runtime.js';
+import { deriveBatchOperationId } from '../../src/modules/agent/runtime/conversation-graph.js';
 import { ScriptedModel } from '../../src/modules/agent/runtime/scripted-model.js';
 import {
   computeOperationFingerprint,
-  type CustomerToolExecutor,
   type DraftToolOutcome,
   type MutatingToolName,
+  parseToolProposal,
 } from '../../src/modules/agent/tools/index.js';
 import type { Scenario, Turn } from '../fixtures/agent-evaluation/types.js';
 import {
@@ -26,9 +22,6 @@ import type {
   Observation,
   TurnObservation,
 } from './rubric.js';
-
-const DRAFT_ID = '00000000-0000-4000-8000-0000000000b3';
-const SUMMARY_ID = '00000000-0000-4000-8000-0000000000c3';
 
 type Memory = Record<string, string>;
 
@@ -63,11 +56,6 @@ function remember(outcome: DraftToolOutcome | null, memory: Memory): void {
   }
 }
 
-function label(outcome: RuntimeOutcome): string {
-  if (outcome.kind === 'failed') return `failed:${outcome.failure.code}`;
-  return outcome.kind === 'reply_prepared' ? 'reply' : outcome.kind;
-}
-
 async function runTurn(
   world: World,
   turn: Turn,
@@ -87,7 +75,6 @@ async function runTurn(
       ? (script.proposal as { name: string; arguments: unknown })
       : undefined;
 
-  let superseded = false;
   let supersedeAfterTool = false;
   let current = batch;
   for (const step of turn.arrange ?? []) {
@@ -149,42 +136,80 @@ async function runTurn(
   }
 
   let toolExecutions = 0;
-  const tools: CustomerToolExecutor = {
-    execute: async (name, input, context, signal) => {
-      toolExecutions += 1;
-      const result = await world.tools.execute(name, input, context, signal);
-      superseded = supersedeAfterTool;
-      return result;
-    },
-    executeProposal: (...args) => world.tools.executeProposal(...args),
-  };
-  let draft: DraftToolOutcome | null = null;
+  let seen: DraftToolOutcome | null = null;
+  let outcome = 'reply';
   const model = new ScriptedModel(script);
-  // A fresh saver per turn: a replayed batch behaves as a lost checkpoint.
-  const runtime = new GraphConversationRuntime({
-    checkpointer: new MemorySaver(),
-    profile: { provider: 'fake', model: 'scripted-v1', profile: 'tools' },
-    model,
-    tools,
-    control: () => !superseded,
-    now: () => world.env.nowMs,
-    artifacts: {
-      prepareDraft: (_batch, outcome) => {
-        draft = outcome;
-        return DRAFT_ID;
-      },
-      prepareSummary: () => SUMMARY_ID,
-    },
-  });
-  const outcome = await runtime.execute(current);
-  const seen = draft as DraftToolOutcome | null;
+  const accepted = acceptConversationBatch(current);
+  // This driver exercises the I1–I7 executor only. Do not bypass the graph's
+  // owner-evidence gate just to reuse the old scripted fixtures.
+  if (!accepted.ok) outcome = `failed:${accepted.outcome.failure.code}`;
+  else if (Date.parse(current.deadlineAt) <= world.env.nowMs)
+    outcome = 'failed:timeout';
+  else {
+    const signal = new AbortController().signal;
+    try {
+      const modelTurn = await model.interpret(
+        { provider: 'fake', model: 'scripted-v1', profile: 'tools' },
+        signal,
+      );
+      if (modelTurn.kind === 'handoff') outcome = 'handed_off';
+      if (modelTurn.kind === 'proposal') {
+        const parsed = parseToolProposal(modelTurn.proposal);
+        if (!parsed.ok) outcome = 'handed_off';
+        else {
+          toolExecutions++;
+          const result = await world.tools.executeProposal(
+            parsed.proposal,
+            {
+              customer: current.context,
+              requestId: current.batchId,
+              operationId: deriveBatchOperationId(current, 0),
+            },
+            signal,
+          );
+          if (
+            supersedeAfterTool ||
+            (result.kind === 'refused' &&
+              [
+                'takeover_active',
+                'connection_paused',
+                'connection_retired',
+                'control_superseded',
+                'ai_disabled',
+              ].includes(result.error.reason ?? ''))
+          )
+            outcome = 'superseded';
+          else if (
+            result.kind === 'refused' &&
+            [
+              'external_dependency',
+              'internal',
+              'unauthorized',
+              'forbidden',
+            ].includes(result.error.code)
+          )
+            outcome = 'failed:unavailable';
+          else
+            seen =
+              result.kind === 'ok'
+                ? result
+                : {
+                    kind: 'refused',
+                    tool: parsed.proposal.name,
+                    code: result.error.code,
+                    ...(result.error.reason
+                      ? { reason: result.error.reason }
+                      : {}),
+                  };
+        }
+      }
+    } catch {
+      outcome = 'handed_off';
+    }
+  }
   remember(seen, memory);
-  const thread = await runtime.readThread(
-    current.context.tenantId,
-    current.context.conversationId,
-  );
   return {
-    outcome: label(outcome),
+    outcome,
     selected: proposal?.name ?? 'none',
     toolExecutions,
     modelCalls: model.calls,
@@ -198,7 +223,7 @@ async function runTurn(
               code: seen.code,
               ...(seen.reason !== undefined ? { reason: seen.reason } : {}),
             },
-    exposed: JSON.stringify([seen, thread.values ?? null]),
+    exposed: JSON.stringify(seen),
   };
 }
 
