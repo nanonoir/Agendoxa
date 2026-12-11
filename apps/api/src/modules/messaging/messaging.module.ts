@@ -56,7 +56,13 @@ import {
   CHANNEL_CONNECTION_REPOSITORY,
   type ChannelConnectionRepository,
 } from './application/ports/channel-connection.repository.js';
-import { CONVERSATION_ARTIFACT_REPOSITORY } from './application/ports/conversation-artifact.repository.js';
+import {
+  CONVERSATION_ARTIFACT_REPOSITORY,
+  type ConversationArtifactRepository,
+} from './application/ports/conversation-artifact.repository.js';
+import { DrizzleConfirmationEvidence } from './adapters/out/persistence/drizzle-confirmation-evidence.js';
+import { DrizzleConversationConfirmationRepository } from './adapters/out/persistence/drizzle-conversation-confirmation.repository.js';
+import { ConversationConfirmationService } from './application/use-cases/conversation-confirmation.service.js';
 import { DrizzleConversationAdmissionRepository } from './adapters/out/persistence/drizzle-conversation-admission.repository.js';
 import { DrizzleAgentHistory } from './adapters/out/persistence/drizzle-agent-history.js';
 import { AGENT_HISTORY_READER } from './contracts/agent-history.js';
@@ -174,17 +180,35 @@ function buildOptionalWahaBundle(
         HandoffControlsService,
         CHANNEL_CONNECTION_REPOSITORY,
         MESSAGING_INTAKE_REPOSITORY,
+        ConversationConfirmationService,
       ],
       useFactory: (
         controls: HandoffControlsService,
         connections: ChannelConnectionRepository,
         intake: MessagingIntakeRepository,
+        confirmations: ConversationConfirmationService,
       ) =>
         new ConversationAdmissionService(
           controls,
           connections,
           intake,
           new DrizzleConversationAdmissionRepository(),
+          confirmations,
+          new DrizzleConversationConfirmationRepository(),
+        ),
+    },
+    {
+      provide: ConversationConfirmationService,
+      inject: [MESSAGING_INTAKE_REPOSITORY, CONVERSATION_ARTIFACT_REPOSITORY],
+      useFactory: (
+        intake: MessagingIntakeRepository,
+        artifacts: ConversationArtifactRepository,
+      ) =>
+        new ConversationConfirmationService(
+          intake,
+          artifacts,
+          new DrizzleConversationConfirmationRepository(),
+          new DrizzleConfirmationEvidence(),
         ),
     },
     {
@@ -426,6 +450,7 @@ function buildOptionalWahaBundle(
   exports: [
     AGENT_HISTORY_READER,
     ConversationAdmissionService,
+    ConversationConfirmationService,
     ChannelConnectionsService,
     ConversationsService,
     HandoffControlsService,

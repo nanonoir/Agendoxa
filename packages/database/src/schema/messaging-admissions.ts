@@ -12,6 +12,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { customers } from './customers.js';
 import { conversationBatches } from './messaging.js';
+import { conversationConfirmations } from './messaging-confirmations.js';
 
 /**
  * Conversational mutations admitted by Messaging (AGT-02 Q3), separate from the
@@ -31,6 +32,10 @@ export const conversationAdmissions = pgTable(
     batchId: uuid('batch_id').notNull(),
     sourceMessageIds: jsonb('source_message_ids').$type<string[]>().notNull(),
     controlRevision: text('control_revision').notNull(),
+    /** Public identity of the admission, stable across replay. */
+    admissionId: uuid('admission_id').notNull().defaultRandom(),
+    /** The customer confirmation this admission consumed; none for a hold. */
+    confirmationId: uuid('confirmation_id'),
     admittedAt: timestamp('admitted_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -47,6 +52,26 @@ export const conversationAdmissions = pgTable(
       t.command,
       t.inputFingerprint,
     ),
+    unique('conversation_admissions_operation_key').on(
+      t.tenantId,
+      t.operationId,
+    ),
+    unique('conversation_admissions_admission_key').on(
+      t.tenantId,
+      t.admissionId,
+    ),
+    unique('conversation_admissions_confirmation_key').on(
+      t.tenantId,
+      t.confirmationId,
+    ),
+    foreignKey({
+      name: 'conversation_admissions_confirmation_fk',
+      columns: [t.tenantId, t.confirmationId],
+      foreignColumns: [
+        conversationConfirmations.tenantId,
+        conversationConfirmations.confirmationId,
+      ],
+    }).onDelete('restrict'),
     foreignKey({
       name: 'conversation_admissions_batch_same_conv_fk',
       columns: [t.tenantId, t.conversationId, t.batchId],
@@ -61,10 +86,10 @@ export const conversationAdmissions = pgTable(
       columns: [t.tenantId, t.requesterId],
       foreignColumns: [customers.tenantId, customers.id],
     }).onDelete('restrict'),
-    // Widen only together with the persisted proof the other commands require.
+    // Every command but a hold is admitted only against a consumed confirmation.
     check(
       'conversation_admissions_command_without_proof',
-      sql`${t.command} = 'createHold'`,
+      sql`(${t.command} = 'createHold' AND ${t.confirmationId} IS NULL) OR (${t.command} IN ('confirmHoldWithoutDeposit', 'cancelOwnBooking', 'rescheduleOwnBooking') AND ${t.confirmationId} IS NOT NULL)`,
     ),
     check(
       'conversation_admissions_sources_nonempty',

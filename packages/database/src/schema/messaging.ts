@@ -492,6 +492,12 @@ export const conversationArtifacts = pgTable(
       .defaultNow(),
   },
   (t) => [
+    unique('conversation_artifacts_tenant_conv_batch_id_key').on(
+      t.tenantId,
+      t.conversationId,
+      t.batchId,
+      t.id,
+    ),
     unique('conversation_artifacts_attempt_key').on(
       t.tenantId,
       t.conversationId,

@@ -31,8 +31,26 @@ export {
 export { ConversationAdmissionService } from './application/use-cases/conversation-admission.service.js';
 export type {
   ConversationAdmission,
+  ConversationAdmissionRefusal,
   ConversationAdmissionRequest,
 } from './contracts/conversation-admission.js';
+export { ConversationConfirmationService } from './application/use-cases/conversation-confirmation.service.js';
+export type {
+  BindConfirmationPresentationInput,
+  ConfirmationAction,
+  ConfirmationCommand,
+  ConfirmationReplyRefusal,
+  ConfirmationReplyRequest,
+  ConfirmationVerification,
+  ConfirmationVerificationRefusal,
+  ConfirmationVerificationRequest,
+  IssueConfirmationInput,
+  VerifyOfferShownInput,
+} from './contracts/confirmation-reply.js';
+export {
+  classifyExplicitConsent,
+  type ExplicitConsent,
+} from './domain/explicit-consent.js';
 export * from './application/ports/channel-connection.repository.js';
 export * from './application/ports/conversations-query.repository.js';
 export * from './application/ports/customer-identity.port.js';

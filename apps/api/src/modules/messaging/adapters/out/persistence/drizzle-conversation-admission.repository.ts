@@ -8,7 +8,27 @@ import type {
   ConversationAdmissionKey,
   ConversationAdmissionRecord,
   ConversationAdmissionRepository,
+  NewConversationAdmission,
 } from '../../../application/ports/conversation-admission.repository.js';
+
+function mapAdmission(
+  row: typeof conversationAdmissions.$inferSelect,
+): ConversationAdmissionRecord {
+  return {
+    tenantId: row.tenantId,
+    requesterId: row.requesterId,
+    command: row.command as ConversationAdmissionRecord['command'],
+    operationId: row.operationId,
+    connectionId: row.connectionId,
+    conversationId: row.conversationId,
+    batchId: row.batchId,
+    sourceMessageIds: row.sourceMessageIds,
+    controlRevision: row.controlRevision,
+    inputFingerprint: row.inputFingerprint,
+    confirmationId: row.confirmationId,
+    admissionId: row.admissionId,
+  };
+}
 
 export class DrizzleConversationAdmissionRepository implements ConversationAdmissionRepository {
   async findByKey(
@@ -21,30 +41,16 @@ export class DrizzleConversationAdmissionRepository implements ConversationAdmis
       .where(
         and(
           eq(conversationAdmissions.tenantId, key.tenantId),
-          eq(conversationAdmissions.requesterId, key.requesterId),
-          eq(conversationAdmissions.command, key.command),
           eq(conversationAdmissions.operationId, key.operationId),
         ),
       )
       .limit(1);
-    if (!row) return null;
-    return {
-      tenantId: row.tenantId,
-      requesterId: row.requesterId,
-      command: key.command,
-      operationId: row.operationId,
-      connectionId: row.connectionId,
-      conversationId: row.conversationId,
-      batchId: row.batchId,
-      sourceMessageIds: row.sourceMessageIds,
-      controlRevision: row.controlRevision,
-      inputFingerprint: row.inputFingerprint,
-    };
+    return row ? mapAdmission(row) : null;
   }
 
   async hasIntent(
     scope: TransactionScope,
-    record: ConversationAdmissionRecord,
+    record: NewConversationAdmission,
   ): Promise<boolean> {
     const rows = await tenantTransactionOf(scope, record.tenantId)
       .select({ operationId: conversationAdmissions.operationId })
@@ -64,7 +70,7 @@ export class DrizzleConversationAdmissionRepository implements ConversationAdmis
 
   async areBatchCustomerMessages(
     scope: TransactionScope,
-    record: ConversationAdmissionRecord,
+    record: NewConversationAdmission,
   ): Promise<boolean> {
     const rows = await tenantTransactionOf(scope, record.tenantId)
       .select({ id: messages.id })
@@ -85,13 +91,15 @@ export class DrizzleConversationAdmissionRepository implements ConversationAdmis
 
   async insert(
     scope: TransactionScope,
-    record: ConversationAdmissionRecord,
-  ): Promise<void> {
-    await tenantTransactionOf(scope, record.tenantId)
+    record: NewConversationAdmission,
+  ): Promise<ConversationAdmissionRecord> {
+    const [row] = await tenantTransactionOf(scope, record.tenantId)
       .insert(conversationAdmissions)
       .values({
         ...record,
         sourceMessageIds: [...record.sourceMessageIds],
-      });
+      })
+      .returning();
+    return mapAdmission(row!);
   }
 }
