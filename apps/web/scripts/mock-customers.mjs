@@ -172,10 +172,17 @@ async function createCustomer(request, response, entries) {
   const { fullName, phone = null } = parsed.data;
   if (phoneTaken(entries, phone))
     return sendProblem(response, "phoneAlreadyRegistered");
+  return send(
+    response,
+    201,
+    addCustomer(entries, randomUUID(), fullName, phone),
+  );
+}
 
+function addCustomer(entries, id, fullName, phone) {
   const customer = customerDetailSchema.parse({
     ...fixture.blockedCustomer,
-    id: randomUUID(),
+    id,
     fullName,
     phone,
     currentRestriction: null,
@@ -187,9 +194,20 @@ async function createCustomer(request, response, entries) {
     },
     createdAt: new Date().toISOString(),
   });
-  entries.set(customer.id, { customer, history: [] });
-  return send(response, 201, customer);
+  entries.set(id, { customer, history: [] });
+  return customer;
 }
+
+// Lets another mock (OPE-02 `newCustomer`) share this directory: its phones
+// answer 409 there, and the records it creates are read and searched here.
+export const customerDirectory = {
+  phoneTaken: (tenantId, phone) =>
+    phoneTaken(tenants.get(tenantId) ?? new Map(), phone),
+  add(tenantId, { id, fullName, phone = null }) {
+    const entries = tenants.get(tenantId);
+    if (entries) addCustomer(entries, id, fullName, phone);
+  },
+};
 
 function phoneTaken(entries, phone) {
   return (

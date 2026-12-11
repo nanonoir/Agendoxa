@@ -27,6 +27,8 @@ const { responses, createRequests, createResponses, problems } = fixture;
 // A `newCustomer` needs only bookings.create and gets a minimal record (name,
 // optional phone). A phone of an OPE-04 fixture customer, or of one created
 // here, answers 409 phone_already_registered and leaves that record as is.
+// With a customer directory (OPE-04 mock), its phones also answer 409 and
+// each new record is added to it under the booking's customer id.
 const customers = read("customers.json");
 const phoneAlreadyRegistered = customers.problems.phoneAlreadyRegistered;
 const customerPhones = [
@@ -236,11 +238,15 @@ async function readJson(request) {
 }
 
 function createBooking(state, tenantId, input, retried) {
-  const { records, phones } = state;
+  const { records, phones, directory } = state;
   const known = [...records.values()].map(({ detail }) => detail.booking);
   const find = (pick, id) => known.find((booking) => pick(booking).id === id);
   const fresh = "newCustomer" in input.customer && input.customer.newCustomer;
-  if (fresh && fresh.phone && phones.has(fresh.phone))
+  if (
+    fresh &&
+    fresh.phone &&
+    (phones.has(fresh.phone) || directory?.phoneTaken(tenantId, fresh.phone))
+  )
     return { status: 409, body: phoneAlreadyRegistered };
   const customer = fresh
     ? { id: randomUUID(), fullName: fresh.fullName }
@@ -287,6 +293,7 @@ function createBooking(state, tenantId, input, retried) {
   });
   const { id } = detail.booking;
   if (fresh && fresh.phone) phones.add(fresh.phone);
+  if (fresh) directory?.add(tenantId, { ...customer, phone: fresh.phone });
   records.set(id, {
     detail,
     events: [
@@ -343,8 +350,9 @@ async function postBooking(state, request, tenantId) {
   return result;
 }
 
-export function createMockBookings() {
+export function createMockBookings(directory) {
   const state = {
+    directory,
     records: seed(),
     keys: new Map(),
     busy: new Set(),
@@ -381,5 +389,3 @@ export function createMockBookings() {
     );
   };
 }
-
-export const handleMockBookings = createMockBookings();
