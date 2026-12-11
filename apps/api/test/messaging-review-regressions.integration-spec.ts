@@ -394,7 +394,7 @@ describe.skipIf(!runIntegration)(
         .from(conversationBatches)
         .where(eq(conversationBatches.id, batchId));
       expect(batchRow?.status).toBe('COMPLETED');
-      expect(batchRow?.draftText).toContain('recibimos tu mensaje');
+      expect(batchRow?.draftText).toBe('Hola, ¿en qué te puedo ayudar?');
 
       const [convRow] = await dbConn.db
         .select()

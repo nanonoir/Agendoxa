@@ -19,7 +19,11 @@ import type {
   ConversationRuntimePort,
   RuntimeOutcome,
 } from '../../modules/agent/conversation-runtime.js';
-import type { ArtifactProducer } from '../../modules/agent/runtime/conversation-graph.js';
+import type {
+  ArtifactProducer,
+  SummaryCause,
+} from '../../modules/agent/runtime/conversation-graph.js';
+import { scriptedAgentReply } from './scripted-agent-reply.js';
 import { batchFingerprint } from '../../modules/agent/runtime/runtime-state.js';
 import type { DraftToolOutcome } from '../../modules/agent/tools/index.js';
 import type {
@@ -85,18 +89,12 @@ export class MessagingArtifactStore
     batch: ConversationBatch,
     toolOutcome: DraftToolOutcome | null,
   ): Promise<string | null> {
-    return this.store(
-      batch,
-      'REPLY_DRAFT',
-      toolOutcome?.kind === 'ok'
-        ? `Consulta procesada para ${toolOutcome.tool}.`
-        : `Hola, recibimos tu mensaje (${batch.messageIds.length}). Un asistente te responderá a la brevedad.`,
-    );
+    return this.store(batch, 'REPLY_DRAFT', scriptedAgentReply(toolOutcome));
   }
 
   prepareSummary(
     batch: ConversationBatch,
-    cause: 'invalid_response',
+    cause: SummaryCause,
   ): Promise<string | null> {
     return this.store(
       batch,

@@ -15,7 +15,10 @@ import {
   ConversationRuntimeFacade,
   type ConversationRuntimePort,
 } from '../../modules/agent/index.js';
-import { GraphConversationRuntime } from '../../modules/agent/runtime/conversation-graph.js';
+import {
+  GraphConversationRuntime,
+  type ConversationControlScope,
+} from '../../modules/agent/runtime/conversation-graph.js';
 import { DurableConversationRuntime } from '../../modules/agent/runtime/durable-conversation-runtime.js';
 import {
   CUSTOMER_AUTHORITY_RESOLVER,
@@ -42,11 +45,13 @@ import {
 } from '../../modules/catalog/contracts/public-regular-hours.js';
 import { CatalogModule } from '../../modules/catalog/index.js';
 import {
+  AGENT_HISTORY_READER,
   CONVERSATION_ARTIFACT_REPOSITORY,
   HandoffControlsService,
   MESSAGING_INTAKE_REPOSITORY,
   MessagingModule,
   OutboundDispatchService,
+  type AgentHistoryReader,
   type ConversationArtifactRepository,
   type MessagingIntakeRepository,
 } from '../../modules/messaging/index.js';
@@ -58,6 +63,10 @@ import {
   TENANT_DIRECTORY,
   type TenantDirectory,
 } from '../../modules/tenants/contracts/tenant-directory.js';
+import {
+  TENANT_TIMEZONE_READER,
+  type TenantTimezoneReader,
+} from '../../modules/tenants/contracts/tenant-timezone-reader.js';
 import { TenantsModule } from '../../modules/tenants/index.js';
 import {
   SCHEDULER_PORT,
@@ -80,6 +89,8 @@ import {
   type DraftTextResolver,
 } from './conversation-orchestration.service.js';
 import { MessagingAuthorityAdapter } from './messaging-authority.adapter.js';
+import { createAgentHistoryLoader } from './agent-history-loader.js';
+import { resolvePendingAgentBatch } from './resolve-pending-agent-batch.js';
 
 export const CONVERSATION_RUNTIME_PORT = Symbol('CONVERSATION_RUNTIME_PORT');
 export const CUSTOMER_TOOL_EXECUTOR = Symbol('CUSTOMER_TOOL_EXECUTOR');
@@ -96,12 +107,35 @@ interface RuntimeHandle extends OnModuleDestroy {
 function buildWiredRuntimeHandle(
   tools: CustomerToolExecutor,
   artifacts: MessagingArtifactStore,
+  controls: HandoffControlsService,
+  transactions: TransactionRunner,
+  historyReader: AgentHistoryReader,
+  directory: TenantDirectory,
+  timezones: TenantTimezoneReader,
+  intake: MessagingIntakeRepository,
 ): RuntimeHandle {
   const profile = {
     provider: process.env.AGENT_PROVIDER ?? 'fake',
     model: process.env.AGENT_MODEL ?? 'scripted-v1',
     profile: process.env.AGENT_PROFILE ?? 'direct',
   };
+  const control = async (scope: ConversationControlScope): Promise<boolean> => {
+    const verdict = await controls.resolveConversationAuthority(scope);
+    if (verdict.kind === 'unavailable')
+      throw new Error('Messaging runtime control unavailable');
+    // Ambiguity is checked independently when dispatching the reply.
+    return verdict.kind === 'authorized';
+  };
+  // The only configured model here remains ScriptedModel. Bound its input
+  // conservatively by serialized UTF-8 bytes; real model adapters must count
+  // history with their qualified tokenizer/format before becoming eligible.
+  const history = createAgentHistoryLoader(
+    transactions,
+    historyReader,
+    (messages) => Buffer.byteLength(JSON.stringify(messages), 'utf8'),
+    directory,
+    timezones,
+  );
   const checkpointUrl = process.env.AGENT_CHECKPOINT_DATABASE_URL?.trim();
 
   if (checkpointUrl) {
@@ -110,7 +144,13 @@ function buildWiredRuntimeHandle(
       profile,
       tools,
       artifacts,
-      control: () => true,
+      control,
+      history,
+      resolvePendingBatch: resolvePendingAgentBatch(
+        transactions,
+        intake,
+        artifacts,
+      ),
     });
     return {
       facade: new ConversationRuntimeFacade(durable),
@@ -125,6 +165,8 @@ function buildWiredRuntimeHandle(
     profile,
     tools,
     artifacts,
+    control,
+    history,
   });
   return {
     facade: new ConversationRuntimeFacade(graph),
@@ -199,11 +241,36 @@ function buildWiredRuntimeHandle(
     },
     {
       provide: MESSAGING_DURABLE_RUNTIME_HANDLE,
-      inject: [CUSTOMER_TOOL_EXECUTOR, MESSAGING_ARTIFACT_STORE],
+      inject: [
+        CUSTOMER_TOOL_EXECUTOR,
+        MESSAGING_ARTIFACT_STORE,
+        HandoffControlsService,
+        TRANSACTION_RUNNER,
+        AGENT_HISTORY_READER,
+        TENANT_DIRECTORY,
+        TENANT_TIMEZONE_READER,
+        MESSAGING_INTAKE_REPOSITORY,
+      ],
       useFactory: (
         tools: CustomerToolExecutor,
         artifacts: MessagingArtifactStore,
-      ) => buildWiredRuntimeHandle(tools, artifacts),
+        controls: HandoffControlsService,
+        transactions: TransactionRunner,
+        historyReader: AgentHistoryReader,
+        directory: TenantDirectory,
+        timezones: TenantTimezoneReader,
+        intake: MessagingIntakeRepository,
+      ) =>
+        buildWiredRuntimeHandle(
+          tools,
+          artifacts,
+          controls,
+          transactions,
+          historyReader,
+          directory,
+          timezones,
+          intake,
+        ),
     },
     {
       provide: CONVERSATION_RUNTIME_PORT,

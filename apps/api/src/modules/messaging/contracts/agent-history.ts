@@ -14,3 +14,13 @@ export interface AgentHistoryMessage {
   readonly text: string | null;
   readonly currentBatch: boolean;
 }
+
+export interface AgentHistoryReader {
+  readInScope(
+    scope: TransactionScope,
+    input: AgentHistoryQuery,
+  ): Promise<readonly AgentHistoryMessage[] | null>;
+}
+import type { TransactionScope } from '../../../platform/transactions/transaction-runner.js';
+
+export const AGENT_HISTORY_READER = Symbol('AGENT_HISTORY_READER');

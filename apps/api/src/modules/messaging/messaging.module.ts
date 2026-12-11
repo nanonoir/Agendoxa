@@ -58,6 +58,8 @@ import {
 } from './application/ports/channel-connection.repository.js';
 import { CONVERSATION_ARTIFACT_REPOSITORY } from './application/ports/conversation-artifact.repository.js';
 import { DrizzleConversationAdmissionRepository } from './adapters/out/persistence/drizzle-conversation-admission.repository.js';
+import { DrizzleAgentHistory } from './adapters/out/persistence/drizzle-agent-history.js';
+import { AGENT_HISTORY_READER } from './contracts/agent-history.js';
 import {
   CONVERSATIONS_QUERY_REPOSITORY,
   type ConversationsQueryRepository,
@@ -165,6 +167,7 @@ function buildOptionalWahaBundle(
     WahaWebhookController,
   ],
   providers: [
+    { provide: AGENT_HISTORY_READER, useClass: DrizzleAgentHistory },
     {
       provide: ConversationAdmissionService,
       inject: [
@@ -421,6 +424,7 @@ function buildOptionalWahaBundle(
     },
   ],
   exports: [
+    AGENT_HISTORY_READER,
     ConversationAdmissionService,
     ChannelConnectionsService,
     ConversationsService,
