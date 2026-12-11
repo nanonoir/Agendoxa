@@ -48,3 +48,46 @@ export interface BookingOperationStore {
     expiresAt: Date,
   ): Promise<void>;
 }
+
+export const BOOKING_OPERATION_STORE = Symbol('BOOKING_OPERATION_STORE');
+
+export interface BookingOperationAdmission {
+  readonly admissionId: string;
+  readonly inputFingerprint: string;
+}
+
+export type AdmittedOperationObservation =
+  BookingOperationObservation | { readonly kind: 'operation_id_conflict' };
+
+export interface AdmittedBookingOperationStore {
+  reserveAdmitted(
+    scope: TransactionScope,
+    key: BookingOperationKey,
+    admission: BookingOperationAdmission,
+    now: Date,
+  ): Promise<
+    | Exclude<AdmittedOperationObservation, { kind: 'none' }>
+    | { kind: 'reserved' }
+  >;
+  lookupAdmitted(
+    scope: TransactionScope,
+    key: BookingOperationKey,
+    admission: BookingOperationAdmission,
+    now: Date,
+  ): Promise<AdmittedOperationObservation>;
+  /** Confirmation, cancellation and reschedule successes require a notice fact. */
+  recordAdmitted(
+    scope: TransactionScope,
+    key: BookingOperationKey,
+    admission: BookingOperationAdmission,
+    result: { readonly kind: 'ok' | 'refused' },
+    expiresAt: Date,
+    notice?: { readonly bookingId: string; readonly confirmedAt: Date },
+  ): Promise<void>;
+  expireResults(
+    scope: TransactionScope,
+    tenantId: string,
+    now: Date,
+    limit: number,
+  ): Promise<number>;
+}
