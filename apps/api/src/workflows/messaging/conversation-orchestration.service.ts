@@ -21,16 +21,21 @@ import type {
 } from '../../modules/agent/conversation-runtime.js';
 import type {
   ArtifactProducer,
+  ReplyDraft,
   SummaryCause,
 } from '../../modules/agent/runtime/conversation-graph.js';
-import { scriptedAgentReply } from './scripted-agent-reply.js';
+import { handoffOf, HANDOFFS, writeCustomerReply } from './customer-reply.js';
 import { batchFingerprint } from '../../modules/agent/runtime/runtime-state.js';
-import type { DraftToolOutcome } from '../../modules/agent/tools/index.js';
+import type {
+  DraftToolOutcome,
+  SlotSelection,
+} from '../../modules/agent/tools/index.js';
 import type {
   ConversationArtifactKind,
   ConversationArtifactRepository,
 } from '../../modules/messaging/application/ports/conversation-artifact.repository.js';
 import type { MessagingIntakeRepository } from '../../modules/messaging/application/ports/messaging-intake.repository.js';
+import type { ConversationConfirmationService } from '../../modules/messaging/application/use-cases/conversation-confirmation.service.js';
 import type { HandoffControlsService } from '../../modules/messaging/application/use-cases/handoff-controls.service.js';
 import type { OutboundDispatchService } from '../../modules/messaging/application/use-cases/outbound-dispatch.service.js';
 import {
@@ -40,7 +45,11 @@ import {
   type SchedulerPort,
 } from '../../platform/jobs/index.js';
 import type { PgBossWorkerService } from '../../platform/jobs/pg-boss-worker.service.js';
-import type { TransactionRunner } from '../../platform/transactions/transaction-runner.js';
+import type {
+  TransactionRunner,
+  TransactionScope,
+} from '../../platform/transactions/transaction-runner.js';
+import type { OperationNoticeConnector } from '../notifications/operation-notice-connector.js';
 
 export const DRAFT_TEXT_RESOLVER = Symbol('DRAFT_TEXT_RESOLVER');
 
@@ -83,24 +92,50 @@ export class MessagingArtifactStore
   constructor(
     private readonly transactions: TransactionRunner,
     private readonly artifacts: ConversationArtifactRepository,
+    private readonly confirmations: Pick<
+      ConversationConfirmationService,
+      'bindPresentationInScope'
+    >,
   ) {}
 
-  prepareDraft(
+  async prepareDraft(
     batch: ConversationBatch,
     toolOutcome: DraftToolOutcome | null,
-  ): Promise<string | null> {
-    return this.store(batch, 'REPLY_DRAFT', scriptedAgentReply(toolOutcome));
+    draft?: ReplyDraft,
+  ): Promise<{ id: string; offeredSlots: readonly SlotSelection[] } | null> {
+    const { text, offeredSlots } = writeCustomerReply(toolOutcome, draft);
+    const content = text.trim();
+    const confirmationId =
+      toolOutcome?.kind === 'ok' &&
+      (toolOutcome.tool === 'prepareCustomerAction' ||
+        toolOutcome.tool === 'createHold')
+        ? toolOutcome.value.confirmationId
+        : null;
+    const id = await this.store(
+      batch,
+      'REPLY_DRAFT',
+      content,
+      async (scope, artifactId) => {
+        // Unbound, a later "si" proves nothing and changes nothing.
+        if (confirmationId)
+          await this.confirmations.bindPresentationInScope(scope, {
+            tenantId: batch.context.tenantId,
+            conversationId: batch.context.conversationId,
+            batchId: batch.batchId,
+            confirmationId,
+            artifactId,
+            presentedText: content,
+          });
+      },
+    );
+    return id ? { id, offeredSlots } : null;
   }
 
   prepareSummary(
     batch: ConversationBatch,
     cause: SummaryCause,
   ): Promise<string | null> {
-    return this.store(
-      batch,
-      'HANDOFF_SUMMARY',
-      `Derivación automática solicitada (${cause}) para lote ${batch.batchId}.`,
-    );
+    return this.store(batch, 'HANDOFF_SUMMARY', HANDOFFS[cause].summary);
   }
 
   async recoverOutcome(
@@ -135,21 +170,27 @@ export class MessagingArtifactStore
     batch: ConversationBatch,
     kind: ConversationArtifactKind,
     content: string,
+    bind?: (scope: TransactionScope, artifactId: string) => Promise<void>,
   ): Promise<string | null> {
     const fingerprint = batchFingerprint(batch);
-    const stored = await this.transactions.runInTenant(
+    return this.transactions.runInTenant(
       batch.context.tenantId,
-      (scope) =>
-        this.artifacts.insertIfAbsent(scope, {
+      async (scope) => {
+        const stored = await this.artifacts.insertIfAbsent(scope, {
           ...artifactAttempt(batch),
           kind,
           batchFingerprint: fingerprint,
           content,
-        }),
+        });
+        if (
+          stored.content !== content ||
+          stored.batchFingerprint !== fingerprint
+        )
+          return null;
+        await bind?.(scope, stored.id);
+        return stored.id;
+      },
     );
-    return stored.content === content && stored.batchFingerprint === fingerprint
-      ? stored.id
-      : null;
   }
 
   private async read(
@@ -182,6 +223,11 @@ export class ConversationOrchestrationService implements OnModuleInit {
     private readonly outbound: OutboundDispatchService,
     private readonly controls: HandoffControlsService,
     private readonly draftResolver: DraftTextResolver,
+    private readonly confirmations: Pick<
+      ConversationConfirmationService,
+      'bindDispatchInScope'
+    >,
+    private readonly notices: Pick<OperationNoticeConnector, 'projectPending'>,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -415,7 +461,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
           // Enqueue outbound AI reply atomically inside TX2; TX1 of
           // OutboundDispatchService will recheck all 5 independent controls and
           // PERMANENTLY SUPPRESS if takeover/ambiguity/pause/AI-off intervened.
-          await this.outbound.enqueueAiReplyInScope(scope, {
+          const dispatch = await this.outbound.enqueueAiReplyInScope(scope, {
             tenantId: action.tenantId,
             connectionId: claimed.runtimeBatch.context.connectionId,
             conversationId: claimed.runtimeBatch.context.conversationId,
@@ -424,6 +470,12 @@ export class ConversationOrchestrationService implements OnModuleInit {
             text: artifactText,
             authorizationRevision: claimed.authorizationRevision,
             now: doneNow,
+          });
+          await this.confirmations.bindDispatchInScope(scope, {
+            tenantId: action.tenantId,
+            conversationId: claimed.runtimeBatch.context.conversationId,
+            batchId: claimed.runtimeBatch.batchId,
+            dispatchId: dispatch.id,
           });
         }
       } else if (outcome.kind === 'handed_off') {
@@ -437,12 +489,25 @@ export class ConversationOrchestrationService implements OnModuleInit {
             now: doneNow,
           },
         );
+        const handoff = handoffOf(artifactText ?? '');
         await this.controls.escalateToHumanInScope(scope, {
           tenantId: action.tenantId,
           connectionId: claimed.runtimeBatch.context.connectionId,
           conversationId: claimed.runtimeBatch.context.conversationId,
-          reason: 'UNRESOLVED',
+          reason: handoff.reason,
           summary: artifactText ?? '',
+          now: doneNow,
+        });
+        // Authorized at the revision of this very escalation: any later
+        // intervention by a person suppresses it at dispatch.
+        await this.outbound.enqueueAiReplyInScope(scope, {
+          tenantId: action.tenantId,
+          connectionId: claimed.runtimeBatch.context.connectionId,
+          conversationId: claimed.runtimeBatch.context.conversationId,
+          batchId: claimed.runtimeBatch.batchId,
+          recipientExternalId: claimed.recipientExternalId,
+          text: handoff.closing,
+          authorizationRevision: `rev-${conversation.controlRevision + 1}`,
           now: doneNow,
         });
       } else if (outcome.kind === 'superseded') {
@@ -487,6 +552,10 @@ export class ConversationOrchestrationService implements OnModuleInit {
         );
       }
     });
+
+    // After commit and whatever the outcome: a command may have committed in a
+    // run that failed later, or in the one this attempt recovered.
+    await this.notices.projectPending(action.tenantId);
 
     return outcome;
   }

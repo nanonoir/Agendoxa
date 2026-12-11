@@ -5,6 +5,7 @@
 // - `MessagingAuthorityAdapter` -> `CentralizedCustomerToolExecutor` (AGT-02)
 // - the four owner-backed read ports (I8); mutation ports stay unwired
 // - `MessagingArtifactStore` (`ArtifactProducer` + `DraftTextResolver`)
+// - the model, budget and gates selected by `readAgentModelConfig`
 // - `DurableConversationRuntime` when `AGENT_CHECKPOINT_DATABASE_URL` is configured,
 //   or `GraphConversationRuntime` with `MemorySaver` in local dev/test.
 
@@ -15,9 +16,21 @@ import {
   ConversationRuntimeFacade,
   type ConversationRuntimePort,
 } from '../../modules/agent/index.js';
+import { AgentBudgetService } from '../../modules/agent/budget/agent-budget.service.js';
+import { DrizzleAgentBudgetRepository } from '../../modules/agent/budget/drizzle-agent-budget.repository.js';
+import type { ConversationBatch } from '../../modules/agent/contracts/conversation-runtime.js';
+import {
+  readAgentModelConfig,
+  type AgentModelConfig,
+} from '../../modules/agent/models/agent-model-config.js';
+import { createModelForRun } from '../../modules/agent/models/agent-model.factory.js';
+import { countHistoryTokens } from '../../modules/agent/models/history-tokens.js';
+import type { ModelPort } from '../../modules/agent/runtime/model-port.js';
 import {
   GraphConversationRuntime,
+  type BookingEvidence,
   type ConversationControlScope,
+  type HistoryLoader,
 } from '../../modules/agent/runtime/conversation-graph.js';
 import { DurableConversationRuntime } from '../../modules/agent/runtime/durable-conversation-runtime.js';
 import {
@@ -31,6 +44,10 @@ import {
   type AvailabilityReader,
 } from '../../modules/bookings/contracts/availability-reader.js';
 import {
+  CUSTOMER_BOOKING_PROFILE_READER,
+  type CustomerBookingProfileReader,
+} from '../../modules/bookings/contracts/customer-booking-profile.js';
+import {
   OWN_BOOKINGS_READER,
   type OwnBookingsReader,
 } from '../../modules/bookings/contracts/own-bookings.js';
@@ -40,13 +57,23 @@ import {
   type ActiveServicesReader,
 } from '../../modules/catalog/contracts/active-services-reader.js';
 import {
+  BOOKING_CATALOG_NAMES_READER,
+  type BookingCatalogNamesReader,
+} from '../../modules/catalog/contracts/booking-catalog-names-reader.js';
+import {
   PUBLIC_REGULAR_HOURS_SOURCE,
   type PublicRegularHoursSource,
 } from '../../modules/catalog/contracts/public-regular-hours.js';
 import { CatalogModule } from '../../modules/catalog/index.js';
 import {
+  CUSTOMER_PROFILE_READER,
+  type CustomerProfileReader,
+} from '../../modules/customers/contracts/customer-profile-reader.js';
+import { CustomersModule } from '../../modules/customers/customers.module.js';
+import {
   AGENT_HISTORY_READER,
   CONVERSATION_ARTIFACT_REPOSITORY,
+  ConversationConfirmationService,
   HandoffControlsService,
   MESSAGING_INTAKE_REPOSITORY,
   MessagingModule,
@@ -90,11 +117,19 @@ import {
 } from './conversation-orchestration.service.js';
 import { MessagingAuthorityAdapter } from './messaging-authority.adapter.js';
 import { createAgentHistoryLoader } from './agent-history-loader.js';
+import { createBookingEvidence } from './booking-evidence.js';
+import { OperationNoticeConnector } from '../notifications/operation-notice-connector.js';
+import { OperationNoticesModule } from '../notifications/operation-notices.module.js';
 import { resolvePendingAgentBatch } from './resolve-pending-agent-batch.js';
 
 export const CONVERSATION_RUNTIME_PORT = Symbol('CONVERSATION_RUNTIME_PORT');
 export const CUSTOMER_TOOL_EXECUTOR = Symbol('CUSTOMER_TOOL_EXECUTOR');
 const AGENT_LIVE_READ_PORTS = Symbol('AGENT_LIVE_READ_PORTS');
+export const AGENT_MODEL_FOR_RUN = Symbol('AGENT_MODEL_FOR_RUN');
+const AGENT_MODEL_CONFIG = Symbol('AGENT_MODEL_CONFIG');
+const AGENT_HISTORY_LOADER = Symbol('AGENT_HISTORY_LOADER');
+const AGENT_BOOKING_EVIDENCE = Symbol('AGENT_BOOKING_EVIDENCE');
+type ModelForRun = (batch: ConversationBatch) => ModelPort;
 const MESSAGING_ARTIFACT_STORE = Symbol('MESSAGING_ARTIFACT_STORE');
 const MESSAGING_DURABLE_RUNTIME_HANDLE = Symbol(
   'MESSAGING_DURABLE_RUNTIME_HANDLE',
@@ -104,21 +139,20 @@ interface RuntimeHandle extends OnModuleDestroy {
   readonly facade: ConversationRuntimePort;
 }
 
-function buildWiredRuntimeHandle(
-  tools: CustomerToolExecutor,
-  artifacts: MessagingArtifactStore,
-  controls: HandoffControlsService,
-  transactions: TransactionRunner,
-  historyReader: AgentHistoryReader,
-  directory: TenantDirectory,
-  timezones: TenantTimezoneReader,
-  intake: MessagingIntakeRepository,
-): RuntimeHandle {
-  const profile = {
-    provider: process.env.AGENT_PROVIDER ?? 'fake',
-    model: process.env.AGENT_MODEL ?? 'scripted-v1',
-    profile: process.env.AGENT_PROFILE ?? 'direct',
-  };
+interface RuntimeParts {
+  readonly tools: CustomerToolExecutor;
+  readonly artifacts: MessagingArtifactStore;
+  readonly controls: HandoffControlsService;
+  readonly transactions: TransactionRunner;
+  readonly intake: MessagingIntakeRepository;
+  readonly history: HistoryLoader;
+  readonly bookingEvidence: BookingEvidence;
+  readonly modelForRun: ModelForRun;
+  readonly config: AgentModelConfig;
+}
+
+function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
+  const { controls, transactions, intake, artifacts, config } = parts;
   const control = async (scope: ConversationControlScope): Promise<boolean> => {
     const verdict = await controls.resolveConversationAuthority(scope);
     if (verdict.kind === 'unavailable')
@@ -126,26 +160,23 @@ function buildWiredRuntimeHandle(
     // Ambiguity is checked independently when dispatching the reply.
     return verdict.kind === 'authorized';
   };
-  // The only configured model here remains ScriptedModel. Bound its input
-  // conservatively by serialized UTF-8 bytes; real model adapters must count
-  // history with their qualified tokenizer/format before becoming eligible.
-  const history = createAgentHistoryLoader(
-    transactions,
-    historyReader,
-    (messages) => Buffer.byteLength(JSON.stringify(messages), 'utf8'),
-    directory,
-    timezones,
-  );
+  const options = {
+    profile: config.profile,
+    modelForRun: parts.modelForRun,
+    maxToolCalls: config.maxToolCalls,
+    budgetMs: config.timeoutMs,
+    tools: parts.tools,
+    artifacts,
+    control,
+    history: parts.history,
+    bookingEvidence: parts.bookingEvidence,
+  };
   const checkpointUrl = process.env.AGENT_CHECKPOINT_DATABASE_URL?.trim();
 
   if (checkpointUrl) {
     const durable = new DurableConversationRuntime({
+      ...options,
       connectionString: checkpointUrl,
-      profile,
-      tools,
-      artifacts,
-      control,
-      history,
       resolvePendingBatch: resolvePendingAgentBatch(
         transactions,
         intake,
@@ -161,12 +192,8 @@ function buildWiredRuntimeHandle(
   }
 
   const graph = new GraphConversationRuntime({
+    ...options,
     checkpointer: new MemorySaver(),
-    profile,
-    tools,
-    artifacts,
-    control,
-    history,
   });
   return {
     facade: new ConversationRuntimeFacade(graph),
@@ -182,6 +209,8 @@ function buildWiredRuntimeHandle(
     TenantsModule,
     CatalogModule,
     BookingsModule,
+    CustomersModule,
+    OperationNoticesModule,
     MessagingModule,
     AgentModule,
   ],
@@ -223,11 +252,16 @@ function buildWiredRuntimeHandle(
     },
     {
       provide: MESSAGING_ARTIFACT_STORE,
-      inject: [TRANSACTION_RUNNER, CONVERSATION_ARTIFACT_REPOSITORY],
+      inject: [
+        TRANSACTION_RUNNER,
+        CONVERSATION_ARTIFACT_REPOSITORY,
+        ConversationConfirmationService,
+      ],
       useFactory: (
         transactions: TransactionRunner,
         artifacts: ConversationArtifactRepository,
-      ) => new MessagingArtifactStore(transactions, artifacts),
+        confirmations: ConversationConfirmationService,
+      ) => new MessagingArtifactStore(transactions, artifacts, confirmations),
     },
     {
       provide: DRAFT_TEXT_RESOLVER,
@@ -239,6 +273,68 @@ function buildWiredRuntimeHandle(
       useFactory: (controls: HandoffControlsService) =>
         new MessagingAuthorityAdapter(controls),
     },
+    { provide: AGENT_MODEL_CONFIG, useFactory: () => readAgentModelConfig() },
+    {
+      provide: AGENT_MODEL_FOR_RUN,
+      inject: [AGENT_MODEL_CONFIG, TRANSACTION_RUNNER],
+      useFactory: (
+        config: AgentModelConfig,
+        transactions: TransactionRunner,
+      ): ModelForRun =>
+        createModelForRun({
+          config,
+          budget: new AgentBudgetService(
+            transactions,
+            new DrizzleAgentBudgetRepository(),
+            undefined,
+            config.budget,
+          ),
+        }),
+    },
+    {
+      provide: AGENT_HISTORY_LOADER,
+      inject: [
+        TRANSACTION_RUNNER,
+        AGENT_HISTORY_READER,
+        TENANT_DIRECTORY,
+        TENANT_TIMEZONE_READER,
+        HandoffControlsService,
+        ACTIVE_SERVICES_READER,
+        BOOKING_CATALOG_NAMES_READER,
+        CUSTOMER_PROFILE_READER,
+        CUSTOMER_BOOKING_PROFILE_READER,
+      ],
+      useFactory: (
+        transactions: TransactionRunner,
+        history: AgentHistoryReader,
+        directory: TenantDirectory,
+        timezones: TenantTimezoneReader,
+        controls: HandoffControlsService,
+        services: ActiveServicesReader,
+        catalogNames: BookingCatalogNamesReader,
+        customers: CustomerProfileReader,
+        customerBookings: CustomerBookingProfileReader,
+      ) =>
+        createAgentHistoryLoader(
+          {
+            transactions,
+            history,
+            directory,
+            timezones,
+            controls,
+            services,
+            catalogNames,
+            customers,
+            customerBookings,
+          },
+          countHistoryTokens,
+        ),
+    },
+    {
+      provide: AGENT_BOOKING_EVIDENCE,
+      inject: [TRANSACTION_RUNNER, ConversationConfirmationService],
+      useFactory: createBookingEvidence,
+    },
     {
       provide: MESSAGING_DURABLE_RUNTIME_HANDLE,
       inject: [
@@ -246,31 +342,34 @@ function buildWiredRuntimeHandle(
         MESSAGING_ARTIFACT_STORE,
         HandoffControlsService,
         TRANSACTION_RUNNER,
-        AGENT_HISTORY_READER,
-        TENANT_DIRECTORY,
-        TENANT_TIMEZONE_READER,
         MESSAGING_INTAKE_REPOSITORY,
+        AGENT_HISTORY_LOADER,
+        AGENT_BOOKING_EVIDENCE,
+        AGENT_MODEL_FOR_RUN,
+        AGENT_MODEL_CONFIG,
       ],
       useFactory: (
         tools: CustomerToolExecutor,
         artifacts: MessagingArtifactStore,
         controls: HandoffControlsService,
         transactions: TransactionRunner,
-        historyReader: AgentHistoryReader,
-        directory: TenantDirectory,
-        timezones: TenantTimezoneReader,
         intake: MessagingIntakeRepository,
+        history: HistoryLoader,
+        bookingEvidence: BookingEvidence,
+        modelForRun: ModelForRun,
+        config: AgentModelConfig,
       ) =>
-        buildWiredRuntimeHandle(
+        buildWiredRuntimeHandle({
           tools,
           artifacts,
           controls,
           transactions,
-          historyReader,
-          directory,
-          timezones,
           intake,
-        ),
+          history,
+          bookingEvidence,
+          modelForRun,
+          config,
+        }),
     },
     {
       provide: CONVERSATION_RUNTIME_PORT,
@@ -288,6 +387,8 @@ function buildWiredRuntimeHandle(
         OutboundDispatchService,
         HandoffControlsService,
         DRAFT_TEXT_RESOLVER,
+        ConversationConfirmationService,
+        OperationNoticeConnector,
       ],
       useFactory: (
         worker: PgBossWorkerService | null,
@@ -298,6 +399,8 @@ function buildWiredRuntimeHandle(
         outbound: OutboundDispatchService,
         controls: HandoffControlsService,
         draftResolver: DraftTextResolver,
+        confirmations: ConversationConfirmationService,
+        notices: OperationNoticeConnector,
       ) =>
         new ConversationOrchestrationService(
           worker,
@@ -308,6 +411,8 @@ function buildWiredRuntimeHandle(
           outbound,
           controls,
           draftResolver,
+          confirmations,
+          notices,
         ),
     },
   ],

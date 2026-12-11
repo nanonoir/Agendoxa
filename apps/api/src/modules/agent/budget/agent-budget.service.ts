@@ -92,7 +92,20 @@ export class AgentBudgetService {
     private readonly transactions: TransactionRunner,
     private readonly repository: AgentBudgetRepository,
     private readonly now: () => Date = () => new Date(),
-  ) {}
+    private readonly limits: {
+      readonly limitMicroUsd: number;
+      readonly alertMicroUsd: number;
+    } = {
+      limitMicroUsd: AGENT_MONTHLY_LIMIT_MICRO_USD,
+      alertMicroUsd: AGENT_MONTHLY_ALERT_MICRO_USD,
+    },
+  ) {
+    if (
+      limits.limitMicroUsd > AGENT_MONTHLY_LIMIT_MICRO_USD ||
+      limits.alertMicroUsd > limits.limitMicroUsd
+    )
+      throw new Error('Agent budget above the approved limit');
+  }
 
   async reserve(
     tenantId: string,
@@ -137,8 +150,8 @@ export class AgentBudgetService {
       const ledger = await this.ledger(scope, tenantId, month);
       const committed = ledger.reservedMicroUsd + ledger.settledMicroUsd;
       if (
-        committed >= AGENT_MONTHLY_LIMIT_MICRO_USD ||
-        committed + amount > AGENT_MONTHLY_LIMIT_MICRO_USD
+        committed >= this.limits.limitMicroUsd ||
+        committed + amount > this.limits.limitMicroUsd
       ) {
         ledger.rejectedAttempts += 1;
         await this.repository.saveMonth(scope, ledger);
@@ -382,7 +395,7 @@ export class AgentBudgetService {
     if (
       ledger.alertedAt ||
       ledger.reservedMicroUsd + ledger.settledMicroUsd <
-        AGENT_MONTHLY_ALERT_MICRO_USD
+        this.limits.alertMicroUsd
     ) {
       return false;
     }
