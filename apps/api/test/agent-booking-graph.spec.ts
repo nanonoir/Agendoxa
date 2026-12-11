@@ -359,7 +359,8 @@ it('keeps an uncertain operation and admits no further command', async () => {
     },
   };
   const lost = await turn(confirm, 'confirmation');
-  expect(lost.outcome).toEqual(unavailable);
+  // BR-AGT-06: a broken tool ends with a person, not with silence.
+  expect(lost.outcome).toMatchObject({ kind: 'handed_off' });
   const operationId = env.calls.at(-1)?.operationId;
   const later = await turn([search, hold]);
   expect(later.values.booking).toMatchObject({
