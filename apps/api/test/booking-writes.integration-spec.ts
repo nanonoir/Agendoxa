@@ -65,6 +65,14 @@ import {
   OWN_BOOKINGS_READER,
   type OwnBookingsReader,
 } from '../src/modules/bookings/contracts/own-bookings.js';
+import {
+  CUSTOMER_BOOKING_PROFILE_READER,
+  type CustomerBookingProfileReader,
+} from '../src/modules/bookings/contracts/customer-booking-profile.js';
+import {
+  CUSTOMER_PROFILE_READER,
+  type CustomerProfileReader,
+} from '../src/modules/customers/contracts/customer-profile-reader.js';
 import { DrizzleCatalogAdminRepository } from '../src/modules/catalog/adapters/out/persistence/drizzle-catalog-admin-repository.js';
 import {
   CatalogAdminService,
@@ -2844,6 +2852,237 @@ describe('prepared CRM booking writes on PostgreSQL', () => {
         closedAt: closedAt ? new Date(closedAt) : null,
       });
     }
+
+    describe('customer profile reads', () => {
+      const profile = () =>
+        moduleRef!.get<CustomerBookingProfileReader>(
+          CUSTOMER_BOOKING_PROFILE_READER,
+        );
+      const customer = () =>
+        moduleRef!.get<CustomerProfileReader>(CUSTOMER_PROFILE_READER);
+      const input = ({ context, booking }: Fixture) => ({
+        tenantId: context.tenantId,
+        customerId: booking.customerId,
+      });
+      const visited = '2020-06-10T18:00:00.000Z';
+      const newer = '2020-06-10T19:00:00.000Z';
+      const closed = '2020-06-10T20:00:00.000Z';
+
+      async function visit(
+        data: Fixture,
+        suffix: string,
+        start: string,
+        attendeeName?: string,
+      ) {
+        const id = bookingId(suffix);
+        await insertBooking(data, id, 'COMPLETED', {
+          attendeeName,
+          blockedException: true,
+        });
+        await insertClaim(data, id, start, closed);
+      }
+
+      async function secondPair(data: Fixture, active = true) {
+        const serviceId = randomUUID();
+        const resourceId = randomUUID();
+        await db.insert(services).values({
+          id: serviceId,
+          tenantId: data.context.tenantId,
+          name: 'Court session',
+          duration: 30,
+          price: '7500.00',
+          isActive: active,
+        });
+        await db.insert(resources).values({
+          id: resourceId,
+          tenantId: data.context.tenantId,
+          name: 'Court',
+          kind: 'PHYSICAL',
+          isActive: active,
+        });
+        return { ...data, booking: { ...data.booking, serviceId, resourceId } };
+      }
+
+      it('reads only the tenant customer name and registration time', async () => {
+        const own = await fixture();
+        const other = await fixture();
+        const createdAt = new Date('2019-04-02T14:12:10.123Z');
+        await db
+          .update(customers)
+          .set({ phone: '+5491100000921', createdAt })
+          .where(eq(customers.id, own.booking.customerId));
+        await db
+          .update(customers)
+          .set({ phone: '+5491100000921' })
+          .where(eq(customers.id, other.booking.customerId));
+
+        expect(await customer().readCustomerProfile(input(own))).toEqual({
+          fullName: 'Customer',
+          createdAt: createdAt.toISOString(),
+        });
+        expect(
+          await customer().readCustomerProfile({
+            ...input(other),
+            customerId: own.booking.customerId,
+          }),
+        ).toBeNull();
+      });
+
+      it('counts only completed visits of the verified customer and keeps guest bookings upcoming', async () => {
+        const own = await fixture();
+        const other = await fixture();
+        const local = await fixture();
+        const localCustomerId = randomUUID();
+        await db.insert(customers).values({
+          id: localCustomerId,
+          tenantId: own.context.tenantId,
+          fullName: 'Other local customer',
+        });
+        await visit(own, '80', visited);
+        await visit(own, '81', newer, 'Past guest');
+        await visit(other, '82', newer);
+        await visit(
+          { ...own, booking: { ...own.booking, customerId: localCustomerId } },
+          '83',
+          newer,
+        );
+        const noShow = bookingId('84');
+        await insertBooking(own, noShow, 'NO_SHOW');
+        await insertClaim(own, noShow, newer, closed);
+        const guest = bookingId('85');
+        await insertBooking(own, guest, 'CONFIRMED', {
+          attendeeName: 'Future guest',
+          attendeePhone: '+5491100000922',
+          blockedException: true,
+        });
+        await insertClaim(own, guest, at);
+        const foreignUpcoming = bookingId('86');
+        await insertBooking(other, foreignUpcoming, 'CONFIRMED');
+        await insertClaim(other, foreignUpcoming, at);
+
+        expect(await profile().readCustomerBookingProfile(input(own))).toEqual({
+          completedCount: 1,
+          lastVisitAt: visited,
+          mostFrequentService: { id: own.booking.serviceId, name: 'Haircut' },
+          mostFrequentResource: {
+            id: own.booking.resourceId,
+            name: 'Chair',
+            kind: 'PROFESSIONAL',
+          },
+          upcomingBookings: [
+            {
+              id: guest,
+              serviceName: 'Haircut',
+              resourceName: 'Chair',
+              startAt: at,
+              endAt: '2031-06-10T18:30:00.000Z',
+              attendeeName: 'Future guest',
+              status: 'CONFIRMED',
+            },
+          ],
+        });
+
+        const empty = {
+          completedCount: 0,
+          lastVisitAt: null,
+          mostFrequentService: null,
+          mostFrequentResource: null,
+          upcomingBookings: [],
+        };
+        expect(
+          await profile().readCustomerBookingProfile(input(local)),
+        ).toEqual(empty);
+        expect(
+          await profile().readCustomerBookingProfile({
+            ...input(other),
+            customerId: own.booking.customerId,
+          }),
+        ).toEqual(empty);
+      });
+
+      it('applies active general scope and explicitly restricted scope to both reads', async () => {
+        const own = await fixture();
+        const inactive = await secondPair(own, false);
+        await visit(own, '87', visited);
+        await visit(inactive, '88', newer);
+        const outside = bookingId('89');
+        await insertBooking(inactive, outside, 'CONFIRMED');
+        await insertClaim(inactive, outside, at);
+
+        const general = await profile().readCustomerBookingProfile(input(own));
+        expect(general).toMatchObject({
+          completedCount: 1,
+          lastVisitAt: visited,
+          upcomingBookings: [],
+        });
+        const restricted = await profile().readCustomerBookingProfile({
+          ...input(own),
+          resourceIds: [inactive.booking.resourceId],
+        });
+        expect(restricted).toMatchObject({
+          completedCount: 1,
+          lastVisitAt: newer,
+          mostFrequentResource: {
+            id: inactive.booking.resourceId,
+            name: 'Court',
+            kind: 'PHYSICAL',
+          },
+          upcomingBookings: [{ id: outside }],
+        });
+        expect(
+          await profile().readCustomerBookingProfile({
+            ...input(own),
+            resourceIds: [],
+          }),
+        ).toEqual({
+          completedCount: 0,
+          lastVisitAt: null,
+          mostFrequentService: null,
+          mostFrequentResource: null,
+          upcomingBookings: [],
+        });
+      });
+
+      it('breaks equal frequencies by latest visit time and then by UUID', async () => {
+        const own = await fixture();
+        const court = await secondPair(own);
+        await visit(own, '93', visited);
+        await visit(court, '94', newer);
+
+        const latest = await profile().readCustomerBookingProfile(input(own));
+        expect(latest).toMatchObject({
+          completedCount: 2,
+          lastVisitAt: newer,
+          mostFrequentService: { id: court.booking.serviceId },
+          mostFrequentResource: {
+            id: court.booking.resourceId,
+            kind: 'PHYSICAL',
+          },
+        });
+
+        await visit(own, '95', newer);
+        await visit(court, '96', visited);
+        const tied = await profile().readCustomerBookingProfile(input(own));
+        expect(tied).toMatchObject({
+          completedCount: 4,
+          lastVisitAt: newer,
+          mostFrequentService: {
+            id: [own.booking.serviceId, court.booking.serviceId].sort()[0],
+          },
+          mostFrequentResource: {
+            id: [own.booking.resourceId, court.booking.resourceId].sort()[0],
+          },
+        });
+
+        await visit(own, '97', visited);
+        const frequent = await profile().readCustomerBookingProfile(input(own));
+        expect(frequent).toMatchObject({
+          completedCount: 5,
+          mostFrequentService: { id: own.booking.serviceId },
+          mostFrequentResource: { id: own.booking.resourceId },
+        });
+      });
+    });
 
     describe('requester-owned bookings', () => {
       const ownReads = () =>

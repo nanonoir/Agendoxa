@@ -35,6 +35,7 @@ import { DrizzleBookingCreationRepository } from './adapters/out/persistence/dri
 import { DrizzleBookingReadRepository } from './adapters/out/persistence/drizzle-booking-read-repository.js';
 import type { BookingCreationRepository } from './application/ports/booking-creation-repository.js';
 import { CreateCrmBookingOccupancy } from './application/use-cases/create-crm-booking-occupancy.js';
+import { ReadCustomerBookingProfile } from './application/use-cases/read-customer-booking-profile.js';
 import { ListOwnBookings } from './application/use-cases/list-own-bookings.js';
 import { PrepareBookingClaim } from './application/use-cases/prepare-booking-claim.js';
 import { ReadAvailability } from './application/use-cases/read-availability.js';
@@ -45,7 +46,11 @@ import {
   BOOKING_NO_SHOW_COUNTS,
   BOOKING_READS,
 } from './contracts/booking-reads.js';
-import { OWN_BOOKINGS_READER } from './contracts/own-bookings.js';
+import { CUSTOMER_BOOKING_PROFILE_READER } from './contracts/customer-booking-profile.js';
+import {
+  OWN_BOOKINGS_READER,
+  type OwnBookingsReader,
+} from './contracts/own-bookings.js';
 import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
 
 @Module({
@@ -119,6 +124,19 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
       inject: [DrizzleBookingReadRepository],
     },
     {
+      provide: CUSTOMER_BOOKING_PROFILE_READER,
+      useFactory: (
+        repository: DrizzleBookingReadRepository,
+        catalog: BookingCatalogNamesReader,
+        ownBookings: OwnBookingsReader,
+      ) => new ReadCustomerBookingProfile(repository, catalog, ownBookings),
+      inject: [
+        DrizzleBookingReadRepository,
+        BOOKING_CATALOG_NAMES_READER,
+        OWN_BOOKINGS_READER,
+      ],
+    },
+    {
       provide: OWN_BOOKINGS_READER,
       useFactory: (
         repository: DrizzleBookingReadRepository,
@@ -140,6 +158,7 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
     BOOKING_READS,
     BOOKING_NO_SHOW_COUNTS,
     OWN_BOOKINGS_READER,
+    CUSTOMER_BOOKING_PROFILE_READER,
   ],
 })
 export class BookingsModule {}

@@ -32,14 +32,14 @@ export class ListOwnBookings implements OwnBookingsReader {
     return {
       items: rows.map((row): OwnBooking => {
         const serviceName = names.services.get(row.serviceId);
-        const resourceName = names.resources.get(row.resourceId);
-        if (serviceName === undefined || resourceName === undefined) {
+        const resource = names.resources.get(row.resourceId);
+        if (serviceName === undefined || resource === undefined) {
           throw new Error('Booking catalog reference is missing');
         }
         return {
           id: row.id,
           serviceName,
-          resourceName,
+          resourceName: resource.name,
           startAt: row.startAt.toISOString(),
           endAt: row.endAt.toISOString(),
           ...(row.attendeeName?.trim()
