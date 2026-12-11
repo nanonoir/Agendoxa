@@ -11,7 +11,9 @@ import {
   idempotencyKeySchema,
   resourceListSchema,
   serviceListSchema,
+  sessionViewSchema,
   tenantContextViewSchema,
+  tenantProfileSchema,
   uuidSchema,
   type BookingDetail,
   type BookingEvent,
@@ -21,6 +23,7 @@ import {
   type FreeSlotsQuery,
   type TenantContextView,
 } from "@agendoxa/shared";
+import { headers as incomingHeaders } from "next/headers";
 import {
   bookingFailure,
   bookingListSearch,
@@ -28,17 +31,22 @@ import {
   type BookingListInput,
 } from "./bookings-contract.mjs";
 import { listCustomers } from "./customers";
-import { ApiHttpError, ApiNetworkError, requestJson } from "./http-client";
-import { getTenantAccess, isLegacyUnauthenticatedDemo } from "./session";
+import {
+  ApiHttpError,
+  ApiNetworkError,
+  requestAuthenticatedJson,
+  requestJson,
+} from "./http-client";
+import {
+  getTenantAccess,
+  isLegacyUnauthenticatedDemo,
+  readSingleSessionCookie,
+} from "./session";
 
 export type { BookingFailure, BookingListInput };
 export type BookingResult<T> =
   { ok: true; value: T } | { ok: false; failure: BookingFailure };
 
-// OPE-02 booking reads and CRM creation over the proposed CON-02 §7.5 paths.
-// Until RES-03 (#92) ships them, they only run against the local mock: with
-// the flag off, every call answers not_found without calling the API. Like
-// the agenda, the real API also needs the session cookie forwarded.
 export function bookingsMockEnabled() {
   return (
     process.env.NODE_ENV === "development" &&
@@ -47,13 +55,17 @@ export function bookingsMockEnabled() {
   );
 }
 
+export function bookingsEnabled() {
+  return bookingsMockEnabled() || !isLegacyUnauthenticatedDemo();
+}
+
 const notFound = { ok: false, failure: { kind: "not_found" } } as const;
 
 function tenantPath(
   tenantId: string,
   endpoint: string,
 ): `/api/v1/tenants/${string}` | undefined {
-  if (!bookingsMockEnabled() || !uuidSchema.safeParse(tenantId).success)
+  if (!bookingsEnabled() || !uuidSchema.safeParse(tenantId).success)
     return undefined;
   return `/api/v1/tenants/${tenantId}${endpoint}`;
 }
@@ -61,22 +73,60 @@ function tenantPath(
 const requestOptions = () =>
   ({ cache: "no-store", signal: AbortSignal.timeout(5_000) }) as const;
 
+async function requestBooking(
+  path: `/${string}`,
+  options: RequestInit,
+  userId?: string | null,
+) {
+  if (bookingsMockEnabled()) return requestJson(path, options);
+  const { token } = await readSingleSessionCookie();
+  if (!token) throw new ApiHttpError(401, undefined);
+  if (options.method !== "POST")
+    return requestAuthenticatedJson(path, token, options);
+
+  const origin = (await incomingHeaders()).get("origin");
+  if (!origin) throw new ApiHttpError(403, undefined);
+  const session = sessionViewSchema.parse(
+    await requestAuthenticatedJson("/api/v1/session", token, requestOptions()),
+  );
+  if (session.user.id !== userId) throw new ApiHttpError(403, undefined);
+  const headers = new Headers(options.headers);
+  headers.set("Origin", origin);
+  headers.set("X-CSRF-Token", session.csrfToken);
+  return requestAuthenticatedJson(path, token, { ...options, headers });
+}
+
 // Statuses become a typed failure; a success that breaks the contract still
 // throws, since no screen can recover from it.
 async function run<T>(
   path: `/${string}` | undefined,
   parse: (data: unknown) => T,
   options: RequestInit = requestOptions(),
+  userId?: string | null,
 ): Promise<BookingResult<T>> {
   if (!path) return notFound;
   try {
     return {
       ok: true,
-      value: parse(await requestJson(path, options)),
+      value: parse(await requestBooking(path, options, userId)),
     };
   } catch (cause) {
     return failed(cause);
   }
+}
+
+export function getBookingTimezone(
+  tenantId: string,
+): Promise<BookingResult<string>> {
+  if (bookingsMockEnabled())
+    return Promise.resolve({
+      ok: true,
+      value: "America/Argentina/Buenos_Aires",
+    });
+  return run(
+    tenantPath(tenantId, ""),
+    (data) => tenantProfileSchema.parse(data).timezone,
+  );
 }
 
 function failed(cause: unknown): { ok: false; failure: BookingFailure } {
@@ -189,12 +239,12 @@ export function listFreeSlots(tenantId: string, query: FreeSlotsQuery) {
   );
 }
 
-// The same customer search as OPE-04 (CON-02 §7.6), under this flag. It
-// forwards the session, unlike the other reads here (TD-08).
+// Existing-customer lookup remains available in the local demo until CLI-01.
 export async function searchBookingCustomers(
   tenantId: string,
   query: string,
 ): Promise<BookingResult<CustomerSummary[]>> {
+  if (!bookingsMockEnabled()) return notFound;
   // The form checks it first; an out-of-range search never reaches the API.
   const trimmed = query.trim() || undefined;
   if (!customerListQuerySchema.safeParse({ query: trimmed }).success)
@@ -203,7 +253,7 @@ export async function searchBookingCustomers(
     const page = await listCustomers(tenantId, {
       query: trimmed,
       limit: 10,
-      enabled: bookingsMockEnabled(),
+      enabled: true,
     });
     return { ok: true, value: page.items };
   } catch (cause) {
@@ -220,6 +270,7 @@ export function createBooking(
   tenantId: string,
   input: CreateCrmBookingWithoutDepositRequest,
   idempotencyKey: string,
+  userId: string | null,
 ): Promise<BookingResult<BookingDetail>> {
   return run(
     tenantPath(tenantId, "/bookings"),
@@ -235,5 +286,6 @@ export function createBooking(
         createCrmBookingWithoutDepositRequestSchema.parse(input),
       ),
     },
+    userId,
   );
 }
