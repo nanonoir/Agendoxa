@@ -90,7 +90,8 @@ type PreparedDraft =
 /** True only for owner-verified persisted evidence from the current inbound
  * batch, bound to the same requester/scope and an earlier delivered offer or
  * unexpired challenge. A model proposal or draft alone is not evidence.
- * `unclear` admits nothing either: the same terms are presented again. */
+ * `unclear` admits nothing either: the same terms are presented again.
+ * `expired` is told apart so the customer can ask for it again. */
 export type BookingEvidence = (
   batch: ConversationBatch,
   action:
@@ -102,7 +103,9 @@ export type BookingEvidence = (
     | { kind: 'confirmation'; hold: NonNullable<BookingMemory['hold']> }
     | { kind: 'booking_change'; change: PreparedChange },
   signal: AbortSignal,
-) => boolean | 'unclear' | Promise<boolean | 'unclear'>;
+) => EvidenceVerdict | Promise<EvidenceVerdict>;
+
+export type EvidenceVerdict = boolean | 'unclear' | 'expired';
 
 export type ConversationControlScope = Readonly<
   Pick<
@@ -562,7 +565,10 @@ export function compileConversationGraph(
           if (proof !== true)
             refusal = {
               code: 'conflict',
-              reason: 'customer_evidence_required',
+              reason:
+                proof === 'expired'
+                  ? 'confirmation_expired'
+                  : 'customer_evidence_required',
             };
           refusal ??= groundingRefusal(state.booking, proposal, batch, now());
         } catch (error) {

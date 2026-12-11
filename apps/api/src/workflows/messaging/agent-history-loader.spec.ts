@@ -5,7 +5,10 @@ import type {
   TransactionRunner,
   TransactionScope,
 } from '../../platform/transactions/transaction-runner.js';
-import { createAgentHistoryLoader } from './agent-history-loader.js';
+import {
+  createAgentHistoryLoader,
+  type AgentContextFacades,
+} from './agent-history-loader.js';
 
 const batch: ConversationBatch = {
   version: 1,
@@ -22,7 +25,54 @@ const batch: ConversationBatch = {
   },
 };
 
-function fixture(readInScope: AgentHistoryReader['readInScope']) {
+const ownMessage = () =>
+  Promise.resolve([
+    {
+      messageId: 'message',
+      text: 'Hola',
+      author: 'CUSTOMER' as const,
+      currentBatch: true,
+    },
+  ]);
+
+type Authority = Awaited<
+  ReturnType<AgentContextFacades['controls']['resolveConversationAuthority']>
+>;
+
+function fixture(
+  readInScope: AgentHistoryReader['readInScope'],
+  verdict: Authority = {
+    kind: 'authorized',
+    scope: { kind: 'GENERAL' },
+  } as Authority,
+) {
+  const authority = vi.fn(() => Promise.resolve(verdict));
+  const listServices = vi.fn(() =>
+    Promise.resolve([
+      {
+        id: 'corte',
+        name: 'Corte',
+        description: null,
+        durationMinutes: 30,
+        price: '100.00',
+      },
+    ]),
+  );
+  const readCustomerProfile = vi.fn(() =>
+    Promise.resolve({
+      fullName: 'Cliente Ficticio',
+      createdAt: '2026-01-02T12:00:00.000Z',
+    }),
+  );
+  const readCustomerBookingProfile = vi.fn(() =>
+    Promise.resolve({
+      completedCount: 3,
+      lastVisitAt: '2026-11-01T12:00:00.000Z',
+      mostFrequentService: { id: 'corte', name: 'Corte' },
+      mostFrequentResource: null,
+      upcomingBookings: [],
+    }),
+  );
   const scope = {} as TransactionScope;
   const read = vi.fn(readInScope);
   const readZone = vi.fn(() =>
@@ -45,12 +95,34 @@ function fixture(readInScope: AgentHistoryReader['readInScope']) {
     read,
     readZone,
     findNames,
+    listServices,
+    readCustomerProfile,
+    readCustomerBookingProfile,
     load: createAgentHistoryLoader(
-      transactions,
-      { readInScope: read },
+      {
+        transactions,
+        history: { readInScope: read },
+        directory: { findNames },
+        timezones: { read: readZone },
+        controls: { resolveConversationAuthority: authority },
+        services: { execute: listServices },
+        catalogNames: {
+          listActiveResourceIds: () => Promise.resolve(['ana', 'beto']),
+          read: (_tenant, { resourceIds }) =>
+            Promise.resolve({
+              services: new Map(),
+              resources: new Map(
+                resourceIds.map((id) => [
+                  id,
+                  { name: `Prof ${id}`, kind: 'PROFESSIONAL' as const },
+                ]),
+              ),
+            }),
+        },
+        customers: { readCustomerProfile },
+        customerBookings: { readCustomerBookingProfile },
+      },
       () => 10,
-      { findNames },
-      { read: readZone },
       () => new Date('2026-12-11T01:20:00Z'),
     ),
   };
@@ -77,6 +149,22 @@ describe('authorized agent context composition', () => {
         localDate: '2026-12-10',
         localTime: '22:20',
       },
+      directory: {
+        services: [{ id: 'corte', name: 'Corte' }],
+        professionals: [
+          { id: 'ana', name: 'Prof ana' },
+          { id: 'beto', name: 'Prof beto' },
+        ],
+      },
+      customer: {
+        fullName: 'Cliente Ficticio',
+        customerSince: '2026-01-02T12:00:00.000Z',
+        completedCount: 3,
+        lastVisitAt: '2026-11-01T12:00:00.000Z',
+        usualService: 'Corte',
+        usualProfessional: null,
+        upcomingCount: 0,
+      },
     });
     expect(read).toHaveBeenCalledWith(scope, {
       tenantId: 'tenant',
@@ -86,6 +174,47 @@ describe('authorized agent context composition', () => {
       batchId: 'batch',
     });
     expect(readZone).toHaveBeenCalledWith(scope, 'tenant');
+  });
+
+  it('limits names and booking history to the connection resources', async () => {
+    const { load, listServices, readCustomerBookingProfile } = fixture(
+      ownMessage,
+      {
+        kind: 'authorized',
+        scope: { kind: 'RESTRICTED', resourceIds: ['ana'] },
+      } as unknown as Authority,
+    );
+    await expect(
+      load(batch, new AbortController().signal),
+    ).resolves.toMatchObject({
+      directory: { professionals: [{ id: 'ana', name: 'Prof ana' }] },
+    });
+    const restricted = expect.objectContaining({ resourceIds: ['ana'] });
+    expect(listServices).toHaveBeenCalledWith(restricted);
+    expect(readCustomerBookingProfile).toHaveBeenCalledWith(
+      restricted,
+      expect.anything(),
+    );
+  });
+
+  it('exposes no names once the AI lost control', async () => {
+    const { load, listServices } = fixture(ownMessage, {
+      kind: 'denied',
+    } as Authority);
+    await expect(
+      load(batch, new AbortController().signal),
+    ).resolves.toMatchObject({
+      directory: { services: [], professionals: [] },
+    });
+    expect(listServices).not.toHaveBeenCalled();
+  });
+
+  it('answers without the customer profile when that read fails', async () => {
+    const { load, readCustomerProfile } = fixture(ownMessage);
+    readCustomerProfile.mockRejectedValue(new Error('timeout'));
+    const context = await load(batch, new AbortController().signal);
+    expect(context.kind).toBe('ready');
+    expect(context).not.toHaveProperty('customer');
   });
 
   it('does not turn a partial owner result into model context', async () => {

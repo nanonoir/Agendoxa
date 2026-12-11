@@ -860,7 +860,10 @@ export class DrizzleMessagingIntakeRepository
         suppressionReason = 'tenant_ai_disabled';
       } else if (!conn.aiEnabled) {
         suppressionReason = 'connection_ai_disabled';
-      } else if (conv.controlMode === 'HUMAN') {
+      } else if (
+        conv.controlMode === 'HUMAN' &&
+        !(await this.isOwnHandoffClosing(scope, dispatch, conv))
+      ) {
         suppressionReason = 'human_handoff';
       } else if (conv.ambiguitySuspended) {
         suppressionReason = 'ambiguity_suspended';
@@ -902,6 +905,31 @@ export class DrizzleMessagingIntakeRepository
       dispatch: mapDispatch(claimed[0]!),
       providerInstanceKey: conn.providerInstanceKey,
     };
+  }
+
+  /**
+   * The closing message of an automatic escalation is the one AI reply allowed
+   * during a handoff, and only until a person takes part in it.
+   */
+  private async isOwnHandoffClosing(
+    scope: TransactionScope,
+    dispatch: typeof outboundDispatches.$inferSelect,
+    conversation: ConversationRowState,
+  ): Promise<boolean> {
+    if (
+      !dispatch.batchId ||
+      conversation.handoffKind !== 'INDEFINITE' ||
+      conversation.takenOverByMembershipId !== null ||
+      !conversation.escalationReason ||
+      `rev-${conversation.controlRevision}` !== dispatch.authorizationRevision
+    )
+      return false;
+    const batch = await this.findBatchById(
+      scope,
+      dispatch.tenantId,
+      dispatch.batchId,
+    );
+    return batch?.status === 'HANDED_OFF';
   }
 
   async recordSubmissionOutcome(

@@ -30,6 +30,9 @@ import { ScriptedModel } from '../src/modules/agent/runtime/scripted-model.js';
 import { DrizzleConversationArtifactRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-conversation-artifact.repository.js';
 import { DrizzleMessagingIntakeRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-messaging-intake.repository.js';
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
+import { DrizzleConfirmationEvidence } from '../src/modules/messaging/adapters/out/persistence/drizzle-confirmation-evidence.js';
+import { DrizzleConversationConfirmationRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-conversation-confirmation.repository.js';
+import { ConversationConfirmationService } from '../src/modules/messaging/application/use-cases/conversation-confirmation.service.js';
 import type { HandoffControlsService } from '../src/modules/messaging/application/use-cases/handoff-controls.service.js';
 import { MessagingWorkerService } from '../src/modules/messaging/application/use-cases/messaging-worker.service.js';
 import type { OutboundDispatchService } from '../src/modules/messaging/application/use-cases/outbound-dispatch.service.js';
@@ -39,6 +42,8 @@ import {
   ConversationOrchestrationService,
   MessagingArtifactStore,
 } from '../src/workflows/messaging/conversation-orchestration.service.js';
+import { HANDOFFS } from '../src/workflows/messaging/customer-reply.js';
+import type { OperationNoticeConnector } from '../src/workflows/notifications/operation-notice-connector.js';
 import { resolvePendingAgentBatch } from '../src/workflows/messaging/resolve-pending-agent-batch.js';
 
 const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
@@ -89,10 +94,18 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
     await adminPool.end();
   });
 
+  const newConfirmations = () =>
+    new ConversationConfirmationService(
+      new DrizzleMessagingIntakeRepository(database.db),
+      new DrizzleConversationArtifactRepository(),
+      new DrizzleConversationConfirmationRepository(),
+      new DrizzleConfirmationEvidence(),
+    );
   const newStore = () =>
     new MessagingArtifactStore(
       transactions,
       new DrizzleConversationArtifactRepository(),
+      newConfirmations(),
     );
 
   /** One tenant with a conversation and a READY batch. */
@@ -181,7 +194,10 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
     )[0];
 
   function orchestrate(runtime: ConversationRuntimePort) {
-    const enqueueAiReplyInScope = vi.fn(() => Promise.resolve());
+    const enqueueAiReplyInScope = vi.fn((..._args: unknown[]) =>
+      Promise.resolve({ id: randomUUID() }),
+    );
+    const projectPending = vi.fn(() => Promise.resolve());
     const escalateToHumanInScope = vi.fn(() =>
       Promise.resolve({ handoffId: randomUUID() }),
     );
@@ -197,6 +213,8 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
       { enqueueAiReplyInScope } as unknown as OutboundDispatchService,
       { escalateToHumanInScope } as unknown as HandoffControlsService,
       newStore(),
+      newConfirmations(),
+      { projectPending } as unknown as OperationNoticeConnector,
     );
     const run = (batch: ConversationBatch) =>
       service.handleBatchReady(
@@ -208,7 +226,12 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
           dueAt: new Date().toISOString(),
         }),
       );
-    return { run, enqueueAiReplyInScope, escalateToHumanInScope };
+    return {
+      run,
+      enqueueAiReplyInScope,
+      escalateToHumanInScope,
+      projectPending,
+    };
   }
 
   function reconcile() {
@@ -242,10 +265,10 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
     const oldRelease = signal();
     const newRelease = signal();
     const prepare = async (input: ConversationBatch) => {
-      const draftId = await newStore().prepareDraft(input, null);
+      const draft = await newStore().prepareDraft(input, null);
       return {
         kind: 'reply_prepared' as const,
-        draftId: draftId!,
+        draftId: draft!.id,
         sourceMessageIds: [...input.messageIds],
       };
     };
@@ -361,12 +384,12 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
       newStore().prepareDraft(batch, null),
       newStore().prepareDraft(batch, null),
     ]);
-    expect(first).toEqual(expect.any(String));
-    expect(second).toBe(first);
+    expect(first).toEqual({ id: expect.any(String), offeredSlots: [] });
+    expect(second).toEqual(first);
     // A new process reads exactly what was written.
     const restarted = newStore();
     await expect(
-      restarted.resolveReplyText({ batch, artifactId: first! }),
+      restarted.resolveReplyText({ batch, artifactId: first!.id }),
     ).resolves.toBe('Hola, ¿en qué te puedo ayudar?');
     // A different content for the same attempt is refused, not overwritten.
     await expect(
@@ -389,7 +412,7 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
     const batch = await seedBatch();
     const other = await seedBatch();
     const store = newStore();
-    const draftId = (await store.prepareDraft(batch, null))!;
+    const { id: draftId } = (await store.prepareDraft(batch, null))!;
     const foreign: ConversationBatch[] = [
       other,
       {
@@ -439,7 +462,7 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
         now,
       });
     });
-    const draftId = await newStore().prepareDraft(batch, null);
+    const { id: draftId } = (await newStore().prepareDraft(batch, null))!;
     await expect(batchRow(batch)).resolves.toMatchObject({ status: 'RUNNING' });
     const resolvePending = resolvePendingAgentBatch(
       transactions,
@@ -494,12 +517,28 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
     expect(summary?.kind).toBe('HANDOFF_SUMMARY');
 
     const runBatch = vi.fn();
-    const { run, escalateToHumanInScope } = orchestrate({ runBatch });
+    const {
+      run,
+      enqueueAiReplyInScope,
+      escalateToHumanInScope,
+      projectPending,
+    } = orchestrate({ runBatch });
     await expect(run(batch)).resolves.toEqual(outcome);
     expect(runBatch).not.toHaveBeenCalled();
     expect(escalateToHumanInScope).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),
       expect.objectContaining({ summary: summary?.content }),
+    );
+    // The closing message carries the revision of this very escalation.
+    expect(enqueueAiReplyInScope).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({
+        text: HANDOFFS.invalid_response.closing,
+        authorizationRevision: 'rev-2',
+      }),
+    );
+    expect(projectPending).toHaveBeenCalledExactlyOnceWith(
+      batch.context.tenantId,
     );
   });
 
