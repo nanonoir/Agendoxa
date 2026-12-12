@@ -29,6 +29,7 @@ import {
   type PermissionChecker,
 } from '../platform/context/tenant-context.js';
 import { httpIdempotencyProvider } from '../platform/http/idempotency/index.js';
+import { BookingPolicyAdminController } from './booking-policy-admin.controller.js';
 import { deleteAvailabilityException } from '../workflows/application/use-cases/delete-availability-exception.js';
 
 /**
@@ -49,6 +50,7 @@ import { deleteAvailabilityException } from '../workflows/application/use-cases/
     CatalogAdminController,
     ResourceWindowsController,
     CalendarAdminController,
+    BookingPolicyAdminController,
   ],
   providers: [
     catalogAdminServiceProvider,

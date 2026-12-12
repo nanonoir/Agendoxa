@@ -183,6 +183,13 @@
       "when": 1797023354181,
       "tag": "0025_calendar-manage-permission",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797033781408,
+      "tag": "0026_policies-manage-permission",
+      "breakpoints": true
     }
   ]
 }

@@ -48,7 +48,10 @@ export class PrepareBookingClaim implements BookingClaimPreparer {
       BookingCreationRepository,
       'countFutureBookings' | 'insertBookingClaim'
     >,
-    private readonly assignment: TenantResourceAssignment,
+    private readonly assignment: Pick<
+      TenantResourceAssignment,
+      'read' | 'advanceRotation'
+    >,
     private readonly clock: () => Date = () => new Date(),
   ) {}
 

@@ -38,6 +38,7 @@ import type { BookingCreationRepository } from './application/ports/booking-crea
 import { CreateCrmBookingOccupancy } from './application/use-cases/create-crm-booking-occupancy.js';
 import { ReadCustomerBookingProfile } from './application/use-cases/read-customer-booking-profile.js';
 import { ListOwnBookings } from './application/use-cases/list-own-bookings.js';
+import { ManageResourceAssignment } from './application/use-cases/manage-resource-assignment.js';
 import { PrepareBookingClaim } from './application/use-cases/prepare-booking-claim.js';
 import { ReadAvailability } from './application/use-cases/read-availability.js';
 import { ReadBookings } from './application/use-cases/read-bookings.js';
@@ -60,6 +61,12 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
 @Module({
   imports: [CatalogModule, DatabaseModule, TenantsModule],
   providers: [
+    {
+      provide: ManageResourceAssignment,
+      useFactory: (settings: TenantResourceAssignment) =>
+        new ManageResourceAssignment(settings),
+      inject: [TENANT_RESOURCE_ASSIGNMENT],
+    },
     DrizzleActiveSlotClaimsReader,
     {
       provide: ACTIVE_SLOT_CLAIMS_READER,
@@ -169,6 +176,7 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
     },
   ],
   exports: [
+    ManageResourceAssignment,
     ACTIVE_SLOT_CLAIMS_READER,
     BOOKING_OPERATION_STORE,
     PENDING_BOOKING_NOTICES,
