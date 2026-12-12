@@ -1381,6 +1381,34 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
     }
   }, 25_000);
 
+  it('rolls back the expiry and claim release together, then releases on retry', async () => {
+    const f = await holdFixture();
+    const transition = f.repo.transitionHold.bind(f.repo);
+    const failure = new Error('after updating the HOLD and claim');
+    const fail = vi
+      .spyOn(f.repo, 'transitionHold')
+      .mockImplementationOnce(async (...args) => {
+        await transition(...args);
+        throw failure;
+      });
+    try {
+      await expect(f.expiry.expire(f.job)).rejects.toBe(failure);
+    } finally {
+      fail.mockRestore();
+    }
+    await expect(f.rows()).resolves.toMatchObject({
+      booking: { status: 'HOLD' },
+      claim: { status: 'ACTIVE' },
+      events: [],
+    });
+    await f.expiry.expire(f.job);
+    await expect(f.rows()).resolves.toMatchObject({
+      booking: { status: 'EXPIRED' },
+      claim: { status: 'CLOSED' },
+      events: [{ toStatus: 'EXPIRED' }],
+    });
+  });
+
   it('rolls back proof, transition, result and notice when the confirmation fails after recording', async () => {
     const f = await holdFixture();
     const record = f.store.recordAdmitted.bind(f.store);
