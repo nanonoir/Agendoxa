@@ -38,7 +38,10 @@ import {
 } from '../modules/catalog/contracts/effective-booking-policy-reader.js';
 import { CatalogModule } from '../modules/catalog/index.js';
 import { CustomersModule } from '../modules/customers/index.js';
-import { DrizzleCrmBookingCustomers } from '../modules/customers/adapters/out/persistence/drizzle-crm-booking-customers.js';
+import {
+  CRM_BOOKING_CUSTOMERS,
+  type CrmBookingCustomers,
+} from '../modules/customers/contracts/crm-booking-customers.js';
 import {
   ADMIN_AUTHORITY,
   type AdminAuthority,
@@ -207,11 +210,6 @@ async function readCollectionMode(scope: TransactionScope, tenantId: string) {
       inject: [PERMISSION_CHECKER, TRANSACTION_RUNNER],
     },
     {
-      provide: DrizzleCrmBookingCustomers,
-      // No persisted customer restrictions exist until CLI-01.
-      useFactory: () => new DrizzleCrmBookingCustomers(async () => 'NONE'),
-    },
-    {
       provide: CreatePreparedCrmBooking,
       useFactory: (
         permissions: PermissionChecker,
@@ -235,7 +233,7 @@ async function readCollectionMode(scope: TransactionScope, tenantId: string) {
     {
       provide: CreateCrmBooking,
       useFactory: (
-        customers: DrizzleCrmBookingCustomers,
+        customers: CrmBookingCustomers,
         crmBooking: CreatePreparedCrmBooking,
         views: CrmBookingViews,
       ) =>
@@ -247,7 +245,7 @@ async function readCollectionMode(scope: TransactionScope, tenantId: string) {
             views.getInScope(scope, tenantId, bookingId),
         ),
       inject: [
-        DrizzleCrmBookingCustomers,
+        CRM_BOOKING_CUSTOMERS,
         CreatePreparedCrmBooking,
         CrmBookingViews,
       ],
@@ -258,7 +256,7 @@ async function readCollectionMode(scope: TransactionScope, tenantId: string) {
         permissions: PermissionChecker,
         transactions: TransactionRunner,
         bookings: DrizzleBookingCancellationRepository,
-        customers: DrizzleCrmBookingCustomers,
+        customers: CrmBookingCustomers,
         crmBooking: CreatePreparedCrmBooking,
         views: CrmBookingViews,
       ) =>
@@ -276,7 +274,7 @@ async function readCollectionMode(scope: TransactionScope, tenantId: string) {
         PERMISSION_CHECKER,
         TRANSACTION_RUNNER,
         DrizzleBookingCancellationRepository,
-        DrizzleCrmBookingCustomers,
+        CRM_BOOKING_CUSTOMERS,
         CreatePreparedCrmBooking,
         CrmBookingViews,
       ],
