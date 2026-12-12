@@ -68,7 +68,7 @@ export default async function CrmLayout({
           showBookings={canShowBookingsNav(null)}
           showCustomers={canShowCustomersNav(null)}
         />
-        <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-8">
+        <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 pt-8 pb-28 lg:pb-12">
           {children}
         </main>
       </div>
@@ -120,7 +120,7 @@ export default async function CrmLayout({
           csrfToken: session.csrfToken,
         }}
       />
-      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-8">
+      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 pt-8 pb-28 lg:pb-12">
         {children}
       </main>
     </div>

@@ -8,9 +8,13 @@
  * Every text pair (foreground, muted, accent and each status over background
  * or surface, background over accent) reaches 4.5:1 in both modes.
  *
+ * --bar is the CRM top bar and mobile bottom navigation, one step above
+ * --background. --border also fills the active navigation pill.
+ *
  * --status-* colors a booking by state. CANCELLED and EXPIRED have no color
- * of their own: they use --status-completed. --status-hold equals --accent,
- * so a status must not be shown by color alone (add its label or a shape).
+ * of their own: they use --status-completed. --status-hold is close to
+ * --accent, so a status must not be shown by color alone (add its label or a
+ * shape).
  *
  * --skeleton fills loading placeholders. --border is a hairline that stays
  * under 3:1, so the placeholder has its own color: at least 3:1 against
@@ -18,9 +22,11 @@
  * and 3.13).
  */
 :root {
+  color-scheme: light dark;
   --background: #f6f3ec;
   --foreground: #15171a;
   --surface: #ffffff;
+  --bar: #ffffff;
   --muted: #5a5f69;
   --border: #e2ddd0;
   --accent: #8a5a00;
@@ -37,6 +43,7 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-surface: var(--surface);
+  --color-bar: var(--bar);
   --color-muted: var(--muted);
   --color-border: var(--border);
   --color-accent: var(--accent);
@@ -56,18 +63,19 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0e1013;
-    --foreground: #ece8df;
-    --surface: #181b21;
-    --muted: #9aa0ab;
-    --border: #262b34;
-    --accent: #e9b44c;
+    --background: #0e1014;
+    --foreground: #eceef2;
+    --surface: #161a21;
+    --bar: #12151b;
+    --muted: #9aa3b2;
+    --border: #232833;
+    --accent: #e8b04a;
     --focus: #7fb2ff;
-    --status-confirmed: #5bd08a;
-    --status-hold: #e9b44c;
-    --status-review: #7fb2ff;
-    --status-completed: #9aa0ab;
-    --status-no-show: #f07167;
+    --status-confirmed: #86efac;
+    --status-hold: #f2c879;
+    --status-review: #93c5fd;
+    --status-completed: #cbd5e1;
+    --status-no-show: #fca5a5;
     --skeleton: #646972;
   }
 }
