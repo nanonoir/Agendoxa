@@ -1322,7 +1322,7 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
       retryLimit: 3,
       retryDelaySeconds: 2,
       retryBackoff: false,
-      retryDelayMaxSeconds: null,
+      retryDelayMaxSeconds: 0,
     };
     const handledAgain = gate();
     first.registerHandler(
