@@ -71,6 +71,20 @@ function toConnectionError(
   return value === 'PROVIDER_UNAVAILABLE' ? 'PROVIDER_UNAVAILABLE' : null;
 }
 
+function mapExternalIdentity(
+  row: typeof channelExternalIdentities.$inferSelect,
+): ExternalIdentityRecord {
+  return {
+    id: row.id,
+    tenantId: row.tenantId,
+    connectionId: row.connectionId,
+    provider: row.provider,
+    externalSenderId: row.externalSenderId,
+    verifiedPhoneE164: row.verifiedPhoneE164,
+    customerId: row.customerId,
+  };
+}
+
 type ConnectionRow = typeof channelConnections.$inferSelect;
 
 function mapRow(
@@ -716,6 +730,26 @@ export class DrizzleChannelConnectionRepository
     return links;
   }
 
+  async findExternalIdentityForUpdate(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    externalSenderId: string,
+  ): Promise<ExternalIdentityRecord | null> {
+    const [row] = await tenantTransactionOf(scope, tenantId)
+      .select()
+      .from(channelExternalIdentities)
+      .where(
+        and(
+          eq(channelExternalIdentities.tenantId, tenantId),
+          eq(channelExternalIdentities.connectionId, connectionId),
+          eq(channelExternalIdentities.externalSenderId, externalSenderId),
+        ),
+      )
+      .for('update');
+    return row ? mapExternalIdentity(row) : null;
+  }
+
   async upsertExternalIdentity(
     scope: TransactionScope,
     input: {
@@ -730,23 +764,12 @@ export class DrizzleChannelConnectionRepository
   ): Promise<ExternalIdentityRecord> {
     const tx = tenantTransactionOf(scope, input.tenantId);
 
-    const existingRows = await tx
-      .select()
-      .from(channelExternalIdentities)
-      .where(
-        and(
-          eq(channelExternalIdentities.tenantId, input.tenantId),
-          eq(channelExternalIdentities.connectionId, input.connectionId),
-          eq(
-            channelExternalIdentities.externalSenderId,
-            input.externalSenderId,
-          ),
-        ),
-      )
-      .for('update')
-      .limit(1);
-
-    const existing = existingRows[0];
+    const existing = await this.findExternalIdentityForUpdate(
+      scope,
+      input.tenantId,
+      input.connectionId,
+      input.externalSenderId,
+    );
     if (existing) {
       const nextPhone =
         input.verifiedPhoneE164 ?? existing.verifiedPhoneE164 ?? null;
@@ -764,26 +787,9 @@ export class DrizzleChannelConnectionRepository
           })
           .where(eq(channelExternalIdentities.id, existing.id))
           .returning();
-        const row = updated[0]!;
-        return {
-          id: row.id,
-          tenantId: row.tenantId,
-          connectionId: row.connectionId,
-          provider: row.provider,
-          externalSenderId: row.externalSenderId,
-          verifiedPhoneE164: row.verifiedPhoneE164,
-          customerId: row.customerId,
-        };
+        return mapExternalIdentity(updated[0]!);
       }
-      return {
-        id: existing.id,
-        tenantId: existing.tenantId,
-        connectionId: existing.connectionId,
-        provider: existing.provider,
-        externalSenderId: existing.externalSenderId,
-        verifiedPhoneE164: existing.verifiedPhoneE164,
-        customerId: existing.customerId,
-      };
+      return existing;
     }
 
     const inserted = await tx
@@ -811,16 +817,7 @@ export class DrizzleChannelConnectionRepository
       })
       .returning();
 
-    const row = inserted[0]!;
-    return {
-      id: row.id,
-      tenantId: row.tenantId,
-      connectionId: row.connectionId,
-      provider: row.provider,
-      externalSenderId: row.externalSenderId,
-      verifiedPhoneE164: row.verifiedPhoneE164,
-      customerId: row.customerId,
-    };
+    return mapExternalIdentity(inserted[0]!);
   }
 
   private async loadResourceIds(

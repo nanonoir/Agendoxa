@@ -15,11 +15,19 @@ import {
 export async function insertCustomerInScope(
   scope: TransactionScope,
   tenantId: string,
-  { fullName, phone }: CreateCustomerRequest,
+  {
+    fullName,
+    phone,
+    createdAt,
+    updatedAt,
+  }: Pick<
+    typeof customers.$inferInsert,
+    'fullName' | 'phone' | 'createdAt' | 'updatedAt'
+  >,
 ) {
   const [customer] = await tenantTransactionOf(scope, tenantId)
     .insert(customers)
-    .values({ tenantId, fullName, phone })
+    .values({ tenantId, fullName, phone, createdAt, updatedAt })
     .onConflictDoNothing({
       target: [customers.tenantId, customers.phone],
       where: isNotNull(customers.phone),
