@@ -1,6 +1,8 @@
 import { sql } from 'drizzle-orm';
 import {
   check,
+  foreignKey,
+  index,
   pgEnum,
   pgTable,
   text,
@@ -9,7 +11,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { tenants } from './identity.js';
+import { tenantMemberships, tenants } from './identity.js';
 
 export const contactPreference = pgEnum('contact_preference', [
   'UNSET',
@@ -66,6 +68,66 @@ export const customers = pgTable(
     check(
       'customers_anonymization_recorded',
       sql`${t.deletionStatus} <> 'EXECUTED' OR (${t.anonymizedAt} IS NOT NULL AND ${t.phone} IS NULL)`,
+    ),
+  ],
+);
+
+export const customerRestrictionKind = pgEnum('customer_restriction_kind', [
+  'BLOCKED',
+  'FULL_PREPAYMENT',
+]);
+
+export const customerRestrictions = pgTable(
+  'customer_restrictions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    customerId: uuid('customer_id').notNull(),
+    kind: customerRestrictionKind('kind').notNull(),
+    reason: text('reason').notNull(),
+    appliedByMembershipId: uuid('applied_by_membership_id').notNull(),
+    effectiveFrom: timestamp('effective_from', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    effectiveTo: timestamp('effective_to', { withTimezone: true }),
+    removedByMembershipId: uuid('removed_by_membership_id'),
+    removalReason: text('removal_reason'),
+  },
+  (t) => [
+    foreignKey({
+      name: 'customer_restrictions_customer_fk',
+      columns: [t.tenantId, t.customerId],
+      foreignColumns: [customers.tenantId, customers.id],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'customer_restrictions_applied_by_fk',
+      columns: [t.tenantId, t.appliedByMembershipId],
+      foreignColumns: [tenantMemberships.tenantId, tenantMemberships.id],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'customer_restrictions_removed_by_fk',
+      columns: [t.tenantId, t.removedByMembershipId],
+      foreignColumns: [tenantMemberships.tenantId, tenantMemberships.id],
+    }).onDelete('restrict'),
+    uniqueIndex('customer_restrictions_active_key')
+      .on(t.tenantId, t.customerId)
+      .where(sql`${t.effectiveTo} IS NULL`),
+    index('customer_restrictions_history_idx').on(
+      t.tenantId,
+      t.customerId,
+      t.effectiveFrom.desc(),
+      t.id.desc(),
+    ),
+    check('customer_restrictions_reason', sql`${t.reason} ~ '[^[:space:]]'`),
+    check(
+      'customer_restrictions_closure',
+      sql`(
+        ${t.effectiveTo} IS NULL AND ${t.removedByMembershipId} IS NULL AND ${t.removalReason} IS NULL
+      ) OR (
+        ${t.effectiveTo} IS NOT NULL AND ${t.effectiveTo} >= ${t.effectiveFrom}
+        AND ${t.removedByMembershipId} IS NOT NULL
+        AND ${t.removalReason} IS NOT NULL AND ${t.removalReason} ~ '[^[:space:]]'
+      )`,
     ),
   ],
 );
