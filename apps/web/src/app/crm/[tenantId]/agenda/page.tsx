@@ -197,11 +197,10 @@ async function AgendaContent({ params, searchParams }: Props) {
     { label: "Retenido", status: "HOLD", dot: "bg-status-hold" },
   ] as const;
 
+  // No animate-enter on this wrapper: a transformed ancestor would anchor
+  // the floating "Nuevo turno" to it instead of the viewport.
   return (
-    <div
-      data-crm-wide
-      className="animate-enter flex flex-col gap-6 max-lg:pb-16"
-    >
+    <div data-crm-wide className="flex flex-col gap-6 max-lg:pb-16">
       <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
         <div className="flex flex-wrap items-end gap-x-8 gap-y-4">
           <SectionHeader
@@ -306,7 +305,7 @@ async function AgendaContent({ params, searchParams }: Props) {
             role="region"
             aria-label="Turnos por profesional"
             tabIndex={0}
-            className="flex flex-col gap-4 lg:grid lg:gap-3 lg:overflow-x-auto lg:pb-2 lg:[grid-template-columns:4rem_repeat(var(--agenda-cols),minmax(12rem,1fr))]"
+            className="animate-enter flex flex-col gap-4 lg:grid lg:gap-3 lg:overflow-x-auto lg:pb-2 lg:[grid-template-columns:4rem_repeat(var(--agenda-cols),minmax(12rem,1fr))]"
             style={{ "--agenda-cols": resources.length } as React.CSSProperties}
           >
             <div
