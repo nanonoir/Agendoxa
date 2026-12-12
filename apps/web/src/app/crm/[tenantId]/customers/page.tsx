@@ -1,4 +1,9 @@
-import { customerListQuerySchema, type CustomerPage } from "@agendoxa/shared";
+import {
+  customerListQuerySchema,
+  type CustomerPage,
+  type CustomerSummary,
+  type RestrictionKind,
+} from "@agendoxa/shared";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
@@ -13,6 +18,8 @@ import { ApiHttpError } from "@/lib/api/http-client";
 import { runCustomerAction } from "./customer-actions";
 import {
   formatCustomerName,
+  initials,
+  restrictionChipBase,
   restrictionChipClass,
   restrictionLabel,
 } from "./customer-copy";
@@ -24,7 +31,7 @@ type Props = PageProps<"/crm/[tenantId]/customers">;
 const panelClass =
   "space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
 const buttonLinkClass =
-  "press inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:border-accent";
+  "press inline-flex min-h-11 items-center justify-center rounded-[10px] border border-input bg-surface px-4 text-sm font-medium text-foreground hover:border-accent";
 
 const first = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
@@ -116,13 +123,14 @@ async function CustomersContent({ params, searchParams }: Props) {
     return qs ? `${basePath}?${qs}` : basePath;
   };
 
+  // data-crm-wide: the CRM layout gives the directory the full width from lg.
   return (
-    <>
+    <div data-crm-wide className="flex flex-col gap-6">
       <SectionHeader
         title="Clientes"
         description="Buscá por nombre o prefijo telefónico y consultá indicadores y restricciones."
       />
-      <div className="animate-enter space-y-5">
+      <div className="animate-enter flex flex-col gap-5">
         {!permissions.canManage && !permissions.canRestrict ? (
           <p className="rounded-xl border border-border bg-surface px-4 py-3 text-sm text-muted">
             Solo lectura · Tu rol puede consultar clientes, indicadores e
@@ -134,7 +142,7 @@ async function CustomersContent({ params, searchParams }: Props) {
           <form method="get" action={basePath} className="space-y-2">
             <label
               htmlFor="customers-search"
-              className="block text-sm font-medium text-foreground"
+              className="block text-sm font-medium text-muted"
             >
               Buscar por nombre o teléfono
             </label>
@@ -146,7 +154,7 @@ async function CustomersContent({ params, searchParams }: Props) {
                 defaultValue={rawQuery}
                 maxLength={100}
                 placeholder="Ej. Lucía o +5493794..."
-                className="min-h-11 min-w-52 flex-1 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground"
+                className="min-h-13 min-w-52 flex-1 rounded-xl border border-input bg-background px-4 text-base text-foreground [color-scheme:light_dark]"
               />
               {rawLimit && effectiveLimit !== 25 ? (
                 <input
@@ -157,12 +165,15 @@ async function CustomersContent({ params, searchParams }: Props) {
               ) : null}
               <button
                 type="submit"
-                className="press inline-flex min-h-11 items-center rounded-md bg-accent px-4 text-sm font-semibold text-background"
+                className="press inline-flex min-h-13 items-center rounded-xl bg-accent px-6 font-semibold text-background"
               >
                 Buscar
               </button>
               {rawQuery ? (
-                <Link href={basePath} className={buttonLinkClass}>
+                <Link
+                  href={basePath}
+                  className={`${buttonLinkClass} min-h-13 rounded-xl`}
+                >
                   Limpiar
                 </Link>
               ) : null}
@@ -189,7 +200,7 @@ async function CustomersContent({ params, searchParams }: Props) {
 
         {permissions.canManage ? (
           <details className="rounded-xl border border-border bg-surface p-4 sm:p-6">
-            <summary className="cursor-pointer py-1 text-sm font-semibold text-foreground">
+            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-foreground">
               Nuevo cliente
             </summary>
             <div className="mt-4">
@@ -209,7 +220,7 @@ async function CustomersContent({ params, searchParams }: Props) {
 
         <section
           aria-labelledby="customers-list-heading"
-          className={panelClass}
+          className="flex flex-col gap-4"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 id="customers-list-heading" className="text-lg font-semibold">
@@ -225,7 +236,7 @@ async function CustomersContent({ params, searchParams }: Props) {
           </div>
 
           {page.items.length === 0 ? (
-            <div className="space-y-2 rounded-lg border border-border bg-background p-4 text-sm text-muted">
+            <div className={`${panelClass} text-sm text-muted`}>
               <p>
                 {effectiveQuery
                   ? `No encontramos clientes que coincidan con «${effectiveQuery}».`
@@ -238,65 +249,88 @@ async function CustomersContent({ params, searchParams }: Props) {
               ) : null}
             </div>
           ) : (
-            <ul className="space-y-3">
-              {page.items.map((customer) => {
-                const isAnonymized =
-                  customer.fullName === null && customer.phone === null;
-                return (
+            <>
+              {/* Mobile: one card per customer. */}
+              <ul className="space-y-2 md:hidden">
+                {page.items.map((customer) => (
                   <li key={customer.id}>
                     <Link
                       href={`${basePath}/${customer.id}`}
-                      className="press block rounded-lg border border-border bg-background p-4 hover:border-accent"
+                      className="press block space-y-2 rounded-xl border border-border bg-surface p-4 hover:border-accent"
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="min-w-0 space-y-1">
-                          <p className="truncate font-semibold text-foreground">
-                            {formatCustomerName(customer.fullName)}
-                          </p>
-                          <p className="text-sm text-muted">
-                            {customer.phone ? (
-                              <span className="font-mono">
-                                {customer.phone}
-                              </span>
-                            ) : isAnonymized ? (
-                              "Datos personales eliminados"
-                            ) : (
-                              "Sin teléfono · sin avisos automáticos"
-                            )}
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {customer.currentRestriction ? (
-                            <span
-                              className={`inline-flex items-center rounded-sm px-2 py-0.5 text-xs font-medium ${restrictionChipClass(customer.currentRestriction)}`}
-                            >
-                              {restrictionLabel(customer.currentRestriction)}
-                            </span>
-                          ) : null}
-                          {customer.problematic ? (
-                            <span className="inline-flex items-center rounded-sm border border-status-no-show/50 bg-status-no-show/10 px-2 py-0.5 text-xs font-medium text-foreground">
-                              2+ ausencias
-                            </span>
-                          ) : null}
-                        </div>
-                      </div>
-                      {customer.currentRestriction === "BLOCKED" ? (
-                        <p className="mt-2 text-xs text-status-no-show">
-                          Bloqueado · Abrí la ficha para ver la advertencia
-                          operativa y el historial.
-                        </p>
-                      ) : null}
+                      <span className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 truncate font-semibold text-foreground">
+                          {formatCustomerName(customer.fullName)}
+                        </span>
+                        <RestrictionChip kind={customer.currentRestriction} />
+                      </span>
+                      <span className="block text-sm text-muted">
+                        <PhoneText customer={customer} />
+                      </span>
+                      <CustomerFlags customer={customer} />
                     </Link>
                   </li>
-                );
-              })}
-            </ul>
+                ))}
+              </ul>
+
+              {/* Desktop: a table; the name links to the detail. */}
+              <div className="hidden overflow-hidden rounded-xl border border-border bg-surface md:block">
+                <table
+                  aria-labelledby="customers-list-heading"
+                  className="w-full text-sm"
+                >
+                  <thead className="border-b border-border bg-bar">
+                    <tr>
+                      {["Cliente", "Teléfono", "Restricción"].map((label) => (
+                        <th
+                          key={label}
+                          scope="col"
+                          className="px-4 py-3 text-left text-xs font-medium tracking-wide text-muted uppercase"
+                        >
+                          {label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {page.items.map((customer) => (
+                      <tr
+                        key={customer.id}
+                        className="border-b border-border last:border-0 hover:bg-background/60"
+                      >
+                        <td className="px-4 py-3.5 align-middle">
+                          <Link
+                            href={`${basePath}/${customer.id}`}
+                            className="inline-flex min-h-11 items-center gap-3 font-semibold text-foreground underline-offset-4 hover:underline"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="grid size-8 shrink-0 place-items-center rounded-full bg-border text-xs font-semibold"
+                            >
+                              {initials(customer.fullName)}
+                            </span>
+                            {formatCustomerName(customer.fullName)}
+                          </Link>
+                          <CustomerFlags customer={customer} />
+                        </td>
+                        <td className="px-4 py-3.5 align-middle text-muted">
+                          <PhoneText customer={customer} />
+                        </td>
+                        <td className="px-4 py-3.5 align-middle">
+                          <RestrictionChip kind={customer.currentRestriction} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
 
           {effectiveCursor || page.nextCursor ? (
             <nav
               aria-label="Paginación de clientes"
-              className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3"
+              className="flex flex-wrap items-center justify-between gap-2"
             >
               {effectiveCursor ? (
                 <Link href={buildHref(null)} className={buttonLinkClass}>
@@ -317,6 +351,43 @@ async function CustomersContent({ params, searchParams }: Props) {
           ) : null}
         </section>
       </div>
-    </>
+    </div>
+  );
+}
+
+function RestrictionChip({ kind }: { kind: RestrictionKind | null }) {
+  return (
+    <span className={`${restrictionChipBase} ${restrictionChipClass(kind)}`}>
+      {kind ? restrictionLabel(kind) : "Sin restricción"}
+    </span>
+  );
+}
+
+function PhoneText({ customer }: { customer: CustomerSummary }) {
+  if (customer.phone)
+    return <span className="font-mono">{customer.phone}</span>;
+  return customer.fullName === null
+    ? "Datos personales eliminados"
+    : "Sin teléfono · sin avisos automáticos";
+}
+
+// The no-show flag and the blocked hint, under the name.
+function CustomerFlags({ customer }: { customer: CustomerSummary }) {
+  if (!customer.problematic && customer.currentRestriction !== "BLOCKED")
+    return null;
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+      {customer.problematic ? (
+        <span className="inline-flex items-center rounded-full border border-status-no-show/50 bg-status-no-show/10 px-2 py-0.5 font-medium text-foreground">
+          2+ ausencias
+        </span>
+      ) : null}
+      {customer.currentRestriction === "BLOCKED" ? (
+        <span className="text-status-no-show">
+          Bloqueado · Abrí la ficha para ver la advertencia operativa y el
+          historial.
+        </span>
+      ) : null}
+    </span>
   );
 }

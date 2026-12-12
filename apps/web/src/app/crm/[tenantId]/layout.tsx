@@ -47,6 +47,8 @@ function canShowCustomersNav(context: TenantContextView | null): boolean {
 }
 
 // The CRM's single private layout, shared by both lanes (FEF-01 §7.1):
+// <main> keeps a narrow reading width; a page that renders an element with
+// `data-crm-wide` (the agenda) takes the full width from lg, with 32px margins.
 // Operation at /crm/[tenantId] and Configuration under /crm/[tenantId]/settings.
 // Protects access with `GET /session` and `GET /tenants/{tenantId}/me` without
 // changing the URL. Selecting a tenantId in the URL never authorizes (CU-17 A3).
@@ -68,7 +70,7 @@ export default async function CrmLayout({
           showBookings={canShowBookingsNav(null)}
           showCustomers={canShowCustomersNav(null)}
         />
-        <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-8">
+        <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 pt-8 pb-28 lg:pb-12 lg:has-data-crm-wide:max-w-none lg:has-data-crm-wide:px-8">
           {children}
         </main>
       </div>
@@ -120,7 +122,7 @@ export default async function CrmLayout({
           csrfToken: session.csrfToken,
         }}
       />
-      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-8">
+      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 pt-8 pb-28 lg:pb-12 lg:has-data-crm-wide:max-w-none lg:has-data-crm-wide:px-8">
         {children}
       </main>
     </div>

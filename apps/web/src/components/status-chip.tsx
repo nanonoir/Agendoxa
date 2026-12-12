@@ -1,27 +1,41 @@
 import type { BookingStatus } from "@agendoxa/shared";
 
-// Booking status as a filled chip (FEF-03). The label is always written:
-// --status-hold equals --accent, so the color never carries the status alone.
-// text-background over each status color keeps 4.5:1 in both modes.
-// CANCELLED and EXPIRED share the completed color (globals.css); the agenda
-// omits them, but the map stays exhaustive for other screens.
+// Booking status as a chip (FEF-03). The label is always written, so the
+// color never carries the status alone. Light mode fills the chip with the
+// status color under text-background; dark mode tints it (15%) under text in
+// the status color. Both keep 4.5:1, also inside a status-tinted card.
+// CANCELLED, EXPIRED and NO_SHOW share the soft red of --status-no-show.
 // `short` is the compact label for one-row bookings; screen readers and the
 // hover still get the full label.
+const noShow =
+  "bg-status-no-show dark:bg-status-no-show/15 dark:text-status-no-show";
 const statuses: Record<
   BookingStatus,
   { label: string; short?: string; className: string }
 > = {
-  CONFIRMED: { label: "Confirmado", className: "bg-status-confirmed" },
-  HOLD: { label: "Retenido", className: "bg-status-hold" },
+  CONFIRMED: {
+    label: "Confirmado",
+    className:
+      "bg-status-confirmed dark:bg-status-confirmed/15 dark:text-status-confirmed",
+  },
+  HOLD: {
+    label: "Retenido",
+    className: "bg-status-hold dark:bg-status-hold/15 dark:text-status-hold",
+  },
   PENDING_PAYMENT_REVIEW: {
     label: "Pago en revisión",
     short: "Revisión",
-    className: "bg-status-review",
+    className:
+      "bg-status-review dark:bg-status-review/15 dark:text-status-review",
   },
-  COMPLETED: { label: "Completado", className: "bg-status-completed" },
-  NO_SHOW: { label: "Ausente", className: "bg-status-no-show" },
-  CANCELLED: { label: "Cancelado", className: "bg-status-completed" },
-  EXPIRED: { label: "Vencido", className: "bg-status-completed" },
+  COMPLETED: {
+    label: "Completado",
+    className:
+      "bg-status-completed dark:bg-status-completed/15 dark:text-status-completed",
+  },
+  NO_SHOW: { label: "Ausente", className: noShow },
+  CANCELLED: { label: "Cancelado", className: noShow },
+  EXPIRED: { label: "Vencido", className: noShow },
 };
 
 // The full label, for places that name a status without its chip.
@@ -39,7 +53,7 @@ export function StatusChip({
   return (
     <span
       title={shortened ? label : undefined}
-      className={`inline-flex shrink-0 items-center rounded-sm px-1.5 py-0.5 text-xs leading-none font-medium text-background ${className}`}
+      className={`inline-flex shrink-0 items-center rounded-full px-2 py-1 text-xs leading-none font-medium text-background ${className}`}
     >
       {shortened ? (
         <>

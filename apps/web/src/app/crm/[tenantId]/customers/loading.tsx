@@ -3,7 +3,8 @@ import { Skeleton } from "@/components/skeleton";
 
 export default function CustomersLoading() {
   return (
-    <>
+    // Same width as the page (data-crm-wide).
+    <div data-crm-wide className="flex flex-col gap-6">
       <SectionHeader
         title="Clientes"
         description="Buscá clientes del negocio, consultá indicadores y gestioná restricciones."
@@ -14,8 +15,8 @@ export default function CustomersLoading() {
         className="space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6"
       >
         <div className="flex flex-wrap gap-2">
-          <Skeleton className="h-11 flex-1 min-w-52" />
-          <Skeleton className="h-11 w-28" />
+          <Skeleton className="h-13 min-w-52 flex-1" />
+          <Skeleton className="h-13 w-28" />
         </div>
         <div className="space-y-3">
           {Array.from({ length: 3 }, (_, index) => (
@@ -29,6 +30,6 @@ export default function CustomersLoading() {
           ))}
         </div>
       </div>
-    </>
+    </div>
   );
 }
