@@ -281,8 +281,11 @@ export class ConversationAdmissionService {
     > &
       Partial<Pick<ConversationAdmissionRequest, 'inputFingerprint'>>,
   ) {
-    const { tenantId, connectionId, conversationId, requesterId, operationId } =
-      input;
+    const tenantId = input.tenantId.toLowerCase();
+    const connectionId = input.connectionId.toLowerCase();
+    const conversationId = input.conversationId.toLowerCase();
+    const requesterId = input.requesterId.toLowerCase();
+    const operationId = input.operationId.toLowerCase();
     if (
       ![tenantId, connectionId, conversationId, requesterId, operationId].every(
         (id) => UUID.test(id),
@@ -310,7 +313,10 @@ export class ConversationAdmissionService {
     if (!connection || connection.lifecycle === 'RETIRED') {
       return { kind: 'operation_id_conflict' } as const;
     }
-    const admission = await this.admissions.findByKey(scope, input);
+    const admission = await this.admissions.findByKey(scope, {
+      tenantId,
+      operationId,
+    });
     if (!admission) return { kind: 'none' } as const;
     if (
       admission.connectionId !== connectionId ||

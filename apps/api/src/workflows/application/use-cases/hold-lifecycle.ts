@@ -194,7 +194,7 @@ export class HoldLifecycle {
     } = context;
     if (
       !target ||
-      target.customerId !== requesterId ||
+      target.customerId !== requesterId.toLowerCase() ||
       target.origin !== 'WHATSAPP'
     ) {
       return refused(requestId, 'booking_not_found', 'not_found');
