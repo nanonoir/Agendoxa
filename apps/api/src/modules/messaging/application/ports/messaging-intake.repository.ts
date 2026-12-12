@@ -173,6 +173,13 @@ export interface MessagingIntakeRepository {
     now: Date,
   ): Promise<TenantAiState>;
 
+  findConversationBySenderForUpdate(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    externalSenderId: string,
+  ): Promise<ConversationRowState | null>;
+
   findOrCreateConversationForUpdate(
     scope: TransactionScope,
     input: {
@@ -197,6 +204,13 @@ export interface MessagingIntakeRepository {
     connectionId: string,
     providerMessageId: string,
   ): Promise<OutboundDispatchRecord | null>;
+
+  findMessageIdByProviderMessageId(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    providerMessageId: string,
+  ): Promise<string | null>;
 
   insertMessage(
     scope: TransactionScope,

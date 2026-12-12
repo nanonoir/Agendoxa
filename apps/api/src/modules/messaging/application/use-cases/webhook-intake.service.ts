@@ -15,13 +15,17 @@
 //   `AMBIGUOUS` authorship (independent preventive suspension, never extends human timer).
 
 import type { MessageAuthorKind, MessageContentKind } from '@agendoxa/shared';
+import { Logger } from '@nestjs/common';
+import type { CustomerIdentity } from '../../../customers/contracts/customer-identity.js';
 import {
   createScheduledAction,
   type SchedulerPort,
 } from '../../../../platform/jobs/index.js';
-import type { TransactionRunner } from '../../../../platform/transactions/transaction-runner.js';
+import type {
+  TransactionRunner,
+  TransactionScope,
+} from '../../../../platform/transactions/transaction-runner.js';
 import type { ChannelConnectionRepository } from '../ports/channel-connection.repository.js';
-import type { CustomerIdentityPort } from '../ports/customer-identity.port.js';
 import type { MessagingIntakeRepository } from '../ports/messaging-intake.repository.js';
 import type {
   MessagingTransportPort,
@@ -90,11 +94,13 @@ function mapContentFields(content: NormalizedMessage['content']): {
 }
 
 export class WebhookIntakeService {
+  private readonly logger = new Logger(WebhookIntakeService.name);
+
   constructor(
     private readonly transactions: TransactionRunner,
     private readonly connections: ChannelConnectionRepository,
     private readonly intake: MessagingIntakeRepository,
-    private readonly customerIdentity: CustomerIdentityPort,
+    private readonly customerIdentity: CustomerIdentity,
     private readonly scheduler: SchedulerPort,
     private readonly transport: MessagingTransportPort | null,
     private readonly now: () => Date = () => new Date(),
@@ -264,55 +270,19 @@ export class WebhookIntakeService {
           }
         }
 
-        // Upsert external identity + T-2 customer resolution.
-        const initialIdentity = await this.connections.upsertExternalIdentity(
-          scope,
-          {
-            tenantId: msg.tenantId,
-            connectionId: msg.connectionId,
-            provider: 'WAHA',
-            externalSenderId: msg.sender.externalSenderId,
-            ...(msg.sender.verifiedPhoneE164 !== undefined
-              ? { verifiedPhoneE164: msg.sender.verifiedPhoneE164 }
-              : {}),
-            now: receivedAtDate,
-          },
-        );
+        const existingMessageId =
+          await this.intake.findMessageIdByProviderMessageId(
+            scope,
+            msg.tenantId,
+            msg.connectionId,
+            msg.providerMessageId,
+          );
+        if (existingMessageId) {
+          return { kind: 'duplicate' as const, messageId: existingMessageId };
+        }
 
-        const resolvedCustomer =
-          await this.customerIdentity.resolveOrCreateForSender(scope, {
-            tenantId: msg.tenantId,
-            ...(msg.sender.verifiedPhoneE164 !== undefined
-              ? { verifiedPhoneE164: msg.sender.verifiedPhoneE164 }
-              : {}),
-            existingCustomerId: initialIdentity.customerId,
-            now: receivedAtDate,
-          });
-
-        const identity =
-          initialIdentity.customerId === resolvedCustomer.customerId
-            ? initialIdentity
-            : await this.connections.upsertExternalIdentity(scope, {
-                tenantId: msg.tenantId,
-                connectionId: msg.connectionId,
-                provider: 'WAHA',
-                externalSenderId: msg.sender.externalSenderId,
-                ...(msg.sender.verifiedPhoneE164 !== undefined
-                  ? { verifiedPhoneE164: msg.sender.verifiedPhoneE164 }
-                  : {}),
-                customerId: resolvedCustomer.customerId,
-                now: receivedAtDate,
-              });
-
-        const conversation =
-          await this.intake.findOrCreateConversationForUpdate(scope, {
-            tenantId: msg.tenantId,
-            connectionId: msg.connectionId,
-            externalIdentityId: identity.id,
-            externalSenderId: msg.sender.externalSenderId,
-            customerId: resolvedCustomer.customerId,
-            now: receivedAtDate,
-          });
+        const { conversation, deletionStatus, identityEvidenceConflict } =
+          await this.linkSender(scope, msg, receivedAtDate);
 
         const tenantAi = await this.intake.readTenantAiState(
           scope,
@@ -331,7 +301,7 @@ export class WebhookIntakeService {
           conn.aiEnabled &&
           tenantAiOn &&
           conversation.controlMode === 'AI' &&
-          resolvedCustomer.deletionStatus === 'NONE';
+          deletionStatus === 'NONE';
 
         const authorKind: MessageAuthorKind = msg.author;
         const inserted = await this.intake.insertMessage(scope, {
@@ -365,6 +335,11 @@ export class WebhookIntakeService {
           };
         }
 
+        const stored = {
+          kind: 'stored' as const,
+          messageId: inserted.message.id,
+          identityEvidenceConflict,
+        };
         const nextLastMessageAt =
           !conversation.lastMessageAt ||
           timelinessInstant.getTime() >= conversation.lastMessageAt.getTime()
@@ -393,7 +368,6 @@ export class WebhookIntakeService {
               msg.tenantId,
               conversation.id,
               {
-                customerId: resolvedCustomer.customerId,
                 lastMessageAt: nextLastMessageAt,
                 now: receivedAtDate,
               },
@@ -405,7 +379,6 @@ export class WebhookIntakeService {
               msg.tenantId,
               conversation.id,
               {
-                customerId: resolvedCustomer.customerId,
                 lastHumanReplyAt: timelinessInstant,
                 lastMessageAt: nextLastMessageAt,
                 now: receivedAtDate,
@@ -432,7 +405,6 @@ export class WebhookIntakeService {
                 msg.tenantId,
                 conversation.id,
                 {
-                  customerId: resolvedCustomer.customerId,
                   lastMessageAt: nextLastMessageAt,
                   now: receivedAtDate,
                 },
@@ -470,7 +442,6 @@ export class WebhookIntakeService {
                 msg.tenantId,
                 conversation.id,
                 {
-                  customerId: resolvedCustomer.customerId,
                   controlMode: 'HUMAN',
                   handoffKind: 'TIMED',
                   handoffExpiresAt: expiresAt,
@@ -486,7 +457,7 @@ export class WebhookIntakeService {
             }
           }
 
-          return { kind: 'stored' as const, messageId: inserted.message.id };
+          return stored;
         }
 
         // Branch 2: Ambiguous outbound authorship -> preventive ambiguity suspension ONLY
@@ -498,7 +469,6 @@ export class WebhookIntakeService {
               msg.tenantId,
               conversation.id,
               {
-                customerId: resolvedCustomer.customerId,
                 ambiguitySuspended: true,
                 ambiguitySuspendedAt: receivedAtDate,
                 ambiguityReason: 'provider_ambiguous_outbound',
@@ -513,13 +483,12 @@ export class WebhookIntakeService {
               msg.tenantId,
               conversation.id,
               {
-                customerId: resolvedCustomer.customerId,
                 lastMessageAt: nextLastMessageAt,
                 now: receivedAtDate,
               },
             );
           }
-          return { kind: 'stored' as const, messageId: inserted.message.id };
+          return stored;
         }
 
         // Branch 3: Eligible customer inbound -> bump generation & schedule 5s debounce job.
@@ -553,7 +522,6 @@ export class WebhookIntakeService {
             msg.tenantId,
             conversation.id,
             {
-              customerId: resolvedCustomer.customerId,
               inboundGeneration: nextInboundGen,
               groupJobId:
                 scheduled.kind === 'scheduled' ? scheduled.jobId : null,
@@ -568,17 +536,128 @@ export class WebhookIntakeService {
             msg.tenantId,
             conversation.id,
             {
-              customerId: resolvedCustomer.customerId,
               lastMessageAt: nextLastMessageAt,
               now: receivedAtDate,
             },
           );
         }
 
-        return { kind: 'stored' as const, messageId: inserted.message.id };
+        return stored;
       },
     );
 
+    if (outcome.kind === 'stored') {
+      const { identityEvidenceConflict, ...response } = outcome;
+      if (identityEvidenceConflict) {
+        this.logger.warn({ event: 'customer_identity_evidence_conflict' });
+      }
+      return { httpStatus: 200, outcome: response };
+    }
     return { httpStatus: 200, outcome };
+  }
+
+  private async linkSender(
+    scope: TransactionScope,
+    msg: NormalizedMessage,
+    now: Date,
+  ) {
+    const { tenantId, connectionId } = msg;
+    const { externalSenderId, verifiedPhoneE164 } = msg.sender;
+    const previousIdentity =
+      await this.connections.findExternalIdentityForUpdate(
+        scope,
+        tenantId,
+        connectionId,
+        externalSenderId,
+      );
+    const previousConversation =
+      await this.intake.findConversationBySenderForUpdate(
+        scope,
+        tenantId,
+        connectionId,
+        externalSenderId,
+      );
+
+    const conversationCustomerId = previousConversation?.customerId;
+    const identityCustomerId = previousIdentity?.customerId;
+    const existingCustomerId =
+      conversationCustomerId ?? identityCustomerId ?? null;
+    const previousPhone = previousIdentity?.verifiedPhoneE164;
+    const channelPhoneConflict =
+      previousPhone != null &&
+      verifiedPhoneE164 !== undefined &&
+      previousPhone !== verifiedPhoneE164;
+    const acceptedEvidence = existingCustomerId
+      ? channelPhoneConflict
+        ? undefined
+        : verifiedPhoneE164
+      : (previousPhone ?? verifiedPhoneE164);
+    const customer = await this.customerIdentity.resolveOrCreateForSender(
+      scope,
+      {
+        tenantId,
+        existingCustomerId,
+        ...(acceptedEvidence !== undefined
+          ? { verifiedPhoneE164: acceptedEvidence }
+          : {}),
+        now,
+      },
+    );
+
+    const identityPhone =
+      channelPhoneConflict ||
+      customer.phoneConflict ||
+      customer.deletionStatus === 'EXECUTED'
+        ? undefined
+        : acceptedEvidence;
+    const identity =
+      previousIdentity &&
+      previousIdentity.customerId === customer.customerId &&
+      (identityPhone === undefined || previousPhone === identityPhone)
+        ? previousIdentity
+        : await this.connections.upsertExternalIdentity(scope, {
+            tenantId,
+            connectionId,
+            provider: 'WAHA',
+            externalSenderId,
+            customerId: customer.customerId,
+            ...(identityPhone !== undefined
+              ? { verifiedPhoneE164: identityPhone }
+              : {}),
+            now,
+          });
+
+    const conversation =
+      previousConversation ??
+      (await this.intake.findOrCreateConversationForUpdate(scope, {
+        tenantId,
+        connectionId,
+        externalIdentityId: identity.id,
+        externalSenderId,
+        customerId: customer.customerId,
+        now,
+      }));
+    if (conversation.customerId === null) {
+      await this.intake.updateConversationState(
+        scope,
+        tenantId,
+        conversation.id,
+        {
+          customerId: customer.customerId,
+          now,
+        },
+      );
+    }
+
+    return {
+      conversation,
+      deletionStatus: customer.deletionStatus,
+      identityEvidenceConflict:
+        customer.phoneConflict ||
+        channelPhoneConflict ||
+        (conversationCustomerId != null &&
+          identityCustomerId != null &&
+          conversationCustomerId !== identityCustomerId),
+    };
   }
 }

@@ -10,7 +10,6 @@ import { SectionHeader } from "@/components/section-header";
 import { StatusChip } from "@/components/status-chip";
 import {
   customersEnabled,
-  customersMockEnabled,
   getCustomer,
   getCustomerPermissions,
   listCustomerBookings,
@@ -185,7 +184,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
               className="space-y-2 rounded-xl border border-status-no-show/35 bg-status-no-show/12 p-4 sm:p-5"
             >
               <h2 className="font-semibold text-foreground">
-                Cliente bloqueado para reservas automáticas por WhatsApp
+                Cliente con bloqueo activo
               </h2>
               <p className="text-sm text-muted">
                 {permissions.canCreateBooking
@@ -204,8 +203,8 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                 Pago total requerido (100%)
               </h2>
               <p className="text-sm text-muted">
-                Exige el 100% verificado antes de confirmar, salvo excepción de
-                administración.
+                Esta restricción exige el pago total. La versión actual del CRM
+                rechaza el alta de turnos mientras esté activa.
               </p>
             </aside>
           ) : (
@@ -342,17 +341,18 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                       tenantId,
                       "updateCustomer",
                       customer.id,
+                      permissions.userId,
                     )}
                   />
                 </div>
               </details>
-            ) : customersMockEnabled() ? (
+            ) : (
               <p className="text-xs text-muted">
                 Tu rol no tiene permiso{" "}
                 <code className="font-mono">customers.manage</code> para editar
                 datos de clientes.
               </p>
-            ) : null}
+            )}
           </section>
         </div>
 
@@ -509,6 +509,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                           tenantId,
                           "applyRestriction",
                           customer.id,
+                          permissions.userId,
                         )}
                       />
                     </div>
@@ -532,6 +533,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                             tenantId,
                             "removeRestriction",
                             customer.id,
+                            permissions.userId,
                           )}
                         />
                       </div>
@@ -608,7 +610,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                 )}
               </details>
             </div>
-            {!permissions.canRestrict && customersMockEnabled() ? (
+            {!permissions.canRestrict ? (
               <p className="text-xs text-muted">
                 Tu rol no tiene permiso{" "}
                 <code className="font-mono">customers.restrict</code> para

@@ -53,7 +53,6 @@ export {
 } from './domain/explicit-consent.js';
 export * from './application/ports/channel-connection.repository.js';
 export * from './application/ports/conversations-query.repository.js';
-export * from './application/ports/customer-identity.port.js';
 export * from './application/ports/messaging-audit.port.js';
 export * from './application/ports/messaging-intake.repository.js';
 export * from './domain/delivery-state.js';
