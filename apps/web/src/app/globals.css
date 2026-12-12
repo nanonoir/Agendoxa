@@ -9,7 +9,8 @@
  * or surface, background over accent) reaches 4.5:1 in both modes.
  *
  * --bar is the CRM top bar and mobile bottom navigation, one step above
- * --background. --border also fills the active navigation pill.
+ * --background. --border also fills the active navigation pill. --input is
+ * the slightly stronger edge of form fields.
  *
  * --status-* colors a booking by state. CANCELLED and EXPIRED have no color
  * of their own: they use --status-no-show. --status-hold is close to
@@ -29,6 +30,7 @@
   --bar: #ffffff;
   --muted: #5a5f69;
   --border: #e2ddd0;
+  --input: #d6cfc0;
   --accent: #8a5a00;
   --focus: #1f4a87;
   --status-confirmed: #1f7a47;
@@ -46,6 +48,7 @@
   --color-bar: var(--bar);
   --color-muted: var(--muted);
   --color-border: var(--border);
+  --color-input: var(--input);
   --color-accent: var(--accent);
   --color-focus: var(--focus);
   --color-status-confirmed: var(--status-confirmed);
@@ -69,6 +72,7 @@
     --bar: #12151b;
     --muted: #9aa3b2;
     --border: #232833;
+    --input: #2a303b;
     --accent: #e8b04a;
     --focus: #7fb2ff;
     --status-confirmed: #86efac;

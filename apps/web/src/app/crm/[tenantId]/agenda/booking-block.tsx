@@ -1,42 +1,13 @@
-import type { BookingStatus, BookingSummary } from "@agendoxa/shared";
+import type { BookingSummary } from "@agendoxa/shared";
 import { StatusChip } from "@/components/status-chip";
+import { bookingNameTone, bookingTones } from "../booking-tone";
 import { clock } from "./agenda-time";
-
-// Card tint (12% fill, 35% edge) and the hour's color, by status. The status
-// is always the chip's text; HOLD also gets a dashed edge (provisional) and
-// a cancelled or expired booking strikes its name, so the state never
-// depends on color alone. Cards sit on bg-surface, where these pairs keep
-// 4.5:1 in both modes.
-const red = {
-  card: "border-status-no-show/35 bg-status-no-show/12",
-  text: "text-status-no-show",
-};
-const tones: Record<BookingStatus, { card: string; text: string }> = {
-  CONFIRMED: {
-    card: "border-status-confirmed/35 bg-status-confirmed/12",
-    text: "text-status-confirmed",
-  },
-  PENDING_PAYMENT_REVIEW: {
-    card: "border-status-review/35 bg-status-review/12",
-    text: "text-status-review",
-  },
-  HOLD: {
-    card: "border-dashed border-status-hold/60 bg-status-hold/12",
-    text: "text-status-hold",
-  },
-  COMPLETED: {
-    card: "border-status-completed/35 bg-status-completed/12",
-    text: "text-status-completed",
-  },
-  NO_SHOW: red,
-  CANCELLED: red,
-  EXPIRED: red,
-};
 
 // One booking. From lg it sits on a professional's timeline, its height
 // being its duration: up to 30 minutes it shows one row (start, name,
-// service and status) and keeps the end time and note as sr-only text and in
-// the title; longer ones use two rows and clip what does not fit. Below lg
+// service and status), plus its note when it has one, and keeps the end
+// time as sr-only text and in the title; longer ones use two rows and clip
+// what does not fit. Below lg
 // it is a list card with the start hour beside it.
 export function BookingBlock({
   booking,
@@ -52,12 +23,12 @@ export function BookingBlock({
   const name =
     booking.attendeeName ?? booking.customer.fullName ?? "Cliente sin nombre";
   const note = bookingNote(booking, timeZone, now);
-  const tone = tones[booking.status];
-  const struck =
-    booking.status === "CANCELLED" || booking.status === "EXPIRED"
-      ? "text-muted line-through"
-      : "text-foreground";
+  const tone = bookingTones[booking.status];
+  const struck = bookingNameTone(booking.status);
   const oneRow = minutes <= 30;
+  // A one-row booking shows its note as a second line; under 25 minutes
+  // there is no room for it, so the note takes the service's place.
+  const noteInRow = note !== null && minutes < 25;
   const start = clock(booking.startAt, timeZone);
   const end = clock(booking.endAt, timeZone);
   const range = (
@@ -98,23 +69,34 @@ export function BookingBlock({
 
         {/* From lg: timeline block. */}
         {oneRow ? (
-          <div className="hidden h-full items-center gap-2 text-xs leading-4 lg:flex">
-            <p className={`shrink-0 font-mono font-medium ${tone.text}`}>
-              <time dateTime={booking.startAt}>{start}</time>
-              <span className="sr-only">
-                –<time dateTime={booking.endAt}>{end}</time>
-              </span>
-            </p>
-            <h3
-              className={`min-w-0 shrink truncate text-sm font-semibold ${struck}`}
-            >
-              {name}
-            </h3>
-            <p className="min-w-0 flex-1 truncate text-muted">
-              {booking.service.name}
-              {note ? <span className="sr-only">. {note}</span> : null}
-            </p>
-            <StatusChip status={booking.status} compact />
+          <div className="hidden h-full flex-col justify-center gap-0.5 text-xs leading-4 lg:flex">
+            <div className="flex min-w-0 items-center gap-2">
+              <p className={`shrink-0 font-mono font-medium ${tone.text}`}>
+                <time dateTime={booking.startAt}>{start}</time>
+                <span className="sr-only">
+                  –<time dateTime={booking.endAt}>{end}</time>
+                </span>
+              </p>
+              <h3
+                className={`min-w-0 shrink truncate text-sm font-semibold ${struck}`}
+              >
+                {name}
+              </h3>
+              <p className="min-w-0 flex-1 truncate text-muted">
+                {noteInRow ? (
+                  <>
+                    <span className="sr-only">{booking.service.name}. </span>
+                    {note}
+                  </>
+                ) : (
+                  booking.service.name
+                )}
+              </p>
+              <StatusChip status={booking.status} compact />
+            </div>
+            {note && !noteInRow ? (
+              <p className="truncate text-muted">{note}</p>
+            ) : null}
           </div>
         ) : (
           <div className="hidden text-xs leading-4 lg:block">
