@@ -5,7 +5,6 @@ import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import {
   customersEnabled,
-  customersMockEnabled,
   getCustomerPermissions,
   listCustomers,
   type CustomerPermissions,
@@ -126,9 +125,8 @@ async function CustomersContent({ params, searchParams }: Props) {
       <div className="animate-enter space-y-5">
         {!permissions.canManage && !permissions.canRestrict ? (
           <p className="rounded-xl border border-border bg-surface px-4 py-3 text-sm text-muted">
-            {customersMockEnabled()
-              ? "Solo lectura · Tu rol puede consultar clientes, indicadores e historial."
-              : "Solo lectura · Podés consultar clientes, indicadores e historial."}
+            Solo lectura · Tu rol puede consultar clientes, indicadores e
+            historial.
           </p>
         ) : null}
 
@@ -202,6 +200,7 @@ async function CustomersContent({ params, searchParams }: Props) {
                   tenantId,
                   "createCustomer",
                   "",
+                  permissions.userId,
                 )}
               />
             </div>
@@ -283,8 +282,8 @@ async function CustomersContent({ params, searchParams }: Props) {
                       </div>
                       {customer.currentRestriction === "BLOCKED" ? (
                         <p className="mt-2 text-xs text-status-no-show">
-                          Bloqueado por WhatsApp (BR-CLI-09) · Abrí la ficha
-                          para ver la advertencia operativa y el historial.
+                          Bloqueado · Abrí la ficha para ver la advertencia
+                          operativa y el historial.
                         </p>
                       ) : null}
                     </Link>
