@@ -24,20 +24,19 @@ import {
   type TenantContextView,
   type UpdateCustomerRequest,
 } from "@agendoxa/shared";
-import { cookies } from "next/headers";
 import {
   ApiHttpError,
-  getSessionCookieName,
   requestAuthenticatedJson,
   requestJson,
 } from "./http-client";
-import { getTenantAccess, isLegacyUnauthenticatedDemo } from "./session";
+import {
+  getTenantAccess,
+  isLegacyUnauthenticatedDemo,
+  readSingleSessionCookie,
+} from "./session";
 
 const CUSTOMERS_TIMEOUT_MS = 5_000;
 
-// OPE-04 runs over the real CON-02 §7.6 (/customers*) and §7.5 (/bookings) paths.
-// Until CLI-01 (#96) and RES-03 (#92) ship in @agendoxa/api, the screen is gated
-// to the local mock API; removing this flag enables the real backend directly.
 export function customersMockEnabled(): boolean {
   return (
     process.env.NODE_ENV === "development" &&
@@ -46,12 +45,13 @@ export function customersMockEnabled(): boolean {
   );
 }
 
-// `enabled` lets another demo gate a read it shares, such as the customer
-// search of the OPE-02 booking form under its own flag.
+export function customersEnabled(): boolean {
+  return customersMockEnabled() || !isLegacyUnauthenticatedDemo();
+}
 function tenantPath(
   tenantId: string,
   endpoint: string,
-  enabled = customersMockEnabled(),
+  enabled = customersEnabled(),
 ): `/api/v1/tenants/${string}` {
   if (!enabled) throw new ApiHttpError(404, undefined);
   if (!uuidSchema.safeParse(tenantId).success) {
@@ -69,25 +69,21 @@ function requestOptions(
   } as const;
 }
 
-async function readSingleSessionToken(): Promise<string | null> {
-  const cookieStore = await cookies();
-  const matches = cookieStore.getAll(getSessionCookieName());
-  if (matches.length !== 1 || !matches[0]?.value) return null;
-  return matches[0].value;
-}
-
 async function requestTenantJson(
   tenantId: string,
   endpoint: string,
   init?: Omit<RequestInit, "credentials" | "redirect" | "cache">,
   enabled?: boolean,
 ): Promise<unknown> {
+  if (init?.method && !customersMockEnabled()) {
+    throw new ApiHttpError(403, undefined);
+  }
   const path = tenantPath(tenantId, endpoint, enabled);
   const options = requestOptions(init);
   if (isLegacyUnauthenticatedDemo()) {
     return requestJson(path, { ...options, cache: "no-store" });
   }
-  const token = await readSingleSessionToken();
+  const { token } = await readSingleSessionCookie();
   if (!token) throw new ApiHttpError(401, undefined);
   return requestAuthenticatedJson(path, token, options);
 }
@@ -132,8 +128,8 @@ export async function getCustomerPermissions(
     throw new ApiHttpError(403, undefined);
   }
   return {
-    canManage: granted.has("customers.manage"),
-    canRestrict: granted.has("customers.restrict"),
+    canManage: customersMockEnabled() && granted.has("customers.manage"),
+    canRestrict: customersMockEnabled() && granted.has("customers.restrict"),
     canCreateBooking: granted.has("bookings.create"),
   };
 }

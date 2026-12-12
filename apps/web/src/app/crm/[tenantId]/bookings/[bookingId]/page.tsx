@@ -11,7 +11,7 @@ import {
   getBookingTimezone,
   type BookingFailure,
 } from "@/lib/api/bookings";
-import { customersMockEnabled } from "@/lib/api/customers";
+import { customersEnabled } from "@/lib/api/customers";
 import { clock, localDate, longDate } from "../../agenda/agenda-time";
 import {
   bookingOriginLabel,
@@ -113,7 +113,7 @@ export default async function BookingDetailPage({ params }: Props) {
           detail={detail.value}
           tz={tz}
           customerHref={
-            customersMockEnabled()
+            customersEnabled()
               ? `/crm/${tenantId}/customers/${booking.customer.id}`
               : null
           }

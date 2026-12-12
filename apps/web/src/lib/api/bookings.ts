@@ -239,12 +239,11 @@ export function listFreeSlots(tenantId: string, query: FreeSlotsQuery) {
   );
 }
 
-// Existing-customer lookup remains available in the local demo until CLI-01.
 export async function searchBookingCustomers(
   tenantId: string,
   query: string,
 ): Promise<BookingResult<CustomerSummary[]>> {
-  if (!bookingsMockEnabled()) return notFound;
+  if (!bookingsEnabled()) return notFound;
   // The form checks it first; an out-of-range search never reaches the API.
   const trimmed = query.trim() || undefined;
   if (!customerListQuerySchema.safeParse({ query: trimmed }).success)

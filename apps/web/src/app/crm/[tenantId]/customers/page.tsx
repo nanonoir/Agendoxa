@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import {
+  customersEnabled,
   customersMockEnabled,
   getCustomerPermissions,
   listCustomers,
@@ -30,7 +31,7 @@ const first = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
 
 export default async function CustomersPage({ params, searchParams }: Props) {
-  if (!customersMockEnabled()) notFound();
+  if (!customersEnabled()) notFound();
   const query = await searchParams;
   const suspenseKey = `${first(query.query) ?? ""}:${first(query.cursor) ?? ""}:${first(query.limit) ?? ""}`;
 
@@ -81,7 +82,7 @@ async function CustomersContent({ params, searchParams }: Props) {
       <>
         <SectionHeader
           title="Clientes"
-          description="Buscá clientes del negocio, consultá indicadores y gestioná restricciones."
+          description="Buscá clientes del negocio y consultá sus indicadores y restricciones."
         />
         <div role="alert" className={panelClass}>
           {status === 401 || status === 403 ? (
@@ -120,13 +121,14 @@ async function CustomersContent({ params, searchParams }: Props) {
     <>
       <SectionHeader
         title="Clientes"
-        description="Buscá clientes del negocio por nombre o prefijo telefónico, consultá indicadores y gestioná restricciones."
+        description="Buscá por nombre o prefijo telefónico y consultá indicadores y restricciones."
       />
       <div className="animate-enter space-y-5">
         {!permissions.canManage && !permissions.canRestrict ? (
           <p className="rounded-xl border border-border bg-surface px-4 py-3 text-sm text-muted">
-            Solo lectura · Tu rol puede consultar clientes, indicadores e
-            historial, pero no editar datos ni administrar restricciones.
+            {customersMockEnabled()
+              ? "Solo lectura · Tu rol puede consultar clientes, indicadores e historial."
+              : "Solo lectura · Podés consultar clientes, indicadores e historial."}
           </p>
         ) : null}
 
