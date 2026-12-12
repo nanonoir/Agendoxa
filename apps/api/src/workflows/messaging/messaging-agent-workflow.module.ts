@@ -3,7 +3,7 @@
 //
 // Composes a live `ConversationRuntimePort` backed by:
 // - `MessagingAuthorityAdapter` -> `CentralizedCustomerToolExecutor` (AGT-02)
-// - the four owner-backed read ports (I8); mutation ports stay unwired
+// - the owner-backed read ports (I8) and RES-05 mutations
 // - `MessagingArtifactStore` (`ArtifactProducer` + `DraftTextResolver`)
 // - the model, budget and gates selected by `readAgentModelConfig`
 // - `DurableConversationRuntime` when `AGENT_CHECKPOINT_DATABASE_URL` is configured,
@@ -51,6 +51,9 @@ import {
   OWN_BOOKINGS_READER,
   type OwnBookingsReader,
 } from '../../modules/bookings/contracts/own-bookings.js';
+import { BOOKING_CLAIM_PREPARER } from '../../modules/bookings/contracts/booking-claim-preparer.js';
+import { BOOKING_OPERATION_STORE } from '../../modules/bookings/contracts/booking-operation-store.js';
+import { CONVERSATIONAL_HOLD_WRITER } from '../../modules/bookings/contracts/conversational-hold-writer.js';
 import { BookingsModule } from '../../modules/bookings/index.js';
 import {
   ACTIVE_SERVICES_READER,
@@ -73,10 +76,12 @@ import {
   CUSTOMER_PROFILE_READER,
   type CustomerProfileReader,
 } from '../../modules/customers/contracts/customer-profile-reader.js';
+import { CUSTOMER_RESTRICTIONS } from '../../modules/customers/contracts/customer-restrictions.js';
 import { CustomersModule } from '../../modules/customers/customers.module.js';
 import {
   AGENT_HISTORY_READER,
   CONVERSATION_ARTIFACT_REPOSITORY,
+  ConversationAdmissionService,
   ConversationConfirmationService,
   HandoffControlsService,
   MESSAGING_INTAKE_REPOSITORY,
@@ -98,6 +103,7 @@ import {
   TENANT_TIMEZONE_READER,
   type TenantTimezoneReader,
 } from '../../modules/tenants/contracts/tenant-timezone-reader.js';
+import { TENANT_BOOKING_SETTINGS } from '../../modules/tenants/contracts/tenant-booking-settings.js';
 import { TenantsModule } from '../../modules/tenants/index.js';
 import {
   SCHEDULER_PORT,
@@ -124,6 +130,13 @@ import { createAgentHistoryLoader } from './agent-history-loader.js';
 import { createBookingEvidence } from './booking-evidence.js';
 import { OperationNoticeConnector } from '../notifications/operation-notice-connector.js';
 import { OperationNoticesModule } from '../notifications/operation-notices.module.js';
+import { HoldLifecycle } from '../application/use-cases/hold-lifecycle.js';
+import { HoldLifecycleModule } from '../hold-lifecycle.module.js';
+import {
+  AGENT_HOLD_PORTS,
+  createAgentHoldPorts,
+  type AgentHoldPorts,
+} from './hold-agent.adapter.js';
 import { resolvePendingAgentBatch } from './resolve-pending-agent-batch.js';
 
 export const CONVERSATION_RUNTIME_PORT = Symbol('CONVERSATION_RUNTIME_PORT');
@@ -211,6 +224,7 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
 @Module({
   imports: [
     JobsModule,
+    HoldLifecycleModule,
     TenantsModule,
     CatalogModule,
     BookingsModule,
@@ -248,12 +262,38 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
         }),
     },
     {
+      provide: AGENT_HOLD_PORTS,
+      inject: [
+        HoldLifecycle,
+        TRANSACTION_RUNNER,
+        BOOKING_CLAIM_PREPARER,
+        CONVERSATIONAL_HOLD_WRITER,
+        BOOKING_OPERATION_STORE,
+        SCHEDULER_PORT,
+        ConversationAdmissionService,
+        ConversationConfirmationService,
+        CUSTOMER_RESTRICTIONS,
+        BOOKING_CATALOG_NAMES_READER,
+        TENANT_BOOKING_SETTINGS,
+      ],
+      useFactory: createAgentHoldPorts,
+    },
+    {
       provide: CUSTOMER_TOOL_EXECUTOR,
-      inject: [CUSTOMER_AUTHORITY_RESOLVER, AGENT_LIVE_READ_PORTS],
+      inject: [
+        CUSTOMER_AUTHORITY_RESOLVER,
+        AGENT_LIVE_READ_PORTS,
+        AGENT_HOLD_PORTS,
+      ],
       useFactory: (
         authority: CustomerAuthorityResolver,
-        ports: AgentLiveReadPorts,
-      ) => new CentralizedCustomerToolExecutor({ authority, ports }),
+        reads: AgentLiveReadPorts,
+        holds: AgentHoldPorts,
+      ) =>
+        new CentralizedCustomerToolExecutor({
+          authority,
+          ports: { ...reads, ...holds },
+        }),
     },
     {
       provide: MESSAGING_ARTIFACT_STORE,

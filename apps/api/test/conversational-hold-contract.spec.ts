@@ -87,13 +87,10 @@ function setup(
   const facade: ConversationalHoldFacade = double;
   const bookingMutations: BookingMutationsPort = facade;
   const operationRecovery: OperationRecoveryPort = {
-    lookup: async (ctx, tool, operationId, signal) => {
-      if (!isHoldCommand(tool)) return { kind: 'none' };
-      const observed = await facade.lookup(ctx, tool, operationId, signal);
-      if (observed.kind === 'operation_id_conflict')
-        return { kind: 'retention_expired' };
-      return observed;
-    },
+    lookup: (ctx, tool, operationId, signal) =>
+      isHoldCommand(tool)
+        ? facade.lookup(ctx, tool, operationId, signal)
+        : Promise.resolve({ kind: 'none' }),
     reconcile: (ctx, tool, operationId, fingerprint, signal) =>
       isHoldCommand(tool)
         ? facade.reconcile(ctx, tool, operationId, fingerprint, signal)

@@ -16,6 +16,8 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
+  availabilityCalendars,
+  availabilityRules,
   bookingEvents,
   bookingOperationResults,
   bookingPolicies,
@@ -26,6 +28,7 @@ import {
   bookings,
   resources,
   services,
+  serviceResources,
   slotClaims,
   channelConnections,
   channelExternalIdentities,
@@ -39,7 +42,12 @@ import {
   messages,
   tenants,
 } from '@agendoxa/database';
+import { Test } from '@nestjs/testing';
 import { eq } from 'drizzle-orm';
+import { AppModule } from '../src/app.module.js';
+import { DATABASE_CONNECTION } from '../src/database/database.module.js';
+import type { CustomerToolExecutor } from '../src/modules/agent/tools/contracts.js';
+import { CUSTOMER_TOOL_EXECUTOR } from '../src/workflows/messaging/messaging-agent-workflow.module.js';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -349,12 +357,13 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
     ids: Ids,
     command: ConfirmationCommand,
     overrides: Partial<IssueConfirmationInput> = {},
+    alreadyIssued = false,
   ) {
     const input = issueInput(ids, command, overrides);
     const text = input.lateAcceptance
       ? `${QUESTION} ${input.lateAcceptance.notice}`
       : QUESTION;
-    expect(await issue(input)).toBe('issued');
+    expect(await issue(input)).toBe(alreadyIssued ? 'replayed' : 'issued');
     const artifact = await draft(ids, text);
     const dispatchId = randomUUID();
     const providerMessageId = `out-${dispatchId}`;
@@ -1440,4 +1449,176 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
     expect(await admitted(f.ids)).toEqual([]);
     expect((await confirmation(f.asked.input)).consumedOperationId).toBeNull();
   });
+  it('acquires, confirms and recovers through the composed agent tool ports', async () => {
+    const ids = await seed();
+    const { tenantId, requesterId, connectionId, conversationId, batchId } =
+      ids;
+    const serviceId = randomUUID(),
+      resourceId = randomUUID(),
+      calendarId = randomUUID();
+    const startAt = new Date(Date.now() + 86_400_000);
+    startAt.setUTCHours(13, 0, 0, 0);
+    await database.db.insert(services).values({
+      id: serviceId,
+      tenantId,
+      name: 'Corte',
+      price: '10.00',
+      duration: 30,
+    });
+    await database.db
+      .insert(resources)
+      .values({ id: resourceId, tenantId, name: 'Ana', kind: 'PROFESSIONAL' });
+    await database.db
+      .insert(serviceResources)
+      .values({ tenantId, serviceId, resourceId });
+    await database.db
+      .insert(availabilityCalendars)
+      .values({ id: calendarId, tenantId, scope: 'TENANT' });
+    await database.db.insert(availabilityRules).values({
+      tenantId,
+      calendarId,
+      weekday: startAt.getUTCDay(),
+      startTime: '09:00',
+      endTime: '18:00',
+    });
+    const url = urlFor(databaseName);
+    await migrateJobsSchema(url, 'pgboss');
+    vi.stubEnv('JOBS_ENABLED', 'true');
+    vi.stubEnv('DATABASE_URL', url);
+    vi.stubEnv('BOOKING_HOLD_EXPIRY_MARGIN_SECONDS', '20');
+    const app = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(DATABASE_CONNECTION)
+      .useValue(database)
+      .compile();
+    try {
+      await app.init();
+      const tools = app.get<CustomerToolExecutor>(CUSTOMER_TOOL_EXECUTOR);
+      const take = {
+        batchId,
+        customer: {
+          tenantId,
+          requesterId,
+          connectionId,
+          conversationId,
+          controlRevision: 'rev-1',
+          sourceMessageIds: [ids.messageId],
+        },
+        requestId: randomUUID(),
+        operationId: randomUUID(),
+      };
+      const create = {
+        slot: {
+          serviceId,
+          resource: { mode: 'SPECIFIC', resourceId },
+          startAt: startAt.toISOString(),
+        },
+      };
+      await expect(
+        tools.recoverMutation?.('createHold', create, take),
+      ).resolves.toMatchObject({
+        kind: 'refused',
+        error: { reason: 'customer_evidence_required' },
+      });
+      expect(await admitted(ids)).toEqual([]);
+      const acquired = await tools.execute('createHold', create, take);
+      expect(acquired).toMatchObject({
+        kind: 'ok',
+        value: {
+          booking: { serviceName: 'Corte', resourceName: 'Ana' },
+          terms: { currency: 'ARS' },
+        },
+      });
+      if (acquired.kind !== 'ok')
+        throw new Error('Expected live HOLD acquisition');
+      const { booking, confirmationId, holdExpiresAt, terms } = acquired.value;
+      const holdDeadline = new Date(holdExpiresAt);
+      const [row] = await database.db
+        .select()
+        .from(bookings)
+        .where(eq(bookings.id, booking.id));
+      expect(row.holdReleaseDueAt?.getTime()).toBe(
+        holdDeadline.getTime() + 20_000,
+      );
+      const { rows: jobs } = await database.pool.query(
+        "select data from pgboss.job where name = 'booking.hold-expiry.v1' and data->>'targetId' = $1",
+        [booking.id],
+      );
+      expect(jobs).toEqual([
+        {
+          data: expect.objectContaining({
+            generation: holdDeadline.toISOString(),
+            dueAt: row.holdReleaseDueAt?.toISOString(),
+          }),
+        },
+      ]);
+      await expect(tools.execute('createHold', create, take)).resolves.toEqual(
+        acquired,
+      );
+      const asked = await present(
+        ids,
+        'confirmHoldWithoutDeposit',
+        {
+          action: {
+            command: 'confirmHoldWithoutDeposit',
+            bookingId: booking.id,
+          },
+          confirmationId,
+          expiresAt: holdDeadline,
+          termsFingerprint: holdTermsFingerprint(
+            booking.id,
+            startAt,
+            new Date(booking.endAt),
+            terms.totalPrice,
+            holdDeadline,
+          ),
+        },
+        true,
+      );
+      const reply = await answer(
+        ids,
+        asked.input,
+        'sí, confirmo',
+        asked.providerMessageId,
+      );
+      const confirm = {
+        batchId: reply.batchId,
+        customer: {
+          ...take.customer,
+          sourceMessageIds: [...reply.sourceMessageIds],
+        },
+        requestId: randomUUID(),
+        operationId: reply.operationId,
+      };
+      const input = { bookingId: booking.id, confirmationId };
+      const confirmed = await tools.execute(
+        'confirmHoldWithoutDeposit',
+        input,
+        confirm,
+      );
+      expect(confirmed).toEqual({
+        kind: 'ok',
+        value: { bookingId: booking.id, status: 'CONFIRMED' },
+      });
+      await takeover(ids);
+      await expect(
+        tools.recoverMutation?.('confirmHoldWithoutDeposit', input, confirm),
+      ).resolves.toEqual(confirmed);
+      const operations = await database.db
+        .select()
+        .from(bookingOperationResults)
+        .where(eq(bookingOperationResults.tenantId, tenantId));
+      expect(operations).toHaveLength(2);
+      expect(operations.every(({ admissionId }) => Boolean(admissionId))).toBe(
+        true,
+      );
+      expect(
+        operations
+          .filter(({ pendingNoticeConfirmedAt }) => pendingNoticeConfirmedAt)
+          .map(({ command }) => command),
+      ).toEqual(['confirmHoldWithoutDeposit']);
+    } finally {
+      await app.close();
+      vi.unstubAllEnvs();
+    }
+  }, 30_000);
 });
