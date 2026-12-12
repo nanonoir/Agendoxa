@@ -49,6 +49,7 @@ import {
   BOOKING_NO_SHOW_COUNTS,
   BOOKING_READS,
 } from './contracts/booking-reads.js';
+import { CUSTOMER_BOOKING_INDICATORS } from './contracts/customer-booking-indicators.js';
 import { CUSTOMER_BOOKING_PROFILE_READER } from './contracts/customer-booking-profile.js';
 import {
   OWN_BOOKINGS_READER,
@@ -112,6 +113,10 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
     },
     {
       provide: BOOKING_NO_SHOW_COUNTS,
+      useExisting: DrizzleBookingReadRepository,
+    },
+    {
+      provide: CUSTOMER_BOOKING_INDICATORS,
       useExisting: DrizzleBookingReadRepository,
     },
     {
@@ -185,6 +190,7 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
     CRM_BOOKING_OCCUPANCY,
     BOOKING_READS,
     BOOKING_NO_SHOW_COUNTS,
+    CUSTOMER_BOOKING_INDICATORS,
     OWN_BOOKINGS_READER,
     CUSTOMER_BOOKING_PROFILE_READER,
   ],

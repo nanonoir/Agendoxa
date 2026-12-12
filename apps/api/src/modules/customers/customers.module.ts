@@ -3,6 +3,7 @@ import { DatabaseModule } from '../../database/database.module.js';
 import { DrizzleCustomerDeletionRequestRecorder } from './adapters/out/persistence/drizzle-customer-deletion-request-recorder.js';
 import { DrizzleCustomerProfileReader } from './adapters/out/persistence/drizzle-customer-profile-reader.js';
 import { DrizzleCrmBookingCustomers } from './adapters/out/persistence/drizzle-crm-booking-customers.js';
+import { DrizzleCustomerReads } from './adapters/out/persistence/drizzle-customer-reads.js';
 import { DrizzleCustomerRestrictions } from './adapters/out/persistence/drizzle-customer-restrictions.js';
 import { CRM_BOOKING_CUSTOMERS } from './contracts/crm-booking-customers.js';
 import {
@@ -11,11 +12,13 @@ import {
 } from './contracts/customer-restrictions.js';
 import { CUSTOMER_DELETION_REQUEST_RECORDER } from './contracts/customer-deletion-request-recorder.js';
 import { CUSTOMER_NAMES_READER } from './contracts/customer-names-reader.js';
+import { CUSTOMER_READS } from './contracts/customer-reads.js';
 import { CUSTOMER_PROFILE_READER } from './contracts/customer-profile-reader.js';
 
 @Module({
   imports: [DatabaseModule],
   providers: [
+    { provide: CUSTOMER_READS, useClass: DrizzleCustomerReads },
     { provide: CUSTOMER_RESTRICTIONS, useClass: DrizzleCustomerRestrictions },
     {
       provide: CRM_BOOKING_CUSTOMERS,
@@ -36,6 +39,7 @@ import { CUSTOMER_PROFILE_READER } from './contracts/customer-profile-reader.js'
     },
   ],
   exports: [
+    CUSTOMER_READS,
     CUSTOMER_RESTRICTIONS,
     CRM_BOOKING_CUSTOMERS,
     CUSTOMER_NAMES_READER,

@@ -27,7 +27,7 @@ function activeRestriction(tenantId: string, customerId: string) {
   );
 }
 
-function toRestriction(row: RestrictionRow): Restriction {
+export function toRestriction(row: RestrictionRow): Restriction {
   return {
     id: row.id,
     kind: row.kind,
