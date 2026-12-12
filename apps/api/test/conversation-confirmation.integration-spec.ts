@@ -1318,7 +1318,12 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
     const second = new PgBossWorkerService(secondBoss, config, {
       queues: [job.kind],
     });
-    const retry = { retryLimit: 3, retryDelaySeconds: 2, retryBackoff: false };
+    const retry = {
+      retryLimit: 3,
+      retryDelaySeconds: 2,
+      retryBackoff: false,
+      retryDelayMaxSeconds: null,
+    };
     const handledAgain = gate();
     first.registerHandler(
       job.kind,
