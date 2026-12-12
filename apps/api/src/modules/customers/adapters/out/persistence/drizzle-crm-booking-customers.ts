@@ -1,5 +1,5 @@
 import { customers } from '@agendoxa/database';
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { tenantTransactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import {
@@ -7,6 +7,8 @@ import {
   type BookingCustomerRestriction,
   type CrmBookingCustomers,
 } from '../../../contracts/crm-booking-customers.js';
+
+import { insertCustomerInScope } from './drizzle-customer-writes.js';
 
 export class DrizzleCrmBookingCustomers implements CrmBookingCustomers {
   constructor(
@@ -44,15 +46,12 @@ export class DrizzleCrmBookingCustomers implements CrmBookingCustomers {
     if (!fullName.trim() || fullName.includes('\u0000')) {
       throw new BookingCustomerRefused('invalid_name');
     }
-    const [customer] = await tx
-      .insert(customers)
-      .values({ tenantId, fullName, phone })
-      .onConflictDoNothing({
-        target: [customers.tenantId, customers.phone],
-        where: isNotNull(customers.phone),
-      })
-      .returning({ id: customers.id });
-    if (!customer) throw new BookingCustomerRefused('phone_already_registered');
-    return { customerId: customer.id, restriction: 'NONE' as const };
+    const customerId = await insertCustomerInScope(scope, tenantId, {
+      fullName,
+      phone,
+    });
+    if (!customerId)
+      throw new BookingCustomerRefused('phone_already_registered');
+    return { customerId, restriction: 'NONE' as const };
   }
 }

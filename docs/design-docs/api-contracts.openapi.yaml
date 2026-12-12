@@ -2280,7 +2280,8 @@ paths:
       description: |
         Owner command of `customers`. Its response carries the derived `indicators`, which come
         from `bookings`, so the response is the `getCustomer` composition read after the commit
-        (API-DM-25).
+        (API-DM-25). If composition fails after commit, retry with the same key and body within
+        the PLT-01 retention window to read the current detail without creating another customer.
       security:
         - sessionCookie: []
           csrfToken: []
@@ -2363,13 +2364,18 @@ paths:
       x-agendoxa-invokes:
         responseComposition: [customers, bookings]
       summary: Update the name, or add a phone to a customer without one
-      description: Owner command of `customers`; the response is the `getCustomer` composition read after the commit, because the derived `indicators` come from `bookings` (API-DM-25).
+      description: |
+        Owner command of customers. The response is the getCustomer composition read after commit
+        because the derived indicators come from bookings (API-DM-25). If composition fails
+        after commit, retry with the same key, target and body within the PLT-01 retention window
+        to read the current detail without repeating the update.
       security:
         - sessionCookie: []
           csrfToken: []
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/CustomerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -2395,7 +2401,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The phone is registered in this tenant.
+          description: The phone is registered in this tenant, or the idempotency key conflicts.
           content:
             application/problem+json:
               schema:

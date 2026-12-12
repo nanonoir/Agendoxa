@@ -35,6 +35,7 @@ import {
   customerDetailSchema,
   customerPageSchema,
   restrictionListSchema,
+  restrictionSchema,
   freeSlotListSchema,
   rescheduleResultSchema,
   resourceWindowsSchema,
@@ -49,6 +50,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
+import { CrmCustomerViews } from '../src/composition/crm-customer-views.js';
 import { readIdentityRuntimeConfig } from '../src/composition/identity-runtime-config.js';
 import {
   CUSTOMER_RESTRICTIONS,
@@ -357,6 +359,353 @@ describe('private CRM routes through the runtime composition', () => {
         await admin.close();
       }
     }
+  });
+
+  describe('customer writes with a real session', () => {
+    const collection = (tenantId: string = a.tenantId) =>
+      `${base(tenantId)}/customers`;
+    const customer = (id: string = a.customerId) => `${collection()}/${id}`;
+    const write = (
+      method: 'post' | 'patch',
+      path: string,
+      body: object,
+      key: string = randomUUID(),
+      session = sessionA,
+    ) =>
+      api()
+        [method](path)
+        .set(session)
+        .set('Origin', origin)
+        .set('Idempotency-Key', key)
+        .send(body);
+    const createInput = { fullName: 'Created through CRM' };
+
+    it('requires the mutation context, key and the operation-specific permission', async () => {
+      const cases = [
+        ['post', collection(), createInput],
+        ['patch', customer(), { fullName: 'Updated' }],
+        [
+          'post',
+          customer() + '/restrictions',
+          { kind: 'BLOCKED', reason: 'Reason' },
+        ],
+        [
+          'post',
+          customer() + '/restrictions/current/removal',
+          { reason: 'Reason' },
+        ],
+      ] as const;
+      for (const [method, path, body] of cases) {
+        expect(
+          (
+            await api()
+              [method](path)
+              .set('Origin', origin)
+              .send(body)
+              .expect(401)
+          ).body,
+        ).toMatchObject({ reason: 'session_required' });
+        expect(
+          (
+            await write(method, path, body)
+              .set('Origin', 'https://elsewhere.example')
+              .expect(403)
+          ).body,
+        ).toMatchObject({ reason: 'origin_not_allowed' });
+        expect(
+          (
+            await write(method, path, body)
+              .set('X-CSRF-Token', 'wrong')
+              .expect(403)
+          ).body,
+        ).toMatchObject({ reason: 'csrf_token_invalid' });
+        expect(
+          (
+            await api()
+              [method](path)
+              .set(sessionA)
+              .set('Origin', origin)
+              .send(body)
+              .expect(400)
+          ).body,
+        ).toMatchObject({ errors: [{ path: '/Idempotency-Key' }] });
+        expect(
+          (await write(method, path, body, randomUUID(), sessionB).expect(403))
+            .body,
+        ).toMatchObject({ reason: 'missing_permission' });
+      }
+      await write('post', collection(b.tenantId), createInput).expect(404);
+      await write('patch', customer(b.customerId), {
+        fullName: 'Foreign',
+      }).expect(404);
+      await write('post', customer(b.customerId) + '/restrictions', {
+        kind: 'BLOCKED',
+        reason: 'Foreign',
+      }).expect(404);
+      await write(
+        'post',
+        customer(b.customerId) + '/restrictions/current/removal',
+        { reason: 'Foreign' },
+      ).expect(404);
+
+      const grant = async (key: string) =>
+        pool.query(
+          `INSERT INTO role_permissions (tenant_id, role_id, permission_id)
+         SELECT m.tenant_id, m.role_id, p.id FROM tenant_memberships m CROSS JOIN permissions p
+         WHERE m.id = $1 AND p.key = $2`,
+          [viewerMembership, key],
+        );
+      const revoke = async () =>
+        pool.query(
+          `DELETE FROM role_permissions rp USING tenant_memberships m, permissions p
+         WHERE m.id = $1 AND (rp.tenant_id, rp.role_id, rp.permission_id) = (m.tenant_id, m.role_id, p.id)
+         AND p.key IN ('customers.manage', 'customers.restrict')`,
+          [viewerMembership],
+        );
+      try {
+        await grant('customers.manage');
+        const key = randomUUID();
+        await write('post', collection(), createInput, key, sessionB).expect(
+          201,
+        );
+        await write(
+          'post',
+          customer() + '/restrictions',
+          { kind: 'BLOCKED', reason: 'Denied' },
+          randomUUID(),
+          sessionB,
+        ).expect(403);
+        await revoke();
+        await write('post', collection(), createInput, key, sessionB).expect(
+          403,
+        );
+        await grant('customers.restrict');
+        await write(
+          'post',
+          collection(),
+          createInput,
+          randomUUID(),
+          sessionB,
+        ).expect(403);
+        const isolated = customerDetailSchema.parse(
+          (
+            await write('post', collection(), {
+              fullName: 'Restricted by a limited member',
+            }).expect(201)
+          ).body,
+        );
+        const restriction = restrictionSchema.parse(
+          (
+            await write(
+              'post',
+              customer(isolated.id) + '/restrictions',
+              {
+                kind: 'BLOCKED',
+                reason: 'Allowed',
+              },
+              randomUUID(),
+              sessionB,
+            ).expect(201)
+          ).body,
+        );
+        expect(restriction.appliedByMembershipId).toBe(viewerMembership);
+      } finally {
+        await revoke();
+      }
+    }, 15_000);
+
+    it('serializes competing writes and enforces phone ownership per tenant', async () => {
+      const phone = '+12025550961';
+      const responses = await Promise.all([
+        write('post', collection(), { fullName: 'CRM one', phone }),
+        write('post', collection(), { fullName: 'CRM two', phone }),
+      ]);
+      expect(
+        responses
+          .map(({ status }) => status)
+          .sort((left, right) => left - right),
+      ).toEqual([201, 409]);
+      expect(
+        responses.find(({ status }) => status === 409)?.body,
+      ).toMatchObject({ reason: 'phone_already_registered' });
+      const first = customerDetailSchema.parse(
+        responses.find(({ status }) => status === 201)?.body,
+      );
+      expect(first).toMatchObject({
+        phone,
+        currentRestriction: null,
+        indicators: { noShowCount: 0 },
+      });
+      await write(
+        'post',
+        collection(b.tenantId),
+        { ...createInput, phone },
+        randomUUID(),
+        sessionB,
+      ).expect(201);
+      const other = customerDetailSchema.parse(
+        (await write('post', collection(), createInput).expect(201)).body,
+      );
+      expect(
+        (
+          await write('patch', customer(other.id), {
+            fullName: 'Must roll back',
+            phone,
+          }).expect(409)
+        ).body,
+      ).toMatchObject({ reason: 'phone_already_registered' });
+      const [unchanged] = await db
+        .select()
+        .from(customers)
+        .where(eq(customers.id, other.id));
+      expect(unchanged).toMatchObject({
+        fullName: other.fullName,
+        phone: null,
+      });
+
+      const changes = await Promise.all([
+        write('patch', customer(other.id), { phone: '+12025550962' }),
+        write('patch', customer(other.id), { phone: '+12025550963' }),
+      ]);
+      expect(
+        changes.map(({ status }) => status).sort((left, right) => left - right),
+      ).toEqual([200, 422]);
+      expect(changes.find(({ status }) => status === 422)?.body).toMatchObject({
+        reason: 'phone_change_not_supported',
+      });
+      const [final] = await db
+        .select()
+        .from(customers)
+        .where(eq(customers.id, other.id));
+      expect(final?.phone).toBe(
+        customerDetailSchema.parse(
+          changes.find(({ status }) => status === 200)?.body,
+        ).phone,
+      );
+    }, 15_000);
+
+    it('recovers a committed create and patch after the detail read fails', async () => {
+      const phone = '+12025550964';
+      const views = app.get(CrmCustomerViews);
+      const realGet = views.get.bind(views);
+      const failRead = () =>
+        vi.spyOn(views, 'get').mockRejectedValueOnce(new Error('Read failed'));
+      const createKey = randomUUID();
+      const body = { ...createInput, phone };
+      const failure = failRead();
+      let original: string;
+      try {
+        const response = await write(
+          'post',
+          collection(),
+          body,
+          createKey,
+        ).expect(500);
+        expect(response.body).toMatchObject({ code: 'internal' });
+        const rows = await db
+          .select()
+          .from(customers)
+          .where(
+            and(eq(customers.tenantId, a.tenantId), eq(customers.phone, phone)),
+          );
+        expect(rows).toHaveLength(1);
+        original = rows[0]!.id;
+      } finally {
+        failure.mockRestore();
+      }
+      const replay = customerDetailSchema.parse(
+        (await write('post', collection(), body, createKey).expect(201)).body,
+      );
+      expect(replay.id).toBe(original);
+      expect(
+        (
+          await write(
+            'post',
+            collection(),
+            { ...body, fullName: 'Different' },
+            createKey,
+          ).expect(409)
+        ).body,
+      ).toMatchObject({ reason: 'idempotency_key_reused' });
+
+      const patchKey = randomUUID();
+      const patch = { fullName: 'Committed edit' };
+      const patchFailure = failRead();
+      try {
+        await write('patch', customer(replay.id), patch, patchKey).expect(500);
+        expect(await realGet(a.tenantId, replay.id)).toMatchObject(patch);
+      } finally {
+        patchFailure.mockRestore();
+      }
+      await write('patch', customer(replay.id), {
+        fullName: 'Later edit',
+      }).expect(200);
+      const recovered = customerDetailSchema.parse(
+        (await write('patch', customer(replay.id), patch, patchKey).expect(200))
+          .body,
+      );
+      expect(recovered.fullName).toBe('Later edit');
+      expect(
+        (
+          await write('patch', customer(a.customerId), patch, patchKey).expect(
+            409,
+          )
+        ).body,
+      ).toMatchObject({ reason: 'idempotency_key_reused' });
+    }, 15_000);
+
+    it('replays restriction writes and records the replacement and removal exactly once', async () => {
+      const created = customerDetailSchema.parse(
+        (
+          await write('post', collection(), {
+            fullName: 'Restricted CRM customer',
+          }).expect(201)
+        ).body,
+      );
+      const path = customer(created.id) + '/restrictions';
+      const removal = path + '/current/removal';
+      const applyKey = randomUUID();
+      const block = { kind: 'BLOCKED', reason: 'Initial block' };
+      const first = restrictionSchema.parse(
+        (await write('post', path, block, applyKey).expect(201)).body,
+      );
+      expect(
+        (await write('post', path, block, applyKey).expect(201)).body,
+      ).toEqual(first);
+      const next = restrictionSchema.parse(
+        (
+          await write('post', path, {
+            kind: 'FULL_PREPAYMENT',
+            reason: 'Replace block',
+          }).expect(201)
+        ).body,
+      );
+      const removeKey = randomUUID();
+      const reason = { reason: 'Clear restriction' };
+      const removed = restrictionSchema.parse(
+        (await write('post', removal, reason, removeKey).expect(200)).body,
+      );
+      expect(
+        (await write('post', removal, reason, removeKey).expect(200)).body,
+      ).toEqual(removed);
+      expect(
+        (await write('post', removal, reason).expect(409)).body,
+      ).toMatchObject({ reason: 'no_active_restriction' });
+      expect(removed).toMatchObject({
+        id: next.id,
+        removedByMembershipId: a.membershipId,
+        removalReason: reason.reason,
+      });
+      const history = restrictionListSchema.parse(
+        (await api().get(path).set('Cookie', sessionA.Cookie).expect(200)).body,
+      );
+      expect(history.items).toHaveLength(2);
+      expect(history.items.find(({ id }) => id === first.id)).toMatchObject({
+        removedByMembershipId: a.membershipId,
+        removalReason: next.reason,
+        effectiveTo: next.effectiveFrom,
+      });
+    }, 15_000);
   });
 
   describe('customer reads with a real session', () => {
