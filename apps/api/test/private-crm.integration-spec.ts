@@ -32,6 +32,9 @@ import {
   calendarListSchema,
   calendarSchema,
   confirmedCrmBookingWithoutDepositSchema,
+  customerDetailSchema,
+  customerPageSchema,
+  restrictionListSchema,
   freeSlotListSchema,
   rescheduleResultSchema,
   resourceWindowsSchema,
@@ -354,6 +357,278 @@ describe('private CRM routes through the runtime composition', () => {
         await admin.close();
       }
     }
+  });
+
+  describe('customer reads with a real session', () => {
+    const path = (data: typeof a) => `${base(data.tenantId)}/customers`;
+    const customerPath = (data: typeof a) => `${path(data)}/${data.customerId}`;
+
+    it('requires schedule.view and scopes search, pagination, detail and history to the tenant', async () => {
+      for (const url of [
+        path(a),
+        customerPath(a),
+        `${customerPath(a)}/restrictions`,
+      ]) {
+        await api().get(url).expect(401);
+        await api().get(url).set('Cookie', sessionB.Cookie).expect(403);
+      }
+      await api().get(path(b)).set('Cookie', sessionA.Cookie).expect(404);
+      for (const suffix of ['', '/restrictions']) {
+        await api()
+          .get(`${path(a)}/${b.customerId}${suffix}`)
+          .set('Cookie', sessionA.Cookie)
+          .expect(404);
+      }
+
+      const prefix = '+120255501';
+      const sameName = 'CLI01 100%_ prueba';
+      const ids = [randomUUID(), randomUUID()];
+      await db.insert(customers).values([
+        {
+          tenantId: a.tenantId,
+          id: ids[0]!,
+          fullName: sameName,
+          phone: prefix + '01',
+        },
+        {
+          tenantId: a.tenantId,
+          id: ids[1]!,
+          fullName: sameName,
+          phone: prefix + '02',
+        },
+        { tenantId: b.tenantId, fullName: sameName, phone: prefix + '01' },
+        { tenantId: a.tenantId, fullName: 'CLI01 100XX prueba' },
+      ]);
+      const selected = { ...a, customerId: ids[0]! };
+      const restrictions = restrictionCommands(selected);
+      const first = await restrictions.apply('BLOCKED', 'Initial block');
+      await db
+        .update(customerRestrictions)
+        .set({ effectiveFrom: new Date('2026-01-01T00:00:00Z') })
+        .where(eq(customerRestrictions.id, first.id));
+      const newest = await restrictions.apply(
+        'FULL_PREPAYMENT',
+        'Require full prepayment',
+      );
+
+      const list = async (query: string, cursor?: string) =>
+        customerPageSchema.parse(
+          (
+            await api()
+              .get(path(a))
+              .set('Cookie', sessionA.Cookie)
+              .query({ query, limit: 1, ...(cursor && { cursor }) })
+              .expect(200)
+              .expect('Cache-Control', 'no-store')
+          ).body,
+        );
+      const firstPage = await list('100%_ PRUEBA');
+      expect(firstPage.nextCursor).toEqual(expect.any(String));
+      const secondPage = await list('100%_ PRUEBA', firstPage.nextCursor!);
+      await api()
+        .get(path(b))
+        .set('Cookie', sessionB.Cookie)
+        .query({ query: '100%_ PRUEBA', cursor: firstPage.nextCursor })
+        .expect(400);
+      expect(secondPage.nextCursor).toBeNull();
+      expect([...firstPage.items, ...secondPage.items]).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: ids[0],
+            currentRestriction: 'FULL_PREPAYMENT',
+            problematic: false,
+          }),
+          expect.objectContaining({
+            id: ids[1],
+            currentRestriction: null,
+            problematic: false,
+          }),
+        ]),
+      );
+      expect((await list(prefix + '01')).items.map(({ id }) => id)).toEqual([
+        ids[0],
+      ]);
+      for (const query of [
+        { cursor: 'invalid!' },
+        { query: ['aa', 'bb'] },
+        { limit: 101 },
+        { query: 'a\u0000' },
+      ]) {
+        await api()
+          .get(path(a))
+          .set('Cookie', sessionA.Cookie)
+          .query(query)
+          .expect(400);
+      }
+
+      const view = customerDetailSchema.parse(
+        (
+          await api()
+            .get(customerPath(selected))
+            .set('Cookie', sessionA.Cookie)
+            .expect(200)
+            .expect('Cache-Control', 'no-store')
+        ).body,
+      );
+      expect(view).toMatchObject({
+        id: selected.customerId,
+        fullName: sameName,
+        phone: prefix + '01',
+        currentRestriction: 'FULL_PREPAYMENT',
+        reminderPreference: 'UNSET',
+        waitlistPreference: 'UNSET',
+        deletionStatus: 'NONE',
+        deletionDueAt: null,
+      });
+      const history = restrictionListSchema.parse(
+        (
+          await api()
+            .get(`${customerPath(selected)}/restrictions`)
+            .set('Cookie', sessionA.Cookie)
+            .expect(200)
+            .expect('Cache-Control', 'no-store')
+        ).body,
+      );
+      expect(history.items.map(({ id }) => id)).toEqual([newest.id, first.id]);
+      expect(history.items[1]).toMatchObject({
+        removedByMembershipId: a.membershipId,
+        removalReason: 'Require full prepayment',
+      });
+      const empty = await api()
+        .get(`${customerPath(a)}/restrictions`)
+        .set('Cookie', sessionA.Cookie)
+        .expect(200);
+      expect(empty.body).toEqual({ items: [] });
+    });
+
+    it('derives indicators from current outcomes and executed changes of the requester', async () => {
+      const data = fixture('customer-indicators');
+      await seed(data, await hash(password, 12));
+      const session = await login(data.email);
+      const attendee = randomUUID();
+      await db.insert(customers).values({
+        id: attendee,
+        tenantId: data.tenantId,
+        fullName: 'Another Attendee',
+        phone: '+12025550699',
+      });
+      const past = async (hours: number) => {
+        const record = { ...data, bookingId: randomUUID() };
+        const start = new Date(Date.now() - hours * 3_600_000);
+        await seedBooking(
+          record,
+          start,
+          new Date(start.getTime() + 30 * 60_000),
+        );
+        return record;
+      };
+      const first = await past(4);
+      const thirdParty = await past(2);
+      await db
+        .update(bookings)
+        .set({
+          attendeeName: 'Another Attendee',
+          attendeePhone: '+12025550699',
+        })
+        .where(eq(bookings.id, thirdParty.bookingId));
+
+      const submit = (
+        record: typeof a,
+        action: string,
+        body: unknown,
+        key = randomUUID(),
+      ) =>
+        api()
+          .post(`${detail(record)}/${action}`)
+          .set(session)
+          .set('Origin', origin)
+          .set('Idempotency-Key', key)
+          .send(body as object);
+      const indicators = async (customerId = data.customerId) =>
+        customerDetailSchema.parse(
+          (
+            await api()
+              .get(`${path(data)}/${customerId}`)
+              .set('Cookie', session.Cookie)
+              .expect(200)
+          ).body,
+        ).indicators;
+      const listedProblematic = async () =>
+        customerPageSchema
+          .parse(
+            (
+              await api()
+                .get(path(data))
+                .set('Cookie', session.Cookie)
+                .expect(200)
+            ).body,
+          )
+          .items.find(({ id }) => id === data.customerId)?.problematic;
+
+      for (const record of [first, thirdParty]) {
+        await submit(record, 'outcome', { outcome: 'NO_SHOW' }).expect(200);
+      }
+      expect(await indicators()).toMatchObject({
+        noShowCount: 2,
+        problematic: true,
+      });
+      expect(await indicators(attendee)).toMatchObject({
+        noShowCount: 0,
+        problematic: false,
+      });
+      expect(await listedProblematic()).toBe(true);
+      await submit(thirdParty, 'outcome-correction', {
+        outcome: 'COMPLETED',
+        reason: 'Attendance verified',
+      }).expect(200);
+      expect(await indicators()).toMatchObject({
+        noShowCount: 1,
+        problematic: false,
+      });
+      expect(await listedProblematic()).toBe(false);
+
+      const lateCancel = { ...data, bookingId: randomUUID() };
+      await seedBooking(lateCancel, at('09:00'), at('09:30'));
+      await db
+        .update(bookings)
+        .set({ noticeSnapshot: 48 * 60 })
+        .where(
+          and(
+            eq(bookings.tenantId, data.tenantId),
+            eq(bookings.status, 'CONFIRMED'),
+          ),
+        );
+
+      await submit(lateCancel, 'cancel', { cause: 'CUSTOMER_REQUEST' }).expect(
+        422,
+      );
+      expect(await indicators()).toMatchObject({
+        lateCancellationCount: 0,
+        lateRescheduleCount: 0,
+      });
+      const customerChange = {
+        cause: 'CUSTOMER_REQUEST',
+        acceptLateConsequence: true,
+      };
+      const cancelKey = randomUUID();
+      await submit(lateCancel, 'cancel', customerChange, cancelKey).expect(200);
+      await submit(lateCancel, 'cancel', customerChange, cancelKey).expect(200);
+      const move = { ...customerChange, startAt: at('11:00').toISOString() };
+      const moveKey = randomUUID();
+      await submit(data, 'reschedule', move, moveKey).expect(200);
+      await submit(data, 'reschedule', move, moveKey).expect(200);
+      await submit(data, 'cancel', cancelBody).expect(200);
+      expect(await indicators()).toEqual({
+        noShowCount: 1,
+        problematic: false,
+        lateCancellationCount: 1,
+        lateRescheduleCount: 1,
+      });
+      await api()
+        .get(customerPath(data))
+        .set('Cookie', sessionA.Cookie)
+        .expect(404);
+    }, 15_000);
   });
 
   it('serves all reads to a real member with schedule.view', async () => {

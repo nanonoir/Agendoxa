@@ -26,16 +26,12 @@ const FIXTURE_DAY = "2026-12-14";
 export default async function NewBookingPage({ params }: Props) {
   if (!bookingsEnabled()) notFound();
   const { tenantId } = await params;
-  const canSearchCustomers = bookingsMockEnabled();
+  const mock = bookingsMockEnabled();
   const base = `/crm/${tenantId}/bookings`;
   const header = (
     <SectionHeader
       title="Nuevo turno"
-      description={
-        canSearchCustomers
-          ? "Para un cliente registrado o uno nuevo. Queda confirmado al guardarlo."
-          : "El turno queda confirmado al guardarlo."
-      }
+      description="Para un cliente registrado o uno nuevo. Queda confirmado al guardarlo."
     />
   );
   const failure = (
@@ -73,7 +69,7 @@ export default async function NewBookingPage({ params }: Props) {
   const [services, zone, session] = await Promise.all([
     listBookableServices(tenantId),
     getBookingTimezone(tenantId),
-    canSearchCustomers ? null : getCurrentSession(),
+    mock ? null : getCurrentSession(),
   ]);
   if (!services.ok) return failure(services.failure);
   if (!zone.ok) return failure(zone.failure);
@@ -82,9 +78,7 @@ export default async function NewBookingPage({ params }: Props) {
   if (session?.kind === "unavailable")
     return failure({ kind: "unavailable", retryWithSameKey: true });
   const userId = session?.session.user.id ?? null;
-  const date = canSearchCustomers
-    ? FIXTURE_DAY
-    : localDate(readNow(), zone.value);
+  const date = mock ? FIXTURE_DAY : localDate(readNow(), zone.value);
   const options: ServiceOption[] = [];
   for (const service of services.value) {
     const resources = await listServiceResources(tenantId, service.id);
@@ -117,7 +111,6 @@ export default async function NewBookingPage({ params }: Props) {
         initialSlots={!slots ? [] : slots.ok ? slots.value : null}
         cancelHref={base}
         timeZone={zone.value}
-        canSearchCustomers={canSearchCustomers}
         createAction={createBookingAction.bind(null, tenantId, userId)}
       />
     </>

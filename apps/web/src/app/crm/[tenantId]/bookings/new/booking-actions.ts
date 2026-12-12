@@ -6,7 +6,6 @@ import {
   type FreeSlot,
 } from "@agendoxa/shared";
 import {
-  bookingsMockEnabled,
   createBooking,
   getBookingPermissions,
   listFreeSlots,
@@ -47,8 +46,6 @@ export async function createBookingAction(
   const built = bookingBody(input);
   if (!built.ok || !idempotencyKeySchema.safeParse(idempotencyKey).success)
     return { ok: false, failure: { kind: "validation", errors: [] } };
-  if (!bookingsMockEnabled() && !("newCustomer" in built.body.customer))
-    return { ok: false, failure: { kind: "forbidden" } };
   const result = await createBooking(
     tenantId,
     built.body,

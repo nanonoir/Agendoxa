@@ -7,7 +7,7 @@ import {
 } from "@/features/access/crm-access-gate";
 import { agendaEnabled } from "@/lib/api/agenda";
 import { bookingsEnabled } from "@/lib/api/bookings";
-import { customersMockEnabled } from "@/lib/api/customers";
+import { customersEnabled } from "@/lib/api/customers";
 import {
   getCurrentSession,
   getTenantAccess,
@@ -42,7 +42,7 @@ function canShowBookingsNav(context: TenantContextView | null): boolean {
 }
 
 function canShowCustomersNav(context: TenantContextView | null): boolean {
-  if (!customersMockEnabled()) return false;
+  if (!customersEnabled()) return false;
   return context === null || context.permissions.includes("schedule.view");
 }
 

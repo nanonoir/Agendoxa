@@ -9,6 +9,7 @@ import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { StatusChip } from "@/components/status-chip";
 import {
+  customersEnabled,
   customersMockEnabled,
   getCustomer,
   getCustomerPermissions,
@@ -51,7 +52,7 @@ export default async function CustomerDetailPage({
   params,
   searchParams,
 }: Props) {
-  if (!customersMockEnabled()) notFound();
+  if (!customersEnabled()) notFound();
   const { customerId } = await params;
   const query = await searchParams;
   const suspenseKey = `${customerId}:${first(query.bookingCursor) ?? ""}`;
@@ -259,13 +260,13 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                 )}
               />
             </div>
-          ) : (
+          ) : customersMockEnabled() ? (
             <p className="text-xs text-muted">
               Tu rol no tiene permiso{" "}
               <code className="font-mono">customers.manage</code> para editar
               datos de clientes.
             </p>
-          )}
+          ) : null}
         </section>
 
         <section
@@ -397,13 +398,13 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                 )}
               </div>
             </div>
-          ) : (
+          ) : customersMockEnabled() ? (
             <p className="text-xs text-muted">
               Tu rol no tiene permiso{" "}
               <code className="font-mono">customers.restrict</code> para aplicar
               o quitar restricciones.
             </p>
-          )}
+          ) : null}
 
           <div className="space-y-3">
             <h3 className="text-sm font-semibold text-foreground">
