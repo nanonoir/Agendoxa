@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import {
-  customersMockEnabled,
+  customersEnabled,
   getCustomerPermissions,
   listCustomers,
   type CustomerPermissions,
@@ -30,7 +30,7 @@ const first = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
 
 export default async function CustomersPage({ params, searchParams }: Props) {
-  if (!customersMockEnabled()) notFound();
+  if (!customersEnabled()) notFound();
   const query = await searchParams;
   const suspenseKey = `${first(query.query) ?? ""}:${first(query.cursor) ?? ""}:${first(query.limit) ?? ""}`;
 
@@ -81,7 +81,7 @@ async function CustomersContent({ params, searchParams }: Props) {
       <>
         <SectionHeader
           title="Clientes"
-          description="Buscá clientes del negocio, consultá indicadores y gestioná restricciones."
+          description="Buscá clientes del negocio y consultá sus indicadores y restricciones."
         />
         <div role="alert" className={panelClass}>
           {status === 401 || status === 403 ? (
@@ -120,13 +120,13 @@ async function CustomersContent({ params, searchParams }: Props) {
     <>
       <SectionHeader
         title="Clientes"
-        description="Buscá clientes del negocio por nombre o prefijo telefónico, consultá indicadores y gestioná restricciones."
+        description="Buscá por nombre o prefijo telefónico y consultá indicadores y restricciones."
       />
       <div className="animate-enter space-y-5">
         {!permissions.canManage && !permissions.canRestrict ? (
           <p className="rounded-xl border border-border bg-surface px-4 py-3 text-sm text-muted">
             Solo lectura · Tu rol puede consultar clientes, indicadores e
-            historial, pero no editar datos ni administrar restricciones.
+            historial.
           </p>
         ) : null}
 
@@ -200,6 +200,7 @@ async function CustomersContent({ params, searchParams }: Props) {
                   tenantId,
                   "createCustomer",
                   "",
+                  permissions.userId,
                 )}
               />
             </div>
@@ -281,8 +282,8 @@ async function CustomersContent({ params, searchParams }: Props) {
                       </div>
                       {customer.currentRestriction === "BLOCKED" ? (
                         <p className="mt-2 text-xs text-status-no-show">
-                          Bloqueado por WhatsApp (BR-CLI-09) · Abrí la ficha
-                          para ver la advertencia operativa y el historial.
+                          Bloqueado · Abrí la ficha para ver la advertencia
+                          operativa y el historial.
                         </p>
                       ) : null}
                     </Link>

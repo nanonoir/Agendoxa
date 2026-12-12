@@ -18,7 +18,11 @@ import {
 } from "@/lib/api/mock-calendars";
 import { toCalendarInstant } from "./calendar-dates";
 
-export type CalendarResult = { kind: "success" | "error"; message: string };
+export type CalendarResult = {
+  kind: "success" | "error";
+  message: string;
+  retry?: boolean;
+};
 export type CalendarAction = (
   state: CalendarResult | null,
   values: FormData,
@@ -30,8 +34,8 @@ type CalendarCommand =
   | "createException"
   | "deleteException";
 
-function error(message: string): CalendarResult {
-  return { kind: "error", message };
+function error(message: string, retry = false): CalendarResult {
+  return { kind: "error", message, retry };
 }
 
 function mutationError(cause: unknown) {
@@ -58,6 +62,7 @@ function mutationError(cause: unknown) {
     ) {
       return error(
         "Hay otro cambio en curso. Volvé a intentar en unos segundos.",
+        true,
       );
     }
     if (cause.status === 409)
@@ -65,13 +70,15 @@ function mutationError(cause: unknown) {
         "El calendario cambió. Actualizá la página y volvé a intentar.",
       );
   }
-  return error("No pudimos guardar el cambio. Volvé a intentar.");
+  return error("No pudimos guardar el cambio. Volvé a intentar.", true);
 }
 
 async function runChange(
   tenantId: string,
+  userId: string | null,
   command: CalendarCommand,
   id: string,
+  key: string,
   values: FormData,
 ): Promise<CalendarResult> {
   switch (command) {
@@ -88,19 +95,38 @@ async function runChange(
       }));
       const validation = weeklyRulesError(rules);
       if (validation) return error(validation);
-      await changeCalendar(tenantId, `/calendars/${id}/rules`, "PUT", {
-        rules,
-      });
+      await changeCalendar(
+        tenantId,
+        `/calendars/${id}/rules`,
+        "PUT",
+        userId,
+        key,
+        {
+          rules,
+        },
+      );
       return { kind: "success", message: "Horarios guardados." };
     }
     case "createCalendar":
-      await changeCalendar(tenantId, `/resources/${id}/calendar`, "PUT");
+      await changeCalendar(
+        tenantId,
+        `/resources/${id}/calendar`,
+        "PUT",
+        userId,
+        key,
+      );
       return {
         kind: "success",
         message: "Calendario propio creado. Agregá las franjas del recurso.",
       };
     case "deleteCalendar":
-      await changeCalendar(tenantId, `/resources/${id}/calendar`, "DELETE");
+      await changeCalendar(
+        tenantId,
+        `/resources/${id}/calendar`,
+        "DELETE",
+        userId,
+        key,
+      );
       return {
         kind: "success",
         message: "El recurso volvió a heredar el horario base.",
@@ -109,18 +135,16 @@ async function runChange(
       const start = values.get("start");
       const end = values.get("end");
       const reason = values.get("reason");
-      const key = idempotencyKeySchema.safeParse(values.get("requestKey"));
       if (
         typeof start !== "string" ||
         typeof end !== "string" ||
-        typeof reason !== "string" ||
-        !key.success
+        typeof reason !== "string"
       ) {
         return error("Completá los datos de la excepción.");
       }
       const timezone = await getCalendarTimezone(tenantId);
-      const startAt = toCalendarInstant(start, timezone);
-      const endAt = toCalendarInstant(end, timezone);
+      const startAt = toCalendarInstant(start, timezone, true);
+      const endAt = toCalendarInstant(end, timezone, true);
       if (!startAt || !endAt)
         return error(
           "Ingresá fechas y horas válidas en la zona horaria del negocio.",
@@ -140,8 +164,9 @@ async function runChange(
         tenantId,
         "/availability-exceptions",
         "POST",
+        userId,
+        key,
         body,
-        key.data,
       );
       return { kind: "success", message: "Excepción guardada." };
     }
@@ -150,6 +175,8 @@ async function runChange(
         tenantId,
         `/availability-exceptions/${id}`,
         "DELETE",
+        userId,
+        key,
       );
       return { kind: "success", message: "Excepción quitada." };
   }
@@ -157,17 +184,28 @@ async function runChange(
 
 export async function updateCalendar(
   tenantId: string,
+  userId: string | null,
   command: CalendarCommand,
   id: string,
   _state: CalendarResult | null,
   values: FormData,
 ): Promise<CalendarResult> {
   try {
-    const { canEdit } = await getCalendarPermissions(tenantId);
-    if (!canEdit) return error("No tenés permiso para editar horarios.");
+    const permission = await getCalendarPermissions(tenantId);
+    if (!permission.canEdit || permission.userId !== userId)
+      return error("No tenés permiso para editar horarios.");
     if (!uuidSchema.safeParse(id).success)
       return error("Elegí un calendario o recurso válido.");
-    const result = await runChange(tenantId, command, id, values);
+    const key = idempotencyKeySchema.safeParse(values.get("requestKey"));
+    if (!key.success) return error("Volvé a enviar el cambio.");
+    const result = await runChange(
+      tenantId,
+      userId,
+      command,
+      id,
+      key.data,
+      values,
+    );
     if (result.kind === "success")
       revalidatePath(`/crm/${tenantId}/settings/calendars`);
     return result;

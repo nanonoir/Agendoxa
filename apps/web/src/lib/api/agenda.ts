@@ -2,19 +2,23 @@ import "server-only";
 
 import {
   agendaViewSchema,
+  calendarListSchema,
   tenantContextViewSchema,
   uuidSchema,
   type AgendaView,
   type TenantContextView,
 } from "@agendoxa/shared";
-import { ApiHttpError, requestJson } from "./http-client";
-import { getTenantAccess, isLegacyUnauthenticatedDemo } from "./session";
+import {
+  ApiHttpError,
+  requestAuthenticatedJson,
+  requestJson,
+} from "./http-client";
+import {
+  getTenantAccess,
+  isLegacyUnauthenticatedDemo,
+  readSingleSessionCookie,
+} from "./session";
 
-// OPE-01 agenda reads over the real API paths. Until RES-03 (#92) ships
-// GET /agenda, the screen only runs against the local mock: with the flag
-// off, the page calls notFound() and this adapter refuses to call the API.
-// Besides removing the flag, the real API needs getAgenda to forward the
-// session cookie (requestAuthenticatedJson), as permissions already do.
 export function agendaMockEnabled() {
   return (
     process.env.NODE_ENV === "development" &&
@@ -23,11 +27,15 @@ export function agendaMockEnabled() {
   );
 }
 
+export function agendaEnabled() {
+  return agendaMockEnabled() || !isLegacyUnauthenticatedDemo();
+}
+
 function tenantPath(
   tenantId: string,
   endpoint: string,
 ): `/api/v1/tenants/${string}` {
-  if (!agendaMockEnabled()) throw new ApiHttpError(404, undefined);
+  if (!agendaEnabled()) throw new ApiHttpError(404, undefined);
   if (!uuidSchema.safeParse(tenantId).success)
     throw new ApiHttpError(404, undefined);
   return `/api/v1/tenants/${tenantId}${endpoint}`;
@@ -35,6 +43,27 @@ function tenantPath(
 
 const requestOptions = () =>
   ({ cache: "no-store", signal: AbortSignal.timeout(5_000) }) as const;
+
+async function readAgendaData(tenantId: string, endpoint: string) {
+  const path = tenantPath(tenantId, endpoint);
+  if (isLegacyUnauthenticatedDemo()) return requestJson(path, requestOptions());
+  const { token } = await readSingleSessionCookie();
+  if (!token) throw new ApiHttpError(401, undefined);
+  return requestAuthenticatedJson(path, token, requestOptions());
+}
+
+export async function getAgendaCustomCalendarResources(tenantId: string) {
+  // The standalone agenda fixture only models inherited tenant openings.
+  if (agendaMockEnabled()) return new Set<string>();
+  const { items } = calendarListSchema.parse(
+    await readAgendaData(tenantId, "/calendars"),
+  );
+  return new Set(
+    items.flatMap((calendar) =>
+      calendar.scope === "RESOURCE" ? [calendar.resourceId] : [],
+    ),
+  );
+}
 
 // Which agenda actions to offer. Hiding one is usability only: the API checks
 // the permission again on every command (API-DM-08).
@@ -59,7 +88,7 @@ async function readTenantContext(tenantId: string): Promise<TenantContextView> {
     return tenantContextViewSchema.parse(
       await requestJson(tenantPath(tenantId, "/me"), requestOptions()),
     );
-  tenantPath(tenantId, "/me"); // Same guards as every read: flag and UUID.
+  tenantPath(tenantId, "/me");
   const access = await getTenantAccess(tenantId);
   if (access.kind !== "ok")
     throw new ApiHttpError(accessStatus[access.kind], undefined);
@@ -98,9 +127,6 @@ export async function getAgenda(
   const query = new URLSearchParams({ from, to });
   for (const id of resourceIds) query.append("resourceId", id);
   return agendaViewSchema.parse(
-    await requestJson(
-      tenantPath(tenantId, `/agenda?${query}`),
-      requestOptions(),
-    ),
+    await readAgendaData(tenantId, `/agenda?${query}`),
   );
 }

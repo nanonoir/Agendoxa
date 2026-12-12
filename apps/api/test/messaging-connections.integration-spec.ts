@@ -41,9 +41,9 @@ import {
   type ChannelConnectionRepository,
 } from '../src/modules/messaging/application/ports/channel-connection.repository.js';
 import {
-  CUSTOMER_IDENTITY_PORT,
-  type CustomerIdentityPort,
-} from '../src/modules/messaging/application/ports/customer-identity.port.js';
+  CUSTOMER_IDENTITY,
+  type CustomerIdentity,
+} from '../src/modules/customers/index.js';
 import { MESSAGING_SESSION_LIFECYCLE_PORT } from '../src/modules/messaging/application/ports/index.js';
 import { WAHA_WEBHOOK_SECRET_RESOLVER } from '../src/modules/messaging/messaging.module.js';
 import type { WebhookSecretResolver } from '../src/modules/messaging/adapters/out/waha/waha-config.js';
@@ -566,9 +566,7 @@ describe('MSG-04 channel connections, credentials, identity & public links (Post
     const repo = app.get<ChannelConnectionRepository>(
       CHANNEL_CONNECTION_REPOSITORY,
     );
-    const customerIdentity = app.get<CustomerIdentityPort>(
-      CUSTOMER_IDENTITY_PORT,
-    );
+    const customerIdentity = app.get<CustomerIdentity>(CUSTOMER_IDENTITY);
 
     const server = app.getHttpServer() as App;
     const c1 = (

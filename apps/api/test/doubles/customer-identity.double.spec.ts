@@ -76,4 +76,20 @@ describe('customer identity double', () => {
     ).toBe('other-crm-a');
     expect(customers.events).toEqual(['verified_phone_conflict']);
   });
+  it('adds free verified evidence to the same phone-less customer and preserves it on later conflict', () => {
+    const customers = createDouble();
+    const customerId = customers.resolve(tenantA, sender);
+    const firstEvidence = { ...sender, verifiedPhoneE164: '+12025550112' };
+    expect(customers.resolve(tenantA, firstEvidence)).toBe(customerId);
+    expect(
+      customers.resolve(tenantA, {
+        ...firstEvidence,
+        connectionId: 'connection-b',
+      }),
+    ).toBe(customerId);
+
+    const conflicting = { ...sender, verifiedPhoneE164: '+12025550113' };
+    expect(customers.resolve(tenantA, conflicting)).toBe(customerId);
+    expect(customers.events).toEqual(['verified_phone_conflict']);
+  });
 });

@@ -145,6 +145,8 @@ const customerContextSchema = z.strictObject({
 
 const operationContextSchema = z.strictObject({
   customer: customerContextSchema,
+  batchId: uuidSchema.optional(),
+  recoveryOnly: z.literal(true).optional(),
   requestId: uuidSchema,
   operationId: uuidSchema.optional(),
 });
@@ -209,7 +211,8 @@ export function validateOperationContext(
   if (!parsed.success) {
     return { ok: false };
   }
-  const { customer, requestId, operationId } = parsed.data;
+  const { customer, requestId, operationId, batchId, recoveryOnly } =
+    parsed.data;
   return {
     ok: true,
     context: Object.freeze({
@@ -222,6 +225,8 @@ export function validateOperationContext(
         controlRevision: customer.controlRevision,
       }),
       requestId,
+      ...(batchId !== undefined ? { batchId } : {}),
+      ...(recoveryOnly ? { recoveryOnly } : {}),
       ...(operationId !== undefined ? { operationId } : {}),
     }),
   };

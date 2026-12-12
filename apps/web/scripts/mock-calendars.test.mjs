@@ -1,7 +1,27 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import { toCalendarInstant } from "../src/app/crm/[tenantId]/settings/calendars/calendar-dates.ts";
 import { handleMockCalendars } from "./mock-calendars.mjs";
+
+test("calendar inputs resolve gaps to the transition and folds to the first instant", () => {
+  assert.equal(
+    toCalendarInstant("2026-09-06T00:30", "America/Santiago", true),
+    "2026-09-06T04:00:00.000Z",
+  );
+  assert.equal(
+    toCalendarInstant("2026-04-04T23:30", "America/Santiago", true),
+    "2026-04-05T02:30:00.000Z",
+  );
+  assert.equal(
+    toCalendarInstant(
+      "2026-09-06T00:30",
+      "America/Argentina/Buenos_Aires",
+      true,
+    ),
+    "2026-09-06T03:30:00.000Z",
+  );
+});
 
 test("calendar mock validates bodies and distinguishes an omitted calendar filter", async (t) => {
   const server = createServer(handleMockCalendars);
@@ -37,6 +57,14 @@ test("calendar mock validates bodies and distinguishes an omitted calendar filte
   assert.equal(savedRules.status, 200);
   assert.deepEqual(await savedRules.json(), { rules: [rule] });
   assert.deepEqual(await (await fetch(rulesUrl)).json(), { rules: [rule] });
+  const untilMidnight = { ...rule, endTime: "24:00" };
+  assert.equal(
+    (await send(rulesUrl, "PUT", { rules: [untilMidnight] })).status,
+    200,
+  );
+  assert.deepEqual(await (await fetch(rulesUrl)).json(), {
+    rules: [untilMidnight],
+  });
 
   const day = 86400_000;
   const now = Date.now();

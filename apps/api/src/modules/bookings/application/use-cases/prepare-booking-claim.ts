@@ -19,7 +19,7 @@ import {
   minutesToMilliseconds,
   bookingTimingRefusal,
 } from '../../domain/free-slots.js';
-import type { ActiveSlotClaimsReader } from '../ports/active-slot-claims-reader.js';
+import type { ActiveSlotClaimsReader } from '../../contracts/active-slot-claims-reader.js';
 import type { BookingCreationRepository } from '../ports/booking-creation-repository.js';
 import { resolveResourceSelectionScope } from '../resource-selection-scope.js';
 
@@ -48,7 +48,10 @@ export class PrepareBookingClaim implements BookingClaimPreparer {
       BookingCreationRepository,
       'countFutureBookings' | 'insertBookingClaim'
     >,
-    private readonly assignment: TenantResourceAssignment,
+    private readonly assignment: Pick<
+      TenantResourceAssignment,
+      'read' | 'advanceRotation'
+    >,
     private readonly clock: () => Date = () => new Date(),
   ) {}
 

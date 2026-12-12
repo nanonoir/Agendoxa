@@ -270,12 +270,16 @@ describe('role administration over HTTP on PostgreSQL (IAM-04)', () => {
 
   it('lists the catalog and the roles for an Admin only, by system key', async () => {
     const delegableKeys = [
+      'availability.manage',
       'bookings.cancel',
       'bookings.correct_outcome',
       'bookings.create',
       'bookings.record_outcome',
       'bookings.reschedule',
       'catalog.manage',
+      'customers.manage',
+      'customers.restrict',
+      'policies.manage',
       'schedule.view',
       'tenant.manage',
     ];

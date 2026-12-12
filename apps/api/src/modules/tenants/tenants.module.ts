@@ -1,5 +1,6 @@
 import { Module, type FactoryProvider } from '@nestjs/common';
-import type { DatabaseConnection } from '@agendoxa/database';
+import { tenants, type DatabaseConnection } from '@agendoxa/database';
+import { eq } from 'drizzle-orm';
 import {
   DATABASE_CONNECTION,
   DatabaseModule,
@@ -9,7 +10,10 @@ import {
   PERMISSION_CHECKER,
   type PermissionChecker,
 } from '../../platform/context/tenant-context.js';
-import { DrizzleTransactionRunner } from '../../platform/transactions/drizzle-transaction-runner.js';
+import {
+  DrizzleTransactionRunner,
+  tenantTransactionOf,
+} from '../../platform/transactions/drizzle-transaction-runner.js';
 import {
   TENANT_GUARD,
   type TenantGuard,
@@ -28,9 +32,16 @@ import { DrizzleTenantTimezoneReader } from './adapters/out/persistence/drizzle-
 import { DrizzlePublicTenantProfileReader } from './adapters/out/persistence/drizzle-public-tenant-profile-reader.js';
 import { PUBLIC_TENANT_LOOKUP } from './contracts/public-tenant-lookup.js';
 import { PUBLIC_TENANT_PROFILE_READER } from './contracts/public-tenant-profile.js';
+import {
+  TENANT_BOOKING_SETTINGS,
+  type TenantBookingSettings,
+} from './contracts/tenant-booking-settings.js';
 import { TENANT_DIRECTORY } from './contracts/tenant-directory.js';
 import { TENANT_RESOURCE_ASSIGNMENT } from './contracts/tenant-resource-assignment.js';
-import { TENANT_TIMEZONE_READER } from './contracts/tenant-timezone-reader.js';
+import {
+  TENANT_DISPLAY_TIMEZONE_READER,
+  TENANT_TIMEZONE_READER,
+} from './contracts/tenant-timezone-reader.js';
 
 // Not registered here: the private profile needs a permission checker and a
 // session-based request context that only a composition above `identity`
@@ -76,8 +87,28 @@ export const tenantProfilesProvider: FactoryProvider<TenantProfiles> = {
         new DrizzleTenantDirectory(connection.db),
       inject: [DATABASE_CONNECTION],
     },
+    {
+      provide: TENANT_BOOKING_SETTINGS,
+      useValue: {
+        async read(scope, tenantId) {
+          const [settings] = await tenantTransactionOf(scope, tenantId)
+            .select({
+              currency: tenants.currency,
+              collectionMode: tenants.collectionMode,
+            })
+            .from(tenants)
+            .where(eq(tenants.id, tenantId));
+          if (!settings) throw new Error('Booking tenant settings are missing');
+          return settings;
+        },
+      } satisfies TenantBookingSettings,
+    },
     { provide: TENANT_GUARD, useFactory: () => new DrizzleTenantGuard() },
     { provide: TENANT_TIMEZONE_READER, useClass: DrizzleTenantTimezoneReader },
+    {
+      provide: TENANT_DISPLAY_TIMEZONE_READER,
+      useExisting: TENANT_TIMEZONE_READER,
+    },
     {
       provide: TENANT_RESOURCE_ASSIGNMENT,
       useClass: DrizzleTenantResourceAssignment,
@@ -93,7 +124,9 @@ export const tenantProfilesProvider: FactoryProvider<TenantProfiles> = {
     PUBLIC_TENANT_LOOKUP,
     PUBLIC_TENANT_PROFILE_READER,
     TENANT_DIRECTORY,
+    TENANT_BOOKING_SETTINGS,
     TENANT_GUARD,
+    TENANT_DISPLAY_TIMEZONE_READER,
     TENANT_TIMEZONE_READER,
     TENANT_RESOURCE_ASSIGNMENT,
     TRANSACTION_RUNNER,

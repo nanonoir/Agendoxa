@@ -8,7 +8,10 @@ import { catalogMockEnabled } from "@/lib/api/mock-catalog";
 import { staffMockEnabled } from "@/lib/api/mock-staff-access";
 import { whatsappMockEnabled } from "@/lib/api/mock-whatsapp-settings";
 import { whatsappDemoTenants } from "@/lib/api/whatsapp-contract.mjs";
-import { isLegacyUnauthenticatedDemo } from "@/lib/api/session";
+import {
+  getTenantAccess,
+  isLegacyUnauthenticatedDemo,
+} from "@/lib/api/session";
 import {
   getBusinessProfile,
   getBusinessProfilePermissions,
@@ -28,15 +31,21 @@ export default async function SettingsPage({
     ? undefined
     : "Datos del negocio, servicios, recursos, horarios y personal. Sección en preparación.";
   const { tenantId } = await params;
+  const access = isLegacyUnauthenticatedDemo()
+    ? null
+    : await getTenantAccess(tenantId);
+  const canViewSchedule =
+    access?.kind === "ok" &&
+    access.context.permissions.includes("schedule.view");
   const showWhatsApp =
     whatsappMockEnabled() &&
     Object.values(whatsappDemoTenants).some((tenant) => tenant === tenantId);
   const links = [
-    catalogMockEnabled() && {
+    (catalogMockEnabled() || canViewSchedule) && {
       href: `/crm/${tenantId}/settings/catalog`,
       label: "Servicios y recursos",
     },
-    policyMockEnabled() && {
+    (policyMockEnabled() || canViewSchedule) && {
       href: `/crm/${tenantId}/settings/policies`,
       label: "Políticas de reserva y asignación",
     },

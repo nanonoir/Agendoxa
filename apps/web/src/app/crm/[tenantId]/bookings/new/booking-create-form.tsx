@@ -6,11 +6,10 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { clock } from "../../agenda/agenda-time";
 import { formatCustomerName } from "../../customers/customer-copy";
-import { BOOKINGS_TIMEZONE } from "../booking-copy";
 import {
-  createBookingAction,
   freeSlotsAction,
   searchCustomersAction,
+  type createBookingAction,
 } from "./booking-actions";
 import {
   attemptAfter,
@@ -49,12 +48,19 @@ export function BookingCreateForm({
   initialDate,
   initialSlots,
   cancelHref,
+  timeZone,
+  createAction,
 }: {
   tenantId: string;
   services: ServiceOption[];
   initialDate: string;
   initialSlots: FreeSlot[] | null;
   cancelHref: string;
+  timeZone: string;
+  createAction: (
+    input: Parameters<typeof createBookingAction>[2],
+    key: string,
+  ) => ReturnType<typeof createBookingAction>;
 }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
@@ -140,7 +146,7 @@ export function BookingCreateForm({
     setAttempt(current);
     setNotice(null);
     startSave(async () => {
-      const result = await createBookingAction(tenantId, input, current.key);
+      const result = await createAction(input, current.key);
       if (result.ok) {
         router.push(`${cancelHref}/${result.value.bookingId}`);
         return;
@@ -426,7 +432,7 @@ export function BookingCreateForm({
                     onChange={() => setStartAt(start)}
                     className="sr-only"
                   />
-                  {clock(start, BOOKINGS_TIMEZONE)}
+                  {clock(start, timeZone)}
                 </label>
               ))}
             </div>

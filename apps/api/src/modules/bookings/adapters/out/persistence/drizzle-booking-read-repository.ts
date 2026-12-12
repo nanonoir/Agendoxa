@@ -33,7 +33,10 @@ import type {
   BookingNoShowCounts,
 } from '../../../contracts/booking-reads.js';
 
+import type { CustomerBookingIndicators } from '../../../contracts/customer-booking-indicators.js';
 import type { OwnBookingsQuery } from '../../../contracts/own-bookings.js';
+
+const problematicNoShowThreshold = 2;
 
 const occupyingBookingStatuses = [
   'HOLD',
@@ -43,7 +46,10 @@ const occupyingBookingStatuses = [
 
 @Injectable()
 export class DrizzleBookingReadRepository
-  implements BookingReadRepository, BookingNoShowCounts
+  implements
+    BookingReadRepository,
+    BookingNoShowCounts,
+    CustomerBookingIndicators
 {
   constructor(
     @Inject(DATABASE_CONNECTION)
@@ -246,17 +252,80 @@ export class DrizzleBookingReadRepository
   }
 
   async countNoShows(tenantId: string, requesterId: string) {
-    const [row] = await this.connection.db
-      .select({ total: count() })
+    const [row] = await this.countNoShowsByRequester(tenantId, [requesterId]);
+    return row?.total ?? 0;
+  }
+
+  async readProblematicCustomerIds(
+    tenantId: string,
+    customerIds: readonly string[],
+  ) {
+    if (customerIds.length === 0) return new Set<string>();
+    const counts = await this.countNoShowsByRequester(tenantId, customerIds);
+    return new Set(
+      counts
+        .filter(({ total }) => total >= problematicNoShowThreshold)
+        .map(({ customerId }) => customerId),
+    );
+  }
+
+  async readIndicators(tenantId: string, customerId: string) {
+    const [noShowCount, lateChanges] = await Promise.all([
+      this.countNoShows(tenantId, customerId),
+      this.connection.db
+        .select({ kind: bookingEvents.lateChangeKind, total: count() })
+        .from(bookingEvents)
+        .innerJoin(
+          bookings,
+          and(
+            eq(bookings.tenantId, bookingEvents.tenantId),
+            eq(bookings.id, bookingEvents.bookingId),
+          ),
+        )
+        .where(
+          and(
+            eq(bookings.tenantId, tenantId),
+            eq(bookings.customerId, customerId),
+            or(
+              and(
+                eq(bookingEvents.eventType, 'CANCELLED'),
+                eq(bookingEvents.lateChangeKind, 'LATE_CANCELLATION'),
+              ),
+              and(
+                eq(bookingEvents.eventType, 'RESCHEDULED'),
+                eq(bookingEvents.lateChangeKind, 'LATE_RESCHEDULE'),
+              ),
+            ),
+          ),
+        )
+        .groupBy(bookingEvents.lateChangeKind),
+    ]);
+    return {
+      noShowCount,
+      lateCancellationCount:
+        lateChanges.find(({ kind }) => kind === 'LATE_CANCELLATION')?.total ??
+        0,
+      lateRescheduleCount:
+        lateChanges.find(({ kind }) => kind === 'LATE_RESCHEDULE')?.total ?? 0,
+      problematic: noShowCount >= problematicNoShowThreshold,
+    };
+  }
+
+  private countNoShowsByRequester(
+    tenantId: string,
+    customerIds: readonly string[],
+  ) {
+    return this.connection.db
+      .select({ customerId: bookings.customerId, total: count() })
       .from(bookings)
       .where(
         and(
           eq(bookings.tenantId, tenantId),
-          eq(bookings.customerId, requesterId),
+          inArray(bookings.customerId, customerIds),
           eq(bookings.status, 'NO_SHOW'),
         ),
-      );
-    return row?.total ?? 0;
+      )
+      .groupBy(bookings.customerId);
   }
 
   async findEvents(tenantId: string, id: string) {

@@ -189,6 +189,13 @@ export interface ChannelConnectionRepository {
     resourceId?: string,
   ): Promise<PublicWhatsappLink[]>;
 
+  findExternalIdentityForUpdate(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    externalSenderId: string,
+  ): Promise<ExternalIdentityRecord | null>;
+
   /** Scoped external sender identity persistence (T-2). */
   upsertExternalIdentity(
     scope: TransactionScope,

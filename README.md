@@ -10,6 +10,20 @@ La propuesta apunta a negocios de servicios, como barberías y clubes deportivos
 
 El alcance y las decisiones están en revisión. La reconciliación del 4 de noviembre de 2026 incorpora acuerdos con el responsable de producto, no aprobación formal de todo el equipo. Consultá las [especificaciones de producto](docs/product-specs/index.md) para las reglas canónicas UC-03, actores, flujos y pendientes, sin asumir funcionalidad disponible.
 
+## Demo en línea
+
+Una primera versión funciona en **https://agendoxa.onflowlabs.com**. Es el negocio de demostración OnflowLabs, desplegado desde `main` según el [runbook de despliegue](docs/references/deployment-runbook.md).
+
+| Acceso para evaluación | |
+|---|---|
+| Ingreso al CRM | https://agendoxa.onflowlabs.com/login |
+| Email | `evaluador@onflowlabs.com` |
+| Contraseña | `Devligths123!` |
+
+La cuenta tiene un rol **Evaluador** limitado, sin permisos de administración. El CRM conectado a la API real ofrece por ahora el ingreso, el perfil del negocio y el acceso del equipo. Las demás pantallas todavía dependen de datos de prueba (TD-08 en el [registro de deuda](docs/exec-plans/tech-debt-tracker.md)). El agente conversacional está deshabilitado.
+
+> **Credencial pública y temporal.** Este repositorio es público: antes de vincular un número real de WhatsApp, la contraseña se rota o la cuenta se deshabilita desde la consola de operador.
+
 ## Arquitectura
 
 La web y la API consumen `@agendoxa/shared`. NestJS también consume `@agendoxa/database`, con un pool administrado por su ciclo de vida. La web consulta la API por HTTP para listar los servicios activos de un negocio. Ver [arquitectura actual](ARCHITECTURE.md), [alcance de persistencia](docs/design-docs/rep-02-core-persistence.md) y la [guía del módulo de referencia](docs/references/backend-module-reference.md), que explica cómo construir módulos del backend.
@@ -140,7 +154,7 @@ Los cambios se guardan en memoria hasta reiniciar el mock. Los permisos de los d
 
 #### Agenda con datos de prueba (OPE-01)
 
-Con el mock levantado, agregá `OPE_01_MOCK_AGENDA=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`. Sin el flag, la agenda responde 404.
+Con la API real y una sesión del CRM, la agenda está disponible para miembros con `schedule.view`. Para usar el demo local, levantá el mock, agregá `OPE_01_MOCK_AGENDA=1` a `apps/web/.env.local` junto con `API_BASE_URL=http://127.0.0.1:3101` y reiniciá `pnpm --filter @agendoxa/web dev`.
 
 - El mock sirve `GET /agenda` y `GET /me` para `2d4c6e8a-1b3d-4f5a-9c7e-0a2b4c6d8e01`, con el fixture compartido [`agenda.json`](packages/shared/fixtures/agenda.json) movido al día de hoy en la zona del negocio: tres profesionales, turnos en todos los estados que muestra la agenda, un bloqueo y una apertura. Mañana no tiene turnos.
 - `/me` concede solo `schedule.view`, sin permisos de acciones. `resourceId` filtra profesionales. Un rango de más de 14 días responde `400 range_too_large`, el tenant `00000000-0000-4000-8000-000000000097` responde `403` y cualquier otro, `404`.

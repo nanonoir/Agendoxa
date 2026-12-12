@@ -1,7 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { uuidSchema } from "@agendoxa/shared";
+import {
+  idempotencyKeySchema,
+  problemSchema,
+  uuidSchema,
+} from "@agendoxa/shared";
 import {
   emptyPolicyFields,
   isAssignmentMode,
@@ -18,18 +22,23 @@ import {
   getPolicyResourceOptions,
   putAssignmentMode,
   putBookingPolicy,
+  type PolicyMutation,
   type PolicyTarget,
 } from "@/lib/api/mock-booking-policies";
 import { policyNumberLabels } from "./policy-copy";
 
-export type PolicyResult = { kind: "ok" | "error"; message: string };
+export type PolicyResult = {
+  kind: "ok" | "error";
+  message: string;
+  retry?: boolean;
+};
 export type PolicyAction = (
   previous: PolicyResult | null,
   form: FormData,
 ) => Promise<PolicyResult>;
 
-function failure(message: string): PolicyResult {
-  return { kind: "error", message };
+function failure(message: string, retry = false): PolicyResult {
+  return { kind: "error", message, retry };
 }
 
 export async function loadPolicyResourceOptions(
@@ -46,12 +55,17 @@ export async function loadPolicyResourceOptions(
 
 async function withPolicyPermission(
   tenantId: string,
-  write: () => Promise<PolicyResult>,
+  userId: string | null,
+  form: FormData,
+  write: (mutation: PolicyMutation) => Promise<PolicyResult>,
 ) {
   try {
-    if (!(await getPolicyPermissions(tenantId)))
+    const permission = await getPolicyPermissions(tenantId);
+    if (!permission.canEdit || permission.userId !== userId)
       return failure("No tenés permiso para editar políticas.");
-    const result = await write();
+    const key = idempotencyKeySchema.safeParse(form.get("requestKey"));
+    if (!key.success) return failure("Volvé a enviar el cambio.");
+    const result = await write({ userId, key: key.data });
     if (result.kind === "ok")
       revalidatePath(`/crm/${tenantId}/settings/policies`);
     return result;
@@ -63,23 +77,33 @@ async function withPolicyPermission(
       return failure(
         "La política o el elemento del catálogo ya no está disponible.",
       );
-    if (status === 409)
-      return failure(
-        "La política cambió. Recargá la pantalla y volvé a intentar.",
-      );
+    if (status === 409 && error instanceof ApiHttpError) {
+      const problem = problemSchema.safeParse(error.body);
+      const reason = problem.success ? problem.data.reason : undefined;
+      if (
+        reason === "resource_busy" ||
+        reason === "idempotency_request_in_progress"
+      )
+        return failure(
+          "Hay otro cambio en curso. Volvé a intentar en unos segundos.",
+          true,
+        );
+      return failure("Recargá la pantalla y volvé a enviar el cambio.");
+    }
     if (status === 400)
       return failure("Revisá los datos ingresados e intentá de nuevo.");
-    return failure("No pudimos guardar los cambios. Intentá de nuevo.");
+    return failure("No pudimos guardar los cambios. Intentá de nuevo.", true);
   }
 }
 
 export async function saveBookingPolicy(
   tenantId: string,
+  userId: string | null,
   target: PolicyTarget,
   _state: PolicyResult | null,
   form: FormData,
 ) {
-  return withPolicyPermission(tenantId, async () => {
+  return withPolicyPermission(tenantId, userId, form, async (mutation) => {
     const tenant = target.scope === "TENANT";
     if (!tenant && !uuidSchema.safeParse(target.id).success)
       return failure("Elegí un servicio o recurso válido.");
@@ -107,21 +131,27 @@ export async function saveBookingPolicy(
     const stored =
       findBookingPolicy(policies, target)?.fields ?? emptyPolicyFields(tenant);
     // These replacement endpoints require the full policy, including read-only fields.
-    await putBookingPolicy(tenantId, target, { ...stored, ...changes });
+    await putBookingPolicy(
+      tenantId,
+      target,
+      { ...stored, ...changes },
+      mutation,
+    );
     return { kind: "ok", message: "Política guardada." };
   });
 }
 
 export async function saveAssignmentMode(
   tenantId: string,
+  userId: string | null,
   _state: PolicyResult | null,
   form: FormData,
 ) {
-  return withPolicyPermission(tenantId, async () => {
+  return withPolicyPermission(tenantId, userId, form, async (mutation) => {
     const mode = form.get("mode");
     if (!isAssignmentMode(mode))
       return failure("Elegí un modo de asignación válido.");
-    await putAssignmentMode(tenantId, mode);
+    await putAssignmentMode(tenantId, mode, mutation);
     return { kind: "ok", message: "Modo de asignación guardado." };
   });
 }

@@ -1,6 +1,5 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
 import {
   applyRestrictionRequestSchema,
   createCustomerRequestSchema,
@@ -18,6 +17,7 @@ import {
   getCustomerPermissions,
   removeCustomerRestriction,
   updateCustomer,
+  type CustomerMutation,
 } from "@/lib/api/customers";
 import { ApiHttpError } from "@/lib/api/http-client";
 
@@ -26,6 +26,7 @@ export type CustomerActionResult = {
   message: string;
   createdCustomerId?: string;
   fieldErrors?: Record<string, string>;
+  retrySameRequest?: boolean;
 };
 
 export type CustomerAction = (
@@ -53,12 +54,6 @@ function readString(form: FormData, key: string): string {
 
 function charCount(value: string): number {
   return Array.from(value).length;
-}
-
-function resolveIdempotencyKey(form: FormData): string {
-  const raw = readString(form, "idempotencyKey").trim();
-  const parsed = idempotencyKeySchema.safeParse(raw);
-  return parsed.success ? parsed.data : `ope04-${randomUUID()}`;
 }
 
 function mapWriteError(
@@ -122,25 +117,32 @@ function mapWriteError(
           "La solicitud reutilizó una clave con datos distintos. Volvé a enviar el formulario.",
         );
       }
-      if (reason === "idempotency_request_in_progress") {
-        return fail(
-          "La solicitud anterior todavía está en curso. Esperá un momento y recargá.",
-        );
+      if (
+        reason === "idempotency_request_in_progress" ||
+        reason === "resource_busy"
+      ) {
+        return {
+          ...fail(
+            "La operación todavía está en curso o el negocio está ocupado. Esperá un momento antes de reintentar.",
+          ),
+          retrySameRequest: true,
+        };
       }
       return fail(
         "Los datos cambiaron en el servidor. Recargá la pantalla y volvé a intentar.",
       );
     }
-    if (error.status >= 500) {
-      return fail(
-        "El servidor no pudo completar la operación. Verificá la ficha antes de reintentar.",
-      );
+    if (error.status < 500 && error.status !== 408 && error.status !== 429) {
+      return fail("No pudimos guardar los cambios. Revisá la solicitud.");
     }
   }
 
-  return fail(
-    "No pudimos completar la operación por un problema de conexión. Intentá nuevamente.",
-  );
+  return {
+    ...fail(
+      "No pudimos confirmar el resultado. Reintentá el mismo envío para recuperarlo.",
+    ),
+    retrySameRequest: true,
+  };
 }
 
 async function executeCommand(
@@ -148,6 +150,7 @@ async function executeCommand(
   command: CustomerCommand,
   customerId: string,
   form: FormData,
+  mutation: CustomerMutation,
 ): Promise<CustomerActionResult> {
   switch (command) {
     case "createCustomer": {
@@ -175,11 +178,7 @@ async function executeCommand(
         return fail("Corregí los campos marcados antes de guardar.");
       }
 
-      const created = await createCustomer(
-        tenantId,
-        parsed.data,
-        resolveIdempotencyKey(form),
-      );
+      const created = await createCustomer(tenantId, parsed.data, mutation);
       return {
         kind: "ok",
         message: phone
@@ -226,7 +225,7 @@ async function executeCommand(
         return fail("Corregí los campos marcados antes de guardar.");
       }
 
-      await updateCustomer(tenantId, customerId, parsed.data);
+      await updateCustomer(tenantId, customerId, parsed.data, mutation);
       return {
         kind: "ok",
         message: "Datos del cliente actualizados.",
@@ -263,13 +262,13 @@ async function executeCommand(
         tenantId,
         customerId,
         parsed.data,
-        resolveIdempotencyKey(form),
+        mutation,
       );
       return {
         kind: "ok",
         message:
           kind === "BLOCKED"
-            ? "Restricción BLOCKED aplicada. El cliente no podrá reservar por WhatsApp."
+            ? "Restricción BLOCKED aplicada. Para dar un turno desde el CRM se requiere confirmar la excepción."
             : "Restricción de pago total requerido (100%) aplicada.",
       };
     }
@@ -295,7 +294,7 @@ async function executeCommand(
         tenantId,
         customerId,
         parsed.data,
-        resolveIdempotencyKey(form),
+        mutation,
       );
       return {
         kind: "ok",
@@ -310,10 +309,16 @@ export async function runCustomerAction(
   tenantId: string,
   command: CustomerCommand,
   customerId: string,
+  userId: string | null,
   _previous: CustomerActionResult | null,
   formData: FormData,
 ): Promise<CustomerActionResult> {
   try {
+    const key = idempotencyKeySchema.safeParse(
+      readString(formData, "idempotencyKey"),
+    );
+    if (!key.success)
+      return fail("El envío no es válido. Volvé a abrir la pantalla.");
     const permissions = await getCustomerPermissions(tenantId);
     const needsRestrict =
       command === "applyRestriction" || command === "removeRestriction";
@@ -326,11 +331,18 @@ export async function runCustomerAction(
       return fail("No tenés permiso para crear o editar clientes.");
     }
 
+    if (permissions.userId !== userId) {
+      return fail(
+        "Cambió la sesión. Volvé a abrir la pantalla antes de guardar.",
+      );
+    }
+
     const result = await executeCommand(
       tenantId,
       command,
       customerId,
       formData,
+      { key: key.data, userId },
     );
     if (result.kind === "ok") {
       revalidatePath(`/crm/${tenantId}/customers`);

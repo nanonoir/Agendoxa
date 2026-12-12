@@ -32,11 +32,9 @@ export async function freeSlotsAction(
 
 // The form generates the key once per intended booking and sends the same one
 // on a retry; this action never makes one up, or a retry could duplicate.
-// TODO(TD-08): createBooking still uses requestJson, so it forwards neither
-// the session cookie nor X-CSRF-Token/Origin. It works against mock:api, which
-// checks none of them; fix the adapter before connecting the real API.
 export async function createBookingAction(
   tenantId: string,
+  userId: string | null,
   input: BookingFormInput,
   idempotencyKey: string,
 ): Promise<BookingResult<{ bookingId: string }>> {
@@ -48,7 +46,12 @@ export async function createBookingAction(
   const built = bookingBody(input);
   if (!built.ok || !idempotencyKeySchema.safeParse(idempotencyKey).success)
     return { ok: false, failure: { kind: "validation", errors: [] } };
-  const result = await createBooking(tenantId, built.body, idempotencyKey);
+  const result = await createBooking(
+    tenantId,
+    built.body,
+    idempotencyKey,
+    userId,
+  );
   return result.ok
     ? { ok: true, value: { bookingId: result.value.booking.id } }
     : result;

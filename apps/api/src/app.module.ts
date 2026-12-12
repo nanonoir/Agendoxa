@@ -2,6 +2,7 @@ import { type DynamicModule, Module } from '@nestjs/common';
 import { AppController } from './app.controller.js';
 import { messagingPublicWhatsappLinks } from './composition/messaging-public-whatsapp-links.js';
 import { PrivateBookingsModule } from './composition/private-bookings.module.js';
+import { PrivateCustomersModule } from './composition/private-customers.module.js';
 import { PrivateCatalogModule } from './composition/private-catalog.module.js';
 import { PrivateTenantProfileModule } from './composition/private-tenant-profile.module.js';
 import { PublicBusinessProfileModule } from './composition/public-business-profile.module.js';
@@ -16,6 +17,7 @@ import {
 } from './modules/identity/index.js';
 import { MessagingModule } from './modules/messaging/index.js';
 import { JobsModule } from './platform/jobs/jobs.module.js';
+import { HoldLifecycleModule } from './workflows/hold-lifecycle.module.js';
 import { MessagingAgentWorkflowModule } from './workflows/messaging/messaging-agent-workflow.module.js';
 
 @Module({
@@ -27,6 +29,7 @@ import { MessagingAgentWorkflowModule } from './workflows/messaging/messaging-ag
     BookingsModule,
     CustomersModule,
     MessagingModule,
+    HoldLifecycleModule,
     MessagingAgentWorkflowModule,
     // Public landing read: it never depends on the Identity runtime config.
     PublicBusinessProfileModule.register({
@@ -50,6 +53,7 @@ export class AppModule {
       imports: identityModule
         ? [
             PrivateBookingsModule.register(identityModule),
+            PrivateCustomersModule.register(identityModule),
             PrivateCatalogModule.register(identityModule),
             PrivateTenantProfileModule.register(identityModule),
           ]

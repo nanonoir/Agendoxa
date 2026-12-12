@@ -37,7 +37,11 @@ import {
   type BookedPairPolicyReader,
 } from '../modules/catalog/contracts/effective-booking-policy-reader.js';
 import { CatalogModule } from '../modules/catalog/index.js';
-import { DrizzleCrmBookingCustomers } from '../modules/customers/adapters/out/persistence/drizzle-crm-booking-customers.js';
+import { CustomersModule } from '../modules/customers/index.js';
+import {
+  CRM_BOOKING_CUSTOMERS,
+  type CrmBookingCustomers,
+} from '../modules/customers/contracts/crm-booking-customers.js';
 import {
   ADMIN_AUTHORITY,
   type AdminAuthority,
@@ -66,9 +70,12 @@ import {
 import { BookingRescheduleController } from '../workflows/adapters/in/http/booking-reschedule.controller.js';
 import { RemainderWalkInController } from '../workflows/adapters/in/http/remainder-walk-in.controller.js';
 import { CancelBooking } from '../workflows/application/use-cases/cancel-booking.js';
+import { CreateCrmBooking } from '../workflows/application/use-cases/create-crm-booking.js';
 import { CreatePreparedCrmBooking } from '../workflows/application/use-cases/create-prepared-crm-booking.js';
 import { CreateRemainderWalkIn } from '../workflows/application/use-cases/create-remainder-walk-in.js';
 import { RescheduleBooking } from '../workflows/application/use-cases/reschedule-booking.js';
+import { CrmAgendaController } from './crm-agenda.controller.js';
+import { CrmBookingCreateController } from './crm-booking-create.controller.js';
 import { CrmBookingReadsController } from './crm-booking-reads.controller.js';
 import { CrmBookingViews } from './crm-booking-views.js';
 
@@ -96,10 +103,18 @@ async function readCollectionMode(scope: TransactionScope, tenantId: string) {
 }
 
 @Module({
-  imports: [BookingsModule, CatalogModule, DatabaseModule, TenantsModule],
+  imports: [
+    BookingsModule,
+    CatalogModule,
+    CustomersModule,
+    DatabaseModule,
+    TenantsModule,
+  ],
   controllers: [
     FreeSlotsController,
+    CrmAgendaController,
     CrmBookingReadsController,
+    CrmBookingCreateController,
     BookingHistoryController,
     BookingCancellationController,
     BookingRescheduleController,
@@ -195,27 +210,62 @@ async function readCollectionMode(scope: TransactionScope, tenantId: string) {
       inject: [PERMISSION_CHECKER, TRANSACTION_RUNNER],
     },
     {
+      provide: CreatePreparedCrmBooking,
+      useFactory: (
+        permissions: PermissionChecker,
+        transactions: TransactionRunner,
+        occupancy: CrmBookingOccupancy,
+        claims: BookingClaimPreparer,
+      ) =>
+        new CreatePreparedCrmBooking(
+          permissions,
+          transactions,
+          occupancy,
+          claims,
+        ),
+      inject: [
+        PERMISSION_CHECKER,
+        TRANSACTION_RUNNER,
+        CRM_BOOKING_OCCUPANCY,
+        BOOKING_CLAIM_PREPARER,
+      ],
+    },
+    {
+      provide: CreateCrmBooking,
+      useFactory: (
+        customers: CrmBookingCustomers,
+        crmBooking: CreatePreparedCrmBooking,
+        views: CrmBookingViews,
+      ) =>
+        new CreateCrmBooking(
+          customers,
+          crmBooking,
+          readCollectionMode,
+          (scope, tenantId, bookingId) =>
+            views.getInScope(scope, tenantId, bookingId),
+        ),
+      inject: [
+        CRM_BOOKING_CUSTOMERS,
+        CreatePreparedCrmBooking,
+        CrmBookingViews,
+      ],
+    },
+    {
       provide: CreateRemainderWalkIn,
       useFactory: (
         permissions: PermissionChecker,
         transactions: TransactionRunner,
         bookings: DrizzleBookingCancellationRepository,
-        occupancy: CrmBookingOccupancy,
-        claims: BookingClaimPreparer,
+        customers: CrmBookingCustomers,
+        crmBooking: CreatePreparedCrmBooking,
         views: CrmBookingViews,
       ) =>
         new CreateRemainderWalkIn(
           permissions,
           transactions,
-          // No persisted customer restrictions exist until CLI-01.
-          new DrizzleCrmBookingCustomers(async () => 'NONE'),
+          customers,
           new DrizzlePrivateRemainder(bookings),
-          new CreatePreparedCrmBooking(
-            permissions,
-            transactions,
-            occupancy,
-            claims,
-          ),
+          crmBooking,
           readCollectionMode,
           (scope, tenantId, bookingId) =>
             views.getInScope(scope, tenantId, bookingId),
@@ -224,8 +274,8 @@ async function readCollectionMode(scope: TransactionScope, tenantId: string) {
         PERMISSION_CHECKER,
         TRANSACTION_RUNNER,
         DrizzleBookingCancellationRepository,
-        CRM_BOOKING_OCCUPANCY,
-        BOOKING_CLAIM_PREPARER,
+        CRM_BOOKING_CUSTOMERS,
+        CreatePreparedCrmBooking,
         CrmBookingViews,
       ],
     },

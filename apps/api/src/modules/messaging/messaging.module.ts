@@ -1,6 +1,5 @@
 // NestJS composition root for the `messaging` business module (MSG-04..MSG-07).
-// Imports ONLY platform modules (`DatabaseModule`, `JobsModule`) and `TenantsModule`
-// (`MOD-DM-07`: messaging never imports `AgentModule`, `BookingsModule`, or `workflows`).
+// Uses the Customers contract for the WhatsApp requester (MOD-DM-07).
 
 import { Module } from '@nestjs/common';
 import type { DatabaseConnection } from '@agendoxa/database';
@@ -22,6 +21,11 @@ import {
   TRANSACTION_RUNNER,
   type TransactionRunner,
 } from '../../platform/transactions/transaction-runner.js';
+import {
+  CUSTOMER_IDENTITY,
+  CustomersModule,
+  type CustomerIdentity,
+} from '../customers/index.js';
 import { TenantsModule } from '../tenants/index.js';
 import { ChannelConnectionsController } from './adapters/in/http/channel-connections.controller.js';
 import { ConversationsController } from './adapters/in/http/conversations.controller.js';
@@ -36,7 +40,6 @@ import { WahaWebhookController } from './adapters/in/http/waha-webhook.controlle
 import { DrizzleConversationArtifactRepository } from './adapters/out/persistence/drizzle-conversation-artifact.repository.js';
 import { DrizzleChannelConnectionRepository } from './adapters/out/persistence/drizzle-channel-connection.repository.js';
 import { DrizzleConversationsQueryRepository } from './adapters/out/persistence/drizzle-conversations-query.repository.js';
-import { DrizzleCustomerIdentityAdapter } from './adapters/out/persistence/drizzle-customer-identity.adapter.js';
 import { DrizzleMessagingIntakeRepository } from './adapters/out/persistence/drizzle-messaging-intake.repository.js';
 import { DrizzleWebhookSecretResolver } from './adapters/out/persistence/drizzle-webhook-secret-resolver.js';
 import {
@@ -70,10 +73,6 @@ import {
   CONVERSATIONS_QUERY_REPOSITORY,
   type ConversationsQueryRepository,
 } from './application/ports/conversations-query.repository.js';
-import {
-  CUSTOMER_IDENTITY_PORT,
-  type CustomerIdentityPort,
-} from './application/ports/customer-identity.port.js';
 import {
   MESSAGING_AUDIT_WRITER,
   NoopMessagingAuditWriter,
@@ -164,7 +163,7 @@ function buildOptionalWahaBundle(
 }
 
 @Module({
-  imports: [DatabaseModule, JobsModule, TenantsModule],
+  imports: [DatabaseModule, JobsModule, TenantsModule, CustomersModule],
   controllers: [
     ChannelConnectionsController,
     ConversationsController,
@@ -234,10 +233,6 @@ function buildOptionalWahaBundle(
     {
       provide: CONVERSATION_ARTIFACT_REPOSITORY,
       useFactory: () => new DrizzleConversationArtifactRepository(),
-    },
-    {
-      provide: CUSTOMER_IDENTITY_PORT,
-      useFactory: () => new DrizzleCustomerIdentityAdapter(),
     },
     {
       provide: MESSAGING_AUDIT_WRITER,
@@ -328,7 +323,7 @@ function buildOptionalWahaBundle(
         TRANSACTION_RUNNER,
         CHANNEL_CONNECTION_REPOSITORY,
         MESSAGING_INTAKE_REPOSITORY,
-        CUSTOMER_IDENTITY_PORT,
+        CUSTOMER_IDENTITY,
         SCHEDULER_PORT,
         MESSAGING_TRANSPORT_PORT,
       ],
@@ -336,7 +331,7 @@ function buildOptionalWahaBundle(
         transactions: TransactionRunner,
         connections: ChannelConnectionRepository,
         intake: MessagingIntakeRepository,
-        customerIdentity: CustomerIdentityPort,
+        customerIdentity: CustomerIdentity,
         scheduler: SchedulerPort,
         transport: MessagingTransportPort | null,
       ) =>
@@ -461,7 +456,6 @@ function buildOptionalWahaBundle(
     CONVERSATIONS_QUERY_REPOSITORY,
     MESSAGING_INTAKE_REPOSITORY,
     CONVERSATION_ARTIFACT_REPOSITORY,
-    CUSTOMER_IDENTITY_PORT,
     CREDENTIAL_CIPHER,
     MESSAGING_AUDIT_WRITER,
     MESSAGING_TRANSPORT_PORT,

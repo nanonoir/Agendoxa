@@ -2,7 +2,7 @@ import { slotClaims } from '@agendoxa/database';
 import { and, eq, gt, inArray, lt, ne, sql } from 'drizzle-orm';
 import { tenantTransactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
-import type { ActiveSlotClaimsReader } from '../../../application/ports/active-slot-claims-reader.js';
+import type { ActiveSlotClaimsReader } from '../../../contracts/active-slot-claims-reader.js';
 
 export class DrizzleActiveSlotClaimsReader implements ActiveSlotClaimsReader {
   async listActiveOverlaps(

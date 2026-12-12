@@ -1,3 +1,4 @@
+import { and, eq, inArray } from 'drizzle-orm';
 import { createDatabase, runTransaction } from '../src/client.js';
 import {
   availabilityCalendars,
@@ -49,6 +50,10 @@ try {
         })),
       )
       .onConflictDoNothing();
+    const grantedPermissions = await tx
+      .select({ id: permissions.id })
+      .from(permissions)
+      .where(inArray(permissions.key, capabilities));
 
     const businesses = [
       {
@@ -78,7 +83,6 @@ try {
       const staffId = seedId(base + 2);
       const serviceId = seedId(base + 3);
       const resourceId = seedId(base + 4);
-      const calendarId = seedId(base + 5);
       await tx
         .insert(tenants)
         .values({
@@ -120,16 +124,16 @@ try {
       await tx
         .insert(rolePermissions)
         .values(
-          capabilities.flatMap((_, permission) => [
+          grantedPermissions.flatMap(({ id: permissionId }) => [
             {
               tenantId,
               roleId: adminId,
-              permissionId: seedId(10 + permission),
+              permissionId,
             },
             {
               tenantId,
               roleId: staffId,
-              permissionId: seedId(10 + permission),
+              permissionId,
             },
           ]),
         )
@@ -169,18 +173,29 @@ try {
       await tx
         .insert(availabilityCalendars)
         .values({
-          id: calendarId,
+          id: seedId(base + 5),
           tenantId,
           scope: 'TENANT',
         })
         .onConflictDoNothing();
+      const [calendar] = await tx
+        .select({ id: availabilityCalendars.id })
+        .from(availabilityCalendars)
+        .where(
+          and(
+            eq(availabilityCalendars.tenantId, tenantId),
+            eq(availabilityCalendars.scope, 'TENANT'),
+          ),
+        );
+      if (!calendar)
+        throw new Error('The seeded business needs a base calendar');
       await tx
         .insert(availabilityRules)
         .values(
           [1, 2, 3, 4, 5].map((weekday) => ({
             id: seedId(base + 10 + weekday),
             tenantId,
-            calendarId,
+            calendarId: calendar.id,
             weekday,
             startTime: '09:00',
             endTime: '20:00',

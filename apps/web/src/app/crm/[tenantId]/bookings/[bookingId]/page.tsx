@@ -5,12 +5,13 @@ import { Fragment } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { StatusChip } from "@/components/status-chip";
 import {
-  bookingsMockEnabled,
+  bookingsEnabled,
   getBooking,
   getBookingEvents,
+  getBookingTimezone,
   type BookingFailure,
 } from "@/lib/api/bookings";
-import { customersMockEnabled } from "@/lib/api/customers";
+import { customersEnabled } from "@/lib/api/customers";
 import { clock, localDate, longDate } from "../../agenda/agenda-time";
 import {
   bookingOriginLabel,
@@ -18,7 +19,7 @@ import {
   formatCustomerName,
   formatPrice,
 } from "../../customers/customer-copy";
-import { BOOKINGS_TIMEZONE, bookingDay, bookingTimes } from "../booking-copy";
+import { bookingDay, bookingTimes } from "../booking-copy";
 import { BookingFailureNotice } from "../booking-failure";
 import {
   actorLabel,
@@ -38,7 +39,6 @@ const panelClass =
   "space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
 const actionClass =
   "press inline-flex min-h-11 items-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:border-accent";
-const tz = BOOKINGS_TIMEZONE;
 
 // A failed or broken history read stays inside its section: the booking
 // itself is still worth showing.
@@ -59,13 +59,14 @@ async function loadHistory(
 }
 
 export default async function BookingDetailPage({ params }: Props) {
-  if (!bookingsMockEnabled()) notFound();
+  if (!bookingsEnabled()) notFound();
   const { tenantId, bookingId } = await params;
   const listHref = `/crm/${tenantId}/bookings`;
   const selfHref = `${listHref}/${bookingId}`;
-  const [detail, history] = await Promise.all([
+  const [detail, history, zone] = await Promise.all([
     getBooking(tenantId, bookingId),
     loadHistory(tenantId, bookingId),
+    getBookingTimezone(tenantId),
   ]);
   const back = (
     <Link
@@ -76,23 +77,26 @@ export default async function BookingDetailPage({ params }: Props) {
     </Link>
   );
 
-  if (!detail.ok) {
-    const gone = detail.failure.kind === "not_found";
+  const unavailable = (failure: BookingFailure) => {
+    const gone = failure.kind === "not_found";
     return (
       <>
         {back}
         <SectionHeader title={gone ? "Reserva no disponible" : "Reserva"} />
         <BookingFailureNotice
-          failure={detail.failure}
+          failure={failure}
           subject="esta reserva"
           notFound="No existe o no pertenece a este negocio."
           retryHref={selfHref}
         />
       </>
     );
-  }
+  };
+  if (!detail.ok) return unavailable(detail.failure);
+  if (!zone.ok) return unavailable(zone.failure);
 
   const { booking } = detail.value;
+  const tz = zone.value;
   const day = longDate(localDate(Date.parse(booking.startAt), tz));
   return (
     <>
@@ -107,8 +111,9 @@ export default async function BookingDetailPage({ params }: Props) {
       <div className="animate-enter space-y-4">
         <BookingData
           detail={detail.value}
+          tz={tz}
           customerHref={
-            customersMockEnabled()
+            customersEnabled()
               ? `/crm/${tenantId}/customers/${booking.customer.id}`
               : null
           }
@@ -118,7 +123,7 @@ export default async function BookingDetailPage({ params }: Props) {
             Historial
           </h2>
           {history.kind === "ok" ? (
-            <HistoryList events={history.events} />
+            <HistoryList events={history.events} tz={tz} />
           ) : history.kind === "contract" ? (
             <p role="alert">
               El historial llegó incompleto y no se puede mostrar. Avisá al
@@ -147,9 +152,11 @@ export default async function BookingDetailPage({ params }: Props) {
 function BookingData({
   detail,
   customerHref,
+  tz,
 }: {
   detail: BookingDetail;
   customerHref: string | null;
+  tz: string;
 }) {
   const { booking } = detail;
   const customer = formatCustomerName(booking.customer.fullName);
@@ -229,7 +236,7 @@ function BookingData({
   );
 }
 
-function HistoryList({ events }: { events: BookingEvent[] }) {
+function HistoryList({ events, tz }: { events: BookingEvent[]; tz: string }) {
   return (
     <ol className="space-y-3 border-l-2 border-border pl-4">
       {events.map((event) => {

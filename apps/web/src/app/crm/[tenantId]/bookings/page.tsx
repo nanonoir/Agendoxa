@@ -5,13 +5,14 @@ import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { StatusChip, statusLabel } from "@/components/status-chip";
 import {
-  bookingsMockEnabled,
+  bookingsEnabled,
   getBookingPermissions,
+  getBookingTimezone,
   listBookings,
 } from "@/lib/api/bookings";
 import { formatCustomerName } from "../customers/customer-copy";
 import { toCalendarInstant } from "../settings/calendars/calendar-dates";
-import { BOOKINGS_TIMEZONE, bookingDay, bookingTimes } from "./booking-copy";
+import { bookingDay, bookingTimes } from "./booking-copy";
 import { BookingFailureNotice } from "./booking-failure";
 import {
   BOOKING_STATUSES,
@@ -31,10 +32,10 @@ const fieldClass =
 const linkClass =
   "press inline-flex min-h-11 items-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:border-accent";
 const description =
-  "Todas las reservas del negocio, también las canceladas y vencidas. Horarios de Buenos Aires.";
+  "Todas las reservas del negocio, también las canceladas y vencidas. Horarios en la zona del negocio.";
 
 export default async function BookingsPage({ params, searchParams }: Props) {
-  if (!bookingsMockEnabled()) notFound();
+  if (!bookingsEnabled()) notFound();
   // New filters or a new page show the skeleton instead of the old list.
   const key = JSON.stringify(await searchParams);
   return (
@@ -44,15 +45,28 @@ export default async function BookingsPage({ params, searchParams }: Props) {
   );
 }
 
-const midnight = (date: string | undefined) =>
-  (date && toCalendarInstant(`${date}T00:00`, BOOKINGS_TIMEZONE)) || undefined;
-
 async function BookingsContent({ params, searchParams }: Props) {
   const { tenantId } = await params;
   const filters = readBookingFilters(await searchParams);
   const base = `/crm/${tenantId}/bookings`;
   const firstPage = bookingsHref(base, filters);
   const clearHref = bookingsHref(base, { limit: filters.limit });
+  const zone = await getBookingTimezone(tenantId);
+  if (!zone.ok)
+    return (
+      <>
+        <SectionHeader title="Reservas" description={description} />
+        <BookingFailureNotice
+          failure={zone.failure}
+          subject="las reservas de este negocio"
+          notFound="No encontramos las reservas de este negocio."
+          retryHref={bookingsHref(base, filters, filters.cursor)}
+        />
+      </>
+    );
+  const timeZone = zone.value;
+  const midnight = (date: string | undefined) =>
+    (date && toCalendarInstant(`${date}T00:00`, timeZone, true)) || undefined;
   const [result, permissions] = await Promise.all([
     invalidRange(filters)
       ? null
@@ -117,8 +131,8 @@ async function BookingsContent({ params, searchParams }: Props) {
         <h2 id="bookings-results" className="sr-only">
           Resultados
         </h2>
-        <BookingCards items={items} base={base} />
-        <BookingTable items={items} base={base} />
+        <BookingCards items={items} base={base} timeZone={timeZone} />
+        <BookingTable items={items} base={base} timeZone={timeZone} />
         {filters.cursor || nextCursor ? (
           <nav
             aria-label="Páginas de reservas"
@@ -287,9 +301,11 @@ function Attendee({ booking }: { booking: BookingSummary }) {
 function BookingCards({
   items,
   base,
+  timeZone,
 }: {
   items: BookingSummary[];
   base: string;
+  timeZone: string;
 }) {
   return (
     <ul className="space-y-2 md:hidden">
@@ -301,9 +317,9 @@ function BookingCards({
           >
             <span className="flex items-start justify-between gap-2">
               <span className="font-mono text-sm">
-                {bookingDay(booking.startAt, BOOKINGS_TIMEZONE)} ·{" "}
+                {bookingDay(booking.startAt, timeZone)} ·{" "}
                 <span className="whitespace-nowrap">
-                  {bookingTimes(booking, BOOKINGS_TIMEZONE)}
+                  {bookingTimes(booking, timeZone)}
                 </span>
               </span>
               <StatusChip status={booking.status} />
@@ -326,9 +342,11 @@ function BookingCards({
 function BookingTable({
   items,
   base,
+  timeZone,
 }: {
   items: BookingSummary[];
   base: string;
+  timeZone: string;
 }) {
   const head = "px-3 py-2 text-left text-xs font-medium text-muted";
   const cell = "px-3 py-3 align-top wrap-break-word";
@@ -367,9 +385,9 @@ function BookingTable({
                 href={`${base}/${booking.id}`}
                 className="font-mono font-medium underline-offset-4 hover:underline"
               >
-                {bookingDay(booking.startAt, BOOKINGS_TIMEZONE)}
+                {bookingDay(booking.startAt, timeZone)}
                 <span className="block whitespace-nowrap">
-                  {bookingTimes(booking, BOOKINGS_TIMEZONE)}
+                  {bookingTimes(booking, timeZone)}
                 </span>
               </Link>
             </td>

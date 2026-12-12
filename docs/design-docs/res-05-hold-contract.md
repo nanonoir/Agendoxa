@@ -1,6 +1,6 @@
 # RES-05 — Internal conversational HOLD contract
 
-[RES-05 #95](https://github.com/nanonoir/Agendoxa/issues/95) publishes the in-process [workflow contract](../../apps/api/src/workflows/contracts/conversational-hold.ts) for [AGT-02](../../apps/api/src/modules/agent/tools/ports.ts) and [AGT-03a #120](https://github.com/nanonoir/Agendoxa/issues/120). The contract cut supplies TypeScript contracts and deterministic test examples. PR 2 implements guarded booking and queue writes for acquisition. Live composition requires the expiry handler and the real owner bindings. CON-02 §7.5 keeps the HOLD lifecycle internal. [CON-02](api-contracts.md#75-bookings-free-slots-agenda-and-lifecycle-commands) · [CON-03](integration-contracts.md#6-typed-tools-available-to-the-agent)
+[RES-05 #95](https://github.com/nanonoir/Agendoxa/issues/95) publishes the in-process [workflow contract](../../apps/api/src/workflows/contracts/conversational-hold.ts) for [AGT-02](../../apps/api/src/modules/agent/tools/ports.ts) and [AGT-03a #120](https://github.com/nanonoir/Agendoxa/issues/120). The contract cut supplies TypeScript contracts and deterministic test examples. PR 2 implements guarded booking and queue writes for acquisition. The lifecycle worker consumes the durable expiry job. The agent composition wires both mutations and the recovery port to the scoped owners. CON-02 §7.5 keeps the HOLD lifecycle internal. [CON-02](api-contracts.md#75-bookings-free-slots-agenda-and-lifecycle-commands) · [CON-03](integration-contracts.md#6-typed-tools-available-to-the-agent)
 
 ## Adapter boundary
 
@@ -10,26 +10,26 @@
 | `BookingMutationsPort.confirmHoldWithoutDeposit` | Forward authorized context, `{ bookingId, confirmationId }`, admission identity and abort signal. Return `{ bookingId, status: 'CONFIRMED' }` after commit, or the existing typed refusal. The input and output match AGT-02. |
 | `OperationRecoveryPort.lookup` and `reconcile` | Route these two command names to the workflow. Forward the trusted operation context, command, ID and signal, plus the fingerprint for reconciliation. Use Messaging's read-only admission lookup before reading the scoped booking result. The result carries its stored fingerprint back to AGT-02 for comparison. Route other command names to their owners when those integrations are available. |
 
-Authority travels separately from the tool arguments. The context carries the authenticated tenant, connection, conversation, requester, source message IDs, control revision, correlation ID and authorized resource scope for commands. The workflow revalidates the applicable owner state. A scope or proof copied from a tool argument cannot authorize a mutation. The admission identity carries the backend-issued `operationId` and `inputFingerprint` as provided by AGT-02. A confirmation receives a separate operation ID from acquisition. [Shared operation foundation](booking-operation-foundation.md)
+Authority travels separately from the tool arguments. The context carries the authenticated tenant, connection, conversation, requester, source message IDs, internal batch ID, control revision, correlation ID and authorized resource scope for commands. The workflow revalidates the applicable owner state. A scope or proof copied from a tool argument cannot authorize a mutation. The admission identity carries the backend-issued `operationId` and `inputFingerprint` as provided by AGT-02. A confirmation receives a separate operation ID from acquisition. [Shared operation foundation](booking-operation-foundation.md)
 
 On a new acquisition, the booking and its active claim occupy the selected slot for the no-deposit flow. End time and terms come from the booking participants. The deadline is acquisition time plus ten minutes. The rotation cursor advances only for a committed automatic rotation claim. The booking stores the agreed price and service-charge creation follows the deferred payments flow. Map `FULL_PREPAYMENT` and a deposit-required selection to `rule_violation / deposit_required`. Return `rule_violation / requester_not_eligible` for a blocked requester and preserve the RES-02 slot-policy reasons and `conflict / slot_unavailable`.
 
 ## Confirmation matrix
 
-Check trusted requester and scope and lock the booking and claim. Sample server time after the locks. Verify an authentic recorded customer reply bound to the same requester, conversation, booking, confirmation action, acquired terms and reference expiry. Recover an already admitted operation by its identity before treating the request as a new execution.
+Acquire the tenant guard, let Messaging lock the conversation and verify or recover admission, then reserve the operation result and lock the booking and claim. Sample server time after the booking and claim locks. Messaging consumes the authentic customer reply bound to the requester, conversation, booking and action on this transaction. The workflow checks the accepted terms against the locked HOLD. A replay with an admission but no conclusive result requires reconciliation.
 
 | Condition for a new confirmation | Result and effects |
 | --- | --- |
 | Unknown, foreign or out-of-scope booking | `not_found`. |
 | Status changed, deadline reached (`now >= holdExpiresAt`), or appointment started (`now >= startAt`) | `conflict / state_changed`. Any still-active HOLD follows its original expiry schedule. The processing margin affects release only. |
-| Active HOLD with missing, mismatched or previously consumed proof for a distinct operation | `conflict / confirmation_invalid`. |
-| Active HOLD with otherwise matching but expired confirmation reference | `conflict / confirmation_expired`. |
+| Active HOLD with proof missing or bound to another action | `conflict / proof_required` or `conflict / confirmation_invalid` as reported by Messaging. |
+| Proof that expired, was consumed by another operation, was superseded or has stale terms | `conflict / confirmation_stale`. |
 | Applicable deposit policy now requires payment, or restriction requires full prepayment | `rule_violation / deposit_required`. Leave the original claim, deadline and expiry job intact. |
 | Requester is blocked under the current restriction | `rule_violation / requester_not_eligible`. |
 | Valid current proof, eligible requester, active claim and no deposit due | Transition to `CONFIRMED`, retain the claim, and commit proof binding, history, result and the NOT-01 fact together. |
 | New command during confirmed takeover | `conflict / takeover_active` at admission. An already admitted command can finish or recover under its original identity. |
 
-Refusals create no confirmation history or notice fact. Confirmation and expiry serialize under the same tenant/booking lock order. An eligible HOLD releases after the fixed due time, even if the appointment has already started. The due time is the deadline plus the deployment-configured processing margin, default 15 seconds.
+Refusals create no confirmation history or notice fact. Confirmation and expiry serialize under the same tenant/booking lock order. An eligible HOLD releases after the fixed due time, even if the appointment has already started. The due time is the deadline plus the deployment-configured processing margin, default 15 seconds (BOOKING_HOLD_EXPIRY_MARGIN_SECONDS).
 
 ## Operation recovery matrix
 
@@ -43,7 +43,7 @@ Use tenant, requester, command and stable `operationId` as the logical key. The 
 | Commit is uncertain with matching fingerprint | `lookup` returns `uncertain`. `reconcile` may return `resolved` with the original result when supported by authoritative evidence, including during takeover. |
 | Outcome remains unknown, or retention has elapsed | Return `unresolved` or `retention_expired` as applicable. The executor reports `conflict / reconciliation_required`. A missing row or checkpoint alone cannot establish rollback. |
 
-Messaging owns admission, proof and confirmation artifacts (INT-Q-03). Bookings stores the result and effect atomically, retains the safe payload for a configurable 30 days by default and preserves an expired identity marker to prevent re-execution (API-Q-06). See the [ExecPlan](../exec-plans/active/res-05-conversational-hold.md) for the wiring and validation. The [boundary tests](../../apps/api/test/conversational-hold-contract.spec.ts) exercise the real AGT-02 executor with scripted authority and workflow results. They show how the cases map across the boundary. PR 2 verifies acquisition and transactional enqueue on PostgreSQL. Confirmation, expiry and real owner wiring follow in later cuts.
+Messaging owns admission, proof and confirmation artifacts (INT-Q-03). Bookings stores the result and effect atomically, retains the safe payload for a configurable 30 days by default and preserves an expired identity marker to prevent re-execution (API-Q-06). See the [ExecPlan](../exec-plans/active/res-05-conversational-hold.md) for the wiring and validation. The [boundary tests](../../apps/api/test/conversational-hold-contract.spec.ts) exercise the real AGT-02 executor with scripted authority and workflow results. They show how the cases map across the boundary. PR 2 verifies acquisition and transactional enqueue on PostgreSQL. PR 3 adds confirmation, expiry and recovery against the Messaging admission and booking result stores. The agent cut supplies the trusted batch ID and can recover a checkpointed operation after its original proof was consumed. That recovery path cannot admit a new mutation.
 
 ## NOT-01 confirmation fact
 
