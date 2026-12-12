@@ -123,14 +123,42 @@ describe('operator onboarding on PostgreSQL', () => {
     }
   });
 
-  it('bootstraps business, protected ADMIN, first membership and audit atomically, then logs in with any email case', async () => {
+  it('bootstraps the business, calendar and first Admin atomically and leaves one calendar on retry', async () => {
     const typed = email('IDA');
-    const result = await onboarding.bootstrapBusiness(operator, {
+    const input = {
       business: business(),
       admin: newAdmin(typed),
-    });
+    };
+    const result = await onboarding.bootstrapBusiness(operator, input);
     expect(result).toMatchObject({ kind: 'created' });
     if (result.kind !== 'created') return;
+
+    const calendars = () =>
+      q<{
+        id: string;
+        scope: string;
+        resource_id: string | null;
+        archived_at: string | null;
+      }>(
+        'SELECT id, scope, resource_id, archived_at FROM availability_calendars WHERE tenant_id = $1',
+        [result.tenantId],
+      );
+    const original = await calendars();
+    expect(original).toEqual([
+      {
+        id: expect.any(String),
+        scope: 'TENANT',
+        resource_id: null,
+        archived_at: null,
+      },
+    ]);
+    expect(
+      await count('availability_rules', 'tenant_id = $1', [result.tenantId]),
+    ).toBe(0);
+    expect(await onboarding.bootstrapBusiness(operator, input)).toEqual({
+      kind: 'slug_taken',
+    });
+    expect(await calendars()).toEqual(original);
 
     const [user] = await q<{ email: string; credential_ref: string }>(
       'SELECT email, credential_ref FROM users WHERE id = $1',
@@ -218,6 +246,7 @@ describe('operator onboarding on PostgreSQL', () => {
     const before = {
       users: await count('users'),
       tenants: await count('tenants'),
+      calendars: await count('availability_calendars'),
       roles: await count('roles'),
       memberships: await count('tenant_memberships'),
       events: await count('audit_events'),
@@ -243,6 +272,7 @@ describe('operator onboarding on PostgreSQL', () => {
     expect({
       users: await count('users'),
       tenants: await count('tenants'),
+      calendars: await count('availability_calendars'),
       roles: await count('roles'),
       memberships: await count('tenant_memberships'),
       events: await count('audit_events'),
@@ -345,6 +375,13 @@ describe('operator onboarding on PostgreSQL', () => {
     });
     expect(result).toMatchObject({ kind: 'created', userId: account.userId });
     if (result.kind !== 'created') return;
+    expect(
+      await count(
+        'availability_calendars',
+        "tenant_id = $1 AND scope = 'TENANT' AND resource_id IS NULL",
+        [result.tenantId],
+      ),
+    ).toBe(1);
     const [after] = await q<Record<string, unknown>>(
       'SELECT credential_ref, status, updated_at FROM users WHERE id = $1',
       [account.userId],

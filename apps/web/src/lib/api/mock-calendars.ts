@@ -1,18 +1,24 @@
 import "server-only";
 
 import {
+  availabilityExceptionListSchema,
+  calendarListSchema,
   resourceListSchema,
+  sessionViewSchema,
   tenantContextViewSchema,
   uuidSchema,
+  weeklyRulesSchema,
 } from "@agendoxa/shared";
+import { headers as incomingHeaders } from "next/headers";
+import { isObject } from "./calendar-contract.mjs";
 import {
-  isAvailabilityException,
-  isCalendar,
-  isObject,
-  isWeeklyRule,
-  weeklyRulesError,
-} from "./calendar-contract.mjs";
-import { ApiHttpError, requestJson, requestNoContent } from "./http-client";
+  ApiHttpError,
+  getSessionCookieName,
+  requestAuthenticatedJson,
+  requestJson,
+  requestNoContent,
+} from "./http-client";
+import { readSingleSessionCookie } from "./session";
 
 export function calendarMockEnabled() {
   return (
@@ -26,7 +32,6 @@ export function calendarPath(
   tenantId: string,
   endpoint = "",
 ): `/api/v1/tenants/${string}` {
-  if (!calendarMockEnabled()) throw new ApiHttpError(403, undefined);
   if (!uuidSchema.safeParse(tenantId).success)
     throw new ApiHttpError(404, undefined);
   return `/api/v1/tenants/${tenantId}${endpoint}`;
@@ -37,10 +42,11 @@ export function calendarRequestOptions() {
 }
 
 async function readCalendarData(tenantId: string, endpoint: string) {
-  return requestJson(
-    calendarPath(tenantId, endpoint),
-    calendarRequestOptions(),
-  );
+  const path = calendarPath(tenantId, endpoint);
+  if (calendarMockEnabled()) return requestJson(path, calendarRequestOptions());
+  const { token } = await readSingleSessionCookie();
+  if (!token) throw new ApiHttpError(401, undefined);
+  return requestAuthenticatedJson(path, token, calendarRequestOptions());
 }
 
 export async function getCalendarPermissions(tenantId: string) {
@@ -53,7 +59,18 @@ export async function getCalendarPermissions(tenantId: string) {
   ) {
     throw new ApiHttpError(403, undefined);
   }
-  return { canEdit: data.permissions.includes("availability.manage") };
+  const canEdit = data.permissions.includes("availability.manage");
+  if (!canEdit || calendarMockEnabled()) return { canEdit, userId: null };
+  const { token } = await readSingleSessionCookie();
+  if (!token) throw new ApiHttpError(401, undefined);
+  const session = sessionViewSchema.parse(
+    await requestAuthenticatedJson(
+      "/api/v1/session",
+      token,
+      calendarRequestOptions(),
+    ),
+  );
+  return { canEdit, userId: session.user.id };
 }
 
 export async function getCalendarTimezone(tenantId: string) {
@@ -70,15 +87,9 @@ export async function getCalendarTimezone(tenantId: string) {
 }
 
 export async function getCalendars(tenantId: string) {
-  const data = await readCalendarData(tenantId, "/calendars");
-  if (
-    !isObject(data) ||
-    !Array.isArray(data.items) ||
-    !data.items.every(isCalendar)
-  ) {
-    throw new Error("Invalid calendars response");
-  }
-  return data.items;
+  return calendarListSchema.parse(
+    await readCalendarData(tenantId, "/calendars"),
+  ).items;
 }
 
 export async function getCalendarResources(tenantId: string) {
@@ -92,15 +103,7 @@ export async function getWeeklyRules(tenantId: string, calendarId: string) {
     tenantId,
     `/calendars/${uuidSchema.parse(calendarId)}/rules`,
   );
-  if (
-    !isObject(data) ||
-    !Array.isArray(data.rules) ||
-    !data.rules.every(isWeeklyRule) ||
-    weeklyRulesError(data.rules)
-  ) {
-    throw new Error("Invalid weekly rules response");
-  }
-  return data.rules;
+  return weeklyRulesSchema.parse(data).rules;
 }
 
 export async function getCalendarExceptions(
@@ -114,36 +117,48 @@ export async function getCalendarExceptions(
     tenantId,
     `/availability-exceptions?${query}`,
   );
-  if (
-    !isObject(data) ||
-    !Array.isArray(data.items) ||
-    !data.items.every(isAvailabilityException) ||
-    data.items.some((item) => item.calendarId !== calendarId)
-  ) {
+  const { items } = availabilityExceptionListSchema.parse(data);
+  if (items.some((item) => item.calendarId !== calendarId)) {
     throw new Error("Invalid calendar exceptions response");
   }
-  return data.items;
+  return items;
 }
 
 export async function changeCalendar(
   tenantId: string,
   endpoint: string,
   method: "PUT" | "POST" | "DELETE",
+  userId: string | null,
+  idempotencyKey: string,
   body?: object,
-  idempotencyKey?: string,
 ) {
   const path = calendarPath(tenantId, endpoint);
-  if (method === "DELETE") {
-    await requestNoContent(path, { ...calendarRequestOptions(), method });
-    return;
-  }
   const headers = new Headers();
   if (body) headers.set("Content-Type", "application/json");
-  if (idempotencyKey) headers.set("Idempotency-Key", idempotencyKey);
-  await requestJson(path, {
+  headers.set("Idempotency-Key", idempotencyKey);
+  if (!calendarMockEnabled()) {
+    const { token } = await readSingleSessionCookie();
+    const origin = (await incomingHeaders()).get("origin");
+    if (!token) throw new ApiHttpError(401, undefined);
+    if (!origin) throw new ApiHttpError(403, undefined);
+    const session = sessionViewSchema.parse(
+      await requestAuthenticatedJson(
+        "/api/v1/session",
+        token,
+        calendarRequestOptions(),
+      ),
+    );
+    if (session.user.id !== userId) throw new ApiHttpError(403, undefined);
+    headers.set("Cookie", `${getSessionCookieName()}=${token}`);
+    headers.set("Origin", origin);
+    headers.set("X-CSRF-Token", session.csrfToken);
+  }
+  const options = {
     ...calendarRequestOptions(),
     method,
     headers,
     body: body && JSON.stringify(body),
-  });
+  };
+  if (method === "DELETE") await requestNoContent(path, options);
+  else await requestJson(path, options);
 }

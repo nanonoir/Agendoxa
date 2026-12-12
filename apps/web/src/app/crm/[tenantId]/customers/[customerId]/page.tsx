@@ -9,7 +9,7 @@ import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { StatusChip } from "@/components/status-chip";
 import {
-  customersMockEnabled,
+  customersEnabled,
   getCustomer,
   getCustomerPermissions,
   listCustomerBookings,
@@ -51,7 +51,7 @@ export default async function CustomerDetailPage({
   params,
   searchParams,
 }: Props) {
-  if (!customersMockEnabled()) notFound();
+  if (!customersEnabled()) notFound();
   const { customerId } = await params;
   const query = await searchParams;
   const suspenseKey = `${customerId}:${first(query.bookingCursor) ?? ""}`;
@@ -159,13 +159,9 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                 BLOCKED · BR-CLI-09
               </span>
               <h2 className="text-base font-semibold text-foreground">
-                Cliente bloqueado para reservas automáticas por WhatsApp
+                Cliente con bloqueo activo
               </h2>
             </div>
-            <p className="text-sm text-foreground">
-              Este cliente tiene una restricción <strong>BLOCKED</strong> activa
-              y no puede crear nuevas reservas por WhatsApp.
-            </p>
             <p className="text-sm text-muted">
               {permissions.canCreateBooking
                 ? "Tu rol tiene permiso para crear turnos: si decidís registrar una reserva excepcional desde el CRM (OPE-02), deberás confirmar esta advertencia. Se registrará tu usuario y la excepción sin levantar el bloqueo; siguen aplicando disponibilidad, políticas y pagos requeridos."
@@ -189,9 +185,8 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
               </h2>
             </div>
             <p className="text-sm text-muted">
-              Esta restricción reemplaza la regla habitual de seña: exige el
-              100% verificado e imputado antes de confirmar, salvo excepción de
-              administración (BR-CLI-09).
+              Esta restricción exige el pago total. La versión actual del CRM
+              rechaza el alta de turnos mientras esté activa.
             </p>
           </aside>
         ) : null}
@@ -256,6 +251,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                   tenantId,
                   "updateCustomer",
                   customer.id,
+                  permissions.userId,
                 )}
               />
             </div>
@@ -372,6 +368,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                     tenantId,
                     "applyRestriction",
                     customer.id,
+                    permissions.userId,
                   )}
                 />
               </div>
@@ -387,6 +384,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                       tenantId,
                       "removeRestriction",
                       customer.id,
+                      permissions.userId,
                     )}
                   />
                 ) : (

@@ -34,8 +34,19 @@ export class CustomerIdentityDouble {
       : undefined;
 
     if (linkedId) {
-      if (match && match.id !== linkedId) {
-        this.events.push('verified_phone_conflict');
+      if (verifiedPhone) {
+        const index = this.contacts.findIndex(
+          (contact) => contact.tenantId === tenantId && contact.id === linkedId,
+        );
+        const linked = this.contacts[index]!;
+        if (
+          (linked.phone !== null && linked.phone !== verifiedPhone) ||
+          (match && match.id !== linkedId)
+        ) {
+          this.events.push('verified_phone_conflict');
+        } else if (linked.phone === null) {
+          this.contacts[index] = { ...linked, phone: verifiedPhone };
+        }
       }
       return linkedId;
     }

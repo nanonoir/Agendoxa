@@ -105,6 +105,7 @@ export interface BookingMutationsPort {
 }
 
 export type OperationLookupResult =
+  | { readonly kind: 'operation_id_conflict' }
   | { readonly kind: 'none' }
   | {
       readonly kind: 'recorded';

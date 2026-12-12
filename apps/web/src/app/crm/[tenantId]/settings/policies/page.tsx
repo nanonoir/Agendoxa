@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import type { EffectiveBookingPolicy } from "@agendoxa/shared";
 import { notFound } from "next/navigation";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
@@ -8,7 +9,7 @@ import {
   policyKeys,
   policyScopes,
   tenantNumbers,
-  type EffectivePolicy,
+  type PolicyFields,
 } from "@/lib/api/policy-contract.mjs";
 import {
   findBookingPolicy,
@@ -18,7 +19,7 @@ import {
   getPolicyPermissions,
   getPolicyResourceOptions,
   getPolicyServices,
-  policyMockEnabled,
+  policiesEnabled,
   type PolicyTarget,
 } from "@/lib/api/mock-booking-policies";
 import {
@@ -49,7 +50,7 @@ const headings = {
 };
 
 export default function PoliciesPage(props: Props) {
-  if (!policyMockEnabled()) notFound();
+  if (!policiesEnabled()) notFound();
   return (
     <>
       <SectionHeader title="Políticas de reserva y asignación" />
@@ -70,7 +71,7 @@ async function loadPolicies(
   tenantId: string,
   filters: Awaited<Props["searchParams"]>,
 ) {
-  const [policies, services, mode, canEdit] = await Promise.all([
+  const [policies, services, mode, permission] = await Promise.all([
     getBookingPolicies(tenantId),
     getPolicyServices(tenantId),
     getAssignmentMode(tenantId),
@@ -90,7 +91,7 @@ async function loadPolicies(
   if (scope === "TENANT") target = { scope };
   if (scope === "SERVICE" && service) target = { scope, id: service.id };
   if (scope === "RESOURCE" && resource) target = { scope, id: resource.id };
-  const fields =
+  const fields: PolicyFields =
     (target && findBookingPolicy(policies, target)?.fields) ??
     emptyPolicyFields(scope === "TENANT");
   const effective =
@@ -104,7 +105,7 @@ async function loadPolicies(
     target,
     fields,
     effective,
-    canEdit,
+    ...permission,
     mode,
     activeServices,
     resources,
@@ -140,6 +141,7 @@ async function PolicyDetails({ params, searchParams }: Props) {
     fields,
     effective,
     canEdit,
+    userId,
     mode,
     activeServices,
     resources,
@@ -185,10 +187,10 @@ async function PolicyDetails({ params, searchParams }: Props) {
                 : "Dejá un campo vacío para heredarlo."}
             </p>
             <PolicyForm
-              key={target.scope === "TENANT" ? "TENANT" : target.id}
+              key={JSON.stringify([userId, target])}
               fields={fields}
               keys={keys}
-              action={saveBookingPolicy.bind(null, tenantId, target)}
+              action={saveBookingPolicy.bind(null, tenantId, userId, target)}
             />
           </>
         ) : (
@@ -226,8 +228,9 @@ async function PolicyDetails({ params, searchParams }: Props) {
           </p>
           {canEdit ? (
             <AssignmentForm
+              key={userId ?? "mock"}
               mode={mode}
-              action={saveAssignmentMode.bind(null, tenantId)}
+              action={saveAssignmentMode.bind(null, tenantId, userId)}
             />
           ) : (
             <p>{assignmentLabels[mode]}</p>
@@ -272,7 +275,7 @@ async function PolicyDetails({ params, searchParams }: Props) {
   );
 }
 
-function EffectiveValues({ policy }: { policy: EffectivePolicy }) {
+function EffectiveValues({ policy }: { policy: EffectiveBookingPolicy }) {
   return (
     <table
       aria-label="Valores efectivos"

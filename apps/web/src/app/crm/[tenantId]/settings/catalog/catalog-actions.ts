@@ -21,6 +21,7 @@ import {
   unlinkCatalogServiceResource,
   updateCatalogResource,
   updateCatalogService,
+  type CatalogMutation,
 } from "@/lib/api/mock-catalog";
 
 export type CatalogActionResult = {
@@ -169,6 +170,7 @@ async function executeCommand(
   command: CatalogCommand,
   targetId: string,
   form: FormData,
+  mutation: CatalogMutation,
 ): Promise<CatalogActionResult> {
   switch (command) {
     case "createService":
@@ -212,11 +214,7 @@ async function executeCommand(
         if (!parsed.success) {
           return fail("Corregí los campos marcados antes de guardar.");
         }
-        await createCatalogService(
-          tenantId,
-          parsed.data,
-          resolveIdempotencyKey(form),
-        );
+        await createCatalogService(tenantId, parsed.data, mutation);
         return { kind: "ok", message: "Servicio creado." };
       }
 
@@ -232,7 +230,12 @@ async function executeCommand(
       if (!parsedPatch.success) {
         return fail("Corregí los campos marcados antes de guardar.");
       }
-      await updateCatalogService(tenantId, targetId, parsedPatch.data);
+      await updateCatalogService(
+        tenantId,
+        targetId,
+        parsedPatch.data,
+        mutation,
+      );
       return {
         kind: "ok",
         message:
@@ -245,7 +248,12 @@ async function executeCommand(
         return fail("El servicio indicado no es válido.");
       }
       const nextActive = readString(form, "nextActive") === "true";
-      await updateCatalogService(tenantId, targetId, { isActive: nextActive });
+      await updateCatalogService(
+        tenantId,
+        targetId,
+        { isActive: nextActive },
+        mutation,
+      );
       return {
         kind: "ok",
         message: nextActive
@@ -287,11 +295,7 @@ async function executeCommand(
       if (!parsed.success) {
         return fail("Corregí los campos marcados antes de guardar.");
       }
-      await createCatalogResource(
-        tenantId,
-        parsed.data,
-        resolveIdempotencyKey(form),
-      );
+      await createCatalogResource(tenantId, parsed.data, mutation);
       return { kind: "ok", message: "Recurso creado." };
     }
 
@@ -326,7 +330,12 @@ async function executeCommand(
       if (!parsedPatch.success) {
         return fail("Corregí los campos marcados antes de guardar.");
       }
-      await updateCatalogResource(tenantId, targetId, parsedPatch.data);
+      await updateCatalogResource(
+        tenantId,
+        targetId,
+        parsedPatch.data,
+        mutation,
+      );
       return { kind: "ok", message: "Recurso actualizado." };
     }
 
@@ -335,7 +344,12 @@ async function executeCommand(
         return fail("El recurso indicado no es válido.");
       }
       const nextActive = readString(form, "nextActive") === "true";
-      await updateCatalogResource(tenantId, targetId, { isActive: nextActive });
+      await updateCatalogResource(
+        tenantId,
+        targetId,
+        { isActive: nextActive },
+        mutation,
+      );
       return {
         kind: "ok",
         message: nextActive
@@ -354,10 +368,20 @@ async function executeCommand(
         return fail("Elegí un servicio y un recurso válidos.");
       }
       if (command === "linkResource") {
-        await linkCatalogServiceResource(tenantId, targetId, resourceId);
+        await linkCatalogServiceResource(
+          tenantId,
+          targetId,
+          resourceId,
+          mutation,
+        );
         return { kind: "ok", message: "Recurso vinculado al servicio." };
       }
-      await unlinkCatalogServiceResource(tenantId, targetId, resourceId);
+      await unlinkCatalogServiceResource(
+        tenantId,
+        targetId,
+        resourceId,
+        mutation,
+      );
       return {
         kind: "ok",
         message:
@@ -369,17 +393,21 @@ async function executeCommand(
 
 export async function runCatalogAction(
   tenantId: string,
+  userId: string | null,
   command: CatalogCommand,
   targetId: string,
   _previous: CatalogActionResult | null,
   formData: FormData,
 ): Promise<CatalogActionResult> {
   try {
-    const { canManage } = await getCatalogPermissions(tenantId);
-    if (!canManage) {
+    const permissions = await getCatalogPermissions(tenantId);
+    if (!permissions.canManage || permissions.userId !== userId) {
       return fail("No tenés permiso para modificar servicios ni recursos.");
     }
-    const result = await executeCommand(tenantId, command, targetId, formData);
+    const result = await executeCommand(tenantId, command, targetId, formData, {
+      userId,
+      key: resolveIdempotencyKey(formData),
+    });
     if (result.kind === "ok") {
       revalidatePath(`/crm/${tenantId}/settings/catalog`);
     }

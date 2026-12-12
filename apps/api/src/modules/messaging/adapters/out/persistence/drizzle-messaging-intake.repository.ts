@@ -223,6 +223,26 @@ export class DrizzleMessagingIntakeRepository
     };
   }
 
+  async findConversationBySenderForUpdate(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    externalSenderId: string,
+  ): Promise<ConversationRowState | null> {
+    const [row] = await tenantTransactionOf(scope, tenantId)
+      .select()
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.tenantId, tenantId),
+          eq(conversations.connectionId, connectionId),
+          eq(conversations.externalSenderId, externalSenderId),
+        ),
+      )
+      .for('update');
+    return row ? mapConversation(row) : null;
+  }
+
   async findOrCreateConversationForUpdate(
     scope: TransactionScope,
     input: {
@@ -236,22 +256,13 @@ export class DrizzleMessagingIntakeRepository
   ): Promise<ConversationRowState> {
     const tx = tenantTransactionOf(scope, input.tenantId);
 
-    const existing = await tx
-      .select()
-      .from(conversations)
-      .where(
-        and(
-          eq(conversations.tenantId, input.tenantId),
-          eq(conversations.connectionId, input.connectionId),
-          eq(conversations.externalSenderId, input.externalSenderId),
-        ),
-      )
-      .for('update')
-      .limit(1);
-
-    if (existing[0]) {
-      return mapConversation(existing[0]);
-    }
+    const existing = await this.findConversationBySenderForUpdate(
+      scope,
+      input.tenantId,
+      input.connectionId,
+      input.externalSenderId,
+    );
+    if (existing) return existing;
 
     await tx
       .insert(conversations)
@@ -268,20 +279,14 @@ export class DrizzleMessagingIntakeRepository
         target: [conversations.connectionId, conversations.externalSenderId],
       });
 
-    const locked = await tx
-      .select()
-      .from(conversations)
-      .where(
-        and(
-          eq(conversations.tenantId, input.tenantId),
-          eq(conversations.connectionId, input.connectionId),
-          eq(conversations.externalSenderId, input.externalSenderId),
-        ),
-      )
-      .for('update')
-      .limit(1);
-
-    return mapConversation(locked[0]!);
+    const locked = await this.findConversationBySenderForUpdate(
+      scope,
+      input.tenantId,
+      input.connectionId,
+      input.externalSenderId,
+    );
+    if (!locked) throw new Error('Could not persist conversation');
+    return locked;
   }
 
   async findConversationForUpdate(
@@ -325,6 +330,25 @@ export class DrizzleMessagingIntakeRepository
     return rows[0] ? mapDispatch(rows[0]) : null;
   }
 
+  async findMessageIdByProviderMessageId(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    providerMessageId: string,
+  ): Promise<string | null> {
+    const [row] = await tenantTransactionOf(scope, tenantId)
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.tenantId, tenantId),
+          eq(messages.connectionId, connectionId),
+          eq(messages.providerMessageId, providerMessageId),
+        ),
+      );
+    return row?.id ?? null;
+  }
+
   async insertMessage(
     scope: TransactionScope,
     input: {
@@ -360,20 +384,13 @@ export class DrizzleMessagingIntakeRepository
     const tx = tenantTransactionOf(scope, input.tenantId);
 
     if (input.providerMessageId) {
-      const existing = await tx
-        .select({ id: messages.id })
-        .from(messages)
-        .where(
-          and(
-            eq(messages.tenantId, input.tenantId),
-            eq(messages.connectionId, input.connectionId),
-            eq(messages.providerMessageId, input.providerMessageId),
-          ),
-        )
-        .limit(1);
-      if (existing[0]) {
-        return { kind: 'duplicate', messageId: existing[0].id };
-      }
+      const existing = await this.findMessageIdByProviderMessageId(
+        scope,
+        input.tenantId,
+        input.connectionId,
+        input.providerMessageId,
+      );
+      if (existing) return { kind: 'duplicate', messageId: existing };
     }
 
     const inserted = await tx
@@ -407,20 +424,13 @@ export class DrizzleMessagingIntakeRepository
     if (!inserted[0]) {
       // Concurrent duplicate raced on `(connection_id, provider_message_id)`.
       if (input.providerMessageId) {
-        const raced = await tx
-          .select({ id: messages.id })
-          .from(messages)
-          .where(
-            and(
-              eq(messages.tenantId, input.tenantId),
-              eq(messages.connectionId, input.connectionId),
-              eq(messages.providerMessageId, input.providerMessageId),
-            ),
-          )
-          .limit(1);
-        if (raced[0]) {
-          return { kind: 'duplicate', messageId: raced[0].id };
-        }
+        const raced = await this.findMessageIdByProviderMessageId(
+          scope,
+          input.tenantId,
+          input.connectionId,
+          input.providerMessageId,
+        );
+        if (raced) return { kind: 'duplicate', messageId: raced };
       }
       throw new Error('Failed to persist message');
     }

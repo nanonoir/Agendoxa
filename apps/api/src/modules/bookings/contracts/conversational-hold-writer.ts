@@ -1,6 +1,8 @@
 import type { TransactionScope } from '../../../platform/transactions/transaction-runner.js';
 import type { ConfirmedCrmBookingTerms } from './crm-booking-occupancy.js';
 
+export const CONVERSATIONAL_HOLD_WRITER = Symbol('CONVERSATIONAL_HOLD_WRITER');
+
 export interface ConversationalHoldWriter {
   insertHold(
     scope: TransactionScope,

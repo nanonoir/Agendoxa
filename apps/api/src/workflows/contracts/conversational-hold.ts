@@ -11,6 +11,7 @@ export interface HoldOperationContext {
 }
 
 export interface HoldCommandContext extends HoldOperationContext {
+  readonly batchId?: string;
   readonly scope:
     | { readonly kind: 'GENERAL' }
     | { readonly kind: 'RESTRICTED'; readonly resourceIds: readonly string[] };
@@ -89,6 +90,7 @@ type RecordedHoldResult = HoldResult<
 >;
 
 export type HoldOperationLookup =
+  | { readonly kind: 'operation_id_conflict' }
   | { readonly kind: 'none' }
   | { readonly kind: 'uncertain'; readonly inputFingerprint: string }
   | { readonly kind: 'retention_expired' }

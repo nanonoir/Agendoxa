@@ -33,7 +33,11 @@ export function addCalendarDays(date: string, days: number) {
   return dateOnly.test(result) ? result : null;
 }
 
-export function toCalendarInstant(local: string, timeZone: string) {
+export function toCalendarInstant(
+  local: string,
+  timeZone: string,
+  resolveDST = false,
+) {
   if (
     !/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(local) ||
     !addCalendarDays(local.slice(0, 10), 0)
@@ -45,21 +49,42 @@ export function toCalendarInstant(local: string, timeZone: string) {
     timeZoneName: "longOffset",
   });
   // Sample both sides of local midnight to detect offset changes near this time.
-  const candidates = new Set<string>();
-  for (const hours of [-24, 0, 24]) {
-    const part = offset
-      .formatToParts(reference + hours * 3600_000)
-      .find(({ type }) => type === "timeZoneName");
-    const suffix = part?.value.replace("GMT", "") || "Z";
-    const candidate = Date.parse(`${local}:00${suffix}`);
-    if (
-      Number.isFinite(candidate) &&
-      calendarLocalMinute(candidate, timeZone) === local
-    ) {
-      candidates.add(new Date(candidate).toISOString());
-    }
+  const offsetAt = (instant: number) =>
+    offset.formatToParts(instant).find(({ type }) => type === "timeZoneName");
+  const possible = [
+    ...new Set(
+      [-24, 0, 24].map((hours) => {
+        const suffix =
+          offsetAt(reference + hours * 3600_000)?.value.replace("GMT", "") ||
+          "Z";
+        return Date.parse(`${local}:00${suffix}`);
+      }),
+    ),
+  ]
+    .filter(Number.isFinite)
+    .sort((first, second) => first - second);
+  const matches = possible.filter(
+    (instant) => calendarLocalMinute(instant, timeZone) === local,
+  );
+  if (matches.length === 1 || (resolveDST && matches.length > 0))
+    return new Date(matches[0]!).toISOString();
+  if (!resolveDST || possible.length < 2) return null;
+
+  // The two candidate offsets bracket a skipped local time at a forward transition.
+  let low = possible[0]!;
+  let high = possible[possible.length - 1]!;
+  if (
+    calendarLocalMinute(low, timeZone) >= local ||
+    calendarLocalMinute(high, timeZone) <= local
+  )
+    return null;
+  const oldOffset = offsetAt(low)?.value;
+  while (high - low > 1) {
+    const middle = low + Math.floor((high - low) / 2);
+    if (offsetAt(middle)?.value === oldOffset) low = middle;
+    else high = middle;
   }
-  return candidates.size === 1 ? [...candidates][0] : null;
+  return new Date(high).toISOString();
 }
 
 export function formatCalendarInstant(instant: string, timeZone: string) {

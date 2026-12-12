@@ -8,6 +8,7 @@ import {
   resourceSchema,
   serviceListSchema,
   serviceSchema,
+  sessionViewSchema,
   tenantContextViewSchema,
   updateResourceRequestSchema,
   updateServiceRequestSchema,
@@ -19,7 +20,18 @@ import {
   type UpdateResourceRequest,
   type UpdateServiceRequest,
 } from "@agendoxa/shared";
-import { ApiHttpError, requestJson, requestNoContent } from "./http-client";
+import { headers as incomingHeaders } from "next/headers";
+import {
+  ApiHttpError,
+  getSessionCookieName,
+  requestAuthenticatedJson,
+  requestJson,
+  requestNoContent,
+} from "./http-client";
+import {
+  isLegacyUnauthenticatedDemo,
+  readSingleSessionCookie,
+} from "./session";
 
 const CATALOG_TIMEOUT_MS = 5_000;
 
@@ -31,11 +43,15 @@ export function catalogMockEnabled(): boolean {
   );
 }
 
+export function catalogEnabled(): boolean {
+  return catalogMockEnabled() || !isLegacyUnauthenticatedDemo();
+}
+
 function tenantPath(
   tenantId: string,
   endpoint: string,
 ): `/api/v1/tenants/${string}` {
-  if (!catalogMockEnabled()) throw new ApiHttpError(403, undefined);
+  if (!catalogEnabled()) throw new ApiHttpError(404, undefined);
   if (!uuidSchema.safeParse(tenantId).success) {
     throw new ApiHttpError(404, undefined);
   }
@@ -49,10 +65,62 @@ function baseOptions() {
   } as const;
 }
 
+async function requireSessionToken() {
+  const { token } = await readSingleSessionCookie();
+  if (!token) throw new ApiHttpError(401, undefined);
+  return token;
+}
+
+async function readCatalog(tenantId: string, endpoint: string) {
+  const path = tenantPath(tenantId, endpoint);
+  if (catalogMockEnabled()) return requestJson(path, baseOptions());
+  return requestAuthenticatedJson(
+    path,
+    await requireSessionToken(),
+    baseOptions(),
+  );
+}
+
+function readSession(token: string) {
+  return requestAuthenticatedJson("/api/v1/session", token, baseOptions()).then(
+    (data) => sessionViewSchema.parse(data),
+  );
+}
+
+export type CatalogMutation = { userId: string | null; key: string };
+
+async function mutationOptions(
+  method: "POST" | "PATCH" | "PUT" | "DELETE",
+  { userId, key }: CatalogMutation,
+  body?: object,
+) {
+  const headers = new Headers({
+    "Idempotency-Key": catalogIdempotencyKeySchema.parse(key),
+  });
+  if (body) headers.set("Content-Type", "application/json");
+  if (!catalogMockEnabled()) {
+    const token = await requireSessionToken();
+    const origin = (await incomingHeaders()).get("origin");
+    if (!origin) throw new ApiHttpError(403, undefined);
+    const session = await readSession(token);
+    if (session.user.id !== userId) throw new ApiHttpError(403, undefined);
+    headers.set("Cookie", `${getSessionCookieName()}=${token}`);
+    headers.set("Origin", origin);
+    headers.set("X-CSRF-Token", session.csrfToken);
+  }
+  return {
+    ...baseOptions(),
+    method,
+    headers,
+    body: body && JSON.stringify(body),
+  };
+}
+
 export async function getCatalogPermissions(tenantId: string): Promise<{
   canManage: boolean;
+  userId: string | null;
 }> {
-  const data = await requestJson(tenantPath(tenantId, "/me"), baseOptions());
+  const data = await readCatalog(tenantId, "/me");
   const context = tenantContextViewSchema.parse(data);
   if (
     context.tenantId !== tenantId ||
@@ -60,11 +128,17 @@ export async function getCatalogPermissions(tenantId: string): Promise<{
   ) {
     throw new ApiHttpError(403, undefined);
   }
-  return { canManage: context.permissions.includes("catalog.manage") };
+  const canManage = context.permissions.includes("catalog.manage");
+  if (!canManage || catalogMockEnabled()) return { canManage, userId: null };
+  return {
+    canManage,
+    userId: (await readSession(await requireSessionToken())).user.id,
+  };
 }
 
 export type CatalogScreenData = {
   canManage: boolean;
+  userId: string | null;
   services: Service[];
   resources: Resource[];
   allResources: Resource[];
@@ -76,17 +150,14 @@ export async function getCatalogData(
   includeInactive: boolean,
 ): Promise<CatalogScreenData> {
   const query = `?includeInactive=${includeInactive ? "true" : "false"}`;
-  const [{ canManage }, servicesRaw, resourcesRaw, allResourcesRaw] =
+  const [{ canManage, userId }, servicesRaw, resourcesRaw, allResourcesRaw] =
     await Promise.all([
       getCatalogPermissions(tenantId),
-      requestJson(tenantPath(tenantId, `/services${query}`), baseOptions()),
-      requestJson(tenantPath(tenantId, `/resources${query}`), baseOptions()),
+      readCatalog(tenantId, `/services${query}`),
+      readCatalog(tenantId, `/resources${query}`),
       includeInactive
         ? Promise.resolve(undefined)
-        : requestJson(
-            tenantPath(tenantId, "/resources?includeInactive=true"),
-            baseOptions(),
-          ),
+        : readCatalog(tenantId, "/resources?includeInactive=true"),
     ]);
 
   const services = serviceListSchema.parse(servicesRaw).items;
@@ -97,9 +168,9 @@ export async function getCatalogData(
 
   const compatibilityEntries = await Promise.all(
     services.map(async (service) => {
-      const linkedRaw = await requestJson(
-        tenantPath(tenantId, `/services/${service.id}/resources`),
-        baseOptions(),
+      const linkedRaw = await readCatalog(
+        tenantId,
+        `/services/${service.id}/resources`,
       );
       return [service.id, resourceListSchema.parse(linkedRaw).items] as const;
     }),
@@ -107,6 +178,7 @@ export async function getCatalogData(
 
   return {
     canManage,
+    userId,
     services,
     resources,
     allResources,
@@ -117,19 +189,13 @@ export async function getCatalogData(
 export async function createCatalogService(
   tenantId: string,
   input: CreateServiceRequest,
-  idempotencyKey: string,
+  mutation: CatalogMutation,
 ): Promise<Service> {
   const body = createServiceRequestSchema.parse(input);
-  const key = catalogIdempotencyKeySchema.parse(idempotencyKey);
-  const data = await requestJson(tenantPath(tenantId, "/services"), {
-    ...baseOptions(),
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Idempotency-Key": key,
-    },
-    body: JSON.stringify(body),
-  });
+  const data = await requestJson(
+    tenantPath(tenantId, "/services"),
+    await mutationOptions("POST", mutation, body),
+  );
   return serviceSchema.parse(data);
 }
 
@@ -137,34 +203,27 @@ export async function updateCatalogService(
   tenantId: string,
   serviceId: string,
   patch: UpdateServiceRequest,
+  mutation: CatalogMutation,
 ): Promise<Service> {
   const id = uuidSchema.parse(serviceId);
   const body = updateServiceRequestSchema.parse(patch);
-  const data = await requestJson(tenantPath(tenantId, `/services/${id}`), {
-    ...baseOptions(),
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const data = await requestJson(
+    tenantPath(tenantId, `/services/${id}`),
+    await mutationOptions("PATCH", mutation, body),
+  );
   return serviceSchema.parse(data);
 }
 
 export async function createCatalogResource(
   tenantId: string,
   input: CreateResourceRequest,
-  idempotencyKey: string,
+  mutation: CatalogMutation,
 ): Promise<Resource> {
   const body = createResourceRequestSchema.parse(input);
-  const key = catalogIdempotencyKeySchema.parse(idempotencyKey);
-  const data = await requestJson(tenantPath(tenantId, "/resources"), {
-    ...baseOptions(),
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Idempotency-Key": key,
-    },
-    body: JSON.stringify(body),
-  });
+  const data = await requestJson(
+    tenantPath(tenantId, "/resources"),
+    await mutationOptions("POST", mutation, body),
+  );
   return resourceSchema.parse(data);
 }
 
@@ -172,15 +231,14 @@ export async function updateCatalogResource(
   tenantId: string,
   resourceId: string,
   patch: UpdateResourceRequest,
+  mutation: CatalogMutation,
 ): Promise<Resource> {
   const id = uuidSchema.parse(resourceId);
   const body = updateResourceRequestSchema.parse(patch);
-  const data = await requestJson(tenantPath(tenantId, `/resources/${id}`), {
-    ...baseOptions(),
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const data = await requestJson(
+    tenantPath(tenantId, `/resources/${id}`),
+    await mutationOptions("PATCH", mutation, body),
+  );
   return resourceSchema.parse(data);
 }
 
@@ -188,15 +246,13 @@ export async function linkCatalogServiceResource(
   tenantId: string,
   serviceId: string,
   resourceId: string,
+  mutation: CatalogMutation,
 ): Promise<void> {
   const sid = uuidSchema.parse(serviceId);
   const rid = uuidSchema.parse(resourceId);
   await requestNoContent(
     tenantPath(tenantId, `/services/${sid}/resources/${rid}`),
-    {
-      ...baseOptions(),
-      method: "PUT",
-    },
+    await mutationOptions("PUT", mutation),
   );
 }
 
@@ -204,14 +260,12 @@ export async function unlinkCatalogServiceResource(
   tenantId: string,
   serviceId: string,
   resourceId: string,
+  mutation: CatalogMutation,
 ): Promise<void> {
   const sid = uuidSchema.parse(serviceId);
   const rid = uuidSchema.parse(resourceId);
   await requestNoContent(
     tenantPath(tenantId, `/services/${sid}/resources/${rid}`),
-    {
-      ...baseOptions(),
-      method: "DELETE",
-    },
+    await mutationOptions("DELETE", mutation),
   );
 }

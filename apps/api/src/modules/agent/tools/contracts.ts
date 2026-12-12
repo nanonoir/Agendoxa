@@ -31,6 +31,9 @@ export type ToolResult<T> =
 /** Trusted backend context injected outside model-visible arguments (D2A, C1A). */
 export interface OperationContext {
   readonly customer: CustomerContext;
+  readonly batchId?: Uuid;
+  /** Checkpoint recovery may retrieve an outcome after the original proof is spent. */
+  readonly recoveryOnly?: true;
   readonly requestId: Uuid;
   readonly operationId?: Uuid;
 }
@@ -42,6 +45,7 @@ export type ConnectionResourceScope =
 /** Trusted context enriched with freshly resolved connection authority (C2A). */
 export interface AuthorizedToolContext {
   readonly customer: CustomerContext;
+  readonly batchId?: Uuid;
   readonly scope: ConnectionResourceScope;
   readonly requestId: Uuid;
   readonly operationId?: Uuid;
@@ -266,6 +270,12 @@ export type DraftToolOutcome =
     };
 
 export interface CustomerToolExecutor {
+  recoverMutation?<K extends MutatingToolName>(
+    name: K,
+    input: unknown,
+    context: OperationContext,
+    signal?: AbortSignal,
+  ): Promise<ToolResult<ToolOutputs[K]>>;
   execute<K extends EnabledToolName>(
     name: K,
     input: unknown,

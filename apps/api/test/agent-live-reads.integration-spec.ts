@@ -413,7 +413,7 @@ describe('AGT-02 live reads on PostgreSQL (I8)', () => {
     });
   });
 
-  it('denies a spoofed requester or tenant and leaves mutations unwired', async () => {
+  it('denies a spoofed requester or tenant and requires a trusted batch for mutations', async () => {
     for (const customer of [
       { ...general, requesterId: otherCustomer },
       { ...general, tenantId: foreign, requesterId: foreignCustomer },
@@ -436,7 +436,7 @@ describe('AGT-02 live reads on PostgreSQL (I8)', () => {
     );
     expect(outcome).toMatchObject({
       kind: 'refused',
-      error: { reason: 'tool_unavailable' },
+      error: { code: 'validation', reason: 'invalid_arguments' },
     });
     expect(
       await db.select().from(bookings).where(eq(bookings.tenantId, business)),

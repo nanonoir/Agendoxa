@@ -12,6 +12,11 @@ export interface TenantResourceAssignment {
     scope: TransactionScope,
     tenantId: string,
   ): Promise<ResourceAssignmentState>;
+  setMode(
+    scope: TransactionScope,
+    tenantId: string,
+    mode: ResourceAssignmentState['mode'],
+  ): Promise<ResourceAssignmentState['mode']>;
   advanceRotation(
     scope: TransactionScope,
     tenantId: string,

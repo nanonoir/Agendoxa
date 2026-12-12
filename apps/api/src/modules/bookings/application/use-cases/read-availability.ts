@@ -27,7 +27,7 @@ import {
 import type {
   ActiveSlotClaimRange,
   ActiveSlotClaimsReader,
-} from '../ports/active-slot-claims-reader.js';
+} from '../../contracts/active-slot-claims-reader.js';
 import { resolveResourceSelectionScope } from '../resource-selection-scope.js';
 
 type Refusal = Extract<AvailabilityResult, { kind: 'refused' }>;

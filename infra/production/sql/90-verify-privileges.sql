@@ -55,10 +55,21 @@ checks(check_name, ok) AS (
          AND NOT has_column_privilege('agendoxa_console', 'user_sessions', 'csrf_token', 'SELECT')
          AND NOT has_table_privilege('agendoxa_console', 'audit_events', 'UPDATE, DELETE, TRUNCATE')
          AND NOT has_table_privilege('agendoxa_console', 'users', 'DELETE')
-  UNION ALL SELECT 'console: no access to business data outside identity',
+  UNION ALL SELECT 'console: can only insert a base calendar',
+         has_column_privilege('agendoxa_console', 'availability_calendars', 'tenant_id', 'INSERT')
+         AND has_column_privilege('agendoxa_console', 'availability_calendars', 'scope', 'INSERT')
+         AND NOT has_any_column_privilege('agendoxa_console', 'availability_calendars', 'SELECT, UPDATE, REFERENCES')
+         AND NOT has_table_privilege('agendoxa_console', 'availability_calendars', 'INSERT, DELETE, TRUNCATE, TRIGGER')
+         AND NOT EXISTS (
+           SELECT 1 FROM pg_attribute
+           WHERE attrelid = 'availability_calendars'::regclass AND attnum > 0 AND NOT attisdropped
+             AND attname NOT IN ('tenant_id', 'scope')
+             AND has_column_privilege('agendoxa_console', attrelid, attnum, 'INSERT')
+         )
+  UNION ALL SELECT 'console: no access to other business data outside identity',
          (SELECT count(*) FROM app_tables WHERE relname NOT IN
             ('users', 'tenants', 'roles', 'permissions', 'role_permissions', 'tenant_memberships',
-             'user_sessions', 'audit_events', 'instance_audit_events')
+             'user_sessions', 'audit_events', 'instance_audit_events', 'availability_calendars')
           AND has_any_column_privilege('agendoxa_console', oid, 'SELECT, INSERT, UPDATE')) = 0
   UNION ALL SELECT 'migrators: no DML grants beyond their own objects',
          NOT has_schema_privilege('agendoxa_jobs_migrator', 'public', 'CREATE')

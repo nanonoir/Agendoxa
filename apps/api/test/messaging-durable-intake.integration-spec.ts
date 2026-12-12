@@ -17,21 +17,23 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
   channelConnections,
+  channelExternalIdentities,
   conversationBatches,
   conversations,
   createDatabase,
+  customers,
   type DatabaseConnection,
   messages,
   outboundDispatches,
   tenants,
 } from '@agendoxa/database';
-import type { INestApplication } from '@nestjs/common';
+import { Logger, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
 import {
@@ -59,6 +61,10 @@ import {
   type SendOutcome,
   type SendTextCommand,
 } from '../src/modules/messaging/application/ports/index.js';
+import {
+  MESSAGING_INTAKE_REPOSITORY,
+  type MessagingIntakeRepository,
+} from '../src/modules/messaging/application/ports/messaging-intake.repository.js';
 import { MessagingWorkerService } from '../src/modules/messaging/application/use-cases/messaging-worker.service.js';
 import { OutboundDispatchService } from '../src/modules/messaging/application/use-cases/outbound-dispatch.service.js';
 import { ConversationOrchestrationService } from '../src/workflows/messaging/conversation-orchestration.service.js';
@@ -357,6 +363,150 @@ describe('MSG-05 durable intake, 5s grouping, pg-boss worker & outbound correlat
       .set(WAHA_WEBHOOK_HMAC_ALGORITHM_HEADER, 'sha512')
       .send(rawText);
   }
+
+  function senderMessage(session: string, sender: string, delivery: string) {
+    return {
+      event: 'message.any',
+      engine: 'GOWS',
+      session,
+      payload: {
+        id: `false_${sender}_${delivery}`,
+        timestamp: Math.floor(Date.now() / 1000),
+        from: sender,
+        to: null,
+        fromMe: false,
+        source: 'app',
+        body: 'Hola',
+        pushName: 'Nombre Compartido',
+        hasMedia: false,
+      },
+    };
+  }
+
+  it.each([
+    {
+      scenario: 'a phone belonging to another customer',
+      digits: '5491155507901',
+      linkedPhone: null,
+      otherHasPhone: true,
+      divergentLinks: false,
+    },
+    {
+      scenario: 'an unassigned phone different from the CRM contact',
+      digits: '5491155507905',
+      linkedPhone: '+5491155507906',
+      otherHasPhone: false,
+      divergentLinks: false,
+    },
+    {
+      scenario: 'a divergent legacy identity link',
+      digits: '5491155507907',
+      linkedPhone: null,
+      otherHasPhone: true,
+      divergentLinks: true,
+    },
+  ])(
+    'preserves the conversation link when evidence presents $scenario',
+    async ({ digits, linkedPhone, otherHasPhone, divergentLinks }) => {
+      const phone = `+${digits}`;
+      const sender = `${digits}@c.us`;
+      const linkedCustomer = randomUUID();
+      const otherCustomer = randomUUID();
+      const identityId = randomUUID();
+      const conversationId = randomUUID();
+      await dbConn.db.insert(customers).values([
+        {
+          id: linkedCustomer,
+          tenantId: tenantA,
+          fullName: 'Nombre Compartido',
+          phone: linkedPhone,
+        },
+        {
+          id: otherCustomer,
+          tenantId: tenantA,
+          phone: otherHasPhone ? phone : null,
+        },
+      ]);
+      await dbConn.db.insert(channelExternalIdentities).values({
+        id: identityId,
+        tenantId: tenantA,
+        connectionId: connPausedId,
+        externalSenderId: sender,
+        customerId: divergentLinks ? otherCustomer : linkedCustomer,
+      });
+      await dbConn.db.insert(conversations).values({
+        id: conversationId,
+        tenantId: tenantA,
+        connectionId: connPausedId,
+        externalIdentityId: identityId,
+        externalSenderId: sender,
+        customerId: linkedCustomer,
+      });
+
+      const warn = vi.spyOn(Logger.prototype, 'warn');
+      try {
+        const payload = senderMessage('inst-paused-1', sender, 'CONFLICT');
+        const first = await postSignedWebhook(
+          connPausedId,
+          webhookSecretPaused,
+          payload,
+        ).expect(200);
+        expect(first.body.outcome.kind).toBe('stored');
+        const replay = await postSignedWebhook(
+          connPausedId,
+          webhookSecretPaused,
+          payload,
+        ).expect(200);
+        expect(replay.body.outcome).toEqual({
+          kind: 'duplicate',
+          messageId: first.body.outcome.messageId,
+        });
+
+        const [identity] = await dbConn.db
+          .select()
+          .from(channelExternalIdentities)
+          .where(eq(channelExternalIdentities.id, identityId));
+        const [conversation] = await dbConn.db
+          .select()
+          .from(conversations)
+          .where(eq(conversations.id, conversationId));
+        const [customer] = await dbConn.db
+          .select()
+          .from(customers)
+          .where(eq(customers.id, linkedCustomer));
+        expect(identity).toMatchObject({
+          customerId: linkedCustomer,
+          verifiedPhoneE164: null,
+        });
+        expect(conversation?.customerId).toBe(linkedCustomer);
+        expect(customer?.phone).toBe(linkedPhone);
+        const phoneMatches = await dbConn.db
+          .select({ id: customers.id })
+          .from(customers)
+          .where(eq(customers.phone, phone));
+        expect(phoneMatches).toEqual(
+          otherHasPhone ? [{ id: otherCustomer }] : [],
+        );
+        expect(
+          await dbConn.db
+            .select()
+            .from(messages)
+            .where(eq(messages.conversationId, conversationId)),
+        ).toHaveLength(1);
+        expect(
+          warn.mock.calls.filter(
+            ([entry]: unknown[]) =>
+              typeof entry === 'object' &&
+              entry !== null &&
+              'event' in entry &&
+              entry.event === 'customer_identity_evidence_conflict',
+          ),
+        ).toEqual([[{ event: 'customer_identity_evidence_conflict' }]]);
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
 
   it('rejects unsigned/tampered webhooks (401), deduplicates replays, and groups a burst after 5s via real pg-boss', async () => {
     const server = app.getHttpServer() as App;
@@ -679,4 +829,252 @@ describe('MSG-05 durable intake, 5s grouping, pg-boss worker & outbound correlat
       .where(eq(channelConnections.id, connActiveId));
     expect(connAfterDisconnect[0]?.connectionStatus).toBe('DISCONNECTED');
   }, 25_000);
+
+  it('keeps phone-less continuity and isolates distinct senders with the same display name', async () => {
+    const sender = '222277779999000@lid';
+    const otherSender = '222277779999001@lid';
+    const crmCustomerId = randomUUID();
+    await dbConn.db.insert(customers).values({
+      id: crmCustomerId,
+      tenantId: tenantA,
+      fullName: 'Nombre Compartido',
+    });
+
+    const firstPayload = senderMessage('inst-paused-1', sender, 'FIRST');
+    const first = await postSignedWebhook(
+      connPausedId,
+      webhookSecretPaused,
+      firstPayload,
+    ).expect(200);
+    const replay = await postSignedWebhook(
+      connPausedId,
+      webhookSecretPaused,
+      firstPayload,
+    ).expect(200);
+    expect(replay.body.outcome).toEqual({
+      kind: 'duplicate',
+      messageId: first.body.outcome.messageId,
+    });
+    for (const from of [sender, otherSender]) {
+      const reply = await postSignedWebhook(
+        connPausedId,
+        webhookSecretPaused,
+        senderMessage('inst-paused-1', from, 'NEXT'),
+      ).expect(200);
+      expect(reply.body.outcome.kind).toBe('stored');
+    }
+
+    const firstThread = await readSenderLinks(connPausedId, sender);
+    const otherThread = await readSenderLinks(connPausedId, otherSender);
+    expect(firstThread.identity.customerId).toBe(
+      firstThread.conversation.customerId,
+    );
+    expect(otherThread.identity.customerId).toBe(
+      otherThread.conversation.customerId,
+    );
+    expect(
+      new Set([firstThread.customer.id, otherThread.customer.id, crmCustomerId])
+        .size,
+    ).toBe(3);
+    expect(firstThread.customer).toMatchObject({ phone: null, fullName: null });
+    expect(otherThread.customer).toMatchObject({ phone: null, fullName: null });
+    expect(
+      await dbConn.db
+        .select()
+        .from(messages)
+        .where(eq(messages.conversationId, firstThread.conversation.id)),
+    ).toHaveLength(2);
+  });
+
+  async function readSenderLinks(connectionId: string, sender: string) {
+    const [identity] = await dbConn.db
+      .select()
+      .from(channelExternalIdentities)
+      .where(
+        and(
+          eq(channelExternalIdentities.connectionId, connectionId),
+          eq(channelExternalIdentities.externalSenderId, sender),
+        ),
+      );
+    if (!identity) throw new Error('Expected an external identity');
+    const [conversation] = await dbConn.db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.externalIdentityId, identity.id));
+    if (!conversation?.customerId)
+      throw new Error('Expected a linked conversation');
+    const [customer] = await dbConn.db
+      .select()
+      .from(customers)
+      .where(eq(customers.id, conversation.customerId));
+    if (!customer) throw new Error('Expected a linked customer');
+    return { identity, conversation, customer };
+  }
+
+  it('converges on verified E.164 across concurrent connections within one tenant and isolates another tenant', async () => {
+    const tenantB = randomUUID();
+    await dbConn.db.insert(tenants).values({
+      id: tenantB,
+      name: 'Segundo negocio',
+      slug: 'segundo-negocio',
+      timezone: 'America/Argentina/Buenos_Aires',
+      currency: 'ARS',
+    });
+
+    const connRepo = app.get<ChannelConnectionRepository>(
+      CHANNEL_CONNECTION_REPOSITORY,
+    );
+    const transactions = app.get<TransactionRunner>(TRANSACTION_RUNNER);
+    async function seedConnection(
+      tenantId: string,
+      session: string,
+      number: string,
+    ) {
+      const id = randomUUID();
+      await transactions.runInTenant(tenantId, (scope) =>
+        connRepo.create(scope, {
+          id,
+          tenantId,
+          label: 'Identidad',
+          provider: 'WAHA',
+          providerInstanceKey: session,
+          phoneNumber: number,
+          scope: { kind: 'GENERAL' },
+          isPublic: false,
+          aiEnabled: false,
+          handoffPresetMinutes: 30,
+          webhookCredentialRef: `ref-${session}`,
+          activeSecretEncrypted: cipher.encrypt(webhookSecretPaused),
+          now: new Date(),
+        }),
+      );
+      return id;
+    }
+
+    const secondA = await seedConnection(
+      tenantA,
+      'inst-identity-a2',
+      '+5491110000004',
+    );
+    const firstB = await seedConnection(
+      tenantB,
+      'inst-identity-b1',
+      '+5491110000005',
+    );
+    const phone = '+5491155507902';
+    const phoneSender = '5491155507902@c.us';
+    const alternateSender = '5491155507902@s.whatsapp.net';
+
+    const replies = await Promise.all([
+      postSignedWebhook(
+        connPausedId,
+        webhookSecretPaused,
+        senderMessage('inst-paused-1', phoneSender, 'SAME'),
+      ).expect(200),
+      postSignedWebhook(
+        secondA,
+        webhookSecretPaused,
+        senderMessage('inst-identity-a2', alternateSender, 'SAME'),
+      ).expect(200),
+      postSignedWebhook(
+        firstB,
+        webhookSecretPaused,
+        senderMessage('inst-identity-b1', phoneSender, 'SAME'),
+      ).expect(200),
+    ]);
+    expect(replies.map(({ body }) => body.outcome.kind)).toEqual([
+      'stored',
+      'stored',
+      'stored',
+    ]);
+
+    const a1 = await readSenderLinks(connPausedId, phoneSender);
+    const a2 = await readSenderLinks(secondA, alternateSender);
+    const b1 = await readSenderLinks(firstB, phoneSender);
+    expect(a1.customer).toMatchObject({ tenantId: tenantA, phone });
+    expect(a2.customer.id).toBe(a1.customer.id);
+    expect(b1.customer).toMatchObject({ tenantId: tenantB, phone });
+    expect(b1.customer.id).not.toBe(a1.customer.id);
+    expect(
+      new Set([a1.conversation.id, a2.conversation.id, b1.conversation.id])
+        .size,
+    ).toBe(3);
+    for (const links of [a1, a2, b1]) {
+      expect(links.identity).toMatchObject({
+        customerId: links.customer.id,
+        verifiedPhoneE164: phone,
+      });
+    }
+    expect(
+      await dbConn.db
+        .select()
+        .from(customers)
+        .where(eq(customers.phone, phone)),
+    ).toHaveLength(2);
+
+    const crmPhone = '+5491155507903';
+    const crmSender = '5491155507903@c.us';
+    const [crm] = await dbConn.db
+      .insert(customers)
+      .values({ tenantId: tenantA, phone: crmPhone, fullName: 'Contacto CRM' })
+      .returning();
+    await postSignedWebhook(
+      secondA,
+      webhookSecretPaused,
+      senderMessage('inst-identity-a2', crmSender, 'CRM'),
+    ).expect(200);
+    const crmLinks = await readSenderLinks(secondA, crmSender);
+    expect(crmLinks.customer).toEqual(crm);
+    expect(crmLinks.identity.customerId).toBe(crm?.id);
+  });
+
+  it('rolls back the customer and both links together if intake fails and stores them on retry', async () => {
+    const phone = '+5491155507904';
+    const sender = '5491155507904@c.us';
+    const payload = senderMessage('inst-paused-1', sender, 'ROLLBACK');
+    const intake = app.get<MessagingIntakeRepository>(
+      MESSAGING_INTAKE_REPOSITORY,
+    );
+    const insert = vi
+      .spyOn(intake, 'insertMessage')
+      .mockRejectedValueOnce(new Error('Test persistence failure'));
+    try {
+      await postSignedWebhook(
+        connPausedId,
+        webhookSecretPaused,
+        payload,
+      ).expect(503);
+      expect(insert).toHaveBeenCalledOnce();
+    } finally {
+      insert.mockRestore();
+    }
+    expect(
+      await dbConn.db
+        .select()
+        .from(customers)
+        .where(eq(customers.phone, phone)),
+    ).toHaveLength(0);
+    expect(
+      await dbConn.db
+        .select()
+        .from(channelExternalIdentities)
+        .where(eq(channelExternalIdentities.externalSenderId, sender)),
+    ).toHaveLength(0);
+    expect(
+      await dbConn.db
+        .select()
+        .from(conversations)
+        .where(eq(conversations.externalSenderId, sender)),
+    ).toHaveLength(0);
+
+    const retry = await postSignedWebhook(
+      connPausedId,
+      webhookSecretPaused,
+      payload,
+    ).expect(200);
+    expect(retry.body.outcome.kind).toBe('stored');
+    const links = await readSenderLinks(connPausedId, sender);
+    expect(links.customer.phone).toBe(phone);
+    expect(links.identity.customerId).toBe(links.conversation.customerId);
+  });
 });

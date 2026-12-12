@@ -1,4 +1,8 @@
-import { instantSchema, uuidSchema } from "@agendoxa/shared";
+import {
+  findOverlappingWeeklyRuleIndexes,
+  instantSchema,
+  uuidSchema,
+} from "@agendoxa/shared";
 
 export const weekdays = /** @type {const} */ ([
   "MONDAY",
@@ -42,7 +46,7 @@ export function isWeeklyRule(value) {
     typeof value.startTime === "string" &&
     localTime.test(value.startTime) &&
     typeof value.endTime === "string" &&
-    localTime.test(value.endTime)
+    (localTime.test(value.endTime) || value.endTime === "24:00")
   );
 }
 
@@ -53,22 +57,12 @@ export function weeklyRulesError(rules) {
   }
   if (rules.length > 70)
     return "El calendario admite hasta 70 franjas semanales.";
-  const ordered = [...rules].sort(
-    (a, b) =>
-      a.weekday.localeCompare(b.weekday) ||
-      a.startTime.localeCompare(b.startTime),
-  );
-  for (const [index, rule] of ordered.entries()) {
+  for (const rule of rules) {
     if (rule.startTime >= rule.endTime)
       return "El fin debe ser posterior al inicio.";
-    const previous = ordered[index - 1];
-    if (
-      previous?.weekday === rule.weekday &&
-      previous.endTime > rule.startTime
-    ) {
-      return "Las franjas del mismo día no se pueden superponer.";
-    }
   }
+  if (findOverlappingWeeklyRuleIndexes(rules).length)
+    return "Las franjas del mismo día no se pueden superponer.";
   return null;
 }
 

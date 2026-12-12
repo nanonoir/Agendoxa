@@ -10,6 +10,7 @@ import {
   removeRestrictionRequestSchema,
   restrictionListSchema,
   restrictionSchema,
+  sessionViewSchema,
   tenantContextViewSchema,
   updateCustomerRequestSchema,
   uuidSchema,
@@ -24,20 +25,21 @@ import {
   type TenantContextView,
   type UpdateCustomerRequest,
 } from "@agendoxa/shared";
-import { cookies } from "next/headers";
+import { headers as incomingHeaders } from "next/headers";
 import {
   ApiHttpError,
-  getSessionCookieName,
   requestAuthenticatedJson,
   requestJson,
 } from "./http-client";
-import { getTenantAccess, isLegacyUnauthenticatedDemo } from "./session";
+import {
+  getCurrentSession,
+  getTenantAccess,
+  isLegacyUnauthenticatedDemo,
+  readSingleSessionCookie,
+} from "./session";
 
 const CUSTOMERS_TIMEOUT_MS = 5_000;
 
-// OPE-04 runs over the real CON-02 §7.6 (/customers*) and §7.5 (/bookings) paths.
-// Until CLI-01 (#96) and RES-03 (#92) ship in @agendoxa/api, the screen is gated
-// to the local mock API; removing this flag enables the real backend directly.
 export function customersMockEnabled(): boolean {
   return (
     process.env.NODE_ENV === "development" &&
@@ -46,12 +48,13 @@ export function customersMockEnabled(): boolean {
   );
 }
 
-// `enabled` lets another demo gate a read it shares, such as the customer
-// search of the OPE-02 booking form under its own flag.
+export function customersEnabled(): boolean {
+  return customersMockEnabled() || !isLegacyUnauthenticatedDemo();
+}
 function tenantPath(
   tenantId: string,
   endpoint: string,
-  enabled = customersMockEnabled(),
+  enabled = customersEnabled(),
 ): `/api/v1/tenants/${string}` {
   if (!enabled) throw new ApiHttpError(404, undefined);
   if (!uuidSchema.safeParse(tenantId).success) {
@@ -69,26 +72,36 @@ function requestOptions(
   } as const;
 }
 
-async function readSingleSessionToken(): Promise<string | null> {
-  const cookieStore = await cookies();
-  const matches = cookieStore.getAll(getSessionCookieName());
-  if (matches.length !== 1 || !matches[0]?.value) return null;
-  return matches[0].value;
-}
-
 async function requestTenantJson(
   tenantId: string,
   endpoint: string,
   init?: Omit<RequestInit, "credentials" | "redirect" | "cache">,
   enabled?: boolean,
+  userId?: string | null,
 ): Promise<unknown> {
   const path = tenantPath(tenantId, endpoint, enabled);
   const options = requestOptions(init);
   if (isLegacyUnauthenticatedDemo()) {
     return requestJson(path, { ...options, cache: "no-store" });
   }
-  const token = await readSingleSessionToken();
+  const { token } = await readSingleSessionCookie();
   if (!token) throw new ApiHttpError(401, undefined);
+  if (init?.method && !customersMockEnabled()) {
+    const origin = (await incomingHeaders()).get("origin");
+    if (!origin) throw new ApiHttpError(403, undefined);
+    const session = sessionViewSchema.parse(
+      await requestAuthenticatedJson(
+        "/api/v1/session",
+        token,
+        requestOptions(),
+      ),
+    );
+    if (session.user.id !== userId) throw new ApiHttpError(403, undefined);
+    const headers = new Headers(options.headers);
+    headers.set("Origin", origin);
+    headers.set("X-CSRF-Token", session.csrfToken);
+    return requestAuthenticatedJson(path, token, { ...options, headers });
+  }
   return requestAuthenticatedJson(path, token, options);
 }
 
@@ -103,6 +116,7 @@ export type CustomerPermissions = {
   canManage: boolean;
   canRestrict: boolean;
   canCreateBooking: boolean;
+  userId: string | null;
 };
 
 async function readTenantContext(tenantId: string): Promise<TenantContextView> {
@@ -131,11 +145,47 @@ export async function getCustomerPermissions(
   if (context.tenantId !== tenantId || !granted.has("schedule.view")) {
     throw new ApiHttpError(403, undefined);
   }
+  const canManage = granted.has("customers.manage");
+  const canRestrict = granted.has("customers.restrict");
+  const canCreateBooking = granted.has("bookings.create");
+  if (customersMockEnabled() || (!canManage && !canRestrict)) {
+    return { canManage, canRestrict, canCreateBooking, userId: null };
+  }
+  const session = await getCurrentSession();
+  if (session.kind !== "authenticated") {
+    throw new ApiHttpError(accessStatus[session.kind], undefined);
+  }
   return {
-    canManage: granted.has("customers.manage"),
-    canRestrict: granted.has("customers.restrict"),
-    canCreateBooking: granted.has("bookings.create"),
+    canManage,
+    canRestrict,
+    canCreateBooking,
+    userId: session.session.user.id,
   };
+}
+
+export type CustomerMutation = { key: string; userId: string | null };
+
+function writeCustomer(
+  tenantId: string,
+  endpoint: string,
+  method: "POST" | "PATCH",
+  body: object,
+  mutation: CustomerMutation,
+) {
+  return requestTenantJson(
+    tenantId,
+    endpoint,
+    {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKeySchema.parse(mutation.key),
+      },
+      body: JSON.stringify(body),
+    },
+    undefined,
+    mutation.userId,
+  );
 }
 
 export async function listCustomers(
@@ -179,18 +229,15 @@ export async function getCustomer(
 export async function createCustomer(
   tenantId: string,
   input: CreateCustomerRequest,
-  idempotencyKey: string,
+  mutation: CustomerMutation,
 ): Promise<CustomerDetail> {
-  const body = createCustomerRequestSchema.parse(input);
-  const key = idempotencyKeySchema.parse(idempotencyKey);
-  const data = await requestTenantJson(tenantId, "/customers", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Idempotency-Key": key,
-    },
-    body: JSON.stringify(body),
-  });
+  const data = await writeCustomer(
+    tenantId,
+    "/customers",
+    "POST",
+    createCustomerRequestSchema.parse(input),
+    mutation,
+  );
   return customerDetailSchema.parse(data);
 }
 
@@ -198,14 +245,16 @@ export async function updateCustomer(
   tenantId: string,
   customerId: string,
   patch: UpdateCustomerRequest,
+  mutation: CustomerMutation,
 ): Promise<CustomerDetail> {
   const id = uuidSchema.parse(customerId);
-  const body = updateCustomerRequestSchema.parse(patch);
-  const data = await requestTenantJson(tenantId, `/customers/${id}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const data = await writeCustomer(
+    tenantId,
+    `/customers/${id}`,
+    "PATCH",
+    updateCustomerRequestSchema.parse(patch),
+    mutation,
+  );
   return customerDetailSchema.parse(data);
 }
 
@@ -227,22 +276,15 @@ export async function applyCustomerRestriction(
   tenantId: string,
   customerId: string,
   input: ApplyRestrictionRequest,
-  idempotencyKey: string,
+  mutation: CustomerMutation,
 ): Promise<Restriction> {
   const id = uuidSchema.parse(customerId);
-  const body = applyRestrictionRequestSchema.parse(input);
-  const key = idempotencyKeySchema.parse(idempotencyKey);
-  const data = await requestTenantJson(
+  const data = await writeCustomer(
     tenantId,
     `/customers/${id}/restrictions`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Idempotency-Key": key,
-      },
-      body: JSON.stringify(body),
-    },
+    "POST",
+    applyRestrictionRequestSchema.parse(input),
+    mutation,
   );
   return restrictionSchema.parse(data);
 }
@@ -251,22 +293,15 @@ export async function removeCustomerRestriction(
   tenantId: string,
   customerId: string,
   input: RemoveRestrictionRequest,
-  idempotencyKey: string,
+  mutation: CustomerMutation,
 ): Promise<Restriction> {
   const id = uuidSchema.parse(customerId);
-  const body = removeRestrictionRequestSchema.parse(input);
-  const key = idempotencyKeySchema.parse(idempotencyKey);
-  const data = await requestTenantJson(
+  const data = await writeCustomer(
     tenantId,
     `/customers/${id}/restrictions/current/removal`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Idempotency-Key": key,
-      },
-      body: JSON.stringify(body),
-    },
+    "POST",
+    removeRestrictionRequestSchema.parse(input),
+    mutation,
   );
   return restrictionSchema.parse(data);
 }
