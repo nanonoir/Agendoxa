@@ -5,7 +5,10 @@ import {
   TenantNotFoundError,
   type TransactionScope,
 } from '../../../../../platform/transactions/transaction-runner.js';
-import type { TenantResourceAssignment } from '../../../contracts/tenant-resource-assignment.js';
+import type {
+  ResourceAssignmentState,
+  TenantResourceAssignment,
+} from '../../../contracts/tenant-resource-assignment.js';
 
 export class DrizzleTenantResourceAssignment implements TenantResourceAssignment {
   async read(scope: TransactionScope, tenantId: string) {
@@ -18,6 +21,20 @@ export class DrizzleTenantResourceAssignment implements TenantResourceAssignment
       .where(eq(tenants.id, tenantId));
     if (!settings) throw new TenantNotFoundError(tenantId);
     return settings;
+  }
+
+  async setMode(
+    scope: TransactionScope,
+    tenantId: string,
+    mode: ResourceAssignmentState['mode'],
+  ) {
+    const [settings] = await tenantTransactionOf(scope, tenantId)
+      .update(tenants)
+      .set({ resourceAssignmentMode: mode, updatedAt: new Date() })
+      .where(eq(tenants.id, tenantId))
+      .returning({ mode: tenants.resourceAssignmentMode });
+    if (!settings) throw new TenantNotFoundError(tenantId);
+    return settings.mode;
   }
 
   async advanceRotation(

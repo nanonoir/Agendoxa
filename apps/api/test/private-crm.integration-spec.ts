@@ -25,6 +25,9 @@ import {
   bookingDetailSchema,
   bookingEventListSchema,
   bookingPageSchema,
+  bookingPolicyListSchema,
+  bookingPolicySchema,
+  effectiveBookingPolicySchema,
   type RestrictionKind,
   calendarListSchema,
   calendarSchema,
@@ -93,6 +96,7 @@ function fixture(label: string) {
 const a = fixture('crm-a');
 const b = fixture('crm-b');
 const calendarBusiness = fixture('crm-calendar');
+const policyBusiness = fixture('crm-policy');
 const base = (tenantId: string) => `/api/v1/tenants/${tenantId}`;
 const agendaPath = (data: typeof a) => `${base(data.tenantId)}/agenda`;
 const calendarsPath = (data: typeof a) => `${base(data.tenantId)}/calendars`;
@@ -148,6 +152,7 @@ describe('private CRM routes through the runtime composition', () => {
   let sessionA: { Cookie: string; 'X-CSRF-Token': string };
   let sessionB: typeof sessionA;
   let calendarSession: typeof sessionA;
+  let policySession: typeof sessionA;
   let viewerMembership: ReturnType<typeof randomUUID>;
   const api = () => request(app.getHttpServer());
 
@@ -303,6 +308,7 @@ describe('private CRM routes through the runtime composition', () => {
     await seed(a, credentialRef);
     await seed(b, credentialRef);
     await seed(calendarBusiness, credentialRef);
+    await seed(policyBusiness, credentialRef);
     viewerMembership = randomUUID();
     await pool.query(
       `WITH role AS (INSERT INTO roles (tenant_id, name) VALUES ($1, 'Limited') RETURNING id)
@@ -330,6 +336,7 @@ describe('private CRM routes through the runtime composition', () => {
     sessionA = await login(a.email);
     sessionB = await login(b.email);
     calendarSession = await login(calendarBusiness.email);
+    policySession = await login(policyBusiness.email);
   }, 60_000);
 
   afterAll(async () => {
@@ -1258,6 +1265,296 @@ describe('private CRM routes through the runtime composition', () => {
           status === 'ACTIVE' && kind === 'PRIVATE_REMAINDER',
       ),
     ).toHaveLength(2);
+  });
+
+  describe('booking policy administration', () => {
+    const tenant = base(policyBusiness.tenantId);
+    const policies = tenant + '/booking-policies';
+    const assignment = tenant + '/settings/resource-assignment';
+    const tenantPolicy = policies + '/tenant';
+    const servicePolicy = policies + '/services/' + policyBusiness.serviceId;
+    const resourcePolicy = policies + '/resources/' + policyBusiness.resourceId;
+    const pair = {
+      serviceId: policyBusiness.serviceId,
+      resourceId: policyBusiness.resourceId,
+    };
+    const override = {
+      noticeMinutes: null,
+      reminderLeadMinutes: null,
+      deposit: null,
+      depositRefundPolicy: null,
+      rescheduleLimit: null,
+    };
+    const defaults = {
+      ...override,
+      bookingLeadMinutes: null,
+      futureBookingLimit: null,
+    };
+    const get = (path: string) =>
+      api().get(path).set('Cookie', policySession.Cookie);
+    const put = (path: string, body: object, key = randomUUID()) =>
+      api()
+        .put(path)
+        .set(policySession)
+        .set('Origin', origin)
+        .set('Idempotency-Key', key)
+        .send(body);
+    const remove = (path: string) =>
+      api()
+        .delete(path)
+        .set(policySession)
+        .set('Origin', origin)
+        .set('Idempotency-Key', randomUUID());
+
+    it('uses session and write guards and separates read and delegated write access', async () => {
+      const viewerPolicies = base(a.tenantId) + '/booking-policies';
+      await api().get(policies).expect(401);
+      await api().get(policies).set('Cookie', sessionA.Cookie).expect(404);
+      await api()
+        .get(viewerPolicies)
+        .set('Cookie', sessionB.Cookie)
+        .expect(403);
+      const grant = (permission: string) =>
+        pool.query(
+          'INSERT INTO role_permissions (tenant_id, role_id, permission_id) ' +
+            'SELECT m.tenant_id, m.role_id, p.id FROM tenant_memberships m CROSS JOIN permissions p ' +
+            'WHERE m.id = $1 AND p.key = $2',
+          [viewerMembership, permission],
+        );
+      await grant('schedule.view');
+      const viewerPut = () =>
+        api()
+          .put(viewerPolicies + '/tenant')
+          .set(sessionB)
+          .set('Origin', origin)
+          .set('Idempotency-Key', randomUUID())
+          .send(defaults);
+      try {
+        await api()
+          .get(viewerPolicies)
+          .set('Cookie', sessionB.Cookie)
+          .expect(200, { items: [] })
+          .expect('Cache-Control', 'no-store');
+        await viewerPut()
+          .expect(403)
+          .expect(({ body }) => {
+            expect(body).toMatchObject({ reason: 'missing_permission' });
+          });
+        expect((await grant('policies.manage')).rowCount).toBe(1);
+        await viewerPut().expect(200);
+      } finally {
+        await pool.query(
+          'DELETE FROM role_permissions WHERE role_id = (SELECT role_id FROM tenant_memberships WHERE id = $1)',
+          [viewerMembership],
+        );
+      }
+      await put(tenantPolicy, defaults)
+        .set('Origin', 'http://other.example.test')
+        .expect(403)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({ reason: 'origin_not_allowed' }),
+        );
+      await put(tenantPolicy, defaults)
+        .set('X-CSRF-Token', 'invalid')
+        .expect(403)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({ reason: 'csrf_token_invalid' }),
+        );
+      await api()
+        .put(tenantPolicy)
+        .set(policySession)
+        .set('Origin', origin)
+        .send(defaults)
+        .expect(400)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({
+            errors: [{ path: '/Idempotency-Key' }],
+          }),
+        );
+    });
+
+    it('lists, replaces, previews and removes scoped policies with stable IDs and replay', async () => {
+      await get(policies)
+        .expect(200, { items: [] })
+        .expect('Cache-Control', 'no-store');
+      await get(policies + '/effective')
+        .query({ serviceId: pair.serviceId })
+        .expect(400);
+      await get(policies + '/effective')
+        .query({ ...pair, resourceId: b.resourceId })
+        .expect(404);
+      await get(policies + '/effective')
+        .query(pair)
+        .expect(200)
+        .expect(({ body }) =>
+          expect(
+            effectiveBookingPolicySchema.parse(body).sources.noticeMinutes,
+          ).toBe('DEFAULT'),
+        );
+      await put(tenantPolicy, { ...defaults, tenantId: b.tenantId }).expect(
+        400,
+      );
+      await put(servicePolicy, defaults).expect(400);
+      await put(policies + '/services/' + b.serviceId, override).expect(404);
+      await remove(policies + '/resources/' + b.resourceId).expect(404);
+      const update = { ...defaults, noticeMinutes: 60 };
+      const key = randomUUID();
+      const first = await put(tenantPolicy, update, key)
+        .expect(200)
+        .expect('Cache-Control', 'no-store');
+      const replacement = await put(tenantPolicy, defaults).expect(200);
+      expect(bookingPolicySchema.parse(replacement.body).id).toBe(
+        bookingPolicySchema.parse(first.body).id,
+      );
+      await put(tenantPolicy, update, key).expect(200, first.body);
+      await put(tenantPolicy, defaults, key).expect(409);
+      const overrideKey = randomUUID();
+      await put(
+        servicePolicy,
+        { ...override, noticeMinutes: 45 },
+        overrideKey,
+      ).expect(200);
+      await put(resourcePolicy, { ...override, noticeMinutes: 10 }).expect(200);
+      const anotherService = randomUUID();
+      await db.insert(services).values({
+        id: anotherService,
+        tenantId: policyBusiness.tenantId,
+        name: 'Another service',
+        duration: 30,
+        price: '0.00',
+      });
+      await put(
+        policies + '/services/' + anotherService,
+        { ...override, noticeMinutes: 45 },
+        overrideKey,
+      ).expect(409);
+      const incompatible = await get(policies + '/effective')
+        .query({ ...pair, serviceId: anotherService })
+        .expect(404);
+      expect(incompatible.body).toMatchObject({ code: 'not_found' });
+      const list = await get(policies).expect(200);
+      expect(
+        bookingPolicyListSchema
+          .parse(list.body)
+          .items.map(({ scope }) => scope),
+      ).toEqual(['TENANT', 'SERVICE', 'RESOURCE']);
+      async function expectNotice(value: number, source: string) {
+        const response = await get(policies + '/effective')
+          .query(pair)
+          .expect(200);
+        expect(effectiveBookingPolicySchema.parse(response.body)).toMatchObject(
+          {
+            noticeMinutes: value,
+            sources: { noticeMinutes: source },
+          },
+        );
+      }
+      await expectNotice(10, 'RESOURCE');
+      const deleteKey = randomUUID();
+      const removeResource = () =>
+        api()
+          .delete(resourcePolicy)
+          .set(policySession)
+          .set('Origin', origin)
+          .set('Idempotency-Key', deleteKey);
+      await removeResource().expect(204).expect('Cache-Control', 'no-store');
+      await expectNotice(45, 'SERVICE');
+      await put(resourcePolicy, { ...override, noticeMinutes: 10 }).expect(200);
+      await removeResource().expect(204, '');
+      await expectNotice(10, 'RESOURCE');
+      await remove(resourcePolicy).expect(204);
+      await remove(resourcePolicy).expect(204);
+      await remove(servicePolicy).expect(204);
+      await expectNotice(600, 'DEFAULT');
+    });
+
+    it('preserves the private rotation cursor when changing the mode', async () => {
+      await db
+        .update(tenants)
+        .set({ resourceRotationCursor: pair.resourceId })
+        .where(eq(tenants.id, policyBusiness.tenantId));
+      await get(assignment).expect(200, { mode: 'PREFERENCE_ORDER' });
+      await put(assignment, { mode: 'ROTATION', cursor: null }).expect(400);
+      await put(assignment, { mode: 'ROTATION' }).expect(200, {
+        mode: 'ROTATION',
+      });
+      await get(assignment).expect(200, { mode: 'ROTATION' });
+      await put(assignment, { mode: 'PREFERENCE_ORDER' }).expect(200, {
+        mode: 'PREFERENCE_ORDER',
+      });
+      const [stored] = await db
+        .select()
+        .from(tenants)
+        .where(eq(tenants.id, policyBusiness.tenantId));
+      expect(stored?.resourceRotationCursor).toBe(pair.resourceId);
+    });
+
+    it('applies saved lead time to free slots and saved deposit rules to booking creation', async () => {
+      const slots = () =>
+        get(tenant + '/free-slots')
+          .query({
+            ...pair,
+            from: tomorrow,
+            to: tomorrow,
+          })
+          .expect(200);
+      const book = () =>
+        api()
+          .post(tenant + '/bookings')
+          .set(policySession)
+          .set('Origin', origin)
+          .set('Idempotency-Key', randomUUID())
+          .send({
+            ...pair,
+            startAt: at('09:00').toISOString(),
+            customer: { customerId: policyBusiness.customerId },
+          });
+      expect(
+        freeSlotListSchema.parse((await slots()).body).items.length,
+      ).toBeGreaterThan(0);
+      await put(tenantPolicy, {
+        ...defaults,
+        bookingLeadMinutes: 2_880,
+      }).expect(200);
+      expect(freeSlotListSchema.parse((await slots()).body).items).toEqual([]);
+      await book()
+        .expect(422)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({
+            code: 'rule_violation',
+            reason: 'booking_lead_not_met',
+          }),
+        );
+      await put(tenantPolicy, {
+        ...defaults,
+        noticeMinutes: 25,
+        deposit: { mode: 'FIXED', value: '10.00' },
+      }).expect(200);
+      await book()
+        .expect(422)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({
+            code: 'rule_violation',
+            reason: 'deposit_required',
+          }),
+        );
+      const persisted = () =>
+        db
+          .select()
+          .from(bookings)
+          .where(eq(bookings.tenantId, policyBusiness.tenantId));
+      expect(await persisted()).toHaveLength(1);
+      await put(resourcePolicy, {
+        ...override,
+        deposit: { mode: 'DISABLED', value: null },
+      }).expect(200);
+      await book().expect(201);
+      expect(await persisted()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ noticeSnapshot: 25 }),
+        ]),
+      );
+    });
   });
 
   it('serializes competing applies, preserves audit metadata and rolls back a replacement', async () => {

@@ -37,6 +37,7 @@ import { CatalogAdminService } from './application/use-cases/catalog-admin.servi
 import { ListActiveServices } from './application/use-cases/list-active-services.js';
 import { ACTIVE_SERVICES_READER } from './contracts/active-services-reader.js';
 import { AGENDA_CATALOG_READER } from './contracts/agenda-catalog-reader.js';
+import { BookingPolicyAdmin } from './application/use-cases/booking-policy-admin.js';
 import { ReadEffectiveBookingPolicy } from './application/use-cases/read-effective-booking-policy.js';
 import { ReadEffectiveResourceWindows } from './application/use-cases/read-effective-resource-windows.js';
 import { BOOKING_CATALOG_NAMES_READER } from './contracts/booking-catalog-names-reader.js';
@@ -97,6 +98,14 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
       useClass: DrizzleBookingCatalogNamesReader,
     },
     DrizzleBookingPolicyRepository,
+    {
+      provide: BookingPolicyAdmin,
+      useFactory: (
+        repository: DrizzleBookingPolicyRepository,
+        effective: ReadEffectiveBookingPolicy,
+      ) => new BookingPolicyAdmin(repository, effective),
+      inject: [DrizzleBookingPolicyRepository, EFFECTIVE_BOOKING_POLICY_READER],
+    },
     DrizzleResourceScheduleReader,
     DrizzleServiceResourceRepository,
     {
@@ -150,6 +159,7 @@ export const catalogAdminServiceProvider: FactoryProvider<CatalogAdminService> =
     },
   ],
   exports: [
+    BookingPolicyAdmin,
     AGENDA_CATALOG_READER,
     ACTIVE_SERVICES_READER,
     BOOKED_PAIR_POLICY_READER,

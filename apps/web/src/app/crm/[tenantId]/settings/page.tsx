@@ -34,19 +34,18 @@ export default async function SettingsPage({
   const access = isLegacyUnauthenticatedDemo()
     ? null
     : await getTenantAccess(tenantId);
-  const showCatalog =
-    catalogMockEnabled() ||
-    (access?.kind === "ok" &&
-      access.context.permissions.includes("schedule.view"));
+  const canViewSchedule =
+    access?.kind === "ok" &&
+    access.context.permissions.includes("schedule.view");
   const showWhatsApp =
     whatsappMockEnabled() &&
     Object.values(whatsappDemoTenants).some((tenant) => tenant === tenantId);
   const links = [
-    showCatalog && {
+    (catalogMockEnabled() || canViewSchedule) && {
       href: `/crm/${tenantId}/settings/catalog`,
       label: "Servicios y recursos",
     },
-    policyMockEnabled() && {
+    (policyMockEnabled() || canViewSchedule) && {
       href: `/crm/${tenantId}/settings/policies`,
       label: "Políticas de reserva y asignación",
     },
