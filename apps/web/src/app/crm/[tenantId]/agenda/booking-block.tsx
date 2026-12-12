@@ -1,14 +1,10 @@
 import type { BookingSummary } from "@agendoxa/shared";
 import { StatusChip } from "@/components/status-chip";
-import { bookingNameTone, bookingTones } from "../booking-tone";
 import { clock } from "./agenda-time";
 
-// One booking. From lg it sits on a professional's timeline, its height
-// being its duration: up to 30 minutes it shows one row (start, name,
-// service and status), plus its note when it has one, and keeps the end
-// time as sr-only text and in the title; longer ones use two rows and clip
-// what does not fit. Below lg
-// it is a list card with the start hour beside it.
+// One booking on a professional's timeline. The status is always the chip's
+// text; HOLD gets a dashed edge (provisional) and terminal bookings recede to
+// the surface, so the state never depends on color alone.
 export function BookingBlock({
   booking,
   timeZone,
@@ -23,101 +19,64 @@ export function BookingBlock({
   const name =
     booking.attendeeName ?? booking.customer.fullName ?? "Cliente sin nombre";
   const note = bookingNote(booking, timeZone, now);
-  const tone = bookingTones[booking.status];
-  const struck = bookingNameTone(booking.status);
-  const oneRow = minutes <= 30;
-  // A one-row booking shows its note as a second line; under 25 minutes
-  // there is no room for it, so the note takes the service's place.
-  const noteInRow = note !== null && minutes < 25;
+  const terminal =
+    booking.status === "COMPLETED" || booking.status === "NO_SHOW";
+  const short = minutes < 30;
   const start = clock(booking.startAt, timeZone);
   const end = clock(booking.endAt, timeZone);
-  const range = (
+  const endTime = (
     <>
-      <time dateTime={booking.startAt}>{start}</time>–
-      <time dateTime={booking.endAt}>{end}</time>
+      –<time dateTime={booking.endAt}>{end}</time>
     </>
   );
+  const time = (
+    <p className="shrink-0 font-mono whitespace-nowrap">
+      <time dateTime={booking.startAt}>{start}</time>
+      {short ? <span className="sr-only">{endTime}</span> : endTime}
+    </p>
+  );
 
+  // Its height is its duration. A short booking shows one row (start, name
+  // and status); its end time, service and note stay in the DOM as sr-only
+  // text and in the title. A long booking clips whatever does not fit.
   return (
     <article
       title={`${name}, ${booking.service.name}, ${start}–${end}${
         note ? `. ${note}` : ""
       }`}
-      className="flex gap-3 lg:block lg:h-full"
+      className={`h-full overflow-hidden rounded-md border px-2 py-1 text-xs leading-4 ${
+        booking.status === "HOLD"
+          ? "border-dashed border-accent bg-background"
+          : terminal
+            ? "border-border bg-surface text-muted"
+            : "border-border bg-background"
+      }`}
     >
-      <p
-        aria-hidden="true"
-        className={`w-12 shrink-0 pt-3 font-mono text-sm font-medium lg:hidden ${tone.text}`}
-      >
-        {start}
-      </p>
-      <div
-        className={`min-w-0 flex-1 rounded-[10px] border px-3 py-2.5 lg:h-full lg:overflow-hidden lg:rounded-lg lg:px-2.5 lg:py-1.5 ${tone.card}`}
-      >
-        {/* Below lg: list card. */}
-        <div className="space-y-1 lg:hidden">
+      {short ? (
+        <div className="flex items-center gap-1.5">
+          {time}
+          <h3 className="min-w-0 flex-1 truncate font-semibold">{name}</h3>
+          <p className="sr-only">
+            {booking.service.name}
+            {note ? `. ${note}` : null}
+          </p>
+          <StatusChip status={booking.status} compact />
+        </div>
+      ) : (
+        <>
           <div className="flex items-start justify-between gap-2">
-            <h3 className={`min-w-0 font-semibold ${struck}`}>{name}</h3>
+            {time}
             <StatusChip status={booking.status} />
           </div>
-          <p className="text-sm text-muted">
-            {booking.service.name} · <span className="font-mono">{range}</span>{" "}
-            · {booking.resource.name}
-          </p>
-          {note ? <p className="text-sm font-medium">{note}</p> : null}
-        </div>
-
-        {/* From lg: timeline block. */}
-        {oneRow ? (
-          <div className="hidden h-full flex-col justify-center gap-0.5 text-xs leading-4 lg:flex">
-            <div className="flex min-w-0 items-center gap-2">
-              <p className={`shrink-0 font-mono font-medium ${tone.text}`}>
-                <time dateTime={booking.startAt}>{start}</time>
-                <span className="sr-only">
-                  –<time dateTime={booking.endAt}>{end}</time>
-                </span>
-              </p>
-              <h3
-                className={`min-w-0 shrink truncate text-sm font-semibold ${struck}`}
-              >
-                {name}
-              </h3>
-              <p className="min-w-0 flex-1 truncate text-muted">
-                {noteInRow ? (
-                  <>
-                    <span className="sr-only">{booking.service.name}. </span>
-                    {note}
-                  </>
-                ) : (
-                  booking.service.name
-                )}
-              </p>
-              <StatusChip status={booking.status} compact />
-            </div>
-            {note && !noteInRow ? (
-              <p className="truncate text-muted">{note}</p>
-            ) : null}
-          </div>
-        ) : (
-          <div className="hidden text-xs leading-4 lg:block">
-            <div className="flex items-start justify-between gap-2">
-              <p
-                className={`shrink-0 font-mono font-medium whitespace-nowrap ${tone.text}`}
-              >
-                {range}
-              </p>
-              <StatusChip status={booking.status} />
-            </div>
-            <h3 className="mt-1 truncate text-sm leading-5 font-semibold">
-              <span className={struck}>{name}</span>{" "}
-              <span className="text-xs font-normal text-muted">
-                {booking.service.name}
-              </span>
-            </h3>
-            {note ? <p className="truncate font-medium">{note}</p> : null}
-          </div>
-        )}
-      </div>
+          <h3 className="truncate text-sm leading-4 font-semibold">
+            {name}{" "}
+            <span className="text-xs font-normal text-muted">
+              {booking.service.name}
+            </span>
+          </h3>
+          {note ? <p className="truncate font-medium">{note}</p> : null}
+        </>
+      )}
     </article>
   );
 }

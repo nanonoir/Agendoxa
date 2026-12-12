@@ -325,13 +325,7 @@ export function ApplyRestrictionForm({
         ) : null}
       </div>
 
-      {/* Rule codes stay in the title, out of the visible text. */}
-      <p
-        title={
-          selectedKind === "BLOCKED" ? "BR-CLI-09" : "BR-SEN-04 · BR-CLI-09"
-        }
-        className="text-xs text-muted"
-      >
+      <p className="rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted">
         {selectedKind === "BLOCKED"
           ? "Para dar un turno desde el CRM hace falta confirmar una excepción."
           : "Exige el pago total. La versión actual del CRM rechaza el alta de turnos para esta restricción."}

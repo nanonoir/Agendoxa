@@ -28,10 +28,6 @@ export default function createNextConfig(phase: string): NextConfig {
     // Keep `next dev` from writing apps/web/AGENTS.md; the root AGENTS.md
     // already points agents to the version-matched Next.js docs.
     agentRules: false,
-    // Dev-only indicator. Its default bottom-left corner covers the first
-    // item of the CRM mobile bottom bar; top-left only overlaps the static
-    // brand mark.
-    devIndicators: { position: "top-left" },
     turbopack: {
       rules: {
         "*.css": {

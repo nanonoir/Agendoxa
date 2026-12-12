@@ -10,7 +10,6 @@ import {
   getBookingTimezone,
   listBookings,
 } from "@/lib/api/bookings";
-import { bookingNameTone, bookingTones } from "../booking-tone";
 import { formatCustomerName } from "../customers/customer-copy";
 import { toCalendarInstant } from "../settings/calendars/calendar-dates";
 import { bookingDay, bookingTimes } from "./booking-copy";
@@ -29,9 +28,9 @@ type Props = PageProps<"/crm/[tenantId]/bookings">;
 
 const panelClass = "rounded-xl border border-border bg-surface p-4 sm:p-6";
 const fieldClass =
-  "min-h-11 w-full rounded-[10px] border border-input bg-background px-3 text-sm font-normal text-foreground [color-scheme:light_dark]";
+  "min-h-11 rounded-md border border-border bg-background px-3 text-sm text-foreground [color-scheme:light_dark]";
 const linkClass =
-  "press inline-flex min-h-11 items-center justify-center rounded-[10px] border border-input bg-surface px-4 text-sm font-medium text-foreground hover:border-accent";
+  "press inline-flex min-h-11 items-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:border-accent";
 const description =
   "Todas las reservas del negocio, también las canceladas y vencidas. Horarios en la zona del negocio.";
 
@@ -160,38 +159,22 @@ async function BookingsContent({ params, searchParams }: Props) {
     );
   }
 
-  // data-crm-wide: the CRM layout gives the list the full width from lg.
   return (
-    <div data-crm-wide className="flex flex-col gap-6 max-md:pb-16">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <SectionHeader title="Reservas" description={description} />
-        {canCreate ? (
-          // Floats over the bottom bar below md; inline in the header from md.
-          <Link
-            href={`${base}/new`}
-            className="press fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 inline-flex h-13 items-center gap-2 rounded-full bg-accent px-5 font-semibold text-background shadow-lg shadow-black/40 md:static md:h-11 md:rounded-[10px] md:px-4 md:text-sm md:shadow-none"
-          >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              width="18"
-              height="18"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            >
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            Nuevo turno
-          </Link>
-        ) : null}
-      </div>
-      <div className="animate-enter flex flex-col gap-5">
+    <>
+      <SectionHeader title="Reservas" description={description} />
+      {canCreate ? (
+        <Link
+          href={`${base}/new`}
+          className="press inline-flex min-h-11 items-center self-start rounded-md bg-accent px-4 text-sm font-semibold text-background"
+        >
+          Nuevo turno
+        </Link>
+      ) : null}
+      <div className="animate-enter space-y-4">
         <FilterForm filters={filters} base={base} clearHref={clearHref} />
         {body}
       </div>
-    </div>
+    </>
   );
 }
 
@@ -211,15 +194,15 @@ function FilterForm({
       method="get"
       action={base}
       aria-label="Filtros de reservas"
-      className={`${panelClass} flex flex-col gap-5`}
+      className={`${panelClass} space-y-4`}
     >
       <fieldset>
-        <legend className="mb-2 text-sm font-medium text-muted">Estado</legend>
+        <legend className="mb-2 text-sm font-medium">Estado</legend>
         <div className="flex flex-wrap gap-2">
           {BOOKING_STATUSES.map((status) => (
             <label
               key={status}
-              className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-input bg-background px-4 text-sm text-muted hover:text-foreground has-checked:border-accent has-checked:bg-accent/12 has-checked:font-semibold has-checked:text-foreground"
+              className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-md border border-border bg-background px-3 text-sm has-checked:border-accent has-checked:font-semibold"
             >
               <input
                 type="checkbox"
@@ -233,10 +216,8 @@ function FilterForm({
           ))}
         </div>
       </fieldset>
-      {/* Dates, order and actions share one row from sm; the actions sit
-          on the fields' line, below the labels. */}
-      <div className="grid gap-4 sm:flex sm:flex-wrap sm:items-start">
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-muted sm:w-44">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <label className="flex flex-col gap-1 text-sm font-medium">
           Desde
           <input
             type="date"
@@ -245,7 +226,7 @@ function FilterForm({
             className={fieldClass}
           />
         </label>
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-muted sm:w-44">
+        <label className="flex flex-col gap-1 text-sm font-medium">
           Antes del
           <input
             type="date"
@@ -261,7 +242,7 @@ function FilterForm({
             Ese día no se incluye.
           </span>
         </label>
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-muted sm:w-56">
+        <label className="flex flex-col gap-1 text-sm font-medium">
           Orden
           <select
             name="sort"
@@ -272,19 +253,6 @@ function FilterForm({
             <option value="-startAt">Más recientes primero</option>
           </select>
         </label>
-        <div className="flex flex-wrap gap-2 sm:mt-[26px]">
-          <button
-            type="submit"
-            className="press min-h-11 rounded-[10px] bg-accent px-5 text-sm font-semibold text-background"
-          >
-            Aplicar
-          </button>
-          {hasNarrowingFilters(filters) || filters.sort === "-startAt" ? (
-            <Link href={clearHref} className={linkClass}>
-              Limpiar filtros
-            </Link>
-          ) : null}
-        </div>
       </div>
       {filters.customerId ? (
         <p className="flex flex-wrap items-center gap-2 text-sm">
@@ -301,6 +269,19 @@ function FilterForm({
       {filters.limit ? (
         <input type="hidden" name="limit" value={filters.limit} />
       ) : null}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="submit"
+          className="press min-h-11 rounded-md bg-accent px-4 text-sm font-semibold text-background"
+        >
+          Aplicar
+        </button>
+        {hasNarrowingFilters(filters) || filters.sort === "-startAt" ? (
+          <Link href={clearHref} className={linkClass}>
+            Limpiar filtros
+          </Link>
+        ) : null}
+      </div>
     </form>
   );
 }
@@ -327,18 +308,15 @@ function BookingCards({
   timeZone: string;
 }) {
   return (
-    // Tinted by status over a surface, as in the agenda.
     <ul className="space-y-2 md:hidden">
       {items.map((booking) => (
-        <li key={booking.id} className="rounded-xl bg-surface">
+        <li key={booking.id}>
           <Link
             href={`${base}/${booking.id}`}
-            className={`press block space-y-1.5 rounded-xl border p-4 hover:border-accent ${bookingTones[booking.status].card}`}
+            className="press block space-y-1 rounded-lg border border-border bg-surface p-4 hover:border-accent"
           >
             <span className="flex items-start justify-between gap-2">
-              <span
-                className={`font-mono text-sm font-medium ${bookingTones[booking.status].text}`}
-              >
+              <span className="font-mono text-sm">
                 {bookingDay(booking.startAt, timeZone)} ·{" "}
                 <span className="whitespace-nowrap">
                   {bookingTimes(booking, timeZone)}
@@ -346,9 +324,7 @@ function BookingCards({
               </span>
               <StatusChip status={booking.status} />
             </span>
-            <span
-              className={`block font-semibold wrap-break-word ${bookingNameTone(booking.status)}`}
-            >
+            <span className="block font-semibold wrap-break-word">
               {who(booking)}
             </span>
             <Attendee booking={booking} />
@@ -372,67 +348,61 @@ function BookingTable({
   base: string;
   timeZone: string;
 }) {
-  const head =
-    "px-4 py-3 text-left text-xs font-medium tracking-wide text-muted uppercase";
-  const cell = "px-4 py-3.5 align-middle wrap-break-word";
+  const head = "px-3 py-2 text-left text-xs font-medium text-muted";
+  const cell = "px-3 py-3 align-top wrap-break-word";
   return (
-    <div className="hidden overflow-hidden rounded-xl border border-border bg-surface md:block">
-      <table aria-labelledby="bookings-results" className="w-full text-sm">
-        <thead className="border-b border-border bg-bar">
-          <tr>
-            <th scope="col" className={head}>
-              Fecha y hora
-            </th>
-            <th scope="col" className={head}>
-              Cliente
-            </th>
-            <th scope="col" className={head}>
-              Servicio
-            </th>
-            <th scope="col" className={head}>
-              Profesional
-            </th>
-            <th scope="col" className={head}>
-              Estado
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((booking) => (
-            <tr
-              key={booking.id}
-              className="border-b border-border last:border-0 hover:bg-background/60"
-            >
-              <td className={cell}>
-                <Link
-                  href={`${base}/${booking.id}`}
-                  className="font-mono font-medium underline-offset-4 hover:underline"
-                >
-                  {bookingDay(booking.startAt, timeZone)}
-                  <span
-                    className={`block whitespace-nowrap ${bookingTones[booking.status].text}`}
-                  >
-                    {bookingTimes(booking, timeZone)}
-                  </span>
-                </Link>
-              </td>
-              <td className={cell}>
-                <span
-                  className={`font-semibold ${bookingNameTone(booking.status)}`}
-                >
-                  {who(booking)}
+    <table
+      aria-labelledby="bookings-results"
+      className="hidden w-full overflow-hidden rounded-xl border border-border bg-surface text-sm md:table"
+    >
+      <thead className="border-b border-border">
+        <tr>
+          <th scope="col" className={head}>
+            Fecha y hora
+          </th>
+          <th scope="col" className={head}>
+            Cliente
+          </th>
+          <th scope="col" className={head}>
+            Servicio
+          </th>
+          <th scope="col" className={head}>
+            Profesional
+          </th>
+          <th scope="col" className={head}>
+            Estado
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((booking) => (
+          <tr
+            key={booking.id}
+            className="border-b border-border last:border-0 hover:bg-background"
+          >
+            <td className={cell}>
+              <Link
+                href={`${base}/${booking.id}`}
+                className="font-mono font-medium underline-offset-4 hover:underline"
+              >
+                {bookingDay(booking.startAt, timeZone)}
+                <span className="block whitespace-nowrap">
+                  {bookingTimes(booking, timeZone)}
                 </span>
-                <Attendee booking={booking} />
-              </td>
-              <td className={`${cell} text-muted`}>{booking.service.name}</td>
-              <td className={cell}>{booking.resource.name}</td>
-              <td className={cell}>
-                <StatusChip status={booking.status} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+              </Link>
+            </td>
+            <td className={cell}>
+              {who(booking)}
+              <Attendee booking={booking} />
+            </td>
+            <td className={cell}>{booking.service.name}</td>
+            <td className={cell}>{booking.resource.name}</td>
+            <td className={cell}>
+              <StatusChip status={booking.status} />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

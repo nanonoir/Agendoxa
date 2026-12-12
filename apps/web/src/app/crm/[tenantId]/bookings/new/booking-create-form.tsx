@@ -4,8 +4,8 @@ import type { CustomerSummary, FreeSlot } from "@agendoxa/shared";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
-import { clock, longDate } from "../../agenda/agenda-time";
-import { formatCustomerName, formatPrice } from "../../customers/customer-copy";
+import { clock } from "../../agenda/agenda-time";
+import { formatCustomerName } from "../../customers/customer-copy";
 import {
   freeSlotsAction,
   searchCustomersAction,
@@ -24,29 +24,19 @@ import {
 } from "./booking-create.mjs";
 
 type Option = { id: string; name: string };
-export type ServiceOption = Option & {
-  durationMinutes: number;
-  price: string;
-  resources: Option[];
-};
+export type ServiceOption = Option & { resources: Option[] };
 type Notice = ReturnType<typeof createFailureCopy>;
 
 const panelClass =
-  "flex flex-col gap-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
-const stepClass = "text-sm font-semibold tracking-wide text-muted uppercase";
-const labelClass = "flex flex-col gap-1.5 text-sm font-medium";
+  "space-y-3 rounded-xl border border-border bg-surface p-4 sm:p-6";
 const fieldClass =
-  "min-h-11 w-full rounded-[10px] border border-input bg-background px-3 text-sm font-normal text-foreground [color-scheme:light_dark]";
+  "min-h-11 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground [color-scheme:light_dark]";
 const buttonClass =
-  "press inline-flex min-h-11 items-center justify-center rounded-[10px] border border-input bg-surface px-4 text-sm font-medium text-foreground hover:border-accent disabled:opacity-60";
+  "press inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:border-accent disabled:opacity-60";
 const resultClass =
-  "press flex min-h-11 w-full items-center justify-between gap-2 rounded-[10px] border border-input bg-background px-3 py-2 text-left text-sm font-medium text-foreground hover:border-accent";
-// Segmented control and free-slot grid: real radios, hidden inside the
-// label a person taps; focus shows on the label.
-const segmentClass =
-  "flex min-h-11 cursor-pointer items-center justify-center rounded-lg px-3 text-sm text-muted has-checked:bg-border has-checked:font-semibold has-checked:text-foreground has-focus-visible:ring-2 has-focus-visible:ring-focus";
-const slotClass =
-  "flex min-h-11 cursor-pointer items-center justify-center rounded-[10px] border border-input bg-background font-mono text-sm hover:border-accent has-checked:border-accent has-checked:bg-accent has-checked:font-semibold has-checked:text-background has-focus-visible:ring-2 has-focus-visible:ring-focus";
+  "press flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-left text-sm font-medium text-foreground hover:border-accent";
+const choiceClass =
+  "flex min-h-11 cursor-pointer items-center gap-2 rounded-md border border-border bg-background px-3 text-sm has-checked:border-accent has-checked:font-semibold has-focus-visible:ring-2 has-focus-visible:ring-accent";
 const legendClass = "mb-2 text-sm font-medium";
 
 const isBlocked = (customer: CustomerSummary) =>
@@ -188,160 +178,22 @@ export function BookingCreateForm({
   }
 
   const starts = slotStarts(slots ?? [], resourceId);
-  const service = services.find(({ id }) => id === serviceId);
-  const summary = [
-    service?.name,
-    date ? longDate(date) : null,
-    startAt ? clock(startAt, timeZone) : "Elegí un horario",
-  ].filter(Boolean);
 
-  // Steps 1-2 belong to the booking form; step 3 holds the customer search,
-  // its own form, so it follows it and its fields and the submit button join
-  // the booking form through form="booking-form". The wrapper has no
-  // animate-enter: a transformed ancestor would anchor the fixed bar to it.
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 max-md:pb-28">
-      <form
-        id="booking-form"
-        aria-label="Datos del turno"
-        className="animate-enter flex flex-col gap-5"
-        onSubmit={(event) => {
-          event.preventDefault();
-          submit();
-        }}
-      >
-        <section aria-labelledby="booking-step-service" className={panelClass}>
-          <h2 id="booking-step-service" className={stepClass}>
-            1 · Servicio
-          </h2>
-          <label className={labelClass}>
-            Servicio
-            <select
-              ref={serviceRef}
-              value={serviceId}
-              onChange={(event) => {
-                const next = event.target.value;
-                setServiceId(next);
-                setResourceId("");
-                loadSlots({ serviceId: next, date });
-              }}
-              className={fieldClass}
-            >
-              {services.map(({ id, name }) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {service ? (
-            <p className="flex flex-wrap gap-x-3 text-sm text-muted">
-              <span>{service.durationMinutes} min</span>
-              <span className="font-mono text-foreground">
-                {formatPrice(service.price)}
-              </span>
-            </p>
-          ) : null}
-        </section>
-
-        <section aria-labelledby="booking-step-slot" className={panelClass}>
-          <h2 id="booking-step-slot" className={stepClass}>
-            2 · Profesional y horario
-          </h2>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className={labelClass}>
-              Profesional
-              <select
-                value={resourceId}
-                onChange={(event) => {
-                  setResourceId(event.target.value);
-                  setStartAt("");
-                }}
-                className={fieldClass}
-              >
-                <option value="">Cualquiera</option>
-                {resources?.map(({ id, name }) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className={labelClass}>
-              Día
-              <input
-                type="date"
-                value={date}
-                required
-                onChange={(event) => {
-                  setDate(event.target.value);
-                  if (event.target.value)
-                    loadSlots({ serviceId, date: event.target.value });
-                }}
-                className={fieldClass}
-              />
-            </label>
-          </div>
-
-          <fieldset ref={slotsRef} tabIndex={-1} aria-busy={slots === null}>
-            <legend className={legendClass}>Horario libre</legend>
-            {slots === null ? (
-              <p className="text-sm text-muted">Buscando horarios…</p>
-            ) : slotsFailed ? (
-              <p
-                role="alert"
-                className="flex flex-wrap items-center gap-2 text-sm"
-              >
-                No pudimos cargar los horarios.
-                <button
-                  type="button"
-                  className={buttonClass}
-                  onClick={() => loadSlots({ serviceId, date })}
-                >
-                  Reintentar
-                </button>
-              </p>
-            ) : starts.length === 0 ? (
-              <p className="text-sm text-muted">
-                No hay horarios libres ese día.
-              </p>
-            ) : (
-              <div className="grid grid-cols-4 gap-2">
-                {starts.map((start) => (
-                  <label key={start} className={slotClass}>
-                    <input
-                      type="radio"
-                      name="startAt"
-                      value={start}
-                      checked={startAt === start}
-                      onChange={() => setStartAt(start)}
-                      className="sr-only"
-                    />
-                    {clock(start, timeZone)}
-                  </label>
-                ))}
-              </div>
-            )}
-          </fieldset>
-        </section>
-      </form>
-
-      <section
-        aria-labelledby="booking-customer"
-        className={`animate-enter ${panelClass}`}
-      >
-        <h2 id="booking-customer" className={stepClass}>
-          3 · Cliente
+    <div className="animate-enter space-y-4">
+      <section aria-labelledby="booking-customer" className={panelClass}>
+        <h2 id="booking-customer" className="font-semibold">
+          Cliente
         </h2>
-        <fieldset className="grid grid-cols-2 gap-1 rounded-xl border border-input bg-background p-1">
+        <fieldset className="grid grid-cols-2 gap-2">
           <legend className="sr-only">Tipo de cliente</legend>
           {(
             [
-              [false, "Ya registrado"],
+              [false, "Cliente existente"],
               [true, "Cliente nuevo"],
             ] as const
           ).map(([value, label]) => (
-            <label key={String(value)} className={segmentClass}>
+            <label key={String(value)} className={choiceClass}>
               <input
                 type="radio"
                 name="customerKind"
@@ -357,11 +209,10 @@ export function BookingCreateForm({
           ))}
         </fieldset>
         {isNew ? (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className={labelClass}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1 text-sm font-medium">
               Nombre
               <input
-                form="booking-form"
                 value={fullName}
                 onChange={(event) => setFullName(event.target.value)}
                 required
@@ -370,10 +221,9 @@ export function BookingCreateForm({
                 className={fieldClass}
               />
             </label>
-            <label className={labelClass}>
+            <label className="flex flex-col gap-1 text-sm font-medium">
               Teléfono (opcional)
               <input
-                form="booking-form"
                 type="tel"
                 inputMode="tel"
                 value={phone}
@@ -392,7 +242,7 @@ export function BookingCreateForm({
             </label>
           </div>
         ) : customer ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-input bg-background p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="wrap-break-word">
               <span className="font-medium">
                 {formatCustomerName(customer.fullName)}
@@ -403,9 +253,7 @@ export function BookingCreateForm({
                 </span>
               ) : null}
               {isBlocked(customer) ? (
-                <span className="block text-sm text-status-no-show">
-                  Bloqueado
-                </span>
+                <span className="block text-sm text-muted">Bloqueado</span>
               ) : null}
             </p>
             <button
@@ -454,13 +302,9 @@ export function BookingCreateForm({
             <p id="booking-customer-hint" className="text-xs text-muted">
               {CUSTOMER_SEARCH_HINT}
             </p>
-            {searchNotice ? (
-              <p role="alert" className="text-sm text-status-no-show">
-                {searchNotice}
-              </p>
-            ) : null}
+            {searchNotice ? <p role="alert">{searchNotice}</p> : null}
             {customers?.length === 0 ? (
-              <p className="text-sm text-muted">
+              <p className="text-muted">
                 No encontramos clientes con esa búsqueda.
               </p>
             ) : null}
@@ -485,9 +329,7 @@ export function BookingCreateForm({
                         ) : null}
                       </span>
                       {isBlocked(item) ? (
-                        <span className="text-xs text-status-no-show">
-                          Bloqueado
-                        </span>
+                        <span className="text-xs text-muted">Bloqueado</span>
                       ) : null}
                     </button>
                   </li>
@@ -496,10 +338,110 @@ export function BookingCreateForm({
             ) : null}
           </>
         )}
-        <label className={labelClass}>
+      </section>
+
+      <form
+        aria-label="Datos del turno"
+        className={`${panelClass} space-y-4`}
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex flex-col gap-1 text-sm font-medium">
+            Servicio
+            <select
+              ref={serviceRef}
+              value={serviceId}
+              onChange={(event) => {
+                const next = event.target.value;
+                setServiceId(next);
+                setResourceId("");
+                loadSlots({ serviceId: next, date });
+              }}
+              className={fieldClass}
+            >
+              {services.map(({ id, name }) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-sm font-medium">
+            Profesional
+            <select
+              value={resourceId}
+              onChange={(event) => {
+                setResourceId(event.target.value);
+                setStartAt("");
+              }}
+              className={fieldClass}
+            >
+              <option value="">Cualquiera</option>
+              {resources?.map(({ id, name }) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-sm font-medium">
+            Día
+            <input
+              type="date"
+              value={date}
+              required
+              onChange={(event) => {
+                setDate(event.target.value);
+                if (event.target.value)
+                  loadSlots({ serviceId, date: event.target.value });
+              }}
+              className={fieldClass}
+            />
+          </label>
+        </div>
+
+        <fieldset ref={slotsRef} tabIndex={-1} aria-busy={slots === null}>
+          <legend className={legendClass}>Horario libre</legend>
+          {slots === null ? (
+            <p className="text-muted">Buscando horarios…</p>
+          ) : slotsFailed ? (
+            <p role="alert" className="flex flex-wrap items-center gap-2">
+              No pudimos cargar los horarios.
+              <button
+                type="button"
+                className={buttonClass}
+                onClick={() => loadSlots({ serviceId, date })}
+              >
+                Reintentar
+              </button>
+            </p>
+          ) : starts.length === 0 ? (
+            <p className="text-muted">No hay horarios libres ese día.</p>
+          ) : (
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+              {starts.map((start) => (
+                <label key={start} className={`${choiceClass} justify-center`}>
+                  <input
+                    type="radio"
+                    name="startAt"
+                    value={start}
+                    checked={startAt === start}
+                    onChange={() => setStartAt(start)}
+                    className="sr-only"
+                  />
+                  {clock(start, timeZone)}
+                </label>
+              ))}
+            </div>
+          )}
+        </fieldset>
+
+        <label className="flex flex-col gap-1 text-sm font-medium">
           Quién asiste (opcional)
           <input
-            form="booking-form"
             value={attendeeName}
             onChange={(event) => setAttendeeName(event.target.value)}
             autoComplete="off"
@@ -509,53 +451,43 @@ export function BookingCreateForm({
             Solo si no es el cliente.
           </span>
         </label>
-      </section>
 
-      {/* Fixed over the bottom navigation below md; a closing row from md.
-          The notice lives here so it shows next to the button that caused
-          it, also while the bar is fixed. */}
-      <div className="fixed inset-x-0 bottom-[calc(4.1rem+env(safe-area-inset-bottom))] z-20 border-t border-border bg-bar px-4 py-3 md:static md:border-0 md:bg-transparent md:p-0">
-        <div className="mx-auto flex max-w-2xl flex-col gap-3">
-          {notice ? (
-            <div
-              role="alert"
-              className="max-h-[40vh] space-y-3 overflow-y-auto rounded-xl border border-status-no-show/35 bg-status-no-show/12 p-4 text-sm md:max-h-none"
-            >
-              <p>{notice.message}</p>
-              {notice.action === "sign-in" ? (
-                <Link href="/login?reason=expired" className={buttonClass}>
-                  {notice.label}
-                </Link>
-              ) : notice.label ? (
-                <button
-                  type="button"
-                  disabled={saving}
-                  className={buttonClass}
-                  onClick={() => act(notice.action)}
-                >
-                  {notice.label}
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-          <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between md:gap-4">
-            <p className="truncate text-sm text-muted">{summary.join(" · ")}</p>
-            <div className="flex gap-2">
-              <Link href={cancelHref} className={`${buttonClass} h-13 md:h-11`}>
-                Cancelar
+        {notice ? (
+          <div
+            role="alert"
+            className="space-y-2 rounded-md border border-border p-3"
+          >
+            <p>{notice.message}</p>
+            {notice.action === "sign-in" ? (
+              <Link href="/login?reason=expired" className={buttonClass}>
+                {notice.label}
               </Link>
+            ) : notice.label ? (
               <button
-                type="submit"
-                form="booking-form"
+                type="button"
                 disabled={saving}
-                className="press h-13 flex-1 rounded-[10px] bg-accent px-6 font-semibold text-background disabled:opacity-60 md:h-11 md:flex-none md:text-sm"
+                className={buttonClass}
+                onClick={() => act(notice.action)}
               >
-                {saving ? "Guardando…" : "Dar turno"}
+                {notice.label}
               </button>
-            </div>
+            ) : null}
           </div>
+        ) : null}
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="submit"
+            disabled={saving}
+            className="press min-h-11 rounded-md bg-accent px-4 text-sm font-semibold text-background disabled:opacity-60"
+          >
+            {saving ? "Guardando…" : "Dar turno"}
+          </button>
+          <Link href={cancelHref} className={buttonClass}>
+            Cancelar
+          </Link>
         </div>
-      </div>
+      </form>
     </div>
   );
 }

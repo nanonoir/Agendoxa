@@ -32,7 +32,7 @@ type Props = PageProps<"/crm/[tenantId]/agenda">;
 const PX_PER_MINUTE = 2;
 const panelClass = "rounded-xl border border-border bg-surface p-4 sm:p-6";
 const linkClass =
-  "press inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[10px] border bg-surface px-3 text-sm hover:border-accent";
+  "press inline-flex min-h-11 items-center rounded-md border px-3 text-sm hover:border-accent";
 const first = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
 
@@ -169,51 +169,28 @@ async function AgendaContent({ params, searchParams }: Props) {
     top: y(span.startAt),
     height: Math.max(y(span.endAt) - y(span.startAt), 16),
   });
-  // From lg each column is a timeline; these variables size and place it.
-  // Below lg the same list flows as cards and ignores them.
-  const bodyHeight = (endHour - startHour) * 60 * PX_PER_MINUTE;
   const body = {
-    "--agenda-h": `${bodyHeight}px`,
-    "--agenda-lines": `repeating-linear-gradient(to bottom, var(--color-border) 0 1px, transparent 1px ${60 * PX_PER_MINUTE}px)`,
-  } as React.CSSProperties;
-  const placeVars = (span: { startAt: string; endAt: string }) => {
-    const { top, height } = place(span);
-    return {
-      "--agenda-top": `${top}px`,
-      "--agenda-h": `${height}px`,
-    } as React.CSSProperties;
+    height: (endHour - startHour) * 60 * PX_PER_MINUTE,
+    backgroundImage: `repeating-linear-gradient(to bottom, var(--color-border) 0 1px, transparent 1px ${60 * PX_PER_MINUTE}px)`,
   };
   // "Now" only on today's agenda and inside the drawn hours.
   const nowY = date === today ? y(now) : -1;
-  const showNow = nowY > 0 && nowY < bodyHeight;
-  const visible = bookings.filter(({ resource }) => shown.has(resource.id));
-  const counters = [
-    { label: "Confirmados", status: "CONFIRMED", dot: "bg-status-confirmed" },
-    {
-      label: "Pago en revisión",
-      status: "PENDING_PAYMENT_REVIEW",
-      dot: "bg-status-review",
-    },
-    { label: "Retenido", status: "HOLD", dot: "bg-status-hold" },
-  ] as const;
+  const showNow = nowY > 0 && nowY < body.height;
 
-  // No animate-enter on this wrapper: a transformed ancestor would anchor
-  // the floating "Nuevo turno" to it instead of the viewport.
   return (
-    <div data-crm-wide className="flex flex-col gap-6 max-lg:pb-16">
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-        <div className="flex flex-wrap items-end gap-x-8 gap-y-4">
-          <SectionHeader
-            title="Agenda"
-            description={`${longDate(date)}${date === today ? ", hoy" : ""}`}
-          />
-          <nav aria-label="Día" className="flex gap-2">
+    <>
+      <SectionHeader
+        title="Agenda"
+        description={`${longDate(date)}${date === today ? ", hoy" : ""}`}
+      />
+      <div className="animate-enter space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <nav aria-label="Día" className="flex flex-wrap gap-2">
             <Link
               href={href(shiftDate(date, -1), resourceId)}
               className={`${linkClass} border-border`}
             >
-              <Chevron d="M15 6l-6 6 6 6" />
-              <span className="max-sm:sr-only">Día anterior</span>
+              Día anterior
             </Link>
             <Link
               href={href(null, resourceId)}
@@ -226,205 +203,149 @@ async function AgendaContent({ params, searchParams }: Props) {
               href={href(shiftDate(date, 1), resourceId)}
               className={`${linkClass} border-border`}
             >
-              <span className="max-sm:sr-only">Día siguiente</span>
-              <Chevron d="M9 6l6 6-6 6" />
+              Día siguiente
             </Link>
           </nav>
-        </div>
-        <div className="flex flex-wrap items-center gap-6">
-          <dl className="grid flex-1 grid-cols-3 gap-2 lg:flex lg:flex-none lg:gap-6">
-            {counters.map((counter) => (
-              <div
-                key={counter.status}
-                className="flex flex-col-reverse gap-1 rounded-xl border border-border bg-surface p-3 lg:border-0 lg:bg-transparent lg:p-0"
-              >
-                <dt className="flex items-center gap-1.5 text-xs text-muted">
-                  <span
-                    aria-hidden="true"
-                    className={`size-2 rounded-full ${counter.dot}`}
-                  />
-                  {counter.label}
-                </dt>
-                <dd className="font-mono text-2xl leading-none font-medium text-foreground">
-                  {
-                    visible.filter(({ status }) => status === counter.status)
-                      .length
-                  }
-                </dd>
-              </div>
-            ))}
-          </dl>
           {canCreate && bookingsEnabled() ? (
-            // Floats over the bottom bar below lg; inline in the header from lg.
             <Link
               href={`/crm/${tenantId}/bookings/new`}
-              className="press fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 inline-flex h-13 items-center gap-2 rounded-full bg-accent px-5 font-semibold text-background shadow-lg shadow-black/40 lg:static lg:h-11 lg:rounded-[10px] lg:px-4 lg:text-sm lg:shadow-none"
+              className="press inline-flex min-h-11 items-center rounded-md bg-accent px-4 text-sm font-semibold text-background"
             >
-              <Chevron d="M12 5v14M5 12h14" />
               Nuevo turno
             </Link>
           ) : null}
         </div>
-      </div>
 
-      {agenda.resources.length > 1 ? (
-        <nav aria-label="Profesionales">
-          <ul className="inline-flex max-w-full flex-wrap gap-1 rounded-xl border border-border bg-surface p-1">
+        {agenda.resources.length > 1 ? (
+          <nav aria-label="Profesionales" className="flex flex-wrap gap-2">
             {[{ id: undefined, name: "Todos" }, ...agenda.resources].map(
               (resource) => {
                 const active = resource.id === resourceId;
                 return (
-                  <li key={resource.id ?? "all"}>
-                    <Link
-                      href={href(requested ?? null, resource.id)}
-                      aria-current={active ? "page" : undefined}
-                      className={`press inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg px-4 text-sm ${active ? "bg-border font-semibold text-foreground" : "text-muted hover:text-foreground"}`}
-                    >
-                      {resource.name}
-                    </Link>
-                  </li>
+                  <Link
+                    key={resource.id ?? "all"}
+                    href={href(requested ?? null, resource.id)}
+                    aria-current={active ? "page" : undefined}
+                    className={`${linkClass} ${active ? "border-accent font-semibold" : "border-border text-muted"}`}
+                  >
+                    {resource.name}
+                  </Link>
                 );
               },
             )}
-          </ul>
-        </nav>
-      ) : null}
+          </nav>
+        ) : null}
 
-      {resources.length === 0 ? (
-        <p className={`${panelClass} text-muted`}>
-          No hay profesionales activos para mostrar.
-        </p>
-      ) : (
-        <>
-          {visible.length > 0 ? null : (
-            <p className="text-sm text-muted">No hay turnos para este día.</p>
-          )}
-          {/* Below lg: one card per professional, stacked. From lg: the
-              hour axis and one equal column per professional. */}
-          <div
-            role="region"
-            aria-label="Turnos por profesional"
-            tabIndex={0}
-            className="animate-enter flex flex-col gap-4 lg:grid lg:gap-3 lg:overflow-x-auto lg:pb-2 lg:[grid-template-columns:4rem_repeat(var(--agenda-cols),minmax(12rem,1fr))]"
-            style={{ "--agenda-cols": resources.length } as React.CSSProperties}
-          >
+        {resources.length === 0 ? (
+          <p className={`${panelClass} text-muted`}>
+            No hay profesionales activos para mostrar.
+          </p>
+        ) : (
+          <>
+            {bookings.some(({ resource }) => shown.has(resource.id)) ? null : (
+              <p className="text-sm text-muted">No hay turnos para este día.</p>
+            )}
+            {/* The hour axis sticks to the left edge; columns snap right
+                after it (axis 4rem incl. the bleed, plus the gap). */}
             <div
-              aria-hidden="true"
-              className="sticky left-0 z-20 hidden bg-background lg:block"
+              role="region"
+              aria-label="Turnos por profesional"
+              tabIndex={0}
+              className="-mx-4 flex snap-x snap-mandatory scroll-pl-19 gap-3 overflow-x-auto px-4 pb-2 [color-scheme:light_dark] [scrollbar-color:var(--skeleton)_transparent] [scrollbar-width:thin]"
             >
-              <div className="mt-px h-14" />
-              <div className="relative" style={{ height: bodyHeight }}>
-                {Array.from(
-                  { length: endHour - startHour },
-                  (_, index) => startHour + index,
-                ).map((hour) => (
-                  <span
-                    key={hour}
-                    className="absolute -translate-y-1/2 font-mono text-xs text-muted"
-                    style={{ top: (hour - startHour) * 60 * PX_PER_MINUTE }}
-                  >
-                    {String(hour).padStart(2, "0")}:00
-                  </span>
-                ))}
-                {showNow ? (
-                  <span
-                    className="absolute z-10 -translate-y-1/2 rounded-sm bg-accent px-1 font-mono text-xs font-medium text-background"
-                    style={{ top: nowY }}
-                  >
-                    {clock(now, timezone)}
-                  </span>
-                ) : null}
+              <div
+                aria-hidden="true"
+                className="sticky -left-4 z-20 -ml-4 w-16 shrink-0 bg-background pl-4"
+              >
+                <div className="mt-px h-12" />
+                <div className="relative" style={{ height: body.height }}>
+                  {Array.from(
+                    { length: endHour - startHour },
+                    (_, index) => startHour + index,
+                  ).map((hour) => (
+                    <span
+                      key={hour}
+                      className="absolute -translate-y-1/2 font-mono text-xs text-muted"
+                      style={{ top: (hour - startHour) * 60 * PX_PER_MINUTE }}
+                    >
+                      {String(hour).padStart(2, "0")}:00
+                    </span>
+                  ))}
+                  {showNow ? (
+                    <span
+                      className="absolute z-10 -translate-y-1/2 rounded-sm bg-accent px-1 font-mono text-xs font-medium text-background"
+                      style={{ top: nowY }}
+                    >
+                      {clock(now, timezone)}
+                    </span>
+                  ) : null}
+                </div>
               </div>
-            </div>
-            {resources.map((resource) => {
-              const items = [
-                ...exceptions.filter((item) => appliesTo(item, resource.id)),
-                ...visible.filter((item) => item.resource.id === resource.id),
-              ].sort((a, b) => a.startAt.localeCompare(b.startAt));
-              const count = items.filter((item) => !("kind" in item)).length;
-              return (
-                <section
+              {resources.map((resource) => (
+                <div
                   key={resource.id}
-                  className="relative min-w-0 overflow-hidden rounded-xl border border-border bg-surface"
+                  className="w-[calc((100%-3.75rem)*0.8)] relative shrink-0 snap-start overflow-hidden rounded-xl border border-border bg-surface sm:w-54"
                 >
-                  <h2 className="flex h-14 items-center gap-3 border-b border-border px-4">
-                    <span
-                      aria-hidden="true"
-                      className="grid size-8 shrink-0 place-items-center rounded-full bg-border text-sm font-semibold text-foreground"
-                    >
-                      {resource.name.charAt(0).toUpperCase()}
-                    </span>
-                    <span
-                      id={`agenda-col-${resource.id}`}
-                      className="min-w-0 truncate font-semibold"
-                    >
-                      {resource.name}
-                    </span>
-                    <span className="ml-auto shrink-0 text-xs font-normal text-muted">
-                      {count} {count === 1 ? "turno" : "turnos"}
-                    </span>
+                  <h2
+                    id={`agenda-col-${resource.id}`}
+                    className="flex h-12 items-center border-b border-border px-3 font-semibold"
+                  >
+                    {resource.name}
                   </h2>
                   <ol
                     aria-labelledby={`agenda-col-${resource.id}`}
-                    className="flex flex-col gap-2 p-3 lg:relative lg:block lg:h-(--agenda-h) lg:p-0 lg:[background-image:var(--agenda-lines)]"
+                    className="relative"
                     style={body}
                   >
-                    {items.map((item) => (
-                      <li
-                        key={item.id}
-                        className={`lg:absolute lg:top-(--agenda-top) lg:h-(--agenda-h) ${"kind" in item ? "lg:inset-x-0" : "lg:inset-x-1.5 lg:z-10"}`}
-                        style={placeVars(item)}
-                      >
-                        {"kind" in item ? (
-                          <ExceptionBand exception={item} timeZone={timezone} />
-                        ) : (
-                          <BookingBlock
-                            booking={item}
-                            timeZone={timezone}
-                            now={now}
-                          />
-                        )}
-                      </li>
-                    ))}
+                    {[
+                      ...exceptions.filter((item) =>
+                        appliesTo(item, resource.id),
+                      ),
+                      ...bookings.filter(
+                        (item) => item.resource.id === resource.id,
+                      ),
+                    ]
+                      .sort((a, b) => a.startAt.localeCompare(b.startAt))
+                      .map((item) => (
+                        <li
+                          key={item.id}
+                          className={`absolute ${"kind" in item ? "inset-x-0" : "inset-x-1 z-10"}`}
+                          style={place(item)}
+                        >
+                          {"kind" in item ? (
+                            <ExceptionBand
+                              exception={item}
+                              timeZone={timezone}
+                            />
+                          ) : (
+                            <BookingBlock
+                              booking={item}
+                              timeZone={timezone}
+                              now={now}
+                            />
+                          )}
+                        </li>
+                      ))}
                   </ol>
                   {showNow ? (
                     <div
                       aria-hidden="true"
-                      className="absolute inset-x-0 z-20 hidden h-0.5 -translate-y-1/2 bg-accent lg:block"
-                      style={{ top: 56 + nowY }}
+                      className="absolute inset-x-0 z-20 h-0.5 -translate-y-1/2 bg-accent"
+                      style={{ top: 48 + nowY }}
                     />
                   ) : null}
-                </section>
-              );
-            })}
-          </div>
-        </>
-      )}
-    </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </>
   );
 }
 
-function Chevron({ d }: { d: string }) {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      width="18"
-      height="18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d={d} />
-    </svg>
-  );
-}
-
-// A block (closed time, hatched) or an extra opening (dashed edge). The kind
-// is written, so neither depends on color; tenant-wide ones say so. Below lg
-// it lines up with the booking cards, past their hour column.
+// A block (closed time, hatched) or an extra opening (dotted edge). The kind
+// is written, so neither depends on color; tenant-wide ones say so.
 function ExceptionBand({
   exception,
   timeZone,
@@ -436,16 +357,14 @@ function ExceptionBand({
   return (
     <div
       data-band
-      className={`overflow-hidden rounded-[10px] px-3 py-2 text-xs leading-4 text-muted max-lg:ml-15 lg:h-full lg:rounded-none lg:px-2.5 lg:py-1 ${
-        block
-          ? "border border-border lg:border-0"
-          : "border border-dashed border-muted/60 lg:border-x-0"
+      className={`h-full overflow-hidden px-2 py-1 text-xs leading-4 text-muted ${
+        block ? "" : "border-y border-dotted border-muted"
       }`}
       style={
         block
           ? {
               backgroundImage:
-                "repeating-linear-gradient(135deg, color-mix(in srgb, var(--color-muted) 18%, transparent) 0 2px, transparent 2px 9px)",
+                "repeating-linear-gradient(135deg, var(--color-border) 0 2px, transparent 2px 8px)",
             }
           : undefined
       }
