@@ -2,7 +2,7 @@
 
 import type { RestrictionKind } from "@agendoxa/shared";
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { startTransition, useActionState, useRef, useState } from "react";
 import type { CustomerAction, CustomerActionResult } from "./customer-actions";
 
 const fieldClass =
@@ -19,12 +19,52 @@ function makeClientIdempotencyKey(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 14)}`;
 }
 
+function useCustomerForm(action: CustomerAction) {
+  const attempt = useRef<{ payload: string; formData: FormData } | null>(null);
+  const [state, formAction, pending] = useActionState<
+    CustomerActionResult | null,
+    FormData
+  >(async (previous, formData) => {
+    const payload = JSON.stringify(
+      [...formData].filter(([key]) => key !== "idempotencyKey"),
+    );
+    const prior = attempt.current;
+    if (prior?.payload === payload) {
+      formData = prior.formData;
+    } else {
+      formData.set("idempotencyKey", makeClientIdempotencyKey("ope04"));
+      attempt.current = { payload, formData };
+    }
+    try {
+      const result = await action(previous, formData);
+      if (!result.retrySameRequest) attempt.current = null;
+      return result;
+    } catch {
+      return {
+        kind: "error",
+        message:
+          "No pudimos confirmar el resultado. Reintentá el mismo envío para recuperarlo.",
+        retrySameRequest: true,
+      };
+    }
+  }, null);
+  function retry() {
+    const previous = attempt.current;
+    if (previous) startTransition(() => formAction(previous.formData));
+  }
+  return { state, formAction, pending, retry };
+}
+
 function ActionFeedback({
   state,
   tenantId,
+  retry,
+  pending,
 }: {
   state: CustomerActionResult | null;
   tenantId?: string;
+  retry: () => void;
+  pending: boolean;
 }) {
   if (!state) return null;
   const isError = state.kind === "error";
@@ -38,6 +78,16 @@ function ActionFeedback({
       }`}
     >
       <p>{state.message}</p>
+      {state.retrySameRequest ? (
+        <button
+          type="button"
+          onClick={retry}
+          disabled={pending}
+          className={secondaryButtonClass}
+        >
+          Reintentar el mismo envío
+        </button>
+      ) : null}
       {state.createdCustomerId && tenantId ? (
         <p className="mt-1">
           <Link
@@ -59,26 +109,10 @@ export function CreateCustomerForm({
   tenantId: string;
   action: CustomerAction;
 }) {
-  const [idempotencyKey, setIdempotencyKey] = useState(() =>
-    makeClientIdempotencyKey("ope04-create"),
-  );
-  const [formKey, setFormKey] = useState(0);
-
-  const wrappedAction: CustomerAction = async (previous, formData) => {
-    const result = await action(previous, formData);
-    if (result.kind === "ok") {
-      setIdempotencyKey(makeClientIdempotencyKey("ope04-create"));
-      setFormKey((count) => count + 1);
-    }
-    return result;
-  };
-
-  const [state, formAction, pending] = useActionState(wrappedAction, null);
+  const { state, formAction, pending, retry } = useCustomerForm(action);
 
   return (
-    <form key={formKey} action={formAction} className="space-y-4">
-      <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
-
+    <form action={formAction} className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1">
           <label
@@ -133,7 +167,12 @@ export function CreateCustomerForm({
         </div>
       </div>
 
-      <ActionFeedback state={state} tenantId={tenantId} />
+      <ActionFeedback
+        state={state}
+        retry={retry}
+        pending={pending}
+        tenantId={tenantId}
+      />
 
       <button type="submit" disabled={pending} className={primaryButtonClass}>
         {pending ? "Guardando…" : "Crear cliente"}
@@ -151,7 +190,7 @@ export function UpdateCustomerForm({
   initialPhone: string | null;
   action: CustomerAction;
 }) {
-  const [state, formAction, pending] = useActionState(action, null);
+  const { state, formAction, pending, retry } = useCustomerForm(action);
   const canAddPhone = initialPhone === null;
 
   return (
@@ -198,6 +237,7 @@ export function UpdateCustomerForm({
           {canAddPhone ? (
             <>
               <input
+                key="add-phone"
                 id="edit-customer-phone"
                 name="phone"
                 type="tel"
@@ -213,6 +253,7 @@ export function UpdateCustomerForm({
           ) : (
             <>
               <input
+                key="registered-phone"
                 id="edit-customer-phone"
                 type="text"
                 value={initialPhone}
@@ -233,7 +274,7 @@ export function UpdateCustomerForm({
         </div>
       </div>
 
-      <ActionFeedback state={state} />
+      <ActionFeedback state={state} retry={retry} pending={pending} />
 
       <button type="submit" disabled={pending} className={primaryButtonClass}>
         {pending ? "Guardando…" : "Guardar cambios"}
@@ -252,26 +293,10 @@ export function ApplyRestrictionForm({
   const [selectedKind, setSelectedKind] = useState<RestrictionKind>(
     currentRestriction === "BLOCKED" ? "FULL_PREPAYMENT" : "BLOCKED",
   );
-  const [idempotencyKey, setIdempotencyKey] = useState(() =>
-    makeClientIdempotencyKey("ope04-restrict"),
-  );
-  const [formKey, setFormKey] = useState(0);
-
-  const wrappedAction: CustomerAction = async (previous, formData) => {
-    const result = await action(previous, formData);
-    if (result.kind === "ok") {
-      setIdempotencyKey(makeClientIdempotencyKey("ope04-restrict"));
-      setFormKey((count) => count + 1);
-    }
-    return result;
-  };
-
-  const [state, formAction, pending] = useActionState(wrappedAction, null);
+  const { state, formAction, pending, retry } = useCustomerForm(action);
 
   return (
-    <form key={formKey} action={formAction} className="space-y-4">
-      <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
-
+    <form action={formAction} className="space-y-4">
       <div className="space-y-1">
         <label
           htmlFor="restriction-kind"
@@ -288,9 +313,7 @@ export function ApplyRestrictionForm({
           }
           className={fieldClass}
         >
-          <option value="BLOCKED">
-            BLOCKED · Bloquear reservas por WhatsApp
-          </option>
+          <option value="BLOCKED">BLOCKED · Bloqueado</option>
           <option value="FULL_PREPAYMENT">
             FULL_PREPAYMENT · Exigir pago total (100%)
           </option>
@@ -304,8 +327,8 @@ export function ApplyRestrictionForm({
 
       <p className="rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted">
         {selectedKind === "BLOCKED"
-          ? "BR-CLI-09: impide nuevas reservas por WhatsApp. El personal con permiso de alta podrá crear una reserva excepcional en el CRM tras ver la advertencia, sin levantar el bloqueo."
-          : "BR-SEN-04 / BR-CLI-09: exige el 100% verificado e imputado en lugar de la regla habitual de seña, salvo excepción de administración."}
+          ? "Para dar un turno desde el CRM hace falta confirmar una excepción."
+          : "Exige el pago total. La versión actual del CRM rechaza el alta de turnos para esta restricción."}
         {currentRestriction
           ? " Aplicar esta restricción cerrará la restricción activa actual en el historial."
           : ""}
@@ -335,7 +358,7 @@ export function ApplyRestrictionForm({
         ) : null}
       </div>
 
-      <ActionFeedback state={state} />
+      <ActionFeedback state={state} retry={retry} pending={pending} />
 
       <button type="submit" disabled={pending} className={primaryButtonClass}>
         {pending
@@ -349,26 +372,10 @@ export function ApplyRestrictionForm({
 }
 
 export function RemoveRestrictionForm({ action }: { action: CustomerAction }) {
-  const [idempotencyKey, setIdempotencyKey] = useState(() =>
-    makeClientIdempotencyKey("ope04-unrestrict"),
-  );
-  const [formKey, setFormKey] = useState(0);
-
-  const wrappedAction: CustomerAction = async (previous, formData) => {
-    const result = await action(previous, formData);
-    if (result.kind === "ok") {
-      setIdempotencyKey(makeClientIdempotencyKey("ope04-unrestrict"));
-      setFormKey((count) => count + 1);
-    }
-    return result;
-  };
-
-  const [state, formAction, pending] = useActionState(wrappedAction, null);
+  const { state, formAction, pending, retry } = useCustomerForm(action);
 
   return (
-    <form key={formKey} action={formAction} className="space-y-4">
-      <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
-
+    <form action={formAction} className="space-y-4">
       <div className="space-y-1">
         <label
           htmlFor="remove-restriction-reason"
@@ -393,7 +400,7 @@ export function RemoveRestrictionForm({ action }: { action: CustomerAction }) {
         ) : null}
       </div>
 
-      <ActionFeedback state={state} />
+      <ActionFeedback state={state} retry={retry} pending={pending} />
 
       <button type="submit" disabled={pending} className={secondaryButtonClass}>
         {pending ? "Quitando…" : "Quitar restricción activa"}

@@ -1,7 +1,6 @@
-// HTTP replay for state-changing POSTs (PLT-01, API-DM-10). Opt-in: only a
-// controller that calls `execute` is covered, and only for commands whose final
-// response is known before their transaction commits. Authority, errors and the
-// effect itself stay with the command's owner.
+// PLT-01 replay covers the result produced before commit. A controller that
+// composes its HTTP response after commit may persist the owner result and
+// use it for recovery. The composed body is read anew on each attempt.
 import { createHash } from 'node:crypto';
 import { HttpException } from '@nestjs/common';
 import {
@@ -20,6 +19,7 @@ import {
   parseRequest,
   type ValidationIssue,
 } from '../request-validation.js';
+import { DomainProblemException } from '../domain-problem.js';
 import { SessionProblemException } from '../session-problem.js';
 import {
   DrizzleIdempotencyStore,
@@ -124,6 +124,8 @@ const replayableConflictReasons = new Set<string>([
   STAFF_ACCESS_CONFLICT_REASONS.roleNameTaken,
   'calendar_has_exceptions',
   'opening_in_use',
+  'phone_already_registered',
+  'no_active_restriction',
 ]);
 
 /**
@@ -138,6 +140,13 @@ function finalProblem(
     replayableConflictReasons.has(error.reason)
   ) {
     return { status: 409, body: { reason: error.reason } };
+  }
+  if (
+    error instanceof DomainProblemException &&
+    error.getStatus() === 422 &&
+    error.reason === 'phone_change_not_supported'
+  ) {
+    return { status: 422, body: { reason: error.reason } };
   }
   if (
     !(error instanceof HttpException) ||
@@ -164,6 +173,15 @@ function replayProblem(status: number, body: unknown): Error {
     replayableConflictReasons.has(body.reason)
   ) {
     return new ConflictReasonError(body.reason);
+  }
+  if (
+    status === 422 &&
+    typeof body === 'object' &&
+    body !== null &&
+    'reason' in body &&
+    body.reason === 'phone_change_not_supported'
+  ) {
+    return new DomainProblemException(422, body.reason);
   }
   if (Array.isArray(body)) {
     return new RequestValidationException(body as ValidationIssue[]);
