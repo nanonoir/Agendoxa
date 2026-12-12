@@ -8,6 +8,7 @@ import {
   bookingEvents,
   bookings,
   createDatabase,
+  customerRestrictions,
   customers,
   resources,
   serviceResources,
@@ -27,6 +28,7 @@ import {
   bookingPolicyListSchema,
   bookingPolicySchema,
   effectiveBookingPolicySchema,
+  type RestrictionKind,
   calendarListSchema,
   calendarSchema,
   confirmedCrmBookingWithoutDepositSchema,
@@ -45,6 +47,15 @@ import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { readIdentityRuntimeConfig } from '../src/composition/identity-runtime-config.js';
+import {
+  CUSTOMER_RESTRICTIONS,
+  type CustomerRestrictions,
+} from '../src/modules/customers/contracts/customer-restrictions.js';
+import { verifiedTenantContext } from '../src/platform/context/tenant-context.js';
+import {
+  TRANSACTION_RUNNER,
+  type TransactionRunner,
+} from '../src/platform/transactions/transaction-runner.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
 
 const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
@@ -142,7 +153,7 @@ describe('private CRM routes through the runtime composition', () => {
   let sessionB: typeof sessionA;
   let calendarSession: typeof sessionA;
   let policySession: typeof sessionA;
-  let viewerMembership: string;
+  let viewerMembership: ReturnType<typeof randomUUID>;
   const api = () => request(app.getHttpServer());
 
   async function seed(data: typeof a, credentialRef: string) {
@@ -255,6 +266,38 @@ describe('private CRM routes through the runtime composition', () => {
     const [cookie] = response.headers['set-cookie'] as unknown as string[];
     const { csrfToken } = sessionViewSchema.parse(response.body);
     return { Cookie: cookie.split(';')[0]!, 'X-CSRF-Token': csrfToken };
+  }
+
+  function restrictionCommands(data: typeof a) {
+    const restrictions = app.get<CustomerRestrictions>(CUSTOMER_RESTRICTIONS);
+    const transactions = app.get<TransactionRunner>(TRANSACTION_RUNNER);
+    const context = verifiedTenantContext({
+      tenantId: data.tenantId,
+      actor: {
+        kind: 'member',
+        userId: data.userId,
+        membershipId: data.membershipId,
+      },
+    });
+    return {
+      apply: (kind: RestrictionKind, reason: string) =>
+        transactions.runInTenant(data.tenantId, (scope) =>
+          restrictions.applyInScope(scope, context, data.customerId, {
+            kind,
+            reason,
+          }),
+        ),
+      remove: (reason: string) =>
+        transactions.runInTenant(data.tenantId, (scope) =>
+          restrictions.removeInScope(scope, context, data.customerId, {
+            reason,
+          }),
+        ),
+      read: () =>
+        transactions.runInTenant(data.tenantId, (scope) =>
+          restrictions.readActiveKind(scope, data.tenantId, data.customerId),
+        ),
+    };
   }
 
   beforeAll(async () => {
@@ -1513,6 +1556,224 @@ describe('private CRM routes through the runtime composition', () => {
       );
     });
   });
+
+  it('serializes competing applies, preserves audit metadata and rolls back a replacement', async () => {
+    const customerId = randomUUID();
+    await db.insert(customers).values({ id: customerId, tenantId: a.tenantId });
+    const data = { ...a, customerId };
+    const otherActor = {
+      ...data,
+      userId: b.userId,
+      membershipId: viewerMembership,
+    };
+    const commands = restrictionCommands(data);
+    const competing = restrictionCommands(otherActor);
+    const transactions = app.get<TransactionRunner>(TRANSACTION_RUNNER);
+    const restrictions = app.get<CustomerRestrictions>(CUSTOMER_RESTRICTIONS);
+    const context = verifiedTenantContext({
+      tenantId: a.tenantId,
+      actor: { kind: 'member', userId: a.userId, membershipId: a.membershipId },
+    });
+    const rows = () =>
+      db
+        .select()
+        .from(customerRestrictions)
+        .where(eq(customerRestrictions.customerId, customerId));
+
+    await expect(commands.read()).resolves.toBe('NONE');
+    await expect(commands.remove('No restriction')).rejects.toMatchObject({
+      reason: 'no_active_restriction',
+    });
+    await expect(
+      restrictionCommands({ ...b, customerId }).apply(
+        'BLOCKED',
+        'Foreign customer',
+      ),
+    ).rejects.toMatchObject({ reason: 'not_found' });
+    await expect(
+      restrictionCommands({ ...b, customerId }).read(),
+    ).resolves.toBe('NONE');
+
+    let signalEntered!: () => void;
+    const entered = new Promise<void>((resolve) => (signalEntered = resolve));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const first = transactions.runInTenant(a.tenantId, async (scope) => {
+      const applied = await restrictions.applyInScope(
+        scope,
+        context,
+        customerId,
+        {
+          kind: 'BLOCKED',
+          reason: 'First restriction',
+        },
+      );
+      signalEntered();
+      await held;
+      return applied;
+    });
+    await Promise.race([entered, first]);
+    const second = competing.apply('FULL_PREPAYMENT', 'Replacement reason');
+    try {
+      await vi.waitFor(async () => {
+        const waiting = await pool.query(
+          `SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+           AND wait_event_type = 'Lock' AND query ILIKE '%for no key update%'`,
+        );
+        expect(waiting.rowCount).toBe(1);
+      });
+      expect(await rows()).toEqual([]);
+    } finally {
+      release();
+      await Promise.allSettled([first, second]);
+    }
+    const [initial, replacement] = await Promise.all([first, second]);
+    expect(replacement).toMatchObject({
+      kind: 'FULL_PREPAYMENT',
+      reason: 'Replacement reason',
+      appliedByMembershipId: viewerMembership,
+      effectiveTo: null,
+    });
+    const history = await rows();
+    expect(history).toHaveLength(2);
+    expect(history.find(({ id }) => id === initial.id)).toMatchObject({
+      kind: 'BLOCKED',
+      reason: 'First restriction',
+      appliedByMembershipId: a.membershipId,
+      effectiveTo: new Date(replacement.effectiveFrom),
+      removedByMembershipId: viewerMembership,
+      removalReason: 'Replacement reason',
+    });
+
+    const laterFailure = new Error('Caller rejected the transaction');
+    await expect(
+      transactions.runInTenant(a.tenantId, async (scope) => {
+        await restrictions.applyInScope(scope, context, customerId, {
+          kind: 'BLOCKED',
+          reason: 'Rolled-back replacement',
+        });
+        expect(
+          await restrictions.readActiveKind(scope, a.tenantId, customerId),
+        ).toBe('BLOCKED');
+        throw laterFailure;
+      }),
+    ).rejects.toBe(laterFailure);
+    const afterRollback = await rows();
+    expect(afterRollback).toEqual(expect.arrayContaining(history));
+    expect(afterRollback).toHaveLength(history.length);
+    await expect(commands.read()).resolves.toBe('FULL_PREPAYMENT');
+
+    const removed = await commands.remove('Restriction cleared');
+    expect(removed).toMatchObject({
+      id: replacement.id,
+      effectiveTo: expect.any(String),
+      removedByMembershipId: a.membershipId,
+      removalReason: 'Restriction cleared',
+    });
+    await expect(commands.read()).resolves.toBe('NONE');
+  });
+
+  it.each(['manual booking', 'remainder walk-in'])(
+    'enforces customer restrictions with a real session on %s',
+    async (flow) => {
+      const walkIn = flow === 'remainder walk-in';
+      const data = fixture(walkIn ? 'restricted-walk-in' : 'restricted-manual');
+      await seed(data, await hash(password, 12));
+      const session = await login(data.email);
+      const headers = { ...session, Origin: origin };
+      let path = `${base(data.tenantId)}/bookings`;
+      let startAt = at('11:00');
+
+      if (walkIn) {
+        const source = { ...data, bookingId: randomUUID() };
+        const now = Date.now();
+        const sourceStart = new Date(now - 10 * 60_000);
+        const sourceEnd = new Date(now + 90 * 60_000);
+        startAt = new Date(now + 10 * 60_000);
+        await seedBooking(source, sourceStart, sourceEnd);
+        const [calendar] = await db
+          .select({ id: availabilityCalendars.id })
+          .from(availabilityCalendars)
+          .where(eq(availabilityCalendars.tenantId, data.tenantId));
+        await db.insert(availabilityExceptions).values({
+          tenantId: data.tenantId,
+          calendarId: calendar!.id,
+          kind: 'OPENING',
+          startAt: sourceStart,
+          endAt: sourceEnd,
+          createdByMembershipId: data.membershipId,
+        });
+        await api()
+          .post(`${detail(source)}/outcome`)
+          .set(headers)
+          .set('Idempotency-Key', randomUUID())
+          .send({ outcome: 'COMPLETED' })
+          .expect(200);
+        path = `${detail(source)}/remainder-walk-ins`;
+      }
+
+      const submit = (acknowledgeBlockedCustomer?: boolean) =>
+        api()
+          .post(path)
+          .set(headers)
+          .set('Idempotency-Key', randomUUID())
+          .send({
+            customer: { customerId: data.customerId },
+            serviceId: data.serviceId,
+            ...(!walkIn && { resourceId: data.resourceId }),
+            startAt: startAt.toISOString(),
+            acknowledgeBlockedCustomer,
+          });
+      const bookingCount = async () =>
+        (
+          await db
+            .select({ id: bookings.id })
+            .from(bookings)
+            .where(eq(bookings.tenantId, data.tenantId))
+        ).length;
+      const countBefore = await bookingCount();
+      const restrictions = restrictionCommands(data);
+      await restrictions.apply('FULL_PREPAYMENT', 'Requires full prepayment');
+
+      expect((await submit(true).expect(422)).body).toMatchObject({
+        code: 'rule_violation',
+        reason: 'deposit_required',
+      });
+      expect(await bookingCount()).toBe(countBefore);
+      await restrictions.apply('BLOCKED', 'Customer blocked');
+
+      expect((await submit().expect(422)).body).toMatchObject({
+        code: 'rule_violation',
+        reason: 'customer_blocked_requires_acknowledgement',
+      });
+      expect(await bookingCount()).toBe(countBefore);
+      const created = confirmedCrmBookingWithoutDepositSchema.parse(
+        (await submit(true).expect(201)).body,
+      );
+      expect(created).toMatchObject({
+        booking: {
+          customer: { id: data.customerId },
+          startAt: startAt.toISOString(),
+        },
+        blockedException: true,
+        createdByMembershipId: data.membershipId,
+      });
+      expect(await bookingCount()).toBe(countBefore + 1);
+      const [event] = await db
+        .select()
+        .from(bookingEvents)
+        .where(
+          and(
+            eq(bookingEvents.bookingId, created.booking.id),
+            eq(bookingEvents.eventType, 'CREATED'),
+          ),
+        );
+      expect(event).toMatchObject({
+        actorKind: 'MEMBER',
+        actorMembershipId: data.membershipId,
+      });
+    },
+  );
 
   describe('manual CRM booking', () => {
     const path = `${base(a.tenantId)}/bookings`;

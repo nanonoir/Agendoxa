@@ -187,8 +187,15 @@
     {
       "idx": 26,
       "version": "7",
-      "when": 1797033781408,
-      "tag": "0026_policies-manage-permission",
+      "when": 1797033764205,
+      "tag": "0026_customer-restrictions",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797035854164,
+      "tag": "0027_policies-manage-permission",
       "breakpoints": true
     }
   ]

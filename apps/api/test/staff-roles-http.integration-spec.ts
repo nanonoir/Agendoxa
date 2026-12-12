@@ -277,6 +277,8 @@ describe('role administration over HTTP on PostgreSQL (IAM-04)', () => {
       'bookings.record_outcome',
       'bookings.reschedule',
       'catalog.manage',
+      'customers.manage',
+      'customers.restrict',
       'policies.manage',
       'schedule.view',
       'tenant.manage',
