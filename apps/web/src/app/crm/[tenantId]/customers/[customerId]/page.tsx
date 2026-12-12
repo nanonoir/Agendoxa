@@ -44,7 +44,10 @@ type Props = PageProps<"/crm/[tenantId]/customers/[customerId]">;
 
 const panelClass =
   "space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
-const cardClass = "space-y-2 rounded-xl border border-border bg-background p-4";
+// Collapsible blocks (forms, history) separated by dividers inside a panel.
+const detailsClass = "group";
+const summaryClass =
+  "flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold text-foreground [&::-webkit-details-marker]:hidden";
 const buttonLinkClass =
   "press inline-flex min-h-11 items-center justify-center gap-1.5 rounded-[10px] border border-input bg-surface px-4 text-sm font-medium text-foreground hover:border-accent";
 
@@ -123,12 +126,11 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
       status === 401 || status === 403 ? "forbidden" : "unavailable";
   }
 
-  const totalLateChanges =
-    customer.indicators.lateCancellationCount +
-    customer.indicators.lateRescheduleCount;
-
   // Full width from lg (data-crm-wide). The summary column comes first in
   // the DOM, so it reads first on mobile; from lg it sits on the right.
+  // Rule codes (BR-xxx) and membership ids stay out of the visible text, in
+  // title attributes; lists inside a panel use dividers, not nested cards.
+  const restriction = customer.currentRestriction;
   return (
     <div data-crm-wide className="flex flex-col gap-6">
       <Link href={listPath} className={`${buttonLinkClass} self-start`}>
@@ -167,95 +169,71 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
         </div>
         {/* Below sm the restriction box right under the header says it. */}
         <span
-          className={`${restrictionChipBase} ${restrictionChipClass(customer.currentRestriction)} max-sm:hidden`}
+          className={`${restrictionChipBase} ${restrictionChipClass(restriction)} max-sm:hidden`}
         >
-          {customer.currentRestriction
-            ? restrictionLabel(customer.currentRestriction)
-            : "Sin restricción"}
+          {restriction ? restrictionLabel(restriction) : "Sin restricción"}
         </span>
       </div>
 
       <div className="animate-enter grid gap-5 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start">
         <div className="flex flex-col gap-5 lg:col-start-2 lg:row-start-1">
-          {customer.currentRestriction === "BLOCKED" ? (
+          {restriction === "BLOCKED" ? (
             <aside
               role="status"
               aria-label="Advertencia de cliente bloqueado"
+              title="BLOCKED · BR-CLI-09"
               className="space-y-2 rounded-xl border border-status-no-show/35 bg-status-no-show/12 p-4 sm:p-5"
             >
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`${restrictionChipBase} ${restrictionChipClass("BLOCKED")}`}
-                >
-                  BLOCKED · BR-CLI-09
-                </span>
-                <h2 className="text-base font-semibold text-foreground">
-                  Cliente bloqueado para reservas automáticas por WhatsApp
-                </h2>
-              </div>
-              <p className="text-sm text-foreground">
-                Este cliente tiene una restricción <strong>BLOCKED</strong>{" "}
-                activa y no puede crear nuevas reservas por WhatsApp.
-              </p>
+              <h2 className="font-semibold text-foreground">
+                Cliente bloqueado para reservas automáticas por WhatsApp
+              </h2>
               <p className="text-sm text-muted">
                 {permissions.canCreateBooking
-                  ? "Tu rol tiene permiso para crear turnos: si decidís registrar una reserva excepcional desde el CRM (OPE-02), deberás confirmar esta advertencia. Se registrará tu usuario y la excepción sin levantar el bloqueo; siguen aplicando disponibilidad, políticas y pagos requeridos."
-                  : "Solo el personal con permiso para crear turnos puede registrar una reserva excepcional desde el CRM tras confirmar esta advertencia, dejando registro del actor y sin levantar el bloqueo."}
+                  ? "Podés darle un turno excepcional desde el CRM confirmando la advertencia. El bloqueo sigue vigente."
+                  : "Solo quien puede crear turnos puede darle uno excepcional desde el CRM. El bloqueo sigue vigente."}
               </p>
             </aside>
-          ) : null}
-
-          {customer.currentRestriction === "FULL_PREPAYMENT" ? (
+          ) : restriction === "FULL_PREPAYMENT" ? (
             <aside
               role="status"
               aria-label="Restricción de pago total requerido"
-              className="space-y-1 rounded-xl border border-status-hold/35 bg-status-hold/12 p-4 sm:p-5"
+              title="FULL_PREPAYMENT · BR-SEN-04 · BR-CLI-09"
+              className="space-y-2 rounded-xl border border-status-hold/35 bg-status-hold/12 p-4 sm:p-5"
             >
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`${restrictionChipBase} ${restrictionChipClass("FULL_PREPAYMENT")}`}
-                >
-                  FULL_PREPAYMENT · BR-SEN-04
-                </span>
-                <h2 className="text-base font-semibold text-foreground">
-                  Pago total requerido (100%)
-                </h2>
-              </div>
+              <h2 className="font-semibold text-foreground">
+                Pago total requerido (100%)
+              </h2>
               <p className="text-sm text-muted">
-                Esta restricción reemplaza la regla habitual de seña: exige el
-                100% verificado e imputado antes de confirmar, salvo excepción
-                de administración (BR-CLI-09).
+                Exige el 100% verificado antes de confirmar, salvo excepción de
+                administración.
               </p>
             </aside>
-          ) : null}
-
-          {customer.currentRestriction === null ? (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-status-confirmed/35 bg-status-confirmed/12 p-4 text-sm font-semibold text-foreground sm:p-5">
-              <span
-                className={`${restrictionChipBase} ${restrictionChipClass(null)}`}
-              >
-                Sin restricción
-              </span>
+          ) : (
+            <div className="rounded-xl border border-status-confirmed/35 bg-status-confirmed/12 p-4 text-sm font-semibold text-foreground sm:p-5">
               Sin restricción activa
             </div>
-          ) : null}
+          )}
 
           {customer.deletionStatus !== "NONE" ? (
             <div
               role="status"
+              title={
+                customer.deletionStatus === "EXECUTED" ? "BR-DAT-03" : undefined
+              }
               className="rounded-xl border border-border bg-surface px-4 py-3 text-sm text-muted"
             >
               <strong className="text-foreground">
                 {deletionStatusLabel(customer.deletionStatus)}
               </strong>
               {customer.deletionStatus === "REQUESTED" && customer.deletionDueAt
-                ? ` · Fecha límite: ${formatDateTime(customer.deletionDueAt)}. El registro sigue visible hasta resolver reservas y saldos pendientes.`
-                : " · El nombre y el teléfono fueron eliminados manteniendo la integridad histórica (BR-DAT-03)."}
+                ? ` · Fecha límite: ${formatDateTime(customer.deletionDueAt)}.`
+                : " · Se conserva el historial sin nombre ni teléfono."}
             </div>
           ) : null}
 
           <section
             aria-labelledby="customer-indicators-heading"
+            title="BR-CLI-07 · BR-CLI-12"
             className={panelClass}
           >
             <div className="space-y-1">
@@ -266,65 +244,45 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                 Indicadores operativos
               </h2>
               <p className="text-sm text-muted">
-                Indicadores informativos calculados sobre las reservas del
-                solicitante en este negocio. No aplican sanciones automáticas
-                (BR-CLI-07 y BR-CLI-12).
+                Informativos: no aplican sanciones automáticas.
               </p>
             </div>
-
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
-              <div className={cardClass}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-medium text-muted">
-                    Ausencias (NO_SHOW) · BR-CLI-07
-                  </p>
-                  {customer.indicators.problematic ? (
-                    <span className="inline-flex items-center rounded-sm border border-status-no-show/50 bg-status-no-show/10 px-2 py-0.5 text-xs font-semibold text-foreground">
-                      Indicador activo (2+ ausencias)
-                    </span>
-                  ) : null}
+            <dl className="divide-y divide-border text-sm">
+              {[
+                ["Ausencias", customer.indicators.noShowCount],
+                [
+                  "Cancelaciones tardías",
+                  customer.indicators.lateCancellationCount,
+                ],
+                [
+                  "Reprogramaciones tardías",
+                  customer.indicators.lateRescheduleCount,
+                ],
+              ].map(([label, value]) => (
+                <div
+                  key={label}
+                  className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                >
+                  <dt className="text-muted">{label}</dt>
+                  <dd className="font-mono text-2xl leading-none font-medium text-foreground">
+                    {value}
+                  </dd>
                 </div>
-                <p className="font-mono text-3xl leading-tight font-medium text-foreground">
-                  {customer.indicators.noShowCount}
-                </p>
-                <p className="text-xs text-muted">
-                  {customer.indicators.problematic
-                    ? "Superó el umbral de 2 ausencias. Es una señal informativa para el equipo y no restringe al cliente automáticamente."
-                    : "Se marca como indicador interno a partir de 2 ausencias."}
-                </p>
-              </div>
-
-              <div className={cardClass}>
-                <p className="text-xs font-medium text-muted">
-                  Cambios tardíos (separados de ausencias) · BR-CLI-12
-                </p>
-                <p className="font-mono text-3xl leading-tight font-medium text-foreground">
-                  {totalLateChanges}
-                </p>
-                <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-                  <div>
-                    <dt className="inline">Cancelaciones tardías: </dt>
-                    <dd className="inline font-mono font-medium text-foreground">
-                      {customer.indicators.lateCancellationCount}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="inline">Reprogramaciones tardías: </dt>
-                    <dd className="inline font-mono font-medium text-foreground">
-                      {customer.indicators.lateRescheduleCount}
-                    </dd>
-                  </div>
-                </dl>
-                <p className="text-xs text-muted">
-                  Nunca se suman como ausencias ni aplican sanciones
-                  automáticas.
-                </p>
-              </div>
-            </div>
+              ))}
+            </dl>
+            <p className="text-xs text-muted">
+              {customer.indicators.problematic ? (
+                <span className="mr-1.5 inline-flex items-center rounded-full border border-status-no-show/50 bg-status-no-show/10 px-2 py-0.5 font-semibold text-foreground">
+                  2+ ausencias
+                </span>
+              ) : null}
+              Los cambios tardíos no cuentan como ausencias.
+            </p>
           </section>
 
           <section
             aria-labelledby="customer-profile-heading"
+            title="BR-CLI-02"
             className={panelClass}
           >
             <div className="space-y-1">
@@ -335,46 +293,59 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                 Datos del cliente
               </h2>
               <p className="text-sm text-muted">
-                Los datos y preferencias son independientes por negocio
-                (BR-CLI-02). Las preferencias de contacto se muestran solo en
-                modo lectura.
+                Preferencias de contacto de este negocio, solo lectura.
               </p>
             </div>
-
-            <dl className="grid gap-3 text-sm sm:grid-cols-3 lg:grid-cols-1">
-              <div className={cardClass}>
-                <dt className="text-xs text-muted">Recordatorios</dt>
-                <dd className="font-medium text-foreground">
-                  {contactPreferenceLabel(customer.reminderPreference)}
-                </dd>
-              </div>
-              <div className={cardClass}>
-                <dt className="text-xs text-muted">Lista de espera</dt>
-                <dd className="font-medium text-foreground">
-                  {contactPreferenceLabel(customer.waitlistPreference)}
-                </dd>
-              </div>
-              <div className={cardClass}>
-                <dt className="text-xs text-muted">Estado de eliminación</dt>
-                <dd className="font-medium text-foreground">
-                  {deletionStatusLabel(customer.deletionStatus)}
-                </dd>
-              </div>
+            <dl className="divide-y divide-border text-sm">
+              {[
+                [
+                  "Recordatorios",
+                  contactPreferenceLabel(customer.reminderPreference),
+                ],
+                [
+                  "Lista de espera",
+                  contactPreferenceLabel(customer.waitlistPreference),
+                ],
+                [
+                  "Estado de eliminación",
+                  deletionStatusLabel(customer.deletionStatus),
+                ],
+              ].map(([label, value]) => (
+                <div
+                  key={label}
+                  className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                >
+                  <dt className="text-muted">{label}</dt>
+                  <dd className="text-right font-medium text-foreground">
+                    {value}
+                  </dd>
+                </div>
+              ))}
             </dl>
-
             {permissions.canManage ? (
-              <div className="border-t border-border pt-4">
-                <UpdateCustomerForm
-                  initialFullName={customer.fullName}
-                  initialPhone={customer.phone}
-                  action={runCustomerAction.bind(
-                    null,
-                    tenantId,
-                    "updateCustomer",
-                    customer.id,
-                  )}
-                />
-              </div>
+              <details className={detailsClass}>
+                <summary className={summaryClass}>
+                  Editar datos{" "}
+                  <span
+                    aria-hidden="true"
+                    className="text-lg leading-none font-normal text-muted transition-transform group-open:rotate-45"
+                  >
+                    +
+                  </span>
+                </summary>
+                <div className="pt-3">
+                  <UpdateCustomerForm
+                    initialFullName={customer.fullName}
+                    initialPhone={customer.phone}
+                    action={runCustomerAction.bind(
+                      null,
+                      tenantId,
+                      "updateCustomer",
+                      customer.id,
+                    )}
+                  />
+                </div>
+              </details>
             ) : customersMockEnabled() ? (
               <p className="text-xs text-muted">
                 Tu rol no tiene permiso{" "}
@@ -397,15 +368,12 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
               >
                 Historial de reservas
               </h2>
-              <p className="text-sm text-muted">
-                Reservas del cliente en este negocio ordenadas desde la más
-                reciente.
-              </p>
+              <p className="text-sm text-muted">Desde la más reciente.</p>
             </div>
 
             {bookingsError ? (
-              <div role="alert" className={cardClass}>
-                <p className="text-sm text-foreground">
+              <div role="alert" className="space-y-3 text-sm">
+                <p className="text-foreground">
                   {bookingsError === "forbidden"
                     ? "No tenés permiso para ver el historial de reservas."
                     : "No pudimos cargar el historial de reservas en este momento."}
@@ -426,20 +394,20 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                 ) : null}
               </div>
             ) : !bookingsPage || bookingsPage.items.length === 0 ? (
-              <p className="rounded-lg border border-border bg-background p-4 text-sm text-muted">
+              <p className="text-sm text-muted">
                 Este cliente todavía no tiene reservas registradas en este
                 negocio.
               </p>
             ) : (
               <>
-                <ol className="space-y-3">
+                <ol className="divide-y divide-border">
                   {bookingsPage.items.map((booking) => (
                     <li
                       key={booking.id}
-                      className={`space-y-2 rounded-xl border p-4 ${bookingTones[booking.status].card}`}
+                      className="space-y-1.5 py-3 first:pt-0 last:pb-0"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <StatusChip status={booking.status} />
                           <span className="font-semibold text-foreground">
                             {booking.service.name}
@@ -451,21 +419,17 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                           {formatDateTime(booking.startAt)}
                         </span>
                       </div>
-
-                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-                        <span>Profesional: {booking.resource.name}</span>
-                        <span>
-                          Origen: {bookingOriginLabel(booking.origin)}
-                        </span>
-                        <span>Precio: {formatPrice(booking.agreedPrice)}</span>
+                      <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
+                        <span>{booking.resource.name}</span>
+                        <span>{bookingOriginLabel(booking.origin)}</span>
+                        <span>{formatPrice(booking.agreedPrice)}</span>
                         <span>
                           Seña: {depositStateLabel(booking.depositState)}
                         </span>
-                      </div>
-
+                      </p>
                       {booking.attendeeName ? (
                         <p className="text-xs text-muted">
-                          Asistente (reserva para tercero):{" "}
+                          Asiste:{" "}
                           <strong className="text-foreground">
                             {booking.attendeeName}
                           </strong>
@@ -500,6 +464,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
               </>
             )}
           </section>
+
           <section
             aria-labelledby="customer-restrictions-heading"
             className={panelClass}
@@ -509,81 +474,102 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                 id="customer-restrictions-heading"
                 className="text-lg font-semibold"
               >
-                Restricciones e historial
+                Restricciones
               </h2>
               <p className="text-xs text-muted">
                 Estado actual:{" "}
                 <strong className="text-foreground">
-                  {customer.currentRestriction
-                    ? restrictionLabel(customer.currentRestriction)
+                  {restriction
+                    ? restrictionLabel(restriction)
                     : "Sin restricción activa"}
                 </strong>
               </p>
             </div>
 
-            {permissions.canRestrict ? (
-              <div className="grid gap-4 border-b border-border pb-4 xl:grid-cols-2">
-                <div className={cardClass}>
-                  <h3 className="text-sm font-semibold text-foreground">
-                    {customer.currentRestriction
-                      ? "Reemplazar restricción activa"
-                      : "Aplicar restricción"}
-                  </h3>
-                  <ApplyRestrictionForm
-                    currentRestriction={customer.currentRestriction}
-                    action={runCustomerAction.bind(
-                      null,
-                      tenantId,
-                      "applyRestriction",
-                      customer.id,
-                    )}
-                  />
-                </div>
+            <div className="divide-y divide-border border-y border-border">
+              {permissions.canRestrict ? (
+                <>
+                  <details className={detailsClass}>
+                    <summary className={summaryClass}>
+                      {restriction
+                        ? "Reemplazar restricción activa"
+                        : "Aplicar restricción"}
+                      <span
+                        aria-hidden="true"
+                        className="text-lg leading-none font-normal text-muted transition-transform group-open:rotate-45"
+                      >
+                        +
+                      </span>
+                    </summary>
+                    <div className="pb-4">
+                      <ApplyRestrictionForm
+                        currentRestriction={restriction}
+                        action={runCustomerAction.bind(
+                          null,
+                          tenantId,
+                          "applyRestriction",
+                          customer.id,
+                        )}
+                      />
+                    </div>
+                  </details>
+                  {/* Only when there is something to remove. */}
+                  {restriction ? (
+                    <details className={detailsClass}>
+                      <summary className={summaryClass}>
+                        Quitar restricción activa
+                        <span
+                          aria-hidden="true"
+                          className="text-lg leading-none font-normal text-muted transition-transform group-open:rotate-45"
+                        >
+                          +
+                        </span>
+                      </summary>
+                      <div className="pb-4">
+                        <RemoveRestrictionForm
+                          action={runCustomerAction.bind(
+                            null,
+                            tenantId,
+                            "removeRestriction",
+                            customer.id,
+                          )}
+                        />
+                      </div>
+                    </details>
+                  ) : null}
+                </>
+              ) : null}
 
-                <div className={cardClass}>
-                  <h3 className="text-sm font-semibold text-foreground">
-                    Quitar restricción activa
-                  </h3>
-                  {customer.currentRestriction ? (
-                    <RemoveRestrictionForm
-                      action={runCustomerAction.bind(
-                        null,
-                        tenantId,
-                        "removeRestriction",
-                        customer.id,
-                      )}
-                    />
-                  ) : (
-                    <p className="text-sm text-muted">
-                      Este cliente no tiene ninguna restricción activa para
-                      quitar.
-                    </p>
-                  )}
-                </div>
-              </div>
-            ) : customersMockEnabled() ? (
-              <p className="text-xs text-muted">
-                Tu rol no tiene permiso{" "}
-                <code className="font-mono">customers.restrict</code> para
-                aplicar o quitar restricciones.
-              </p>
-            ) : null}
-
-            <div className="space-y-3">
-              <h3 className="text-sm font-semibold text-foreground">
-                Historial de restricciones (más reciente primero)
-              </h3>
-              {restrictions.items.length === 0 ? (
-                <p className="rounded-lg border border-border bg-background p-4 text-sm text-muted">
-                  Este cliente no tiene restricciones registradas en su
-                  historial.
-                </p>
-              ) : (
-                <ol className="space-y-3">
-                  {restrictions.items.map((item) => {
-                    const isActive = item.effectiveTo === null;
-                    return (
-                      <li key={item.id} className={cardClass}>
+              <details className={detailsClass}>
+                <summary className={summaryClass}>
+                  Historial de restricciones ({restrictions.items.length})
+                  <span
+                    aria-hidden="true"
+                    className="text-lg leading-none font-normal text-muted transition-transform group-open:rotate-45"
+                  >
+                    +
+                  </span>
+                </summary>
+                {restrictions.items.length === 0 ? (
+                  <p className="pb-4 text-sm text-muted">
+                    Este cliente no tiene restricciones registradas en su
+                    historial.
+                  </p>
+                ) : (
+                  <ol className="divide-y divide-border pb-1">
+                    {restrictions.items.map((item) => (
+                      <li
+                        key={item.id}
+                        title={[
+                          `Aplicada por membresía ${item.appliedByMembershipId}`,
+                          item.removedByMembershipId
+                            ? `Retirada por membresía ${item.removedByMembershipId}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        className="space-y-1.5 py-3"
+                      >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
                             <span
@@ -591,53 +577,44 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                             >
                               {restrictionLabel(item.kind)}
                             </span>
-                            <span className="rounded-full border border-border bg-surface px-2 py-0.5 text-xs text-muted">
-                              {isActive ? "Activa" : "Finalizada"}
+                            <span className="text-xs text-muted">
+                              {item.effectiveTo === null
+                                ? "Activa"
+                                : "Finalizada"}
                             </span>
                           </div>
                           <span className="font-mono text-xs text-muted">
-                            Desde {formatDateTime(item.effectiveFrom)}
+                            {formatDateTime(item.effectiveFrom)}
+                            {item.effectiveTo
+                              ? ` – ${formatDateTime(item.effectiveTo)}`
+                              : ""}
                           </span>
                         </div>
-
                         <p className="text-sm text-foreground">
                           <span className="text-muted">Motivo: </span>
                           {item.reason}
                         </p>
-                        <p className="font-mono text-xs text-muted">
-                          Aplicada por membresía {item.appliedByMembershipId}
-                        </p>
-
-                        {item.effectiveTo ? (
-                          <div className="border-t border-border pt-2 text-xs text-muted">
-                            <p>
-                              Finalizada:{" "}
-                              <span className="font-mono">
-                                {formatDateTime(item.effectiveTo)}
-                              </span>
-                            </p>
-                            {item.removalReason ? (
-                              <p className="text-foreground">
-                                <span className="text-muted">
-                                  Motivo de retiro:{" "}
-                                </span>
-                                {item.removalReason}
-                              </p>
-                            ) : null}
-                            {item.removedByMembershipId ? (
-                              <p className="font-mono">
-                                Retirada por membresía{" "}
-                                {item.removedByMembershipId}
-                              </p>
-                            ) : null}
-                          </div>
+                        {item.removalReason ? (
+                          <p className="text-sm text-foreground">
+                            <span className="text-muted">
+                              Motivo de retiro:{" "}
+                            </span>
+                            {item.removalReason}
+                          </p>
                         ) : null}
                       </li>
-                    );
-                  })}
-                </ol>
-              )}
+                    ))}
+                  </ol>
+                )}
+              </details>
             </div>
+            {!permissions.canRestrict && customersMockEnabled() ? (
+              <p className="text-xs text-muted">
+                Tu rol no tiene permiso{" "}
+                <code className="font-mono">customers.restrict</code> para
+                aplicar o quitar restricciones.
+              </p>
+            ) : null}
           </section>
         </div>
       </div>

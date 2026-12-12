@@ -302,10 +302,16 @@ export function ApplyRestrictionForm({
         ) : null}
       </div>
 
-      <p className="rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted">
+      {/* Rule codes stay in the title, out of the visible text. */}
+      <p
+        title={
+          selectedKind === "BLOCKED" ? "BR-CLI-09" : "BR-SEN-04 · BR-CLI-09"
+        }
+        className="text-xs text-muted"
+      >
         {selectedKind === "BLOCKED"
-          ? "BR-CLI-09: impide nuevas reservas por WhatsApp. El personal con permiso de alta podrá crear una reserva excepcional en el CRM tras ver la advertencia, sin levantar el bloqueo."
-          : "BR-SEN-04 / BR-CLI-09: exige el 100% verificado e imputado en lugar de la regla habitual de seña, salvo excepción de administración."}
+          ? "Impide nuevas reservas por WhatsApp; desde el CRM se puede dar un turno excepcional tras la advertencia."
+          : "Exige el 100% verificado en lugar de la seña habitual, salvo excepción de administración."}
         {currentRestriction
           ? " Aplicar esta restricción cerrará la restricción activa actual en el historial."
           : ""}
