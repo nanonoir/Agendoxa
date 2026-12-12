@@ -28,7 +28,9 @@ export class DrizzleBookingCancellationRepository implements BookingCancellation
         agreedPrice: bookings.agreedPrice,
         depositException: bookings.depositException,
         status: bookings.status,
+        origin: bookings.origin,
         holdExpiresAt: bookings.holdExpiresAt,
+        holdReleaseDueAt: bookings.holdReleaseDueAt,
         requiredDeposit: bookings.requiredDeposit,
         noticeMinutes: bookings.noticeSnapshot,
         depositRefundPolicy: bookings.depositRefundPolicySnapshot,
@@ -56,6 +58,26 @@ export class DrizzleBookingCancellationRepository implements BookingCancellation
       .limit(1)
       .for('update');
     return { ...booking, claim: claim ?? null };
+  }
+
+  async transitionHold(
+    scope: TransactionScope,
+    input: { tenantId: string; bookingId: string; claimId: string; now: Date; status: 'CONFIRMED' | 'EXPIRED' },
+  ) {
+    const { tenantId, bookingId, claimId, now, status } = input;
+    const tx = tenantTransactionOf(scope, tenantId);
+    if (status === 'EXPIRED') {
+      await closeBookingClaim(tx, tenantId, bookingId, claimId, now, 'HOLD_EXPIRED');
+    }
+    const [updated] = await tx.update(bookings)
+      .set({ status, updatedAt: now })
+      .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bookingId), eq(bookings.status, 'HOLD')))
+      .returning({ id: bookings.id });
+    if (!updated) throw new Error('HOLD transition requires the locked HOLD');
+    await tx.insert(bookingEvents).values({
+      tenantId, bookingId, eventType: status, fromStatus: 'HOLD', toStatus: status,
+      actorKind: status === 'CONFIRMED' ? 'CUSTOMER' : 'SYSTEM', occurredAt: now,
+    });
   }
 
   async cancel(scope: TransactionScope, input: CancelBookingWrite) {

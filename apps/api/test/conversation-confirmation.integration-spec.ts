@@ -16,6 +16,17 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
+  bookingEvents,
+  bookingOperationResults,
+  bookingPolicies,
+  customerRestrictions,
+  roles,
+  tenantMemberships,
+  users,
+  bookings,
+  resources,
+  services,
+  slotClaims,
   channelConnections,
   channelExternalIdentities,
   conversationAdmissions,
@@ -31,7 +42,7 @@ import {
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DrizzleChannelConnectionRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-channel-connection.repository.js';
 import { DrizzleConfirmationEvidence } from '../src/modules/messaging/adapters/out/persistence/drizzle-confirmation-evidence.js';
 import { DrizzleConversationAdmissionRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-conversation-admission.repository.js';
@@ -50,6 +61,25 @@ import type { ConversationAdmissionRequest } from '../src/modules/messaging/cont
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
 import { DrizzleTransactionRunner } from '../src/platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../src/platform/transactions/transaction-runner.js';
+
+import { DrizzleBookingCancellationRepository } from '../src/modules/bookings/adapters/out/persistence/drizzle-booking-cancellation-repository.js';
+import { DrizzleBookingOperationStore } from '../src/modules/bookings/adapters/out/persistence/drizzle-booking-operation-store.js';
+import { DrizzleBookingReadRepository } from '../src/modules/bookings/adapters/out/persistence/drizzle-booking-read-repository.js';
+import { DrizzleBookingPolicyRepository } from '../src/modules/catalog/adapters/out/persistence/drizzle-booking-policy-repository.js';
+import { ReadEffectiveBookingPolicy } from '../src/modules/catalog/application/use-cases/read-effective-booking-policy.js';
+import { DrizzleCustomerRestrictions } from '../src/modules/customers/adapters/out/persistence/drizzle-customer-restrictions.js';
+import {
+  HoldLifecycle,
+  holdTermsFingerprint,
+} from '../src/workflows/application/use-cases/hold-lifecycle.js';
+import { createScheduledAction } from '../src/platform/jobs/index.js';
+import { migrateJobsSchema } from '../src/platform/jobs/pg-boss-bootstrap.js';
+import {
+  createRuntimePgBoss,
+  readPgBossRuntimeConfig,
+} from '../src/platform/jobs/pg-boss-config.js';
+import { PgBossSchedulerAdapter } from '../src/platform/jobs/pg-boss-scheduler.adapter.js';
+import { PgBossWorkerService } from '../src/platform/jobs/pg-boss-worker.service.js';
 
 const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
@@ -915,4 +945,499 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
       rmSync(folder, { recursive: true, force: true });
     }
   }, 30_000);
+  async function holdFixture(startAt = new Date(Date.now() + 3_600_000)) {
+    const ids = await seed();
+    const { tenantId, requesterId } = ids;
+    const [serviceId, resourceId, bookingId] = Array.from({ length: 3 }, () =>
+      randomUUID(),
+    );
+    const endAt = new Date(startAt.getTime() + 1_800_000);
+    const holdExpiresAt = new Date(Date.now() + 600_000);
+    const dueAt = new Date(holdExpiresAt.getTime() + 15_000);
+    await database.db.insert(services).values({
+      id: serviceId,
+      tenantId,
+      name: 'Service',
+      price: '10.00',
+      duration: 30,
+    });
+    await database.db
+      .insert(resources)
+      .values({ id: resourceId, tenantId, name: 'Room', kind: 'PROFESSIONAL' });
+    await database.db.insert(bookings).values({
+      id: bookingId,
+      tenantId,
+      customerId: requesterId,
+      serviceId,
+      status: 'HOLD',
+      origin: 'WHATSAPP',
+      agreedPrice: '10.00',
+      requiredDeposit: '0.00',
+      noticeSnapshot: 0,
+      collectionModeSnapshot: 'ALL_PROFESSIONAL',
+      holdExpiresAt,
+      holdReleaseDueAt: dueAt,
+    });
+    await database.db
+      .insert(slotClaims)
+      .values({ tenantId, bookingId, resourceId, startAt, endAt });
+    const asked = await present(ids, 'confirmHoldWithoutDeposit', {
+      action: { command: 'confirmHoldWithoutDeposit', bookingId },
+      expiresAt: holdExpiresAt,
+      termsFingerprint: holdTermsFingerprint(
+        bookingId,
+        startAt,
+        endAt,
+        '10.00',
+        holdExpiresAt,
+      ),
+    });
+    const reply = await answer(
+      ids,
+      asked.input,
+      'sí, confirmo',
+      asked.providerMessageId,
+    );
+    const context = {
+      customer: reply,
+      batchId: reply.batchId,
+      requestId: randomUUID(),
+      scope: { kind: 'GENERAL' },
+    } as const;
+    const input = { bookingId, confirmationId: asked.input.confirmationId };
+    const identity = {
+      operationId: reply.operationId,
+      inputFingerprint: reply.inputFingerprint,
+    };
+    const job = createScheduledAction({
+      tenantId,
+      kind: 'booking.hold-expiry.v1',
+      targetId: bookingId,
+      generation: holdExpiresAt.toISOString(),
+      dueAt: dueAt.toISOString(),
+    });
+    const repo = new DrizzleBookingCancellationRepository(database);
+    const store = new DrizzleBookingOperationStore();
+    const restrictions = new DrizzleCustomerRestrictions();
+    const policy = new ReadEffectiveBookingPolicy(
+      new DrizzleBookingPolicyRepository(),
+      { check: async () => 'compatible' },
+    );
+    const make = (now: Date) =>
+      new HoldLifecycle(
+        transactions,
+        admissions,
+        store,
+        repo,
+        restrictions,
+        policy,
+        () => now,
+      );
+    const confirm = make(new Date());
+    const expiry = make(dueAt);
+    const rows = async () => ({
+      booking: (
+        await database.db
+          .select()
+          .from(bookings)
+          .where(eq(bookings.id, bookingId))
+      )[0],
+      claim: (
+        await database.db
+          .select()
+          .from(slotClaims)
+          .where(eq(slotClaims.bookingId, bookingId))
+      )[0],
+      events: await database.db
+        .select()
+        .from(bookingEvents)
+        .where(eq(bookingEvents.bookingId, bookingId)),
+    });
+    return {
+      ids,
+      asked,
+      context,
+      input,
+      identity,
+      job,
+      dueAt,
+      holdExpiresAt,
+      repo,
+      store,
+      make,
+      confirm,
+      expiry,
+      rows,
+    };
+  }
+
+  it.each(['confirmation', 'expiry'] as const)(
+    'serializes a HOLD race with %s first',
+    async (first) => {
+      const f = await holdFixture();
+      const entered = gate();
+      const release = gate();
+      const lock = f.repo.lock.bind(f.repo);
+      const block = vi
+        .spyOn(f.repo, 'lock')
+        .mockImplementationOnce(async (...args) => {
+          const target = await lock(...args);
+          entered.open();
+          await release.opened;
+          return target;
+        });
+      const confirm = () =>
+        f.confirm.confirmHoldWithoutDeposit(f.context, f.input, f.identity);
+      const expire = () => f.expiry.expire(f.job);
+      const firstWork = first === 'confirmation' ? confirm() : expire();
+      await entered.opened;
+      const secondWork = first === 'confirmation' ? expire() : confirm();
+      release.open();
+      try {
+        const outcomes = await Promise.all([firstWork, secondWork]);
+        expect(outcomes[first === 'confirmation' ? 0 : 1]).toMatchObject(
+          first === 'confirmation'
+            ? { kind: 'ok' }
+            : { kind: 'refused', error: { reason: 'state_changed' } },
+        );
+      } finally {
+        block.mockRestore();
+      }
+      const expected = first === 'confirmation' ? 'CONFIRMED' : 'EXPIRED';
+      await expect(f.rows()).resolves.toMatchObject({
+        booking: { status: expected },
+        claim: { status: expected === 'EXPIRED' ? 'CLOSED' : 'ACTIVE' },
+        events: [{ toStatus: expected }],
+      });
+      expect(
+        await new DrizzleBookingReadRepository(database).countNoShows(
+          f.ids.tenantId,
+          f.ids.requesterId,
+        ),
+      ).toBe(0);
+      const notices = await run(f.ids.tenantId, (scope) =>
+        f.store.listPending(scope, { tenantId: f.ids.tenantId }),
+      );
+      expect(
+        notices.map(({ operation, operationId }) => ({
+          operation,
+          operationId,
+        })),
+      ).toEqual(
+        expected === 'CONFIRMED'
+          ? [{ operation: 'CREATE', operationId: f.identity.operationId }]
+          : [],
+      );
+    },
+  );
+
+  it('rejects fresh confirmation during takeover and recovers a committed result during takeover', async () => {
+    const refused = await holdFixture();
+    await takeover(refused.ids);
+    await expect(
+      refused.confirm.confirmHoldWithoutDeposit(
+        refused.context,
+        refused.input,
+        refused.identity,
+      ),
+    ).resolves.toMatchObject({
+      kind: 'refused',
+      error: { reason: 'takeover_active' },
+    });
+    await expect(refused.rows()).resolves.toMatchObject({
+      booking: { status: 'HOLD' },
+      events: [],
+    });
+
+    const f = await holdFixture();
+    const result = await f.confirm.confirmHoldWithoutDeposit(
+      f.context,
+      f.input,
+      f.identity,
+    );
+    expect(result).toEqual({
+      kind: 'ok',
+      value: { bookingId: f.input.bookingId, status: 'CONFIRMED' },
+    });
+    await takeover(f.ids);
+    await expect(
+      f.confirm.lookup(
+        f.context,
+        'confirmHoldWithoutDeposit',
+        f.identity.operationId,
+      ),
+    ).resolves.toMatchObject({ kind: 'recorded', result });
+    await expect(
+      f.confirm.reconcile(
+        f.context,
+        'confirmHoldWithoutDeposit',
+        f.identity.operationId,
+        f.identity.inputFingerprint,
+      ),
+    ).resolves.toEqual({ kind: 'resolved', result });
+    await expect(
+      f.confirm.reconcile(
+        f.context,
+        'confirmHoldWithoutDeposit',
+        f.identity.operationId,
+        'b'.repeat(64),
+      ),
+    ).resolves.toEqual({ kind: 'unresolved' });
+    await expect(
+      f.confirm.lookup(f.context, 'createHold', f.identity.operationId),
+    ).resolves.toEqual({ kind: 'operation_id_conflict' });
+  });
+
+  it.each(['hold deadline', 'slot start'])(
+    'rejects a confirmation at the %s',
+    async (boundary) => {
+      const startAt = new Date(Date.now() + 60_000);
+      const f = await holdFixture(startAt);
+      const clock = boundary === 'slot start' ? startAt : f.holdExpiresAt;
+      await expect(
+        f.make(clock).confirmHoldWithoutDeposit(f.context, f.input, f.identity),
+      ).resolves.toMatchObject({
+        kind: 'refused',
+        error: { reason: 'state_changed' },
+      });
+      await expect(f.rows()).resolves.toMatchObject({
+        booking: { status: 'HOLD' },
+        claim: { status: 'ACTIVE' },
+        events: [],
+      });
+    },
+  );
+
+  it('applies a changed deposit policy while keeping the original release', async () => {
+    const f = await holdFixture();
+    await database.db.insert(bookingPolicies).values({
+      tenantId: f.ids.tenantId,
+      scope: 'TENANT',
+      depositMode: 'FIXED',
+      depositValue: '5.00',
+    });
+    await expect(
+      f.confirm.confirmHoldWithoutDeposit(f.context, f.input, f.identity),
+    ).resolves.toMatchObject({
+      kind: 'refused',
+      error: { reason: 'deposit_required' },
+    });
+    await expect(f.rows()).resolves.toMatchObject({
+      booking: { status: 'HOLD', holdReleaseDueAt: f.dueAt },
+      claim: { status: 'ACTIVE' },
+      events: [],
+    });
+    await f.expiry.expire(f.job);
+    await expect(f.rows()).resolves.toMatchObject({
+      booking: { status: 'EXPIRED' },
+      claim: { status: 'CLOSED' },
+    });
+  });
+
+  it.each([
+    ['BLOCKED', 'requester_not_eligible'],
+    ['FULL_PREPAYMENT', 'deposit_required'],
+  ] as const)(
+    'reads the current customer restriction %s and returns a safe refusal',
+    async (kind, reason) => {
+      const f = await holdFixture();
+      const { tenantId, requesterId } = f.ids;
+      const [user] = await database.db
+        .insert(users)
+        .values({
+          email: 'member-' + tenantId + '@example.test',
+          fullName: 'CRM Staff',
+        })
+        .returning();
+      const [role] = await database.db
+        .insert(roles)
+        .values({ tenantId, name: 'Staff' })
+        .returning();
+      const [membership] = await database.db
+        .insert(tenantMemberships)
+        .values({ tenantId, userId: user.id, roleId: role.id })
+        .returning();
+      await database.db.insert(customerRestrictions).values({
+        tenantId,
+        customerId: requesterId,
+        kind,
+        reason: 'Private note',
+        appliedByMembershipId: membership.id,
+      });
+      const result = await f.confirm.confirmHoldWithoutDeposit(
+        f.context,
+        f.input,
+        f.identity,
+      );
+      expect(result).toEqual({
+        kind: 'refused',
+        error: {
+          code: 'rule_violation',
+          reason,
+          requestId: f.context.requestId,
+        },
+      });
+      await expect(f.rows()).resolves.toMatchObject({
+        booking: { status: 'HOLD' },
+        events: [],
+      });
+    },
+  );
+
+  it('retries the durable expiry on a new worker without another release', async () => {
+    const f = await holdFixture();
+    const deadline = new Date(Date.now() - 15_000);
+    const dueAt = new Date(deadline.getTime() + 15_000);
+    const job = createScheduledAction({
+      tenantId: f.ids.tenantId,
+      kind: 'booking.hold-expiry.v1',
+      targetId: f.input.bookingId,
+      generation: deadline.toISOString(),
+      dueAt: dueAt.toISOString(),
+    });
+    await database.db
+      .update(bookings)
+      .set({ holdExpiresAt: deadline, holdReleaseDueAt: dueAt })
+      .where(eq(bookings.id, f.input.bookingId));
+    await f.expiry.expire(f.job); // Stale generation.
+    await expect(f.rows()).resolves.toMatchObject({
+      booking: { status: 'HOLD' },
+      claim: { status: 'ACTIVE' },
+    });
+    const url = urlFor(databaseName);
+    const config = readPgBossRuntimeConfig({
+      JOBS_ENABLED: 'true',
+      PGBOSS_POLLING_INTERVAL_SECONDS: '0.5',
+    });
+    await migrateJobsSchema(url, config.schema);
+    const firstBoss = createRuntimePgBoss(url, config);
+    const secondBoss = createRuntimePgBoss(url, config);
+    const first = new PgBossWorkerService(firstBoss, config, {
+      queues: [job.kind],
+    });
+    const second = new PgBossWorkerService(secondBoss, config, {
+      queues: [job.kind],
+    });
+    const retry = {
+      retryLimit: 3,
+      retryDelaySeconds: 2,
+      retryBackoff: false,
+      retryDelayMaxSeconds: 0,
+    };
+    const handledAgain = gate();
+    first.registerHandler(
+      job.kind,
+      async (action) => {
+        await f.expiry.expire(action);
+        throw new Error(
+          'simulate loss of acknowledgement after release committed',
+        );
+      },
+      retry,
+    );
+    second.registerHandler(
+      job.kind,
+      async (action) => {
+        await f.expiry.expire(action);
+        handledAgain.open();
+      },
+      retry,
+    );
+    try {
+      await first.start();
+      const scheduler = new PgBossSchedulerAdapter(firstBoss, config.schema);
+      const enqueue = await run(f.ids.tenantId, (scope) =>
+        scheduler.enqueue(scope, job),
+      );
+      expect(enqueue.kind).toBe('scheduled');
+      if (enqueue.kind !== 'scheduled')
+        throw new Error('Expected scheduled expiry');
+      await vi.waitFor(
+        async () => {
+          const { rows } = await database.pool.query(
+            'select state from pgboss.job where id = $1',
+            [enqueue.jobId],
+          );
+          expect(rows).toEqual([{ state: 'retry' }]);
+        },
+        { timeout: 8_000 },
+      );
+      await first.stop();
+      await second.start();
+      await Promise.race([
+        handledAgain.opened,
+        delay(8_000, undefined, { ref: false }).then(() => {
+          throw new Error('Restart did not deliver expiry');
+        }),
+      ]);
+      await expect(f.rows()).resolves.toMatchObject({
+        booking: { status: 'EXPIRED' },
+        claim: { status: 'CLOSED' },
+        events: [{ toStatus: 'EXPIRED' }],
+      });
+    } finally {
+      await first.stop();
+      await second.stop();
+    }
+  }, 25_000);
+
+  it('rolls back the expiry and claim release together, then releases on retry', async () => {
+    const f = await holdFixture();
+    const transition = f.repo.transitionHold.bind(f.repo);
+    const failure = new Error('after updating the HOLD and claim');
+    const fail = vi
+      .spyOn(f.repo, 'transitionHold')
+      .mockImplementationOnce(async (...args) => {
+        await transition(...args);
+        throw failure;
+      });
+    try {
+      await expect(f.expiry.expire(f.job)).rejects.toBe(failure);
+    } finally {
+      fail.mockRestore();
+    }
+    await expect(f.rows()).resolves.toMatchObject({
+      booking: { status: 'HOLD' },
+      claim: { status: 'ACTIVE' },
+      events: [],
+    });
+    await f.expiry.expire(f.job);
+    await expect(f.rows()).resolves.toMatchObject({
+      booking: { status: 'EXPIRED' },
+      claim: { status: 'CLOSED' },
+      events: [{ toStatus: 'EXPIRED' }],
+    });
+  });
+
+  it('rolls back proof, transition, result and notice when the confirmation fails after recording', async () => {
+    const f = await holdFixture();
+    const record = f.store.recordAdmitted.bind(f.store);
+    const failure = new Error('after recording');
+    const fail = vi
+      .spyOn(f.store, 'recordAdmitted')
+      .mockImplementationOnce(async (...args) => {
+        await record(...args);
+        throw failure;
+      });
+    try {
+      await expect(
+        f.confirm.confirmHoldWithoutDeposit(f.context, f.input, f.identity),
+      ).rejects.toBe(failure);
+    } finally {
+      fail.mockRestore();
+    }
+    await expect(f.rows()).resolves.toMatchObject({
+      booking: { status: 'HOLD' },
+      claim: { status: 'ACTIVE' },
+      events: [],
+    });
+    expect(
+      await database.db
+        .select()
+        .from(bookingOperationResults)
+        .where(eq(bookingOperationResults.tenantId, f.ids.tenantId)),
+    ).toEqual([]);
+    expect(await admitted(f.ids)).toEqual([]);
+    expect((await confirmation(f.asked.input)).consumedOperationId).toBeNull();
+  });
 });
