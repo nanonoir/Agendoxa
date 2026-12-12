@@ -116,8 +116,8 @@ Treat shared HTTP and in-process contracts, catalog composition and migration or
 - [x] Publish the T-6 contracts, shared fixtures and CFG-04 mock alignment in [#192](https://github.com/nanonoir/Agendoxa/pull/192).
 - [ ] Coordinate live CFG-04 integration with Nuria.
 - [x] Implement the scoped reader and connect it to CRM booking creation for draft review.
-- [ ] Land the TD-03 constraint from [#203](https://github.com/nanonoir/Agendoxa/pull/203) after migration coordination.
-- [ ] Deliver the administrative operations and verify real IAM and booking consumers.
+- [x] Land the TD-03 constraint in `0008_booking-policy-deposit-rule`.
+- [x] Implement policy administration and assignment settings with real IAM, PLT-01 and the live CFG-04 client.
 
 ## Validation
 
@@ -126,6 +126,8 @@ The planning stage verified UTF-8/LF, relative links and anchors, repository com
 PR 1 passed shared lint, typecheck and build, API lint and typecheck, and 519 API unit tests. The CFG-04 mock test passed after the shared build. Zod and OpenAPI agreed on all 12 fixture entries and 47 total checks (27 accepted and 20 rejected). Redocly 2.78.0 reported zero errors and the existing info-license warning. Scoped Prettier and git diff --check passed. PostgreSQL, live HTTP and browser integration belong to the subsequent cuts.
 
 PR 2 passed shared, database and API lint, typecheck and build, plus 575 API unit tests, 16 HTTP E2E tests, 97 database tests and 123 API PostgreSQL integration tests in isolated Compose. PostgreSQL verified stored fixed and percentage refusals, exact lead time, the requester cap and both lock orders between a policy edit and booking creation. It also checked invalid tenant scopes and preservation of the winning booking's snapshots. Scoped Prettier included the outbound persistence adapters. Live HTTP authorization and CFG-04 integration are pending.
+
+The private HTTP integration covers delegation, session, Origin and CSRF, replay, cross-tenant targets, restoring inheritance and preserving the rotation cursor. It also verifies that a saved lead time filters free slots and rejects early bookings, and that a saved deposit requirement refuses CRM creation until a compatible override disables it. Chromium against the real API and isolated PostgreSQL verified base and service edits, effective sources, assignment changes and read-only access. Migration `0026` was applied over `0025` with existing policy rows.
 
 | Cut | Checks planned |
 | --- | --- |
@@ -136,4 +138,4 @@ PR 2 passed shared, database and API lint, typecheck and build, plus 575 API uni
 
 ## Final implementation outcome
 
-The first cut delivers contracts and fixtures for CFG-04. The second cut adds the effective reader and its internal CRM booking consumer. Administrative writes, assignment settings, TD-03 rollout and live integrations remain open. Record the final behavior and evidence before moving this plan to `completed/`.
+CFG-04 uses the private API for policy configuration, effective previews and the resource assignment mode. Reads require `schedule.view`. Writes require the delegable `policies.manage` permission, added by `0026_policies-manage-permission`, and run under the tenant guard with PLT-01 replay. A mode change preserves the rotation cursor. The no-deposit booking path and free-slot search use the same stored policy resolver as the preview. CFG-04 retains the development mock and displays deposit and refund terms as read-only. Team review and coordination with CFG-04 are pending.

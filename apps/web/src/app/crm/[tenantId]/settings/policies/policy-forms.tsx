@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useRef, useState } from "react";
 import {
   assignmentModes,
   maxPolicyNumber,
@@ -26,6 +26,27 @@ function Result({ result }: { result: PolicyResult | null }) {
   );
 }
 
+function usePolicyAction(action: PolicyAction) {
+  const attempt = useRef<{ signature: string; key: string } | null>(null);
+  return useActionState<PolicyResult | null, FormData>(
+    async (previous, form) => {
+      const signature = JSON.stringify(
+        [...form.entries()].filter(([name]) => !name.startsWith("$ACTION_")),
+      );
+      const key =
+        attempt.current?.signature === signature
+          ? attempt.current.key
+          : crypto.randomUUID();
+      attempt.current = { signature, key };
+      form.set("requestKey", key);
+      const result = await action(previous, form);
+      if (!result.retry) attempt.current = null;
+      return result;
+    },
+    null,
+  );
+}
+
 export function PolicyForm({
   action,
   fields,
@@ -35,14 +56,18 @@ export function PolicyForm({
   fields: PolicyFields;
   keys: readonly NumericPolicyField[];
 }) {
-  const [result, submit, pending] = useActionState(action, null);
+  const [result, submit, pending] = usePolicyAction(action);
   const [draft, setDraft] = useState<
     Partial<Record<NumericPolicyField, string>>
   >(() =>
     Object.fromEntries(keys.map((key) => [key, fields[key]?.toString() ?? ""])),
   );
   return (
-    <form action={submit} className="space-y-3">
+    <form
+      action={submit}
+      onReset={(event) => event.preventDefault()}
+      className="space-y-3"
+    >
       <fieldset disabled={pending} className="grid gap-3 sm:grid-cols-2">
         {keys.map((key) => (
           <label key={key} className="grid min-w-0 content-start gap-1 text-sm">
@@ -77,10 +102,14 @@ export function AssignmentForm({
   mode: AssignmentMode;
   action: PolicyAction;
 }) {
-  const [result, submit, pending] = useActionState(action, null);
+  const [result, submit, pending] = usePolicyAction(action);
   const [draft, setDraft] = useState<string>(mode);
   return (
-    <form action={submit} className="space-y-3">
+    <form
+      action={submit}
+      onReset={(event) => event.preventDefault()}
+      className="space-y-3"
+    >
       <label className="grid gap-1 text-sm">
         Modo de asignación de recurso
         <select
