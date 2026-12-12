@@ -633,6 +633,64 @@ describe('private CRM routes through the runtime composition', () => {
     }
   });
 
+  it('offers a slot across midnight only when both local days are requested', async () => {
+    const local = fixture('crm-slots-midnight');
+    const { tenantId, resourceId, serviceId } = local;
+    await seed(local, await hash(password, 12));
+    await db
+      .update(tenants)
+      .set({ timezone: 'Asia/Tokyo' })
+      .where(eq(tenants.id, tenantId));
+
+    const firstDate = at('00:00');
+    const secondDate = new Date(firstDate.getTime());
+    secondDate.setUTCDate(secondDate.getUTCDate() + 1);
+    const secondDay = secondDate.toISOString().slice(0, 10);
+    const calendarId = randomUUID();
+    await db
+      .insert(availabilityCalendars)
+      .values({ id: calendarId, tenantId, scope: 'RESOURCE', resourceId });
+    await db.insert(availabilityRules).values([
+      {
+        tenantId,
+        calendarId,
+        weekday: firstDate.getUTCDay(),
+        startTime: '23:30',
+        endTime: '24:00',
+      },
+      {
+        tenantId,
+        calendarId,
+        weekday: secondDate.getUTCDay(),
+        startTime: '00:00',
+        endTime: '00:15',
+      },
+    ]);
+
+    const session = await login(local.email);
+    const slots = async (to: string) => {
+      const response = await api()
+        .get(base(tenantId) + '/free-slots')
+        .query({ from: tomorrow, to, serviceId, resourceId })
+        .set('Cookie', session.Cookie)
+        .expect(200);
+      return freeSlotListSchema.parse(response.body).items;
+    };
+    const endsAtMidnight = {
+      resourceId,
+      startAt: new Date(`${tomorrow}T23:30:00+09:00`).toISOString(),
+      endAt: new Date(`${secondDay}T00:00:00+09:00`).toISOString(),
+    };
+    const crossesMidnight = {
+      resourceId,
+      startAt: new Date(`${tomorrow}T23:45:00+09:00`).toISOString(),
+      endAt: new Date(`${secondDay}T00:15:00+09:00`).toISOString(),
+    };
+
+    expect(await slots(secondDay)).toEqual([endsAtMidnight, crossesMidnight]);
+    expect(await slots(tomorrow)).toEqual([endsAtMidnight]);
+  });
+
   it('reflects CRM calendar edits in free slots and preserves attributed history', async () => {
     const data = calendarBusiness;
     const tenant = base(data.tenantId);
