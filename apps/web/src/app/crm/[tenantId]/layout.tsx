@@ -5,9 +5,9 @@ import {
   CrmTenantAccessDenied,
   CrmTenantForbidden,
 } from "@/features/access/crm-access-gate";
-import { agendaMockEnabled } from "@/lib/api/agenda";
-import { bookingsMockEnabled } from "@/lib/api/bookings";
-import { customersMockEnabled } from "@/lib/api/customers";
+import { agendaEnabled } from "@/lib/api/agenda";
+import { bookingsEnabled } from "@/lib/api/bookings";
+import { customersEnabled } from "@/lib/api/customers";
 import {
   getCurrentSession,
   getTenantAccess,
@@ -31,21 +31,18 @@ function canShowSettingsNav(context: TenantContextView): boolean {
   );
 }
 
-// Usability only, like Configuración. Remove agendaMockEnabled() when
-// RES-03 (#92) ships GET /agenda: until then the page only runs on the mock.
 function canShowAgendaNav(context: TenantContextView | null): boolean {
-  if (!agendaMockEnabled()) return false;
+  if (!agendaEnabled()) return false;
   return context === null || context.permissions.includes("schedule.view");
 }
 
-// Same rule for OPE-02's bookings until RES-03 (#92) ships GET /bookings.
 function canShowBookingsNav(context: TenantContextView | null): boolean {
-  if (!bookingsMockEnabled()) return false;
+  if (!bookingsEnabled()) return false;
   return context === null || context.permissions.includes("schedule.view");
 }
 
 function canShowCustomersNav(context: TenantContextView | null): boolean {
-  if (!customersMockEnabled()) return false;
+  if (!customersEnabled()) return false;
   return context === null || context.permissions.includes("schedule.view");
 }
 

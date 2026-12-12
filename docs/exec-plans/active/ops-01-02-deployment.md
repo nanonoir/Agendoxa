@@ -40,7 +40,8 @@ Dependencies: promotion `develop → staging → main` needs approvals from othe
 - [x] 6 tunnel `agendoxa` (`b65d5e74-667c-44af-908d-32f69b7f22f7`, local config), credentials on the host (uid 65532, `0400`), proxied CNAME and four `agendoxa-*` rules applied; validated with `--validate-only` first.
 - [x] 7 WAHA volume persistence: marker written, container recreated (new ID, healthy, `/ping` 200), marker present, marker removed.
 - [x] 8 documentation drafted.
-- [ ] 9 pending the approval and authorization of the version to deploy.
+- [x] 9 the product owner authorized integration with `--admin` and the deployment on 2026-12-11. #282 and #283 were merged into `develop`. The integration CI exposed a teardown race in a checkpoint test, fixed in #286. Promotions #285 (`develop` → `staging`) and #288 (`staging` → `main`) were merged with `quality` and `database-integration` green. `main` `642d2170db2e7a0bfedd6b52a23d80e06fb6a71d` (tree equal to `staging`) was built off-host, transferred, verified by label and deployed. The operator, the OnflowLabs business with its Admin, the "Evaluador" role and the evaluator account were registered. ADR-0006 remains `Proposed` until the team vote.
+- [ ] 10 product-owner tasks: link the real WhatsApp number (rotate or disable the evaluator credential first) and run the real tests. Groq live evaluation after #280 is not repeated (no single-version certification), so the agent stays off.
 
 ## Decisions
 
@@ -74,8 +75,42 @@ Dependencies: promotion `develop → staging → main` needs approvals from othe
 | Cloudflare rules `--validate-only`, then applied | Passed; only `agendoxa-*` rules in the four phases |
 | WAHA volume persistence on the host | Passed |
 
-Not yet checked (pending authorization of the version): production migrations, external smoke through the tunnel, host measurements after deployment, impact on the other projects, and login/CRM with the OnflowLabs business.
+### Production (2026-12-11, `642d217`)
+
+| Check | Result |
+|---|---|
+| Promotion CI (#285, #288) | `quality` and `database-integration` passed |
+| Existing configuration compatibility before `configure.sh` | Migrator, jobs and runtime URLs consistent with `roles.env`; PostgreSQL service equivalent; database without tables. `configure.sh` only appended the missing role passwords and the messaging key |
+| `deploy.sh` | Backup → roles/ACLs → Drizzle → business grants → pg-boss → checkpoints → API/web → connector in 22 s; internal smoke 3/3; PostgreSQL not recreated |
+| `verify-privileges.sh` | All privilege checks passed |
+| Idempotency purge timer | Installed; first run `deleted=0 backlog=none` |
+| External `smoke.sh https://agendoxa.onflowlabs.com` | 12/12, including the HTTP→HTTPS 301 |
+| Tunnel | Four registered connections |
+| Admin sign-in through HTTPS + role creation | 200 / 201 |
+| Evaluator through HTTPS | Sign-in 200, `__Host-` cookie HttpOnly/Secure/SameSite=Lax; roles/memberships 403; foreign tenant 404; browser login lands in the OnflowLabs CRM |
+| Other projects | onflowlabs web/umami, galcoa and butaca healthy, not restarted |
+
+Resources measured on the host (3.9 GiB RAM, 2 GiB swap):
+
+| | Before | After |
+|---|---|---|
+| Available memory | 2179 MiB | 1939 MiB |
+| Swap used | 64 MiB | 64 MiB |
+| Disk used | 23 GB (71 GB free) | 23 GB (71 GB free) |
+| Load average (1 min) | 0.08 | 0.19 |
+
+| Container | Memory / limit |
+|---|---|
+| api | 102 MiB / 640 MiB |
+| web | 63 MiB / 384 MiB |
+| cloudflared | 18 MiB / 128 MiB |
+| postgres | 56 MiB / 512 MiB |
+| WAHA | 272 MiB / 512 MiB |
+
+Images: API 552 MB, web 391 MB. Sockets beyond loopback are only the pre-existing SSH and port 80.
+
+Not checked: a production restore drill (validated in the isolated environment only), WhatsApp linking and real messages (product owner), and the agent (disabled).
 
 ## Final implementation outcome
 
-Pending.
+Deployed and verified; the plan remains active. OPS-01/OPS-02 stay open until ADR-0006 is voted and the product owner completes the WhatsApp tasks. OPS-03 is partial.

@@ -31,12 +31,15 @@ GRANT SELECT (tenant_id, user_id, operation, key, expires_at),
 -- credential reset, session revocation and global deactivation. Column-scoped
 -- UPDATE privileges also allow the row locks the console takes.
 REVOKE ALL ON TABLE users, tenants, roles, permissions, role_permissions,
-  tenant_memberships, user_sessions, audit_events, instance_audit_events
+  tenant_memberships, user_sessions, audit_events, instance_audit_events,
+  availability_calendars
   FROM agendoxa_console;
 GRANT SELECT, INSERT ON TABLE users TO agendoxa_console;
 GRANT UPDATE (credential_ref, status, updated_at) ON TABLE users TO agendoxa_console;
 GRANT SELECT, INSERT ON TABLE tenants TO agendoxa_console;
 GRANT UPDATE (updated_at) ON TABLE tenants TO agendoxa_console;
+-- With resource_id omitted, the scope constraint permits only tenant calendars.
+GRANT INSERT (tenant_id, scope) ON TABLE availability_calendars TO agendoxa_console;
 GRANT SELECT, INSERT ON TABLE roles TO agendoxa_console;
 GRANT SELECT ON TABLE permissions TO agendoxa_console;
 GRANT SELECT, INSERT ON TABLE role_permissions TO agendoxa_console;

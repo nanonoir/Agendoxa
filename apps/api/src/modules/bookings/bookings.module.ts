@@ -38,15 +38,18 @@ import type { BookingCreationRepository } from './application/ports/booking-crea
 import { CreateCrmBookingOccupancy } from './application/use-cases/create-crm-booking-occupancy.js';
 import { ReadCustomerBookingProfile } from './application/use-cases/read-customer-booking-profile.js';
 import { ListOwnBookings } from './application/use-cases/list-own-bookings.js';
+import { ManageResourceAssignment } from './application/use-cases/manage-resource-assignment.js';
 import { PrepareBookingClaim } from './application/use-cases/prepare-booking-claim.js';
 import { ReadAvailability } from './application/use-cases/read-availability.js';
 import { ReadBookings } from './application/use-cases/read-bookings.js';
 import { AVAILABILITY_READER } from './contracts/availability-reader.js';
+import { ACTIVE_SLOT_CLAIMS_READER } from './contracts/active-slot-claims-reader.js';
 import { BOOKING_CLAIM_PREPARER } from './contracts/booking-claim-preparer.js';
 import {
   BOOKING_NO_SHOW_COUNTS,
   BOOKING_READS,
 } from './contracts/booking-reads.js';
+import { CUSTOMER_BOOKING_INDICATORS } from './contracts/customer-booking-indicators.js';
 import { CUSTOMER_BOOKING_PROFILE_READER } from './contracts/customer-booking-profile.js';
 import {
   OWN_BOOKINGS_READER,
@@ -59,7 +62,17 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
 @Module({
   imports: [CatalogModule, DatabaseModule, TenantsModule],
   providers: [
+    {
+      provide: ManageResourceAssignment,
+      useFactory: (settings: TenantResourceAssignment) =>
+        new ManageResourceAssignment(settings),
+      inject: [TENANT_RESOURCE_ASSIGNMENT],
+    },
     DrizzleActiveSlotClaimsReader,
+    {
+      provide: ACTIVE_SLOT_CLAIMS_READER,
+      useExisting: DrizzleActiveSlotClaimsReader,
+    },
     {
       provide: AVAILABILITY_READER,
       useFactory: (
@@ -100,6 +113,10 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
     },
     {
       provide: BOOKING_NO_SHOW_COUNTS,
+      useExisting: DrizzleBookingReadRepository,
+    },
+    {
+      provide: CUSTOMER_BOOKING_INDICATORS,
       useExisting: DrizzleBookingReadRepository,
     },
     {
@@ -164,6 +181,8 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
     },
   ],
   exports: [
+    ManageResourceAssignment,
+    ACTIVE_SLOT_CLAIMS_READER,
     BOOKING_OPERATION_STORE,
     PENDING_BOOKING_NOTICES,
     AVAILABILITY_READER,
@@ -171,6 +190,7 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
     CRM_BOOKING_OCCUPANCY,
     BOOKING_READS,
     BOOKING_NO_SHOW_COUNTS,
+    CUSTOMER_BOOKING_INDICATORS,
     OWN_BOOKINGS_READER,
     CUSTOMER_BOOKING_PROFILE_READER,
   ],

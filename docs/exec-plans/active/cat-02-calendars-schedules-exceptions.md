@@ -24,7 +24,7 @@ Implement catalog configuration, preview and the reservation read contract. Sche
 | --- | --- |
 | CAT-01 #88 / INF-01 #74 | CAT-01's tenant-guard pattern and INF-01's runner composition and problem mappings are in the base. Reuse them for real writes and verify the INF-01 gate with the owner before enabling writes. #74 is still open even though PRs #136–138 are in develop. |
 | IAM-02 #81 | Build and test against the BEF-04 context and permission ports now. Register live tenant routes once the real session and active-membership resolution and per-operation permission checks are available. Re-run two-tenant HTTP tests with real identities, including revoked membership and permission on the next request. |
-| PLT-01 #85 | Publish and validate the POST header and replay contract now. Enable the exception POST only with the platform replay implementation and real actor scope. Verify concurrent same-key replay, changed-body conflict, missing key, cross-actor/tenant isolation and retry of a transient `resource_busy`. PUT and DELETE are idempotent by effect and take no key. |
+| PLT-01 #85 | All calendar writes use the platform replay implementation and a real actor scope. PUT and DELETE use keyed replay in addition to their idempotent effect. Verify replay, changed target or body conflicts, missing keys and tenant isolation. |
 | RES-01 #31 | The write core and the real reader from [PR #199](https://github.com/nanonoir/Agendoxa/pull/199) are in develop. PR 4 rechecks windows in the booking transaction. Opening deletion checks active occupancy in a separate cut. |
 
 Mocks live in tests or the web mock server. A review can happen with doubles. Closing #89 requires the integrated behavior and evidence under the [roadmap DoD](../../references/roadmap.md#8-definición-de-terminado-del-incremento) and [CONTRIBUTING](../../../CONTRIBUTING.md#definition-of-done). [INF-01 #74](https://github.com/nanonoir/Agendoxa/issues/74) · [IAM-02 #81](https://github.com/nanonoir/Agendoxa/issues/81) · [PLT-01 #85](https://github.com/nanonoir/Agendoxa/issues/85)
@@ -139,6 +139,10 @@ PR 2 passed shared, database and API lint, typecheck and build. All 538 API unit
 
 PR 4 passed shared, database and API lint, typecheck and build, plus Prettier for the changed TypeScript files. All 538 API unit tests, 16 HTTP E2E tests, 97 database integration tests and 117 API integration tests passed. The PostgreSQL suites used an isolated PostgreSQL 18.6 Compose project. A Vitest worker exited unexpectedly during the first API integration run. The full error was saved and the full suite passed on a verbose rerun.
 
+The live CFG-03 cut exercises the deployed HTTP composition with real sessions and an isolated PostgreSQL project. The tests save weekly rules and exceptions through the CRM endpoints, then check the resulting `GET /free-slots` response. They also cover a keyed retry, a reused key on a different resource, calendar archival, and opening removal with and without an active claim on an affected resource. A local browser smoke test uses the real API to create a resource calendar, save a rule ending at `24:00`, reload it and restore inheritance.
+
+The onboarding follow-up verified the operator console with the production PostgreSQL grants. Retrying the same slug kept the original empty calendar, and rolling back a failed audit left no calendar behind. Two executions of the development seed preserved the backfilled calendar ID and the number of weekly rules. The authenticated calendar response exposed the active resource calendar and excluded the archived one when used by the RES-03 consumer.
+
 ## Progress
 
 - [x] Read #89 and its owning sources. Merge current develop and check the RES-01 integration seam, the agenda contract and the migration tip.
@@ -148,9 +152,13 @@ PR 4 passed shared, database and API lint, typecheck and build, plus Prettier fo
 - [x] Confirm server-side Temporal and the G-4 intent deferral with Nahuel.
 - [x] Prepare migration `0007`, the scoped windows reader and the test-only HTTP preview in PR 2.
 - [x] Connect the real scoped windows reader to CRM booking creation and cover the schedule and booking race.
-- [ ] Deliver calendar commands and guarded exception deletion.
-- [ ] Integrate IAM-02 and PLT-01, run acceptance validation and record the outcome.
+- [x] Deliver calendar commands and guarded exception deletion.
+- [x] Integrate real IAM and PLT-01 protection and connect CFG-03 to the real API.
+- [x] Provision an empty base calendar when IAM-01 creates a business and reuse the existing calendar when seeding demo hours.
+- [ ] Verify the deployed CFG-03 flow.
 
 ## Final implementation outcome
 
-The CRM booking path now reads effective windows inside the existing booking scope. Calendar commands, attributed exception deletion and live HTTP integration are pending.
+CRM bookings and free-slot searches read the saved calendars. CFG-03 uses the private catalog API. Migration `0025` installs the delegable `availability.manage` permission and backfills missing tenant calendars. Upgrade verification from migration `0024` preserved the existing tenant calendar ID and added the one missing calendar. The operator console uses IAM-01 onboarding to create the empty tenant calendar in the same transaction as the business, first Admin and audit events. The console's calendar grant only permits inserting the tenant and scope columns. The dev seed reuses the base calendar if one already exists.
+
+RES-03 parses `GET /calendars` with `calendarListSchema` and builds a set from each active `RESOURCE` item's `resourceId`. `AgendaView` uses this set to place tenant openings only on inheriting resources. Tenant blocks apply to every resource. [RES-03 PR #287](https://github.com/nanonoir/Agendoxa/pull/287)

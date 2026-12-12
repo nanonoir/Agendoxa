@@ -120,7 +120,11 @@ function fingerprintOf(
     .digest('hex');
 }
 
-const roleNameTaken = STAFF_ACCESS_CONFLICT_REASONS.roleNameTaken;
+const replayableConflictReasons = new Set<string>([
+  STAFF_ACCESS_CONFLICT_REASONS.roleNameTaken,
+  'calendar_has_exceptions',
+  'opening_in_use',
+]);
 
 /**
  * A client error the command decided on. Only the status, validation issues
@@ -129,8 +133,11 @@ const roleNameTaken = STAFF_ACCESS_CONFLICT_REASONS.roleNameTaken;
 function finalProblem(
   error: unknown,
 ): { status: number; body: unknown } | undefined {
-  if (error instanceof ConflictReasonError && error.reason === roleNameTaken) {
-    return { status: 409, body: { reason: roleNameTaken } };
+  if (
+    error instanceof ConflictReasonError &&
+    replayableConflictReasons.has(error.reason)
+  ) {
+    return { status: 409, body: { reason: error.reason } };
   }
   if (
     !(error instanceof HttpException) ||
@@ -153,9 +160,10 @@ function replayProblem(status: number, body: unknown): Error {
     typeof body === 'object' &&
     body !== null &&
     'reason' in body &&
-    body.reason === roleNameTaken
+    typeof body.reason === 'string' &&
+    replayableConflictReasons.has(body.reason)
   ) {
-    return new ConflictReasonError(roleNameTaken);
+    return new ConflictReasonError(body.reason);
   }
   if (Array.isArray(body)) {
     return new RequestValidationException(body as ValidationIssue[]);

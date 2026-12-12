@@ -5,8 +5,6 @@ import { clock } from "../agenda/agenda-time";
 // read the TenantProfile's, the screens use the zone of the OPE-02 fixture
 // tenant (bookings.examples.json), the only one the mock serves.
 // TODO(RES-03 #92): read the business timezone instead of this constant.
-export const BOOKINGS_TIMEZONE = "America/Argentina/Buenos_Aires";
-
 export function bookingDay(instant: string, timeZone: string): string {
   return new Intl.DateTimeFormat("es-AR", {
     timeZone,

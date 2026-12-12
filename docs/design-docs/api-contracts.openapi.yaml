@@ -1022,6 +1022,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantId}/booking-policies/tenant:
     put:
       tags: [catalog]
@@ -1033,6 +1035,7 @@ paths:
           csrfToken: []
       parameters:
         - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1068,6 +1071,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/ServiceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1101,9 +1105,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/ServiceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '204':
           description: Removed, or already absent on an existing target. Bookings keep their snapshots.
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1124,6 +1131,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1157,9 +1165,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '204':
           description: Removed, or already absent on an existing target. Bookings keep their snapshots.
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1207,6 +1218,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantId}/settings/resource-assignment:
     get:
       tags: [bookings]
@@ -1230,6 +1243,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
     put:
       tags: [bookings]
       operationId: putResourceAssignment
@@ -1240,6 +1255,7 @@ paths:
           csrfToken: []
       parameters:
         - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1301,6 +1317,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
           description: The resource already had a calendar.
@@ -1320,6 +1337,8 @@ paths:
               examples:
                 created:
                   $ref: '../../packages/shared/fixtures/catalog-calendars.examples.json#/customCalendar'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1339,9 +1358,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '204':
-          description: Resource inherits again. Its previous weekly rules were removed if it had a custom calendar.
+          description: Resource inherits again. Its previous calendar and rules are archived from active use.
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1349,7 +1371,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The calendar still has active exceptions or the resource is temporarily busy.
+          description: The calendar still has active exceptions, the idempotency key conflicts, or the resource is temporarily busy.
           content:
             application/problem+json:
               schema:
@@ -1397,6 +1419,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/CalendarId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1416,7 +1439,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/WeeklyRules'
         '400':
-          description: Invalid weekly rules, including overlapping ranges on the same weekday.
+          description: Invalid idempotency key or weekly rules, including overlapping ranges on the same weekday.
           content:
             application/problem+json:
               schema:
@@ -1546,9 +1569,12 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/Uuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '204':
           description: Removed or already removed within the tenant.
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1556,7 +1582,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Active occupancy overlaps the opening or the guarded write is temporarily busy.
+          description: Active occupancy overlaps the opening, the idempotency key conflicts, or the guarded write is temporarily busy.
           content:
             application/problem+json:
               schema:
@@ -1700,8 +1726,12 @@ paths:
       tags: [bookings]
       operationId: getAgenda
       x-agendoxa-invokes:
-        composition: [bookings, catalog, payments]
+        composition: [bookings, catalog, customers, tenants]
       summary: Bookings, blocks and openings for a range of days
+      description: |
+        Inclusive local dates in the tenant timezone, up to 14 days. Results
+        include overlapping bookings and exceptions. Resource windows and
+        service-specific free slots are available through their own endpoints.
       parameters:
         - $ref: '#/components/parameters/TenantId'
         - $ref: '#/components/parameters/FromDate'
@@ -1709,7 +1739,9 @@ paths:
         - name: resourceId
           in: query
           required: false
-          description: Repeat to select several resources; omit for all active ones.
+          description: |
+            Repeat to select several resources, including inactive ones for history.
+            Omit for all active resources. Unknown or foreign IDs do not match.
           style: form
           explode: true
           schema:
@@ -5010,7 +5042,7 @@ components:
       additionalProperties: false
     AgendaException:
       description: |
-        Proposal of OPE-01 (#97), to confirm with RES-03 (#92) and CON-02: an
+        Confirmed for OPE-01 (#97) and RES-03 (#92): an
         AvailabilityException plus the resource whose calendar it changes.
         `resourceId` is null for the tenant calendar. A tenant block affects all
         resources. For tenant openings, the CRM can use the active RESOURCE

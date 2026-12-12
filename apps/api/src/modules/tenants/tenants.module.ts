@@ -30,7 +30,10 @@ import { PUBLIC_TENANT_LOOKUP } from './contracts/public-tenant-lookup.js';
 import { PUBLIC_TENANT_PROFILE_READER } from './contracts/public-tenant-profile.js';
 import { TENANT_DIRECTORY } from './contracts/tenant-directory.js';
 import { TENANT_RESOURCE_ASSIGNMENT } from './contracts/tenant-resource-assignment.js';
-import { TENANT_TIMEZONE_READER } from './contracts/tenant-timezone-reader.js';
+import {
+  TENANT_DISPLAY_TIMEZONE_READER,
+  TENANT_TIMEZONE_READER,
+} from './contracts/tenant-timezone-reader.js';
 
 // Not registered here: the private profile needs a permission checker and a
 // session-based request context that only a composition above `identity`
@@ -79,6 +82,10 @@ export const tenantProfilesProvider: FactoryProvider<TenantProfiles> = {
     { provide: TENANT_GUARD, useFactory: () => new DrizzleTenantGuard() },
     { provide: TENANT_TIMEZONE_READER, useClass: DrizzleTenantTimezoneReader },
     {
+      provide: TENANT_DISPLAY_TIMEZONE_READER,
+      useExisting: TENANT_TIMEZONE_READER,
+    },
+    {
       provide: TENANT_RESOURCE_ASSIGNMENT,
       useClass: DrizzleTenantResourceAssignment,
     },
@@ -94,6 +101,7 @@ export const tenantProfilesProvider: FactoryProvider<TenantProfiles> = {
     PUBLIC_TENANT_PROFILE_READER,
     TENANT_DIRECTORY,
     TENANT_GUARD,
+    TENANT_DISPLAY_TIMEZONE_READER,
     TENANT_TIMEZONE_READER,
     TENANT_RESOURCE_ASSIGNMENT,
     TRANSACTION_RUNNER,

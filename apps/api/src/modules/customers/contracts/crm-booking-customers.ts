@@ -1,13 +1,15 @@
-import type { RemainderWalkInRequest } from '@agendoxa/shared';
+import type { CreateCustomerRequest, RestrictionKind } from '@agendoxa/shared';
 import type { TransactionScope } from '../../../platform/transactions/transaction-runner.js';
 
-export type BookingCustomerRestriction = 'NONE' | 'BLOCKED' | 'FULL_PREPAYMENT';
+export const CRM_BOOKING_CUSTOMERS = Symbol('CRM_BOOKING_CUSTOMERS');
+
+export type BookingCustomerRestriction = RestrictionKind | 'NONE';
 
 export interface CrmBookingCustomers {
   resolve(
     scope: TransactionScope,
     tenantId: string,
-    customer: RemainderWalkInRequest['customer'],
+    customer: { customerId: string } | { newCustomer: CreateCustomerRequest },
   ): Promise<{
     customerId: string;
     restriction: BookingCustomerRestriction;

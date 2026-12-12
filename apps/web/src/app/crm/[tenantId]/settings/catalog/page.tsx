@@ -3,8 +3,8 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
-import { catalogMockEnabled, getCatalogData } from "@/lib/api/mock-catalog";
-import { runCatalogAction } from "./catalog-actions";
+import { catalogEnabled, getCatalogData } from "@/lib/api/mock-catalog";
+import { runCatalogAction, type CatalogCommand } from "./catalog-actions";
 import {
   CompatibilityRowForm,
   ResourceForm,
@@ -19,7 +19,7 @@ const panelClass =
 const cardClass = "space-y-3 rounded-lg border border-border bg-background p-4";
 
 export default function CatalogSettingsPage({ params, searchParams }: Props) {
-  if (!catalogMockEnabled()) notFound();
+  if (!catalogEnabled()) notFound();
 
   return (
     <>
@@ -72,8 +72,16 @@ async function CatalogContent({ params, searchParams }: Props) {
     );
   }
 
-  const { canManage, services, resources, allResources, compatibleByService } =
-    data;
+  const {
+    canManage,
+    userId,
+    services,
+    resources,
+    allResources,
+    compatibleByService,
+  } = data;
+  const actionFor = (command: CatalogCommand, id = "") =>
+    runCatalogAction.bind(null, tenantId, userId, command, id);
   const basePath = `/crm/${tenantId}/settings/catalog`;
 
   return (
@@ -111,12 +119,7 @@ async function CatalogContent({ params, searchParams }: Props) {
             <div className="mt-3">
               <ServiceForm
                 submitLabel="Crear servicio"
-                action={runCatalogAction.bind(
-                  null,
-                  tenantId,
-                  "createService",
-                  "",
-                )}
+                action={actionFor("createService")}
               />
             </div>
           </details>
@@ -199,12 +202,7 @@ async function CatalogContent({ params, searchParams }: Props) {
                       <ToggleActiveForm
                         isActive={service.isActive}
                         entityLabel="servicio"
-                        action={runCatalogAction.bind(
-                          null,
-                          tenantId,
-                          "toggleServiceActive",
-                          service.id,
-                        )}
+                        action={actionFor("toggleServiceActive", service.id)}
                       />
 
                       <details className="rounded-md border border-border bg-surface p-3">
@@ -215,12 +213,7 @@ async function CatalogContent({ params, searchParams }: Props) {
                           <ServiceForm
                             initial={service}
                             submitLabel="Guardar cambios"
-                            action={runCatalogAction.bind(
-                              null,
-                              tenantId,
-                              "updateService",
-                              service.id,
-                            )}
+                            action={actionFor("updateService", service.id)}
                           />
                         </div>
                       </details>
@@ -246,15 +239,11 @@ async function CatalogContent({ params, searchParams }: Props) {
                                   key={`${service.id}:${resource.id}`}
                                   resource={resource}
                                   linked={compatibleIds.has(resource.id)}
-                                  linkAction={runCatalogAction.bind(
-                                    null,
-                                    tenantId,
+                                  linkAction={actionFor(
                                     "linkResource",
                                     service.id,
                                   )}
-                                  unlinkAction={runCatalogAction.bind(
-                                    null,
-                                    tenantId,
+                                  unlinkAction={actionFor(
                                     "unlinkResource",
                                     service.id,
                                   )}
@@ -292,12 +281,7 @@ async function CatalogContent({ params, searchParams }: Props) {
             <div className="mt-3">
               <ResourceForm
                 submitLabel="Crear recurso"
-                action={runCatalogAction.bind(
-                  null,
-                  tenantId,
-                  "createResource",
-                  "",
-                )}
+                action={actionFor("createResource")}
               />
             </div>
           </details>
@@ -353,12 +337,7 @@ async function CatalogContent({ params, searchParams }: Props) {
                     <ToggleActiveForm
                       isActive={resource.isActive}
                       entityLabel="recurso"
-                      action={runCatalogAction.bind(
-                        null,
-                        tenantId,
-                        "toggleResourceActive",
-                        resource.id,
-                      )}
+                      action={actionFor("toggleResourceActive", resource.id)}
                     />
                     <details className="rounded-md border border-border bg-surface p-3">
                       <summary className="cursor-pointer py-1 text-sm font-medium">
@@ -368,12 +347,7 @@ async function CatalogContent({ params, searchParams }: Props) {
                         <ResourceForm
                           initial={resource}
                           submitLabel="Guardar cambios"
-                          action={runCatalogAction.bind(
-                            null,
-                            tenantId,
-                            "updateResource",
-                            resource.id,
-                          )}
+                          action={actionFor("updateResource", resource.id)}
                         />
                       </div>
                     </details>

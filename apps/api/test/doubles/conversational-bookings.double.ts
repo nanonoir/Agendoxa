@@ -21,6 +21,7 @@ import {
 } from '@agendoxa/database';
 import type { INestApplicationContext } from '@nestjs/common';
 import { and, eq, isNull } from 'drizzle-orm';
+import { CUSTOMER_NAMES_READER } from '../../src/modules/customers/contracts/customer-names-reader.js';
 import { CrmBookingViews } from '../../src/composition/crm-booking-views.js';
 import { DATABASE_CONNECTION } from '../../src/database/database.module.js';
 import { toLocalMoment } from '../../src/modules/agent/runtime/local-time.js';
@@ -252,7 +253,7 @@ export class ConversationalBookingsDouble implements PendingOperationNotices {
       new CrmBookingViews(
         app.get(BOOKING_READS),
         app.get(BOOKING_CATALOG_NAMES_READER),
-        app.get(DATABASE_CONNECTION),
+        app.get(CUSTOMER_NAMES_READER),
       ),
       notAdmin,
     );

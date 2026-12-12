@@ -1,4 +1,5 @@
 import {
+  availabilityCalendars,
   roles,
   runTransaction,
   tenantMemberships,
@@ -7,7 +8,7 @@ import {
   type DatabaseConnection,
   type DatabaseTransaction,
 } from '@agendoxa/database';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import {
   AuditRejectedError,
   AuditStoreError,
@@ -29,7 +30,11 @@ import { storeFailure } from './session-store-error.js';
 
 /** Thrown inside the transaction to roll back writes that came before it. */
 class Refused extends Error {
-  constructor(readonly outcome: { kind: 'email_taken' | 'slug_taken' | 'user_unavailable' }) {
+  constructor(
+    readonly outcome: {
+      kind: 'email_taken' | 'slug_taken' | 'user_unavailable';
+    },
+  ) {
     super('Onboarding refused');
   }
 }
@@ -37,7 +42,7 @@ class Refused extends Error {
 /**
  * Operator onboarding writes. Uniqueness is decided by PostgreSQL (the
  * canonical email and `slug` unique indexes), never by a read before the write.
- * Every success commits with its audit records; a failed append rolls back.
+ * The business commits with its base calendar, Admin and audit records.
  * For an existing user the order is tenant, then user: the new tenant row is
  * invisible to others, so no guard can be taken on it first.
  */
@@ -73,7 +78,9 @@ export class DrizzleOnboardingStore implements OnboardingStore {
     operator,
     business,
     admin,
-  }: Parameters<OnboardingStore['bootstrapBusiness']>[0]): Promise<BootstrapOutcome> {
+  }: Parameters<
+    OnboardingStore['bootstrapBusiness']
+  >[0]): Promise<BootstrapOutcome> {
     return this.write<BootstrapOutcome>(async (transaction) => {
       const [tenant] = await transaction
         .insert(tenants)
@@ -123,6 +130,11 @@ export class DrizzleOnboardingStore implements OnboardingStore {
         this.tenantGuard,
         tenant.id,
         async (scope) => {
+          // The console can insert only these two columns.
+          await transaction.execute(sql`
+            INSERT INTO ${availabilityCalendars} ("tenant_id", "scope")
+            VALUES (${tenant.id}, 'TENANT')
+          `);
           const actor = { kind: 'OPERATOR', operator } as const;
           await this.tenantAudit.append(scope, {
             tenantId: tenant.id,
