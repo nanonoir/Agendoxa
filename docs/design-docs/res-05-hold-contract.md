@@ -16,14 +16,14 @@ On a new acquisition, the booking and its active claim occupy the selected slot 
 
 ## Confirmation matrix
 
-Check trusted requester and scope and lock the booking and claim. Sample server time after the locks. Verify an authentic recorded customer reply bound to the same requester, conversation, booking, confirmation action, acquired terms and reference expiry. Recover an already admitted operation by its identity before treating the request as a new execution.
+Acquire the tenant guard, let Messaging lock the conversation and verify or recover admission, then reserve the operation result and lock the booking and claim. Sample server time after the booking and claim locks. Messaging consumes the authentic customer reply bound to the requester, conversation, booking and action on this transaction. The workflow checks the accepted terms against the locked HOLD. A replay with an admission but no conclusive result requires reconciliation.
 
 | Condition for a new confirmation | Result and effects |
 | --- | --- |
 | Unknown, foreign or out-of-scope booking | `not_found`. |
 | Status changed, deadline reached (`now >= holdExpiresAt`), or appointment started (`now >= startAt`) | `conflict / state_changed`. Any still-active HOLD follows its original expiry schedule. The processing margin affects release only. |
-| Active HOLD with missing, mismatched or previously consumed proof for a distinct operation | `conflict / confirmation_invalid`. |
-| Active HOLD with otherwise matching but expired confirmation reference | `conflict / confirmation_expired`. |
+| Active HOLD with proof missing or bound to another action | `conflict / proof_required` or `conflict / confirmation_invalid` as reported by Messaging. |
+| Proof that expired, was consumed by another operation, was superseded or has stale terms | `conflict / confirmation_stale`. |
 | Applicable deposit policy now requires payment, or restriction requires full prepayment | `rule_violation / deposit_required`. Leave the original claim, deadline and expiry job intact. |
 | Requester is blocked under the current restriction | `rule_violation / requester_not_eligible`. |
 | Valid current proof, eligible requester, active claim and no deposit due | Transition to `CONFIRMED`, retain the claim, and commit proof binding, history, result and the NOT-01 fact together. |
@@ -43,7 +43,7 @@ Use tenant, requester, command and stable `operationId` as the logical key. The 
 | Commit is uncertain with matching fingerprint | `lookup` returns `uncertain`. `reconcile` may return `resolved` with the original result when supported by authoritative evidence, including during takeover. |
 | Outcome remains unknown, or retention has elapsed | Return `unresolved` or `retention_expired` as applicable. The executor reports `conflict / reconciliation_required`. A missing row or checkpoint alone cannot establish rollback. |
 
-Messaging owns admission, proof and confirmation artifacts (INT-Q-03). Bookings stores the result and effect atomically, retains the safe payload for a configurable 30 days by default and preserves an expired identity marker to prevent re-execution (API-Q-06). See the [ExecPlan](../exec-plans/active/res-05-conversational-hold.md) for the wiring and validation. The [boundary tests](../../apps/api/test/conversational-hold-contract.spec.ts) exercise the real AGT-02 executor with scripted authority and workflow results. They show how the cases map across the boundary. PR 2 verifies acquisition and transactional enqueue on PostgreSQL. Confirmation, expiry and real owner wiring follow in later cuts.
+Messaging owns admission, proof and confirmation artifacts (INT-Q-03). Bookings stores the result and effect atomically, retains the safe payload for a configurable 30 days by default and preserves an expired identity marker to prevent re-execution (API-Q-06). See the [ExecPlan](../exec-plans/active/res-05-conversational-hold.md) for the wiring and validation. The [boundary tests](../../apps/api/test/conversational-hold-contract.spec.ts) exercise the real AGT-02 executor with scripted authority and workflow results. They show how the cases map across the boundary. PR 2 verifies acquisition and transactional enqueue on PostgreSQL. PR 3 adds confirmation, expiry and recovery against the Messaging admission and booking result stores. The following cut connects the live agent tools.
 
 ## NOT-01 confirmation fact
 
