@@ -216,12 +216,18 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
       if (!resolution.canAdmitNewMutations) {
         return refused('conflict', 'takeover_active', requestId);
       }
+      if (opContext.recoveryOnly) {
+        return refused('conflict', 'customer_evidence_required', requestId);
+      }
       const scope = normalizeResourceScope(resolution.scope);
       if (!scope) {
         return refused('internal', 'invalid_tool_output', requestId);
       }
       const authorized: AuthorizedToolContext = Object.freeze({
         customer: opContext.customer,
+        ...(opContext.batchId !== undefined
+          ? { batchId: opContext.batchId }
+          : {}),
         scope,
         requestId,
         operationId,
@@ -260,6 +266,20 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
       name,
       parsedInput.value,
       authorized,
+      signal,
+    );
+  }
+
+  recoverMutation<K extends MutatingToolName>(
+    name: K,
+    input: unknown,
+    context: OperationContext,
+    signal?: AbortSignal,
+  ): Promise<ToolResult<ToolOutputs[K]>> {
+    return this.execute(
+      name,
+      input,
+      { ...context, recoveryOnly: true },
       signal,
     );
   }
@@ -326,6 +346,8 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
         signal,
       );
       if (lookup.kind === 'none') return null;
+      if (lookup.kind === 'operation_id_conflict')
+        return refused('conflict', lookup.kind, requestId);
       if (lookup.kind === 'retention_expired') {
         return refused('conflict', 'reconciliation_required', requestId);
       }

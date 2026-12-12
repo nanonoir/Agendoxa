@@ -55,6 +55,7 @@ import {
   OWN_BOOKINGS_READER,
   type OwnBookingsReader,
 } from './contracts/own-bookings.js';
+import { CONVERSATIONAL_HOLD_WRITER } from './contracts/conversational-hold-writer.js';
 import { BOOKING_OPERATION_STORE } from './contracts/booking-operation-store.js';
 import { PENDING_BOOKING_NOTICES } from './contracts/pending-booking-notices.js';
 import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
@@ -101,6 +102,10 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
       ],
     },
     DrizzleBookingCreationRepository,
+    {
+      provide: CONVERSATIONAL_HOLD_WRITER,
+      useExisting: DrizzleBookingCreationRepository,
+    },
     DrizzleBookingReadRepository,
     DrizzleBookingOperationStore,
     {
@@ -184,6 +189,7 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
     ManageResourceAssignment,
     ACTIVE_SLOT_CLAIMS_READER,
     BOOKING_OPERATION_STORE,
+    CONVERSATIONAL_HOLD_WRITER,
     PENDING_BOOKING_NOTICES,
     AVAILABILITY_READER,
     BOOKING_CLAIM_PREPARER,

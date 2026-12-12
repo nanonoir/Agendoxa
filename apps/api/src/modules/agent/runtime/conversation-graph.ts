@@ -615,7 +615,21 @@ export function compileConversationGraph(
       const toolCalls = state.toolCalls + 1;
       const operationId = deriveBatchOperationId(batch, state.toolCalls);
       try {
-        if (requiresBookingEvidence(proposal.name)) {
+        const toolContext = {
+          customer: batch.context,
+          batchId: batch.batchId,
+          requestId,
+          operationId,
+        };
+        const execute = async () => {
+          if (!requiresBookingEvidence(proposal.name)) {
+            return tools.execute(
+              proposal.name,
+              proposal.arguments,
+              toolContext,
+              signal,
+            );
+          }
           const grounded = () =>
             groundingRefusal(
               { ...state.booking, unresolved: null },
@@ -623,29 +637,43 @@ export function compileConversationGraph(
               batch,
               now(),
             );
-          if (grounded()) return { ...unavailable, pendingTool: null };
-          // Recheck after the durable intent write, including on replay.
-          // An already-admitted operation remains available for reconciliation.
-          if (
+          // The proof may have been consumed by a committed attempt before this
+          // checkpoint resumed. Only request recovery when proof or ground truth no longer permits a new effect.
+          const current =
+            !grounded() &&
             (await verify(
               state,
               (runtime.context ?? {}) as RunContext,
               proposal,
-            )) !== true
-          )
-            return { ...unavailable, pendingTool: null };
+            )) === true;
           const late = await stop(state, runtime.context);
           if (late) return late;
-          if (grounded()) return { ...unavailable, pendingTool: null };
-        }
-        const result = await bounded(signal, () =>
-          tools.execute(
+          if (current && !grounded()) {
+            return tools.execute(
+              proposal.name,
+              proposal.arguments,
+              toolContext,
+              signal,
+            );
+          }
+          const hold =
+            proposal.name === 'createHold' ||
+            proposal.name === 'confirmHoldWithoutDeposit';
+          if (
+            !hold ||
+            state.booking.unresolved?.operationId !== operationId ||
+            !tools.recoverMutation
+          )
+            return { ...unavailable, pendingTool: null };
+          return tools.recoverMutation(
             proposal.name,
             proposal.arguments,
-            { customer: batch.context, requestId, operationId },
+            toolContext,
             signal,
-          ),
-        );
+          );
+        };
+        const result = await bounded(signal, execute);
+        if (!('kind' in result)) return result;
         const refusal =
           result.kind === 'refused'
             ? sanitizeRefusal(result.error, requestId)

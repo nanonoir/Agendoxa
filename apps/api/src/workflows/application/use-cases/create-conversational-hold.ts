@@ -5,6 +5,7 @@ import type {
 } from '../../../modules/bookings/contracts/booking-claim-preparer.js';
 import { BookingChangeError } from '../../../modules/bookings/contracts/booking-change-error.js';
 import type {
+  AdmittedBookingOperationStore,
   BookingOperationKey,
   BookingOperationStore,
 } from '../../../modules/bookings/contracts/booking-operation-store.js';
@@ -55,6 +56,10 @@ export interface HoldAcquisitionSupport {
         readonly kind: 'verified';
         readonly scope: HoldCommandContext['scope'];
         readonly confirmationId: string;
+        readonly admission?: {
+          readonly admissionId: string;
+          readonly replayed: boolean;
+        };
         readonly restriction: 'NONE' | 'BLOCKED' | 'FULL_PREPAYMENT';
       }
     | { readonly kind: 'refused'; readonly error: HoldRefusal }
@@ -78,6 +83,7 @@ interface HoldAcquisitionOptions {
   readonly now?: () => Date;
   readonly expiryMarginSeconds?: number;
   readonly resultRetentionDays?: number;
+  readonly admittedOperations?: AdmittedBookingOperationStore;
 }
 
 function refusal(
@@ -124,7 +130,7 @@ export class CreateConversationalHold {
     private readonly operations: BookingOperationStore,
     private readonly scheduler: SchedulerPort,
     private readonly support: HoldAcquisitionSupport,
-    options: HoldAcquisitionOptions = {},
+    private readonly options: HoldAcquisitionOptions = {},
   ) {
     this.now = options.now ?? (() => new Date());
     this.expiryMarginSeconds = options.expiryMarginSeconds ?? 15;
@@ -166,13 +172,21 @@ export class CreateConversationalHold {
           identity,
         );
         if (admission.kind === 'refused') return admission;
-        const previous = await this.operations.reserve(
-          scope,
-          key,
+        const store = this.options.admittedOperations;
+        const binding = admission.admission && {
+          admissionId: admission.admission.admissionId,
           inputFingerprint,
-          this.now(),
-        );
-        if (previous.kind === 'retention_expired') {
+        };
+        if (store && !binding)
+          throw new Error('HOLD acquisition requires a Messaging admission');
+        const now = this.now();
+        const previous =
+          store && binding
+            ? admission.admission?.replayed
+              ? await store.lookupAdmitted(scope, key, binding, now)
+              : await store.reserveAdmitted(scope, key, binding, now)
+            : await this.operations.reserve(scope, key, inputFingerprint, now);
+        if (previous.kind === 'retention_expired' || previous.kind === 'none') {
           return refusal(requestId, 'conflict', 'reconciliation_required');
         }
         if (previous.kind === 'operation_id_conflict') {
@@ -194,13 +208,19 @@ export class CreateConversationalHold {
           identity,
           admission,
         );
-        await this.operations.record(
-          scope,
-          key,
-          inputFingerprint,
-          result,
-          new Date(this.now().getTime() + this.resultRetentionDays * dayMs),
+        const expiresAt = new Date(
+          this.now().getTime() + this.resultRetentionDays * dayMs,
         );
+        if (store && binding)
+          await store.recordAdmitted(scope, key, binding, result, expiresAt);
+        else
+          await this.operations.record(
+            scope,
+            key,
+            inputFingerprint,
+            result,
+            expiresAt,
+          );
         return result;
       });
     } catch (error) {

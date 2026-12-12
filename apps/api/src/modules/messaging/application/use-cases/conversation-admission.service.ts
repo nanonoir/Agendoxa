@@ -267,6 +267,74 @@ export class ConversationAdmissionService {
     };
   }
 
+  /** Read-only recovery under the same conversation lock used for admission. */
+  async findAdmissionInScope(
+    scope: TransactionScope,
+    input: Pick<
+      ConversationAdmissionRequest,
+      | 'tenantId'
+      | 'connectionId'
+      | 'conversationId'
+      | 'requesterId'
+      | 'operationId'
+      | 'command'
+    > &
+      Partial<Pick<ConversationAdmissionRequest, 'inputFingerprint'>>,
+  ) {
+    const tenantId = input.tenantId.toLowerCase();
+    const connectionId = input.connectionId.toLowerCase();
+    const conversationId = input.conversationId.toLowerCase();
+    const requesterId = input.requesterId.toLowerCase();
+    const operationId = input.operationId.toLowerCase();
+    if (
+      ![tenantId, connectionId, conversationId, requesterId, operationId].every(
+        (id) => UUID.test(id),
+      )
+    ) {
+      return { kind: 'operation_id_conflict' } as const;
+    }
+    const conversation = await this.intake.findConversationForUpdate(
+      scope,
+      tenantId,
+      conversationId,
+    );
+    if (
+      !conversation ||
+      conversation.connectionId !== connectionId ||
+      conversation.customerId !== requesterId
+    ) {
+      return { kind: 'operation_id_conflict' } as const;
+    }
+    const connection = await this.connections.findById(
+      scope,
+      tenantId,
+      connectionId,
+    );
+    if (!connection || connection.lifecycle === 'RETIRED') {
+      return { kind: 'operation_id_conflict' } as const;
+    }
+    const admission = await this.admissions.findByKey(scope, {
+      tenantId,
+      operationId,
+    });
+    if (!admission) return { kind: 'none' } as const;
+    if (
+      admission.connectionId !== connectionId ||
+      admission.conversationId !== conversationId ||
+      admission.requesterId !== requesterId ||
+      admission.command !== input.command ||
+      (input.inputFingerprint !== undefined &&
+        admission.inputFingerprint !== input.inputFingerprint)
+    ) {
+      return { kind: 'operation_id_conflict' } as const;
+    }
+    return {
+      kind: 'admitted',
+      admissionId: admission.admissionId,
+      inputFingerprint: admission.inputFingerprint,
+    } as const;
+  }
+
   private async recover(
     scope: TransactionScope,
     request: ConversationAdmissionRequest,

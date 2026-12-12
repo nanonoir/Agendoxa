@@ -74,6 +74,8 @@ const SAFE_REFUSAL_REASONS = new Set<string>([
   'action_not_available',
   'confirmation_invalid',
   'confirmation_expired',
+  'confirmation_stale',
+  'customer_evidence_required',
 ]);
 
 const MONEY_PATTERN = /^\d+(?:\.\d{1,2})?$/;

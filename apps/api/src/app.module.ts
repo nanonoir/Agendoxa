@@ -17,6 +17,7 @@ import {
 } from './modules/identity/index.js';
 import { MessagingModule } from './modules/messaging/index.js';
 import { JobsModule } from './platform/jobs/jobs.module.js';
+import { HoldLifecycleModule } from './workflows/hold-lifecycle.module.js';
 import { MessagingAgentWorkflowModule } from './workflows/messaging/messaging-agent-workflow.module.js';
 
 @Module({
@@ -28,6 +29,7 @@ import { MessagingAgentWorkflowModule } from './workflows/messaging/messaging-ag
     BookingsModule,
     CustomersModule,
     MessagingModule,
+    HoldLifecycleModule,
     MessagingAgentWorkflowModule,
     // Public landing read: it never depends on the Identity runtime config.
     PublicBusinessProfileModule.register({
