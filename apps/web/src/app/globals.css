@@ -12,7 +12,7 @@
  * --background. --border also fills the active navigation pill.
  *
  * --status-* colors a booking by state. CANCELLED and EXPIRED have no color
- * of their own: they use --status-completed. --status-hold is close to
+ * of their own: they use --status-no-show. --status-hold is close to
  * --accent, so a status must not be shown by color alone (add its label or a
  * shape).
  *
