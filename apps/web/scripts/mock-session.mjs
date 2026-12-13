@@ -71,6 +71,8 @@ const ADMIN_PERMISSIONS = [
 ];
 
 const STAFF_PERMISSIONS = ["schedule.view"];
+// A role without schedule.view, for the CRM screens' no-permission state.
+const ROLE_PERMISSIONS = { Invitado: [] };
 
 function buildTenantContexts(memberships) {
   const contexts = new Map();
@@ -88,11 +90,33 @@ function buildTenantContexts(memberships) {
               name: membership.roleName,
               systemKey: "STAFF",
             },
-        permissions: isAdmin ? ADMIN_PERMISSIONS : STAFF_PERMISSIONS,
+        permissions: isAdmin
+          ? ADMIN_PERMISSIONS
+          : (ROLE_PERMISSIONS[membership.roleName] ?? STAFF_PERMISSIONS),
       }),
     );
   }
   return contexts;
+}
+
+function demoAccount(email, fullName, memberships) {
+  const items = memberships.map(([tenantId, tenantName, roleName], n) => ({
+    membershipId: `00000000-0000-4000-8000-00000000050${n + 5}`,
+    tenantId,
+    tenantName,
+    tenantSlug: tenantName.toLowerCase().replaceAll(" ", "-"),
+    roleName,
+  }));
+  const user = { id: "00000000-0000-4000-8000-000000000500", email, fullName };
+  return [
+    email,
+    {
+      user,
+      password: DEFAULT_DEMO_PASSWORD,
+      memberships: items,
+      contexts: buildTenantContexts(items),
+    },
+  ];
 }
 
 function createInitialAccounts() {
@@ -132,6 +156,20 @@ function createInitialAccounts() {
         contexts: buildTenantContexts(zeroView.memberships),
       },
     ],
+    // Failure demos of the Operation home: a business whose agenda answers
+    // 503 (mock-agenda) and one where the role lacks schedule.view.
+    demoAccount("fallas@example.com", "Fabián Fallas", [
+      [
+        "00000000-0000-4000-8000-000000000504",
+        "Barbería Sin Servicio",
+        "Admin",
+      ],
+      [
+        "00000000-0000-4000-8000-000000000097",
+        "Barbería Sin Permisos",
+        "Invitado",
+      ],
+    ]),
   ]);
 }
 
