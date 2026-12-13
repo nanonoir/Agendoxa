@@ -3,7 +3,8 @@ import { Skeleton } from "@/components/skeleton";
 
 export default function CustomerDetailLoading() {
   return (
-    <>
+    // Same width as the page (data-crm-wide).
+    <div data-crm-wide className="flex flex-col gap-6">
       <SectionHeader
         title="Ficha de cliente"
         description="Cargando datos, indicadores, restricciones e historial de reservas…"
@@ -23,6 +24,6 @@ export default function CustomerDetailLoading() {
           <Skeleton className="h-16 w-full" />
         </div>
       </div>
-    </>
+    </div>
   );
 }
