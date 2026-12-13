@@ -13,15 +13,33 @@ export function formatCustomerName(fullName: string | null): string {
     : "Cliente sin nombre";
 }
 
+// Up to two initials for an avatar; "?" when the name was erased.
+export function initials(fullName: string | null): string {
+  const letters = (fullName ?? "")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => word.charAt(0).toUpperCase());
+  return letters.join("") || "?";
+}
+
 export function restrictionLabel(kind: RestrictionKind): string {
   return kind === "BLOCKED" ? "Bloqueado" : "Pago total requerido";
 }
 
-export function restrictionChipClass(kind: RestrictionKind): string {
-  return kind === "BLOCKED"
-    ? "bg-status-no-show text-background"
-    : "bg-status-hold text-background";
+// Restriction chips speak StatusChip's language: filled in light mode,
+// tinted (15%) with colored text in dark mode, label always written.
+// `null` (no active restriction) is the green "Sin restricción".
+export function restrictionChipClass(kind: RestrictionKind | null): string {
+  if (kind === "BLOCKED")
+    return "bg-status-no-show text-background dark:bg-status-no-show/15 dark:text-status-no-show";
+  if (kind === "FULL_PREPAYMENT")
+    return "bg-status-hold text-background dark:bg-status-hold/15 dark:text-status-hold";
+  return "bg-status-confirmed text-background dark:bg-status-confirmed/15 dark:text-status-confirmed";
 }
+
+export const restrictionChipBase =
+  "inline-flex shrink-0 items-center rounded-full px-2 py-1 text-xs leading-none font-medium";
 
 export function contactPreferenceLabel(
   value: CustomerDetail["reminderPreference"],
