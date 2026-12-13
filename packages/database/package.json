@@ -17,6 +17,7 @@
     "db:check": "drizzle-kit check",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
+    "db:demo-tenant": "tsx scripts/demo-tenant.ts",
     "test:integration": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
