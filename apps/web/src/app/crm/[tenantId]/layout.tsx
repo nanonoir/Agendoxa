@@ -41,6 +41,11 @@ function canShowBookingsNav(context: TenantContextView | null): boolean {
   return context === null || context.permissions.includes("schedule.view");
 }
 
+// The demo without login has no notices: they need a real session.
+function canShowNoticesNav(context: TenantContextView): boolean {
+  return bookingsEnabled() && context.permissions.includes("schedule.view");
+}
+
 function canShowCustomersNav(context: TenantContextView | null): boolean {
   if (!customersEnabled()) return false;
   return context === null || context.permissions.includes("schedule.view");
@@ -113,6 +118,7 @@ export default async function CrmLayout({
         showAgenda={canShowAgendaNav(context)}
         showBookings={canShowBookingsNav(context)}
         showCustomers={canShowCustomersNav(context)}
+        showNotices={canShowNoticesNav(context)}
         showSettings={canShowSettingsNav(context)}
         session={{
           userFullName: session.user.fullName,

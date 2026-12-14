@@ -36,6 +36,7 @@ export function CrmNav({
   showAgenda = false,
   showBookings = false,
   showCustomers = false,
+  showNotices = false,
   showSettings = true,
   session,
 }: {
@@ -43,6 +44,7 @@ export function CrmNav({
   showAgenda?: boolean;
   showBookings?: boolean;
   showCustomers?: boolean;
+  showNotices?: boolean;
   showSettings?: boolean;
   session?: CrmNavSession;
 }) {
@@ -77,6 +79,15 @@ export function CrmNav({
       label: "Clientes",
       icon: (
         <Icon d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.5a4 4 0 0 1 0 7M22 21v-1a6 6 0 0 0-4-5.6" />
+      ),
+    });
+  if (showNotices)
+    sections.push({
+      href: `${base}/notices`,
+      active: segment === "notices",
+      label: "Avisos",
+      icon: (
+        <Icon d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0" />
       ),
     });
   if (showSettings)
