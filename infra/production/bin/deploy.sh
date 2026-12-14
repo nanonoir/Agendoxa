@@ -9,8 +9,9 @@
 #     the SQL/compose files come from the same commit as the images);
 #   - configure.sh has rendered the env files.
 #
-# Steps: protected backup -> stop API (single durable executor, no writes
-# during migration) -> roles/ACLs -> Drizzle migrations -> business grants ->
+# Steps: stop API and maintenance timer -> verify no writer session remains
+# (abort and restart the previous release otherwise) -> cut-over backup ->
+# roles/ACLs -> Drizzle migrations -> business grants ->
 # pg-boss migration -> pg-boss grants -> LangGraph checkpoint provisioning ->
 # start API and web -> connector -> internal smoke checks -> record release.
 # --skip-migrations starts <sha> against the current schema (rollback to a
@@ -42,12 +43,51 @@ log "deploying $sha (previous: $previous)"
 
 compose up -d --wait postgres
 
+# Roles that write business, jobs or checkpoint data. The cut-over backup is
+# only valid once none of them holds a session (functional pilot SPEC-05).
+writer_sessions() {
+  docker exec -i "$AGENDOXA_PG_CONTAINER" sh -c \
+    'exec psql -X -tA -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres' <<'SQL'
+SELECT count(*) FROM pg_stat_activity
+WHERE usename IN ('agendoxa_runtime', 'agendoxa_agent_runtime',
+                  'agendoxa_console', 'agendoxa_maintenance');
+SQL
+}
+
+# Before any migration: bring the previous release back (same schema) and stop.
+abort_before_migration() {
+  log "ERROR: $*; no migration was applied"
+  if [[ "$previous" != none ]]; then
+    log "restarting previous release $previous"
+    AGENDOXA_RELEASE="$previous" compose --profile app up -d --wait --no-deps api \
+      || log "previous API did not start; see deployment-runbook.md#rollback"
+  fi
+  exit 1
+}
+
 backup="-"
 if [[ "$skip_migrations" == false ]]; then
-  backup="$("$(dirname "${BASH_SOURCE[0]}")/backup-db.sh" "pre-${sha:0:12}")"
+  log "stopping API and the maintenance timer (no writes during the cut-over)"
+  systemctl stop agendoxa-idempotency-purge.timer agendoxa-idempotency-purge.service \
+    2>/dev/null || true
+  compose --profile app stop api || abort_before_migration "API did not stop"
+  [[ -z "$(compose --profile app ps --status running -q api)" ]] \
+    || abort_before_migration "API is still running"
 
-  log "stopping API for the migration window"
-  compose --profile app stop api >/dev/null 2>&1 || true
+  sessions=""
+  for _ in $(seq 1 30); do
+    sessions="$(writer_sessions)" || abort_before_migration "cannot inspect sessions"
+    [[ "$sessions" == 0 ]] && break
+    sleep 1
+  done
+  [[ "$sessions" == 0 ]] \
+    || abort_before_migration "$sessions writer session(s) still open (operator console?)"
+
+  backup="$("$(dirname "${BASH_SOURCE[0]}")/backup-db.sh" "pre-${sha:0:12}")" \
+    || abort_before_migration "cut-over backup failed"
+
+  # From here a failure leaves the API stopped and the backup as recovery point.
+  trap 'log "ERROR: migration step failed; API left stopped. Recover with restore-db.sh $backup --confirm and deploy.sh $previous --skip-migrations (deployment-runbook.md#rollback)"' ERR
 
   log "roles and database ACLs"
   apply_roles
@@ -70,11 +110,13 @@ if [[ "$skip_migrations" == false ]]; then
   log "LangGraph checkpoint provisioning"
   run_api_tool --env-file "$config/agent-checkpoints.env" "$api_image" \
     node dist/modules/agent/infrastructure/checkpoints/provision-cli.js
+  trap - ERR
 fi
 
 log "starting API and web"
 compose --profile app up -d --wait --no-deps api
 compose --profile app up -d --wait --no-deps web
+systemctl start agendoxa-idempotency-purge.timer 2>/dev/null || true
 
 if [[ -s "$config/cloudflared/credentials.json" ]]; then
   log "starting tunnel connector"
