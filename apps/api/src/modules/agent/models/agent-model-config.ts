@@ -26,6 +26,8 @@ const limitsSchema = z.object({
   AGENT_EVALUATION_BUDGET_USD: z.coerce.number().min(0).max(2).default(2),
   AGENT_REASONING_EFFORT: z.literal('low').default('low'),
   AGENT_OPENAI_PAID_ENABLED: z.enum(['true', 'false']).default('false'),
+  // Conversational cancel and reschedule stay closed until approved (D7A).
+  AGENT_BOOKING_CHANGES_ENABLED: z.enum(['true', 'false']).default('false'),
   AGENT_SYNTHETIC_TENANT_IDS: z
     .string()
     .default('')
@@ -81,6 +83,7 @@ export interface AgentModelConfig {
     readonly alertMicroUsd: number;
   };
   readonly evaluationBudgetUsd: number;
+  readonly bookingChanges: boolean;
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -185,5 +188,6 @@ export function readAgentModelConfig(
       ),
     },
     evaluationBudgetUsd: limits.AGENT_EVALUATION_BUDGET_USD,
+    bookingChanges: limits.AGENT_BOOKING_CHANGES_ENABLED === 'true',
   };
 }

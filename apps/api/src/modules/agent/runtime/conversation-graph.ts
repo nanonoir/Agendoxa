@@ -656,11 +656,7 @@ export function compileConversationGraph(
               signal,
             );
           }
-          const hold =
-            proposal.name === 'createHold' ||
-            proposal.name === 'confirmHoldWithoutDeposit';
           if (
-            !hold ||
             state.booking.unresolved?.operationId !== operationId ||
             !tools.recoverMutation
           )
