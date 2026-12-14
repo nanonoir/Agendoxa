@@ -66,7 +66,7 @@ Solo se despliega una versión aprobada de `main`. Como alternativa de demostrac
 3. **Transferir.** `infra/production/bin/transfer-release.sh <sha> deploy@<host> -p <puerto> -i <clave>` transmite las imágenes con `docker save | ssh docker load`, sin registro ni compilación en el VPS.
 4. **Posicionar el repositorio.** En el VPS: `git -C <repository> fetch origin && git -C <repository> checkout --detach <sha>`.
 5. **Desplegar.** `sudo <repository>/infra/production/bin/deploy.sh <sha>` ejecuta, en este orden:
-   1. detención del API y del timer de purga, y verificación de que no queda ninguna sesión de `agendoxa_runtime`, `agendoxa_agent_runtime`, `agendoxa_console` ni `agendoxa_maintenance` (espera hasta 30 s). Si algo no se detiene, **aborta sin backup ni migración** y rearranca la versión anterior;
+   1. detención del API y del timer de purga, y verificación de que no queda ninguna sesión de `agendoxa_runtime`, `agendoxa_agent_runtime`, `agendoxa_console` ni `agendoxa_maintenance` (espera hasta 30 s). Si algo no se detiene, o no se puede verificar que se detuvo, **aborta sin backup ni migración** y rearranca la versión anterior;
    2. backup de corte (`backup-db.sh`) y verificación con `pg_restore --list`; si falla, aborta igual que en el paso anterior;
    3. roles y ACL (`01-roles.sql`), migraciones Drizzle, grants de negocio, `jobs:migrate`, grants de pg-boss y provisión de checkpoints;
    4. arranque de API y web con `--wait` sobre los healthchecks, conector del túnel y smoke interno;
@@ -75,6 +75,8 @@ Solo se despliega una versión aprobada de `main`. Como alternativa de demostrac
 7. **Medir.** `sudo infra/production/bin/measure.sh` antes y después; comparar consumo y estado de los demás proyectos.
 
 Una sesión abierta de la consola de operador bloquea el corte: cerrarla y repetir. Un fallo posterior al backup de corte deja el API detenido, el backup listo y lo indica en el log: corregir la causa con el rol adecuado y repetir, o aplicar el rollback. Nunca otorgar DDL al runtime ni desactivar jobs para ocultar un fallo.
+
+Al cambiar la compuerta de detención del API en `deploy.sh`, ejecutar desde la raíz `bash infra/production/test/deploy-stop-check.sh` (Git Bash o Linux; usa stubs, sin root, Docker ni base). Comprueba que un `compose ps` fallido o un API en ejecución abortan sin backup ni migración, y que una salida vacía continúa. El CI no la ejecuta.
 
 ## 6. Rollback y recuperación
 
