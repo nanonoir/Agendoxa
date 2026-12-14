@@ -1,11 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { compare } from 'bcrypt';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { CUSTOMERS } from '../src/demo-tenant.js';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from 'vitest';
+import { ACCOUNTS, BCRYPT_COST, CUSTOMERS } from '../src/demo-tenant.js';
 import {
   DemoTenantError,
   formatDemoTenantSummary,
@@ -31,8 +40,10 @@ let pool: pg.Pool;
 const now = new Date('2026-12-16T13:00:00Z');
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-const demo = { id: randomUUID(), slug: 'barberia-demo' };
+const demo = { id: randomUUID(), slug: 'onflowlabs' };
 const other = { id: randomUUID(), slug: 'otro-negocio' };
+// Throwaway values for the test database only.
+const PASSWORDS = { staff: 'Staff-Test-1!', evaluador: 'Evaluador-Test-1!' };
 
 // What the operator console leaves: the tenant, its Admin and an empty
 // TENANT calendar. The other business already has its own customer.
@@ -163,7 +174,11 @@ describe('demo tenant provisioning', () => {
       `SELECT * FROM customers WHERE tenant_id = $1`,
       [other.id],
     );
-    const first = await provisionDemoTenant(pool, { slug: demo.slug, now });
+    const first = await provisionDemoTenant(pool, {
+      slug: demo.slug,
+      now,
+      passwords: PASSWORDS,
+    });
     expect(first.tenantId).toBe(demo.id);
     expect(first.anchorDate).toBe('2026-12-16');
 
@@ -178,29 +193,72 @@ describe('demo tenant provisioning', () => {
       [demo.id],
     );
     expect(Number(counts!.customers)).toBe(CUSTOMERS.length);
-    expect(Number(counts!.services)).toBe(5);
-    expect(Number(counts!.resources)).toBe(3);
+    expect(Number(counts!.services)).toBe(4);
+    expect(Number(counts!.resources)).toBe(4);
     expect(Number(counts!.members)).toBe(3);
     expect(Number(counts!.exceptions)).toBe(1);
     expect(Number(counts!.bookings)).toBeGreaterThanOrEqual(30);
     expect(Number(counts!.bookings)).toBeLessThanOrEqual(50);
     expect(first.created.bookings).toBe(Number(counts!.bookings));
 
-    // Fictional phones only; staff without credentials.
+    // Fictional phones only; the accounts are checked below.
     const phones = await one<{ phone: string }>(
       `SELECT phone FROM customers WHERE tenant_id = $1`,
       [demo.id],
     );
     for (const { phone } of phones) expect(phone).toMatch(/^\+120255501\d\d$/);
-    const staff = await one<{ credential_ref: string | null }>(
-      `SELECT u.credential_ref FROM users u
+    expect(first.credentials).toEqual({ staff: 'SET', evaluador: 'SET' });
+
+    // The two accounts hold a bcrypt hash (the API's cost) of their own
+    // password, never the password itself; the owner's Admin is untouched.
+    const accounts = await one<{
+      email: string;
+      role: string;
+      credential_ref: string | null;
+      permissions: string[];
+    }>(
+      `SELECT u.email, r.name AS role, u.credential_ref,
+              COALESCE(array_agg(p.key ORDER BY p.key)
+                FILTER (WHERE p.key IS NOT NULL), '{}') AS permissions
+       FROM users u
        JOIN tenant_memberships m ON m.user_id = u.id
        JOIN roles r ON r.id = m.role_id
-       WHERE m.tenant_id = $1 AND r.system_key IS NULL`,
+       LEFT JOIN role_permissions rp ON rp.tenant_id = r.tenant_id AND rp.role_id = r.id
+       LEFT JOIN permissions p ON p.id = rp.permission_id
+       WHERE m.tenant_id = $1 AND r.system_key IS NULL
+       GROUP BY u.email, r.name, u.credential_ref ORDER BY u.email`,
       [demo.id],
     );
-    expect(staff).toHaveLength(2);
-    expect(staff.every((row) => row.credential_ref === null)).toBe(true);
+    expect(accounts.map(({ email, role }) => [email, role])).toEqual([
+      ['evaluador@devlights.com', 'Evaluador'],
+      ['staff@onflowlabs.com', 'Staff'],
+    ]);
+    const [evaluator, staff] = accounts;
+    expect(evaluator!.credential_ref).toMatch(/^\$2[aby]\$12\$/);
+    expect(evaluator!.credential_ref).not.toContain(PASSWORDS.evaluador);
+    expect(await compare(PASSWORDS.evaluador, evaluator!.credential_ref!)).toBe(
+      true,
+    );
+    expect(await compare(PASSWORDS.staff, staff!.credential_ref!)).toBe(true);
+    expect(await compare(PASSWORDS.staff, evaluator!.credential_ref!)).toBe(
+      false,
+    );
+    expect(BCRYPT_COST).toBe(12);
+    expect(staff!.permissions).toEqual([...ACCOUNTS[0].permissions].sort());
+    const delegable = await one<{ key: string }>(
+      `SELECT key FROM permissions WHERE is_delegable ORDER BY key`,
+    );
+    expect(evaluator!.permissions).toEqual(delegable.map(({ key }) => key));
+    expect(evaluator!.permissions).toContain('messaging.ai.manage');
+
+    // Bookings are authored by the Staff membership.
+    const authors = await one<{ email: string }>(
+      `SELECT DISTINCT u.email FROM bookings b
+       JOIN tenant_memberships m ON m.id = b.created_by_membership_id
+       JOIN users u ON u.id = m.user_id WHERE b.tenant_id = $1`,
+      [demo.id],
+    );
+    expect(authors).toEqual([{ email: 'staff@onflowlabs.com' }]);
 
     // Booking invariants: valid statuses, no HOLD or deposit, one BOOKING
     // claim and a history that ends in the current status.
@@ -316,7 +374,7 @@ describe('demo tenant provisioning', () => {
     expect(await blockConflicts(demo.id)).toEqual(NO_CONFLICTS);
   });
 
-  // Edition 1 runs on day D and blocks D+2 from 16:00 to 20:00 (local).
+  // Edition 1 runs on day D and blocks D+2 in the afternoon (local).
   // Its own block lands on edition 1 bookings one or three days later, so it
   // is only recorded as removed; two days later it falls on a free Sunday noon.
   it.each([
@@ -362,18 +420,18 @@ describe('demo tenant provisioning', () => {
   it('a new edition respects blocks the team added', async () => {
     const tenant = await freshTenant('bloqueos-equipo');
     await provisionDemoTenant(pool, { slug: tenant.slug, now });
-    const [diego] = await one<{ id: string; membership: string }>(
+    const [gonzalo] = await one<{ id: string; membership: string }>(
       `SELECT cal.id, (SELECT m.id FROM tenant_memberships m
                        WHERE m.tenant_id = cal.tenant_id LIMIT 1) AS membership
        FROM availability_calendars cal JOIN resources r ON r.id = cal.resource_id
-       WHERE cal.tenant_id = $1 AND r.name LIKE 'Diego%'`,
+       WHERE cal.tenant_id = $1 AND r.name LIKE 'Gonzalo%'`,
       [tenant.id],
     );
     const [base] = await one<{ id: string }>(
       `SELECT id FROM availability_calendars WHERE tenant_id = $1 AND scope = 'TENANT'`,
       [tenant.id],
     );
-    // Diego is away for days; the whole business closes one morning.
+    // Gonzalo is away for days; the whole business closes one morning.
     await pool.query(
       `INSERT INTO availability_exceptions
          (tenant_id, calendar_id, kind, start_at, end_at, reason, created_by_membership_id)
@@ -381,11 +439,11 @@ describe('demo tenant provisioning', () => {
               ($1, $3, 'BLOCK', $7, $8, 'Corte de luz', $6)`,
       [
         tenant.id,
-        diego!.id,
+        gonzalo!.id,
         base!.id,
         new Date(now.getTime() + DAY),
         new Date(now.getTime() + 5 * DAY),
-        diego!.membership,
+        gonzalo!.membership,
         new Date(now.getTime() + 2 * DAY - 3 * HOUR),
         new Date(now.getTime() + 2 * DAY + 3 * HOUR),
       ],
@@ -408,11 +466,11 @@ describe('demo tenant provisioning', () => {
     const tenant = await freshTenant('catalogo-inactivo');
     await provisionDemoTenant(pool, { slug: tenant.slug, now });
     await pool.query(
-      `UPDATE services SET is_active = false WHERE tenant_id = $1 AND name LIKE 'Corte y barba%'`,
+      `UPDATE services SET is_active = false WHERE tenant_id = $1 AND name LIKE 'Diagnóstico%'`,
       [tenant.id],
     );
     await pool.query(
-      `UPDATE resources SET is_active = false WHERE tenant_id = $1 AND name LIKE 'Lucía%'`,
+      `UPDATE resources SET is_active = false WHERE tenant_id = $1 AND name LIKE 'Nuria%'`,
       [tenant.id],
     );
     const inactive = `
@@ -446,6 +504,140 @@ describe('demo tenant provisioning', () => {
   });
 });
 
+// Users are global (emails are unique across the instance), so these cases
+// run in their own database instead of seeing the accounts created above.
+describe('demo accounts', () => {
+  let accountsDatabase = '';
+  let mainPool: pg.Pool;
+  beforeEach(async () => {
+    accountsDatabase = `agendoxa_demo_acc_${randomUUID().replaceAll('-', '')}`;
+    await admin.query(`CREATE DATABASE "${accountsDatabase}"`);
+    const url = new URL(testUrl);
+    url.pathname = `/${accountsDatabase}`;
+    mainPool = pool;
+    pool = new pg.Pool({ connectionString: url.toString(), max: 2 });
+    await migrate(drizzle(pool), {
+      migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)),
+    });
+  });
+  afterEach(async () => {
+    await pool.end();
+    pool = mainPool;
+    await admin.query(`DROP DATABASE IF EXISTS "${accountsDatabase}"`);
+  });
+
+  const credentialOf = async (email: string) =>
+    (
+      await one<{ credential_ref: string | null }>(
+        `SELECT credential_ref FROM users WHERE email = $1`,
+        [email],
+      )
+    )[0]?.credential_ref;
+
+  it('creates the accounts without credential when no password is given, then fills it once', async () => {
+    const tenant = await freshTenant('sin-clave');
+    const first = await provisionDemoTenant(pool, { slug: tenant.slug, now });
+    expect(first.credentials).toEqual({ staff: 'NONE', evaluador: 'NONE' });
+    expect(await credentialOf('staff@onflowlabs.com')).toBe(null);
+    expect(await credentialOf('evaluador@devlights.com')).toBe(null);
+    // Both accounts are members of the business even without a password.
+    const [members] = await one<{ total: string }>(
+      `SELECT count(*) AS total FROM tenant_memberships WHERE tenant_id = $1`,
+      [tenant.id],
+    );
+    expect(Number(members!.total)).toBe(3);
+
+    // A later run with passwords fills the empty credential...
+    const filled = await provisionDemoTenant(pool, {
+      slug: tenant.slug,
+      now,
+      passwords: PASSWORDS,
+    });
+    expect(filled.credentials).toEqual({ staff: 'SET', evaluador: 'SET' });
+    const kept = await credentialOf('evaluador@devlights.com');
+    expect(await compare(PASSWORDS.evaluador, kept!)).toBe(true);
+
+    // ...and never overwrites one that exists.
+    const again = await provisionDemoTenant(pool, {
+      slug: tenant.slug,
+      now,
+      passwords: { staff: 'Otra-clave-1!', evaluador: 'Otra-clave-2!' },
+    });
+    expect(again.credentials).toEqual({
+      staff: 'EXISTING',
+      evaluador: 'EXISTING',
+    });
+    expect(await credentialOf('evaluador@devlights.com')).toBe(kept);
+  });
+
+  it('reuses an existing user and role by email and name without rewriting them', async () => {
+    const tenant = await freshTenant('cuentas-previas');
+    // The evaluator was created earlier (operator console) with a verifier.
+    const verifier = 'existing-verifier';
+    await pool.query(
+      `INSERT INTO users (email, full_name, credential_ref)
+       VALUES ('Evaluador@Devlights.com', 'Evaluador previo', $1)`,
+      [verifier],
+    );
+    const result = await provisionDemoTenant(pool, {
+      slug: tenant.slug,
+      now,
+      passwords: PASSWORDS,
+    });
+    expect(result.credentials).toEqual({ staff: 'SET', evaluador: 'EXISTING' });
+    expect(
+      await one(`SELECT credential_ref FROM users WHERE lower(email) = $1`, [
+        'evaluador@devlights.com',
+      ]),
+    ).toEqual([{ credential_ref: verifier }]);
+    const members = await one<{ role: string }>(
+      `SELECT r.name AS role FROM tenant_memberships m
+       JOIN users u ON u.id = m.user_id JOIN roles r ON r.id = m.role_id
+       WHERE m.tenant_id = $1 AND lower(u.email) = 'evaluador@devlights.com'`,
+      [tenant.id],
+    );
+    expect(members).toEqual([{ role: 'Evaluador' }]);
+  });
+
+  it('refuses a password the API could not verify and writes nothing', async () => {
+    const tenant = await freshTenant('clave-larga');
+    const before = await tableCounts();
+    await expect(
+      provisionDemoTenant(pool, {
+        slug: tenant.slug,
+        now,
+        passwords: { staff: 'ñ'.repeat(37) },
+      }),
+    ).rejects.toThrow(/DEMO_STAFF_PASSWORD must be at most 72/);
+    expect(await tableCounts()).toEqual(before);
+  });
+
+  it('never prints a password: the summary carries none', async () => {
+    const tenant = await freshTenant('resumen-seguro');
+    const result = await provisionDemoTenant(pool, {
+      slug: tenant.slug,
+      now,
+      passwords: PASSWORDS,
+    });
+    const summary = formatDemoTenantSummary(tenant.slug, '1', result);
+    for (const secret of Object.values(PASSWORDS))
+      expect(summary).not.toContain(secret);
+    expect(summary).toContain('staff credential set, evaluador credential set');
+    expect(
+      parseDemoTenantCommand({
+        DEMO_TENANT_SLUG: 'onflowlabs',
+        DEMO_SEED_CONFIRM: 'onflowlabs',
+        DEMO_STAFF_PASSWORD: 'a',
+        DEMO_EVALUATOR_PASSWORD: '',
+      }),
+    ).toEqual({
+      slug: 'onflowlabs',
+      edition: '1',
+      passwords: { staff: 'a' },
+    });
+  });
+});
+
 // Shared by `pnpm db:demo-tenant` and the production `ops/demo-tenant.mjs`.
 describe('demo tenant command', () => {
   it('needs a valid slug and a confirmation that repeats it', () => {
@@ -454,15 +646,15 @@ describe('demo tenant command', () => {
     });
     expect(
       parseDemoTenantCommand({
-        DEMO_TENANT_SLUG: 'Barberia Demo',
-        DEMO_SEED_CONFIRM: 'Barberia Demo',
+        DEMO_TENANT_SLUG: 'Onflowlabs Demo',
+        DEMO_SEED_CONFIRM: 'Onflowlabs Demo',
       }),
     ).toEqual({
       error: 'Set DEMO_TENANT_SLUG to the slug of the demo tenant.',
     });
     expect(
       parseDemoTenantCommand({
-        DEMO_TENANT_SLUG: 'barberia-demo',
+        DEMO_TENANT_SLUG: 'onflowlabs',
         DEMO_SEED_CONFIRM: 'otro-negocio',
       }),
     ).toEqual({ error: 'Set DEMO_SEED_CONFIRM to the same slug to confirm.' });
@@ -471,25 +663,26 @@ describe('demo tenant command', () => {
   it('trims the slug and defaults the edition to 1', () => {
     expect(
       parseDemoTenantCommand({
-        DEMO_TENANT_SLUG: ' barberia-demo ',
-        DEMO_SEED_CONFIRM: 'barberia-demo',
+        DEMO_TENANT_SLUG: ' onflowlabs ',
+        DEMO_SEED_CONFIRM: 'onflowlabs',
         DEMO_SEED_EDITION: ' ',
       }),
-    ).toEqual({ slug: 'barberia-demo', edition: '1' });
+    ).toEqual({ slug: 'onflowlabs', edition: '1', passwords: {} });
     expect(
       parseDemoTenantCommand({
-        DEMO_TENANT_SLUG: 'barberia-demo',
-        DEMO_SEED_CONFIRM: 'barberia-demo',
+        DEMO_TENANT_SLUG: 'onflowlabs',
+        DEMO_SEED_CONFIRM: 'onflowlabs',
         DEMO_SEED_EDITION: '2',
       }),
-    ).toEqual({ slug: 'barberia-demo', edition: '2' });
+    ).toEqual({ slug: 'onflowlabs', edition: '2', passwords: {} });
   });
 
   it('summarizes the run without identifiers or credentials', () => {
     expect(
-      formatDemoTenantSummary('barberia-demo', '2', {
+      formatDemoTenantSummary('onflowlabs', '2', {
         tenantId: demo.id,
         anchorDate: '2026-12-16',
+        credentials: { staff: 'SET', evaluador: 'EXISTING' },
         trainingBlock: 'WITHDRAWN',
         created: {
           bookings: 0,
@@ -499,11 +692,12 @@ describe('demo tenant command', () => {
         },
       }),
     ).toBe(
-      'Demo data for "barberia-demo" (edition 2, today 2026-12-16 in the business timezone): ' +
+      'Demo data for "onflowlabs" (edition 2, today 2026-12-16 in the business timezone): ' +
         '0 new bookings, 3 skipped on occupied slots, 1 inside active blocks, ' +
         '0 on deactivated services or resources; ' +
         'training block withdrawn (it would cover current bookings). ' +
-        'No credentials, holds, messages or jobs were created.',
+        'Accounts: staff credential set, evaluador credential kept (already had one). ' +
+        'No holds, messages or jobs were created.',
     );
   });
 });
