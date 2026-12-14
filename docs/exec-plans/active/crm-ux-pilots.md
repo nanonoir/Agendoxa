@@ -21,6 +21,8 @@ Correction 3493b1e: CrmAlert, Spanish custom validation and translated errors; w
 
 Fix 453268b: ApiHttpError uses explicit fields instead of parameter properties so Node type stripping loads it; public-catalog.test.mjs 3 of 3 passed, web lint and typecheck passed. Next: stage 5 (F7 reconciliation, independent review, docs, archive); delivery stays local until the owner defines it.
 
+F7 reconciliation: calendar rules contract already accepts the editor output (two ranges per day, 24:00 end, closed days as no rules). Owner chose to carry F7's WhatsApp logic after it reached develop (PR #316). Merge 49140f9 keeps the redesign and develop's logic: real WhatsApp settings API, permission gating (connections read/manage, AI manage), demo-conditional copy and pairing, SettingsNav visibility for demo tenants or `messaging.connections.read`, Mensajes and Avisos nav entries; lockfile regenerated and e2e-real selectors updated. Build, web/API lint and typecheck, 123 Node tests and 50 Playwright checks (3 skipped) passed; HTTP checks for permitted and denied WhatsApp tenants. Not run: e2e-real (needs real API, PostgreSQL and WAHA). Inbox and notices pages from develop are not restyled.
+
 ## Stage 3 — approved operational extension
 Owner approved the pilots and authorized the five operational pages. Apply shared controls and Turnos copy to list, creation and detail, then customer list and profile. Keep return context within the tenant, preserve permissions and retry semantics. Validate web checks, focused flows, keyboard and both themes on synthetic fixtures; leave local preview for manual review before any administration changes.
 
