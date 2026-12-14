@@ -36,6 +36,17 @@ const limitsSchema = z.object({
         .filter(Boolean),
     )
     .pipe(z.array(z.uuid())),
+  // Real tenants explicitly authorized for Groq in production (pilot D9/D16).
+  AGENT_PRODUCTION_TENANT_IDS: z
+    .string()
+    .default('')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((id) => id.trim().toLowerCase())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.uuid())),
 });
 
 export type AgentProviderSettings =
@@ -50,7 +61,11 @@ export type AgentProviderSettings =
   | {
       readonly kind: 'groq';
       readonly apiKey: string;
-      /** Fictitious tenants. Any other batch is refused before the call. */
+      /**
+       * Tenants the model may serve; any other batch is refused before the
+       * call. Outside production these are fictitious tenants; in production,
+       * the real tenants explicitly authorized by the pilot (D9).
+       */
       readonly syntheticTenantIds: readonly string[];
     }
   | { readonly kind: 'openai'; readonly apiKey: string };
@@ -70,15 +85,52 @@ export interface AgentModelConfig {
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+/**
+ * Production Groq is an explicit opt-in (pilot D9/D16): an incomplete one
+ * stops the start instead of degrading to another provider or to memory.
+ * The model/profile are already pinned by `resolveAgentProfile`.
+ */
+function productionGroq(
+  env: Env,
+  limits: z.infer<typeof limitsSchema>,
+): AgentProviderSettings {
+  const missing = [
+    ['GROQ_API_KEY', env.GROQ_API_KEY],
+    ['AGENT_CHECKPOINT_DATABASE_URL', env.AGENT_CHECKPOINT_DATABASE_URL],
+    [
+      'AGENT_PRODUCTION_TENANT_IDS',
+      limits.AGENT_PRODUCTION_TENANT_IDS.length > 0 ? 'set' : undefined,
+    ],
+  ]
+    .filter(([, value]) => !value?.trim())
+    .map(([name]) => name);
+  if (missing.length > 0)
+    throw new Error(`Invalid agent configuration: ${missing.join(', ')}`);
+  return {
+    kind: 'groq',
+    apiKey: env.GROQ_API_KEY!.trim(),
+    syntheticTenantIds: limits.AGENT_PRODUCTION_TENANT_IDS,
+  };
+}
+
 function providerSettings(
   profile: ResolvedProfile,
   env: Env,
   limits: z.infer<typeof limitsSchema>,
 ): AgentProviderSettings {
-  if (profile.provider === 'fake') return { kind: 'scripted' };
+  const production = env.NODE_ENV === 'production';
+  if (production && limits.AGENT_SYNTHETIC_TENANT_IDS.length > 0)
+    throw new Error('Invalid agent configuration: AGENT_SYNTHETIC_TENANT_IDS');
+  if (!production && limits.AGENT_PRODUCTION_TENANT_IDS.length > 0)
+    throw new Error('Invalid agent configuration: AGENT_PRODUCTION_TENANT_IDS');
+  if (profile.provider === 'fake') {
+    // Production never answers a real customer with scripted text.
+    return production
+      ? { kind: 'disabled', reason: 'development_provider_in_production' }
+      : { kind: 'scripted' };
+  }
   if (profile.provider === 'groq') {
-    if (env.NODE_ENV === 'production')
-      return { kind: 'disabled', reason: 'development_provider_in_production' };
+    if (production) return productionGroq(env, limits);
     const apiKey = env.GROQ_API_KEY?.trim();
     return apiKey
       ? {

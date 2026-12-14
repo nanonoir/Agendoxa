@@ -209,6 +209,9 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
     };
   }
 
+  // A model-backed provider in production cannot reach this point:
+  // `readAgentModelConfig` requires the checkpoint URL for it, so memory is
+  // only used when no model is ever called.
   const graph = new GraphConversationRuntime({
     ...options,
     checkpointer: new MemorySaver(),
