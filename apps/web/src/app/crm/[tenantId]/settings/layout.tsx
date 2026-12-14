@@ -1,4 +1,9 @@
-import Link from "next/link";
+import { SettingsNav } from "./SettingsNav";
+import { policyMockEnabled } from "@/lib/api/mock-booking-policies";
+import { catalogMockEnabled } from "@/lib/api/mock-catalog";
+import { staffMockEnabled } from "@/lib/api/mock-staff-access";
+import { whatsappMockEnabled } from "@/lib/api/mock-whatsapp-settings";
+import { whatsappDemoTenants } from "@/lib/api/whatsapp-contract.mjs";
 import { calendarMockEnabled } from "@/lib/api/mock-calendars";
 import {
   getTenantAccess,
@@ -10,32 +15,24 @@ export default async function SettingsLayout({
   params,
 }: LayoutProps<"/crm/[tenantId]/settings">) {
   const { tenantId } = await params;
-  if (!calendarMockEnabled()) {
-    if (isLegacyUnauthenticatedDemo()) return children;
-    const access = await getTenantAccess(tenantId);
-    if (
-      access.kind !== "ok" ||
-      !access.context.permissions.includes("schedule.view")
-    )
-      return children;
-  }
+  const demo = isLegacyUnauthenticatedDemo();
+  const access = demo ? null : await getTenantAccess(tenantId);
+  const schedule =
+    access?.kind === "ok" &&
+    access.context.permissions.includes("schedule.view");
+  const sections = {
+    catalog: catalogMockEnabled() || schedule,
+    calendars: calendarMockEnabled() || schedule,
+    policies: policyMockEnabled() || schedule,
+    staff: staffMockEnabled() || !demo,
+    whatsapp:
+      whatsappMockEnabled() &&
+      Object.values(whatsappDemoTenants).some((id) => id === tenantId),
+  };
   const base = `/crm/${tenantId}/settings`;
   return (
     <>
-      <nav
-        aria-label="Secciones de configuración"
-        className="flex flex-wrap gap-x-4 gap-y-2 text-sm"
-      >
-        <Link className="underline underline-offset-4" href={base}>
-          General
-        </Link>
-        <Link
-          className="underline underline-offset-4"
-          href={`${base}/calendars`}
-        >
-          Horarios y calendarios
-        </Link>
-      </nav>
+      <SettingsNav base={base} sections={sections} />
       {children}
     </>
   );

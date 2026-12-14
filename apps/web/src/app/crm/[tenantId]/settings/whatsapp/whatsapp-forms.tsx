@@ -1,6 +1,8 @@
 "use client";
 
 import Image from "next/image";
+import { QrCodeIcon } from "@phosphor-icons/react/dist/ssr/QrCode";
+import { CheckIcon } from "@phosphor-icons/react/dist/ssr/Check";
 import { useActionState, useEffect, useState, type ReactNode } from "react";
 import {
   connectionLabelLimit,
@@ -9,10 +11,8 @@ import {
 } from "@/lib/api/whatsapp-contract.mjs";
 import type { WhatsAppAction, WhatsAppResult } from "./whatsapp-actions";
 
-const input =
-  "min-h-11 w-full min-w-0 rounded-md border border-border bg-background px-3 text-sm";
-const button =
-  "min-h-11 rounded-md border border-border bg-background px-3 text-sm font-medium disabled:opacity-60";
+const input = "crm-field";
+const button = "crm-button";
 
 type ResourceOption = { id: string; name: string };
 
@@ -22,7 +22,7 @@ function Feedback({ result }: { result: WhatsAppResult | null }) {
     result.kind !== "qr" && (
       <p
         role={result.kind === "error" ? "alert" : "status"}
-        className="text-sm"
+        className={`text-sm font-medium ${result.kind === "error" ? "text-status-no-show" : "text-status-confirmed"}`}
       >
         {result.message}
       </p>
@@ -35,11 +35,17 @@ export function WhatsAppForm({
   label,
   children,
   onSuccess,
+  checked,
+  icon,
+  variant = "",
 }: {
   action: WhatsAppAction;
   label: string;
   children?: ReactNode;
   onSuccess?: () => void;
+  checked?: boolean;
+  icon?: ReactNode;
+  variant?: "" | "primary" | "danger";
 }) {
   const [result, submit, pending] = useActionState<
     WhatsAppResult | null,
@@ -51,14 +57,34 @@ export function WhatsAppForm({
   }, null);
 
   return (
-    <form action={submit} className="space-y-2">
+    <form action={submit} aria-busy={pending} className="min-w-0 space-y-2">
       <fieldset disabled={pending} className="space-y-3">
         {children}
-        <button type="submit" className={button}>
-          {pending ? "Guardando…" : label}
-        </button>
+        {checked === undefined ? (
+          <button type="submit" className={`${button} ${variant}`}>
+            {icon}
+            {pending ? "Guardando…" : label}
+          </button>
+        ) : (
+          <button
+            type="submit"
+            role="switch"
+            aria-label={label}
+            aria-checked={checked}
+            className="crm-switch"
+          >
+            {pending ? "Guardando…" : checked ? "Activada" : "Desactivada"}
+            <span className="crm-switch-track" aria-hidden />
+          </button>
+        )}
       </fieldset>
-      <Feedback result={result} />
+      {pending ? (
+        <span role="status" className="sr-only">
+          Guardando cambios
+        </span>
+      ) : (
+        <Feedback result={result} />
+      )}
     </form>
   );
 }
@@ -105,18 +131,21 @@ function ConnectionFields({
           />
         </label>
       )}
-      <label className="grid gap-1 text-sm">
-        Alcance
-        <select
-          name="scope"
-          className={input}
-          value={scope}
-          onChange={(event) => setScope(event.target.value)}
-        >
-          <option value="GENERAL">General</option>
-          <option value="RESOURCES">Restringida a recursos</option>
-        </select>
-      </label>
+      <fieldset className="flex flex-wrap gap-2 text-sm">
+        <legend className="mb-2">Alcance</legend>
+        {["GENERAL", "RESOURCES"].map((value) => (
+          <label key={value} className="crm-choice">
+            <input
+              type="radio"
+              name="scope"
+              value={value}
+              checked={scope === value}
+              onChange={() => setScope(value)}
+            />
+            {value === "GENERAL" ? "Todo el negocio" : "Elegir recursos"}
+          </label>
+        ))}
+      </fieldset>
       {scope === "RESOURCES" && (
         <fieldset className="grid gap-2">
           <legend className="mb-2 text-sm">Recursos de la conexión</legend>
@@ -126,7 +155,7 @@ function ConnectionFields({
             </p>
           )}
           {resources.map(({ id, name }) => (
-            <label key={id} className="flex min-h-8 items-center gap-2 text-sm">
+            <label key={id} className="crm-choice wrap-anywhere">
               <input
                 type="checkbox"
                 name="resourceIds"
@@ -164,6 +193,8 @@ export function ConnectionForm({
     <WhatsAppForm
       action={action}
       label={connection ? "Guardar conexión" : "Crear conexión"}
+      variant="primary"
+      icon={<CheckIcon size={20} aria-hidden />}
       onSuccess={
         connection ? undefined : () => setRevision((value) => value + 1)
       }
@@ -208,9 +239,14 @@ export function PairingForm({ action }: { action: WhatsAppAction }) {
   }, [qr]);
 
   return (
-    <form action={submit} className="space-y-2">
+    <form
+      action={submit}
+      aria-busy={pending}
+      className="min-w-0 space-y-2 has-[img]:w-full"
+    >
       <fieldset disabled={pending} className="space-y-3">
         <button type="submit" name="intent" value="qr" className={button}>
+          <QrCodeIcon size={20} aria-hidden />
           {pending
             ? "Cargando…"
             : qr
@@ -218,7 +254,10 @@ export function PairingForm({ action }: { action: WhatsAppAction }) {
               : "Obtener QR de prueba"}
         </button>
         {qr && (
-          <div className="grid justify-items-start gap-2 rounded-md border border-border p-3">
+          <div
+            className="grid justify-items-center gap-3 rounded-xl bg-background p-4 text-center"
+            role="status"
+          >
             <p className="text-sm font-medium">Vinculación simulada</p>
             <Image
               src={`data:image/png;base64,${qr.imageBase64}`}

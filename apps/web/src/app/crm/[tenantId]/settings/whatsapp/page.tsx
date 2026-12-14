@@ -1,4 +1,11 @@
 import { Suspense } from "react";
+import Image from "next/image";
+import { PlusIcon } from "@phosphor-icons/react/dist/ssr/Plus";
+import { PhoneIcon } from "@phosphor-icons/react/dist/ssr/Phone";
+import { PencilSimpleIcon } from "@phosphor-icons/react/dist/ssr/PencilSimple";
+import { TrashIcon } from "@phosphor-icons/react/dist/ssr/Trash";
+import { PauseIcon } from "@phosphor-icons/react/dist/ssr/Pause";
+import { PlayIcon } from "@phosphor-icons/react/dist/ssr/Play";
 import { notFound } from "next/navigation";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
@@ -11,7 +18,7 @@ import { updateWhatsAppSettings } from "./whatsapp-actions";
 import { ConnectionForm, PairingForm, WhatsAppForm } from "./whatsapp-forms";
 
 type Props = PageProps<"/crm/[tenantId]/settings/whatsapp">;
-const panel = "space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
+const panel = "crm-panel space-y-4";
 const lifecycleLabels = {
   ACTIVE: "Habilitada",
   PAUSED: "Pausada",
@@ -29,8 +36,8 @@ export default function WhatsAppSettingsPage({ params }: Props) {
   return (
     <>
       <SectionHeader
-        title="Conexiones WhatsApp e IA"
-        description="Datos de prueba de WAHA."
+        title="WhatsApp y Doxa"
+        description="Demostración con datos de prueba. No se envían mensajes reales."
       />
       <Suspense
         fallback={
@@ -73,35 +80,64 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
   const { aiEnabled, connections, resources } = data;
   return (
     <>
-      <section aria-labelledby="whatsapp-ai" className={panel}>
-        <h2 id="whatsapp-ai" className="text-lg font-semibold">
-          IA global
-        </h2>
-        <p className="text-sm">
-          {aiEnabled ? "IA global encendida" : "IA global apagada"}
-        </p>
+      <section
+        aria-labelledby="whatsapp-ai"
+        className="crm-messaging crm-panel flex flex-wrap items-center gap-4"
+      >
+        <Image
+          src="/doxa-agent/avatar/doxa-default.webp"
+          alt=""
+          width={64}
+          height={64}
+          className="rounded-full bg-background"
+        />
+        <div className="min-w-40 flex-1">
+          <h2 id="whatsapp-ai" className="text-lg font-semibold">
+            Atención automática de Doxa
+          </h2>
+          <p className="text-sm text-muted">
+            Control de IA para todo el negocio. No modifica la vinculación de
+            los teléfonos.
+          </p>
+        </div>
         <WhatsAppForm
           action={updateWhatsAppSettings.bind(null, tenantId, "ai", "")}
-          label={aiEnabled ? "Apagar IA global" : "Encender IA global"}
+          label="Atención automática de Doxa para todo el negocio"
+          checked={aiEnabled}
         >
           <input name="enabled" type="hidden" value={String(!aiEnabled)} />
         </WhatsAppForm>
       </section>
-      <section aria-labelledby="whatsapp-connections" className={panel}>
-        <h2 id="whatsapp-connections" className="text-lg font-semibold">
-          Conexiones
-        </h2>
-        <details className="rounded-md border border-border bg-background p-3">
-          <summary className="cursor-pointer text-sm font-medium">
-            Nueva conexión
-          </summary>
-          <div className="mt-3">
-            <ConnectionForm
-              action={updateWhatsAppSettings.bind(null, tenantId, "create", "")}
-              resources={resources}
-            />
-          </div>
-        </details>
+      <section
+        aria-labelledby="whatsapp-connections"
+        className="grid items-start gap-4 lg:grid-cols-2"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 lg:col-span-2 has-open:block">
+          <h2 id="whatsapp-connections" className="text-lg font-semibold">
+            Conexiones
+          </h2>
+          <details className="group open:mt-3 open:w-full">
+            <summary className="crm-button primary">
+              <PlusIcon
+                size={20}
+                aria-hidden
+                className="group-open:rotate-45"
+              />
+              Nueva conexión
+            </summary>
+            <div className="crm-panel mt-3">
+              <ConnectionForm
+                action={updateWhatsAppSettings.bind(
+                  null,
+                  tenantId,
+                  "create",
+                  "",
+                )}
+                resources={resources}
+              />
+            </div>
+          </details>
+        </div>
         {connections.length === 0 && (
           <p className="text-sm text-muted">Sin conexiones.</p>
         )}
@@ -139,24 +175,36 @@ function ConnectionCard({
   return (
     <section
       aria-labelledby={`connection-${id}`}
-      className="space-y-3 rounded-md border border-border bg-background p-3"
+      className={`${panel} min-w-0`}
     >
-      <div>
-        <h3 id={`connection-${id}`} className="wrap-anywhere font-semibold">
-          {label}
-        </h3>
-        <p className="text-sm text-muted">{number}</p>
+      <div className="flex items-center gap-3">
+        <PhoneIcon
+          weight="duotone"
+          size={32}
+          aria-hidden
+          className="shrink-0 text-accent"
+        />
+        <div className="min-w-0">
+          <h3 id={`connection-${id}`} className="wrap-anywhere font-semibold">
+            {label}
+          </h3>
+          <p className="font-mono text-sm text-muted wrap-anywhere">{number}</p>
+        </div>
       </div>
-      <dl className="grid gap-2 text-sm sm:grid-cols-3">
+      <dl className="grid grid-cols-2 gap-3 rounded-lg bg-background p-3 text-sm wrap-anywhere">
         <div>
-          <dt className="text-muted">Estado de la conexión</dt>
+          <dt className="text-muted">Conexión</dt>
           <dd>{lifecycleLabels[lifecycle]}</dd>
         </div>
         <div>
           <dt className="text-muted">Estado técnico</dt>
-          <dd>{statusLabels[status]}</dd>
+          <dd
+            className={`font-semibold ${status === "CONNECTED" ? "text-status-confirmed" : status === "FAILED" ? "text-status-no-show" : ""}`}
+          >
+            {statusLabels[status]}
+          </dd>
         </div>
-        <div className="min-w-0">
+        <div className="col-span-2 min-w-0">
           <dt className="text-muted">Alcance</dt>
           <dd className="wrap-anywhere">
             {scope.kind === "GENERAL"
@@ -166,15 +214,16 @@ function ConnectionCard({
         </div>
       </dl>
       {error === "PROVIDER_UNAVAILABLE" && (
-        <p className="text-sm">
-          WAHA no respondió en este escenario de prueba.
+        <p className="text-sm text-status-no-show">
+          WhatsApp no respondió en este escenario de prueba.
         </p>
       )}
       {lifecycle !== "RETIRED" && (
-        <>
-          <details className="border-t border-border pt-2">
-            <summary className="cursor-pointer text-sm font-medium">
-              Editar conexión
+        <div className="flex flex-wrap items-start gap-2">
+          <details className="open:w-full">
+            <summary className="crm-button">
+              <PencilSimpleIcon size={20} aria-hidden />
+              Editar
             </summary>
             <div className="mt-3">
               <ConnectionForm
@@ -190,34 +239,41 @@ function ConnectionCard({
             />
           )}
           <WhatsAppForm
+            icon={
+              lifecycle === "ACTIVE" ? (
+                <PauseIcon size={20} aria-hidden />
+              ) : (
+                <PlayIcon size={20} aria-hidden />
+              )
+            }
             action={updateWhatsAppSettings.bind(
               null,
               tenantId,
               lifecycle === "ACTIVE" ? "pause" : "resume",
               id,
             )}
-            label={
-              lifecycle === "ACTIVE" ? "Pausar conexión" : "Reanudar conexión"
-            }
+            label={lifecycle === "ACTIVE" ? "Pausar" : "Reanudar"}
           />
-          <details className="border-t border-border pt-2">
-            <summary className="cursor-pointer text-sm font-medium">
-              Retiro de conexión
+          <details className="w-full border-t border-border pt-3">
+            <summary className="crm-button danger">
+              <TrashIcon size={20} aria-hidden />
+              Retirar conexión
             </summary>
             <div className="mt-3 space-y-2">
               <p className="text-sm text-muted">
                 Se conserva el historial y se libera el número.
               </p>
               <WhatsAppForm
+                variant="danger"
                 action={updateWhatsAppSettings.bind(
                   null,
                   tenantId,
                   "retire",
                   id,
                 )}
-                label="Retirar conexión"
+                label="Confirmar retiro"
               >
-                <label className="flex items-center gap-2 text-sm">
+                <label className="crm-choice">
                   <input
                     type="checkbox"
                     name="confirmed"
@@ -229,7 +285,7 @@ function ConnectionCard({
               </WhatsAppForm>
             </div>
           </details>
-        </>
+        </div>
       )}
     </section>
   );

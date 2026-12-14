@@ -3,15 +3,9 @@ import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import { getIdentityBusinessProfile } from "@/lib/api/identity-business-profile";
-import { policyMockEnabled } from "@/lib/api/mock-booking-policies";
-import { catalogMockEnabled } from "@/lib/api/mock-catalog";
-import { staffMockEnabled } from "@/lib/api/mock-staff-access";
 import { whatsappMockEnabled } from "@/lib/api/mock-whatsapp-settings";
 import { whatsappDemoTenants } from "@/lib/api/whatsapp-contract.mjs";
-import {
-  getTenantAccess,
-  isLegacyUnauthenticatedDemo,
-} from "@/lib/api/session";
+import { isLegacyUnauthenticatedDemo } from "@/lib/api/session";
 import {
   getBusinessProfile,
   getBusinessProfilePermissions,
@@ -31,48 +25,14 @@ export default async function SettingsPage({
     ? undefined
     : "Datos del negocio, servicios, recursos, horarios y personal. Sección en preparación.";
   const { tenantId } = await params;
-  const access = isLegacyUnauthenticatedDemo()
-    ? null
-    : await getTenantAccess(tenantId);
-  const canViewSchedule =
-    access?.kind === "ok" &&
-    access.context.permissions.includes("schedule.view");
   const showWhatsApp =
     whatsappMockEnabled() &&
     Object.values(whatsappDemoTenants).some((tenant) => tenant === tenantId);
-  const links = [
-    (catalogMockEnabled() || canViewSchedule) && {
-      href: `/crm/${tenantId}/settings/catalog`,
-      label: "Servicios y recursos",
-    },
-    (policyMockEnabled() || canViewSchedule) && {
-      href: `/crm/${tenantId}/settings/policies`,
-      label: "Políticas de reserva y asignación",
-    },
-    (staffMockEnabled() || !isLegacyUnauthenticatedDemo()) && {
-      href: `/crm/${tenantId}/settings/staff`,
-      label: "Roles, permisos y membresías",
-    },
-    showWhatsApp && {
-      href: `/crm/${tenantId}/settings/whatsapp`,
-      label: "Conexiones WhatsApp e IA",
-    },
-  ].filter((link) => link !== false);
-  const settingsLinks = links.map(({ href, label }) => (
-    <Link
-      key={href}
-      className="self-start text-sm underline underline-offset-4"
-      href={href}
-    >
-      {label}
-    </Link>
-  ));
 
   if (!profileEnabled || showWhatsApp) {
     return (
       <>
         <SectionHeader title="Configuración" description={description} />
-        {settingsLinks}
       </>
     );
   }
@@ -80,7 +40,6 @@ export default async function SettingsPage({
   return (
     <>
       <SectionHeader title="Configuración" />
-      {settingsLinks}
       <section
         aria-labelledby="business-profile-title"
         className="space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6"
