@@ -6,10 +6,10 @@
 |---|---|
 | Producto | Agendoxa |
 | Incremento | Functional Pilot |
-| Versión del PRD | 1.1.0 |
+| Versión del PRD | 1.2.0 |
 | Fecha | 14/12/2026 |
 | Responsable | Nahuel Noir |
-| Estado | Alcance aprobado por el responsable de producto — especificaciones y ExecPlan propuestos, sin autorización de implementación |
+| Estado | Planificación general cerrada por el responsable de producto — implementación en pausa por indicación posterior |
 | Primer negocio operativo | Onflowlabs |
 | Rama de integración propuesta | `feat/functional-pilot-integration` |
 | Proveedor de WhatsApp | WAHA / GOWS |
@@ -196,7 +196,7 @@ Los datos sintéticos deberán:
 
 El dataset no deberá reemplazar la configuración comercial efectiva de Onflowlabs.
 
-El acceso de evaluación deberá impedir la exposición de información privada y la modificación de configuraciones sensibles, incluidas conexiones, credenciales y configuración del agente. Un rol funcional de CRM no basta si sus lecturas mezclan registros reales y ficticios. El aprovisionamiento, las acciones de evaluación y su retiro deberán respetar la inmutabilidad del historial: retirar acceso o visibilidad no significa borrar reservas, claims o eventos. Cualquier eliminación permitida de datos personales sigue el procedimiento manual de privacidad de RF-13, no el retiro del dataset. No ejecutar el seed general de demo sobre el negocio operativo sin adaptar y verificar esas garantías.
+Onflowlabs tendrá dos cuentas de acceso al piloto: Nahuel, administrador principal con acceso completo, y `evaluador@devlights.com`, con un rol personalizado del RBAC existente. El evaluador tendrá acceso amplio al CRM, pero no podrá eliminar el tenant, eliminar o desvincular la conexión de WhatsApp, elevar sus privilegios, modificar la cuenta del administrador principal ni eludir esas restricciones por API u otra vía. Aprovisionar la contraseña fuera del código y no publicarla en la landing, los logs ni la evidencia. El acceso amplio no autoriza exponer secretos o información privada. Las acciones de evaluación y el retiro del dataset respetarán la inmutabilidad del historial; cualquier eliminación permitida de datos personales sigue el procedimiento manual de RF-13. No ejecutar el seed general de demo sobre el negocio operativo.
 
 ### RF-05 — Administración real de WhatsApp
 
@@ -266,7 +266,7 @@ El agente deberá:
 
 La implementación deberá reutilizar los workflows, herramientas, políticas y mecanismos de admisión existentes.
 
-Se autoriza Groq con conversaciones reales de Onflowlabs en `NODE_ENV=production`; esta decisión cambia la política vigente de evaluación sintética para este alcance, no autoriza a otros tenants ni elimina controles del runtime. El modelo, límites, tratamiento de datos y comportamiento ante fallos se precisan en SPEC-04. No usar un ambiente de desarrollo para sortear controles.
+Se autoriza Groq con conversaciones reales de Onflowlabs en `NODE_ENV=production`; esta decisión cambia la política vigente de evaluación sintética para este alcance, no autoriza a otros tenants ni elimina controles del runtime. Reutilizar exactamente el modelo Groq ya configurado y validado, sin nueva selección ni comparación. Verificar su disponibilidad, límites efectivos y tratamiento de datos según SPEC-04. No usar un ambiente de desarrollo para sortear controles.
 
 La elección de Groq para Onflowlabs no deberá impedir la utilización futura de otros proveedores compatibles.
 
@@ -418,7 +418,7 @@ La API, PostgreSQL, los workers y WAHA deberán operar conforme a la configuraci
 
 Los servicios internos no deberán quedar expuestos públicamente de manera innecesaria.
 
-Para Devlights, Nahuel opera incidentes manualmente. El mínimo incluye logs y consulta manual, health checks y estado de contenedores, HTTPS y secretos, permisos y aislamiento, auditoría crítica, procedimiento manual de eliminación y retención documentada, límites de Groq, fallos de WAHA/modelo y pausa manual del agente. Se exige detener y verificar escritores antes del backup de corte y las migraciones, respaldo diario, restauración aislada y rollback básico. **RPO objetivo: 24 h; RTO objetivo: 2 h**, sujetos a ensayo. No se requieren Sentry, Grafana, alertas automáticas, dashboards, alta disponibilidad ni recuperación avanzada para esta evaluación. Revisar esos diferidos antes del primer cliente comercial.
+Para Devlights, Nahuel opera incidentes manualmente. El mínimo incluye logs y consulta manual, health checks y estado de contenedores, HTTPS y secretos, permisos y aislamiento, auditoría crítica, procedimiento manual de eliminación y retención documentada, límites de Groq, fallos de WAHA/modelo y pausa manual del agente. Se exige detener y verificar escritores antes del backup de corte y las migraciones. Reusar los scripts existentes para un backup consistente y comprimido de PostgreSQL antes del despliegue y uno diario por cron, en almacenamiento privado del VPS con retención de siete días, comprobación de errores y permisos, restauración aislada y rollback básico. **RPO objetivo: 24 h; RTO objetivo: 2 h** para fallos cubiertos por backups locales; si el ensayo no los alcanza, informar la causa y la corrección mínima. No incorporar S3, servicios externos de backup, Sentry, Grafana, alertas automáticas, dashboards, alta disponibilidad ni infraestructura adicional.
 
 ## 7. Requerimientos no funcionales
 
@@ -495,6 +495,10 @@ Los dobles de prueba podrán conservarse para las suites automatizadas y los ent
 | D12 | Matriz mínima por canal; reprogramación CRM condicionada, walk-ins y finanzas diferidos. |
 | D13 | Mínimo operativo para Devlights, recuperación básica medida y operación manual por Nahuel (RF-13). |
 | D14 | Nahuel asume los cuatro carriles en dos etapas y un worktree aislado, con entregas incrementales y gobernanza vigente (§11). |
+| D15 | Nahuel y un evaluador con rol personalizado; acceso amplio sujeto a las prohibiciones de RF-04. Dataset sintético, idempotente, sin envíos ficticios ni ocupación futura artificial. |
+| D16 | Reusar exactamente el modelo Groq configurado y previamente validado; verificar disponibilidad, límites y tratamiento de datos, sin nueva selección. |
+| D17 | El WhatsApp personal de Nahuel será emisor de prueba, separado del número de Onflowlabs vinculado a WAHA/GOWS. Coordinar las intervenciones manuales y evitar sesiones local/productiva que procesen simultáneamente los mismos mensajes. Backup local según RF-13. |
+| D18A | Reprogramación CRM únicamente si el reuso permite un cambio pequeño, sin bloquear el camino crítico. Reprogramación WhatsApp sigue siendo obligatoria. |
 
 ## 10. Fuera del alcance
 
@@ -565,7 +569,7 @@ Responsable: Nahuel.
 Secuencia D11:
 
 1. Completar implementación y validaciones automatizadas en la rama de tarea.
-2. Ejecutar F7 completa **solo en local**, con PostgreSQL, WAHA/GOWS, WhatsApp, Groq y LangGraph reales. Nahuel realiza la vinculación, escaneo de QR, envío y comprobación desde su celular.
+2. Ejecutar F7 completa **solo en local**, con PostgreSQL, WAHA/GOWS, WhatsApp, Groq y LangGraph reales. Nahuel coordina la vinculación de Onflowlabs, escanea el QR y envía desde su WhatsApp personal. No ejecutar sesiones locales y productivas que procesen los mismos mensajes simultáneamente.
 3. Integrar el candidato validado a `develop` mediante PR y revisión.
 4. Promover directamente `develop` → `staging` mediante PR, revisión y checks obligatorios, sin desplegar infraestructura adicional ni repetir F7 íntegra.
 5. Promover directamente `staging` → `main` mediante PR, revisión propia y checks obligatorios.
