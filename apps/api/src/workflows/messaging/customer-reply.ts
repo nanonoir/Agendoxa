@@ -151,6 +151,11 @@ function refusalText(
     return tool === 'rescheduleOwnBooking' || tool === 'prepareCustomerAction'
       ? 'Ese horario no está disponible. Tu turno original se mantiene. ¿Busco otro?'
       : 'Ese horario ya no está disponible. ¿Busco otra opción?';
+  if (
+    reason === 'deposit_required' &&
+    (tool === 'rescheduleOwnBooking' || tool === 'prepareCustomerAction')
+  )
+    return 'Por la política de seña, una persona del equipo tiene que hacer el cambio. Tu turno original se mantiene.';
   // No reasons, IDs or internal restriction labels in customer text.
   return reason && Object.hasOwn(REFUSALS, reason)
     ? REFUSALS[reason]!
@@ -317,6 +322,13 @@ export const HANDOFFS: Record<SummaryCause, Handoff> = {
     reason: 'UNRESOLVED',
     closing:
       'Los temas de pagos los ve una persona del equipo. Ya le avisé para que te responda por acá.',
+  },
+  booking_changes_disabled: {
+    summary:
+      'El equipo debe gestionar la solicitud de cancelación o reprogramación.',
+    reason: 'BOOKING_CHANGES_DISABLED',
+    closing:
+      'Una persona del equipo se encarga de cambiar o cancelar tu turno. Ya le avisé para que te responda por acá.',
   },
   tool_failure: {
     summary:

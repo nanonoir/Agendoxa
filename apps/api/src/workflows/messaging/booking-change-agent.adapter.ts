@@ -3,7 +3,11 @@
 // admitted command is always available.
 
 import type { CustomerToolPorts } from '../../modules/agent/tools/ports.js';
-import type { MutatingToolName } from '../../modules/agent/tools/contracts.js';
+import type {
+  AuthorizedToolContext,
+  MutatingToolName,
+  ToolResult,
+} from '../../modules/agent/tools/contracts.js';
 import type { ConversationalBookingChanges } from '../application/use-cases/conversational-booking-changes.js';
 import type { AgentHoldPorts } from './hold-agent.adapter.js';
 
@@ -21,6 +25,19 @@ function changeCommand(
   return tool === 'cancelOwnBooking' || tool === 'rescheduleOwnBooking';
 }
 
+function changesDisabled(
+  context: AuthorizedToolContext,
+): Promise<ToolResult<never>> {
+  return Promise.resolve({
+    kind: 'refused',
+    error: {
+      code: 'rule_violation',
+      reason: 'booking_changes_disabled',
+      requestId: context.requestId,
+    },
+  });
+}
+
 export function createAgentBookingPorts(
   holds: AgentHoldPorts,
   changes: ConversationalBookingChanges,
@@ -31,23 +48,18 @@ export function createAgentBookingPorts(
       prepareCustomerAction: async (context, input, signal) => {
         // Re-asking about a HOLD is part of the already enabled booking flow.
         if (input.action.kind !== 'CONFIRM_HOLD' && !changesEnabled)
-          return {
-            kind: 'refused',
-            error: {
-              code: 'external_dependency',
-              reason: 'tool_unavailable',
-              requestId: context.requestId,
-            },
-          };
+          return changesDisabled(context);
         return changes.prepareCustomerAction(context, input, signal);
       },
     },
     bookingMutations: {
       ...holds.bookingMutations,
-      ...(changesEnabled && {
-        cancelOwnBooking: changes.cancelOwnBooking.bind(changes),
-        rescheduleOwnBooking: changes.rescheduleOwnBooking.bind(changes),
-      }),
+      cancelOwnBooking: changesEnabled
+        ? changes.cancelOwnBooking.bind(changes)
+        : changesDisabled,
+      rescheduleOwnBooking: changesEnabled
+        ? changes.rescheduleOwnBooking.bind(changes)
+        : changesDisabled,
     },
     operationRecovery: {
       lookup: (context, tool, id, signal) =>

@@ -47,7 +47,8 @@ function isJobsDisabledError(error: unknown): boolean {
   return error instanceof Error && error.message.includes('JOBS_ENABLED=false');
 }
 
-export type EscalationReason = 'REQUESTED' | 'UNRESOLVED' | 'TOOL_FAILURE';
+export type EscalationReason =
+  'REQUESTED' | 'UNRESOLVED' | 'TOOL_FAILURE' | 'BOOKING_CHANGES_DISABLED';
 
 export type ConversationAuthorityScope =
   | { readonly kind: 'GENERAL' }
