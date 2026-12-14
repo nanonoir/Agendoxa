@@ -17,7 +17,7 @@ if ("error" in command) {
   console.error(command.error);
   process.exit(1);
 }
-const { slug, edition } = command;
+const { slug, edition, passwords } = command;
 
 const databaseUrl = process.env.DATABASE_URL ?? "";
 if (!databaseUrl.trim()) {
@@ -27,7 +27,11 @@ if (!databaseUrl.trim()) {
 
 const connection = createDatabase(databaseUrl);
 try {
-  const result = await provisionDemoTenant(connection.pool, { slug, edition });
+  const result = await provisionDemoTenant(connection.pool, {
+    slug,
+    edition,
+    passwords,
+  });
   console.log(formatDemoTenantSummary(slug, edition, result));
 } catch (error) {
   if (!(error instanceof DemoTenantError)) throw error;

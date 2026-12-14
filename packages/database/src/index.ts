@@ -7,6 +7,7 @@ export {
 export {
   DemoTenantError,
   provisionDemoTenant,
+  type CredentialOutcome,
   type DemoTenantOptions,
   type DemoTenantResult,
 } from './demo-tenant.js';

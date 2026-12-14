@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { hash } from 'bcrypt';
 import {
   and,
   count,
@@ -9,6 +10,7 @@ import {
   lt,
   notInArray,
   or,
+  sql,
 } from 'drizzle-orm';
 import { runTransaction, type DatabaseTransaction } from './client.js';
 import type pg from 'pg';
@@ -36,7 +38,7 @@ import {
 // docs/references/demo-tenant.md). It writes rows the way the API's CRM
 // commands would: CRM bookings without deposit, one BOOKING claim each, and
 // the events of every status change. It never writes HOLDs, conversations,
-// notices, payments, jobs or credentials, so nothing it inserts can be picked
+// notices, payments or jobs, so nothing it inserts can be picked
 // up later by a job with an external effect.
 
 const NAMESPACE = 'b9f2d0c4-5a7e-4c1b-9e8d-3f6a2c1d7e90';
@@ -60,122 +62,150 @@ type Window = readonly [string, string];
 type Hours = Readonly<Record<number, readonly Window[]>>;
 
 // Weekday 0 is Sunday, as availability_rules stores it.
-const weekdays = [1, 2, 3, 4, 5].map((day) => [
-  day,
-  [
-    ['09:00', '13:00'],
-    ['14:00', '20:00'],
-  ] as const,
-]);
 export const TENANT_HOURS: Hours = Object.fromEntries([
-  ...weekdays,
-  [6, [['09:00', '14:00']]],
-  [0, [['10:00', '14:00']]],
+  ...[1, 2, 3, 4, 5].map((day) => [day, [['09:00', '18:00']]]),
+  [6, [['09:00', '13:00']]],
 ]);
-// Diego works Tuesday to Saturday on his own calendar.
-export const DIEGO_HOURS: Hours = Object.fromEntries([
-  ...[2, 3, 4, 5].map((day) => [
-    day,
-    [
-      ['10:00', '14:00'],
-      ['15:00', '19:00'],
-    ],
-  ]),
-  [6, [['10:00', '14:00']]],
-]);
+// Gonzalo works Tuesday to Thursday on his own calendar.
+export const GONZALO_HOURS: Hours = Object.fromEntries(
+  [2, 3, 4].map((day) => [day, [['09:00', '18:00']]]),
+);
 
+// Free commercial meetings: every price is zero.
 export const SERVICES = [
-  { key: 'corte', name: 'Corte clásico', duration: 30, price: '9000.00' },
   {
-    key: 'corte-barba',
-    name: 'Corte y barba',
+    key: 'diagnostico',
+    name: 'Diagnóstico inicial',
     duration: 45,
-    price: '13500.00',
+    price: '0.00',
   },
-  { key: 'barba', name: 'Perfilado de barba', duration: 30, price: '6500.00' },
-  { key: 'infantil', name: 'Corte infantil', duration: 30, price: '7500.00' },
-  { key: 'color', name: 'Color y corte', duration: 90, price: '25000.00' },
+  {
+    key: 'asesoria',
+    name: 'Asesoría de solución',
+    duration: 30,
+    price: '0.00',
+  },
+  {
+    key: 'mejora',
+    name: 'Reunión de mejora o nuevo alcance',
+    duration: 45,
+    price: '0.00',
+  },
+  {
+    key: 'revision',
+    name: 'Revisión de propuesta',
+    duration: 30,
+    price: '0.00',
+  },
 ] as const;
 type ServiceKey = (typeof SERVICES)[number]['key'];
 
 export const RESOURCES = [
   {
-    key: 'martin',
-    name: 'Martín',
-    services: ['corte', 'corte-barba', 'barba', 'infantil', 'color'],
+    key: 'nahuel',
+    name: 'Nahuel',
+    services: ['diagnostico', 'asesoria', 'mejora', 'revision'],
   },
   {
-    key: 'lucia',
-    name: 'Lucía',
-    services: ['corte', 'corte-barba', 'infantil', 'color'],
+    key: 'agustin',
+    name: 'Agustín',
+    services: ['diagnostico', 'asesoria', 'revision'],
   },
   {
-    key: 'diego',
-    name: 'Diego',
-    services: ['corte', 'corte-barba', 'barba'],
+    key: 'nuria',
+    name: 'Nuria',
+    services: ['diagnostico', 'asesoria', 'revision'],
+  },
+  {
+    key: 'gonzalo',
+    name: 'Gonzalo',
+    services: ['asesoria', 'mejora', 'revision'],
   },
 ] as const;
 type ResourceKey = (typeof RESOURCES)[number]['key'];
 
+// Resources with their own calendar; the others follow the business hours.
+const OWN_HOURS: Partial<Record<ResourceKey, Hours>> = {
+  gonzalo: GONZALO_HOURS,
+};
+
 type Template = readonly [ResourceKey, string, ServiceKey];
+// Weekday (Monday to Friday, 9-18). Gonzalo's templates only survive on the
+// days he works; times are on the 15-minute grid and never overlap per resource.
 const LONG_DAY: readonly Template[] = [
-  ['martin', '09:30', 'corte'],
-  ['lucia', '10:00', 'infantil'],
-  ['diego', '10:30', 'barba'],
-  ['martin', '11:00', 'corte-barba'],
-  ['lucia', '14:30', 'corte'],
-  ['diego', '15:30', 'corte'],
-  ['martin', '16:00', 'color'],
-  ['diego', '17:00', 'corte-barba'],
-  ['lucia', '18:00', 'corte-barba'],
+  ['nahuel', '09:00', 'diagnostico'],
+  ['agustin', '09:30', 'asesoria'],
+  ['gonzalo', '09:30', 'mejora'],
+  ['nuria', '10:00', 'diagnostico'],
+  ['nahuel', '10:00', 'asesoria'],
+  ['gonzalo', '11:00', 'revision'],
+  ['nahuel', '11:00', 'mejora'],
+  ['agustin', '11:15', 'diagnostico'],
+  ['nuria', '12:00', 'revision'],
+  ['agustin', '14:00', 'revision'],
+  ['nahuel', '14:30', 'revision'],
+  ['nuria', '14:30', 'asesoria'],
+  ['gonzalo', '15:00', 'mejora'],
+  ['agustin', '15:30', 'diagnostico'],
+  ['nahuel', '16:00', 'diagnostico'],
+  ['nuria', '16:15', 'revision'],
+  ['gonzalo', '16:30', 'asesoria'],
+  ['agustin', '17:00', 'asesoria'],
+  ['nuria', '17:15', 'diagnostico'],
 ];
+// Saturday (9-13) and, unused because the business is closed, Sunday.
 const SHORT_DAY: readonly Template[] = [
-  ['martin', '10:00', 'corte'],
-  ['lucia', '10:30', 'corte-barba'],
-  ['diego', '11:00', 'barba'],
-  ['martin', '12:00', 'infantil'],
-  ['lucia', '12:30', 'color'],
+  ['nahuel', '09:00', 'diagnostico'],
+  ['nuria', '09:15', 'diagnostico'],
+  ['agustin', '09:30', 'asesoria'],
+  ['nahuel', '10:00', 'asesoria'],
+  ['agustin', '10:30', 'diagnostico'],
+  ['nuria', '11:15', 'revision'],
+  ['nahuel', '11:30', 'mejora'],
+  ['agustin', '12:00', 'revision'],
+  ['nuria', '12:15', 'diagnostico'],
 ];
 
+// Fictitious owners of small businesses.
 const FIRST_NAMES = [
-  'Agustina',
-  'Bautista',
-  'Camila',
-  'Facundo',
-  'Florencia',
-  'Gonzalo',
-  'Joaquín',
-  'Julieta',
-  'Lautaro',
-  'Malena',
-  'Mateo',
-  'Micaela',
-  'Nicolás',
-  'Paula',
-  'Ramiro',
-  'Rocío',
-  'Santiago',
-  'Sofía',
-  'Tomás',
-  'Valentina',
-  'Bruno',
-  'Carolina',
-  'Ignacio',
-  'Lourdes',
+  'Marcos',
+  'Lucrecia',
+  'Hernán',
+  'Daniela',
+  'Federico',
+  'Mariana',
+  'Esteban',
+  'Gabriela',
+  'Leandro',
+  'Silvina',
+  'Martín',
+  'Verónica',
+  'Pablo',
+  'Natalia',
+  'Sebastián',
+  'Cecilia',
+  'Diego',
+  'Romina',
+  'Andrés',
+  'Luciana',
+  'Emiliano',
+  'Karina',
+  'Matías',
+  'Soledad',
 ];
 const LAST_NAMES = [
-  'Acosta',
-  'Benítez',
-  'Cabrera',
-  'Domínguez',
-  'Escobar',
-  'Ferreyra',
-  'Giménez',
-  'Herrera',
-  'Ibarra',
-  'Juárez',
-  'Ledesma',
-  'Molina',
+  'Aguirre',
+  'Barrios',
+  'Coronel',
+  'Duarte',
+  'Echeverría',
+  'Fernández',
+  'Godoy',
+  'Heredia',
+  'Insaurralde',
+  'Luna',
+  'Medina',
+  'Navarro',
 ];
 // The reserved fictional range +1 202 555 0100-0199, never a real number.
 export const CUSTOMERS = FIRST_NAMES.map((first, index) => ({
@@ -184,11 +214,15 @@ export const CUSTOMERS = FIRST_NAMES.map((first, index) => ({
   phone: `+12025550${100 + index}`,
 }));
 
-const STAFF = [
+/** Accounts of the dataset: the credential comes from the environment. */
+export const ACCOUNTS = [
   {
-    key: 'recepcion',
-    fullName: 'Sofía Ruiz',
-    role: 'Recepción',
+    key: 'staff',
+    email: 'staff@onflowlabs.com',
+    fullName: 'Staff Onflowlabs',
+    role: 'Staff',
+    passwordVariable: 'DEMO_STAFF_PASSWORD',
+    // Like the former front desk: agenda, bookings and customers.
     permissions: [
       'schedule.view',
       'bookings.create',
@@ -199,14 +233,22 @@ const STAFF = [
     ],
   },
   {
-    key: 'barbero',
-    fullName: 'Martín Paz',
-    role: 'Barbero',
-    permissions: ['schedule.view', 'bookings.record_outcome'],
+    key: 'evaluador',
+    email: 'evaluador@devlights.com',
+    fullName: 'Evaluador Devlights',
+    role: 'Evaluador',
+    passwordVariable: 'DEMO_EVALUATOR_PASSWORD',
+    // Every delegable permission (functional pilot D15/D19), read from the catalog.
+    permissions: 'DELEGABLE',
   },
 ] as const;
+type AccountKey = (typeof ACCOUNTS)[number]['key'];
 
-const BRANDING = 'Barbería de barrio: cortes clásicos, barba y color.';
+/** Same work factor as the API's runtime (`identity-runtime-config`). */
+export const BCRYPT_COST = 12;
+const PASSWORD_MAX_UTF8_BYTES = 72;
+
+const BRANDING = 'Onflowlabs — Mantené tu negocio en corriente.';
 const CANCEL_REASON = 'El cliente pidió cancelar.';
 
 // ---------- Local time in the business timezone ----------
@@ -295,9 +337,9 @@ export function planDemo(
 ): DemoPlan {
   const anchorDate = anchor ?? localStamp(now.getTime(), timeZone).slice(0, 10);
   const blockDate = addDays(anchorDate, 2);
-  // The afternoon, or the last two hours of a short weekend day.
+  // The last three hours of a weekday, or the last two of a short weekend day.
   const [blockFrom, blockTo] =
-    weekdayOf(blockDate) % 6 === 0 ? ['12:00', '14:00'] : ['16:00', '20:00'];
+    weekdayOf(blockDate) % 6 === 0 ? ['11:00', '13:00'] : ['15:00', '18:00'];
   const blockStart = minutes(blockFrom);
   const block = {
     startAt: zonedInstant(blockDate, blockFrom, timeZone),
@@ -311,19 +353,18 @@ export function planDemo(
     const templates = weekday % 6 === 0 ? SHORT_DAY : LONG_DAY;
     const wanted = offset < 0 ? 4 : offset === 0 ? 6 : 3 + (offset % 2);
     const first = ((offset + 6) * 2) % templates.length;
+    // A stride coprime to both template counts (19 and 9) spreads the day's
+    // bookings across the morning and the afternoon.
+    const at = (n: number) => (first + n * 7) % templates.length;
     const picked = Array.from(
       { length: templates.length },
-      (_, n) =>
-        [
-          (first + n) % templates.length,
-          templates[(first + n) % templates.length]!,
-        ] as const,
+      (_, n) => [at(n), templates[at(n)]!] as const,
     )
       .filter(([, [resource, time, serviceKey]]) => {
         const service = SERVICES.find(({ key }) => key === serviceKey)!;
         const start = minutes(time);
         const end = start + service.duration;
-        const hours = resource === 'diego' ? DIEGO_HOURS : TENANT_HOURS;
+        const hours = OWN_HOURS[resource] ?? TENANT_HOURS;
         if (!within(hours, weekday, start, end)) return false;
         return !(date === blockDate && end > blockStart);
       })
@@ -394,11 +435,24 @@ export interface DemoTenantOptions {
   /** Changes only the booking and exception keys: a new batch, see the docs. */
   edition?: string;
   now?: Date;
+  /**
+   * Passwords by account key (`staff`, `evaluador`), usually read from
+   * DEMO_STAFF_PASSWORD and DEMO_EVALUATOR_PASSWORD. Never logged or returned.
+   * An account without one is created without credential and cannot sign in.
+   */
+  passwords?: Partial<Record<AccountKey, string | undefined>>;
 }
+
+/**
+ * SET: the credential was written now. EXISTING: the user already had one and
+ * it was left untouched. NONE: no password was given (or none is stored).
+ */
+export type CredentialOutcome = 'SET' | 'EXISTING' | 'NONE';
 
 export interface DemoTenantResult {
   tenantId: string;
   anchorDate: string;
+  credentials: Record<AccountKey, CredentialOutcome>;
   /**
    * ACTIVE: the edition's training block is in effect. WITHDRAWN: it would
    * have covered current bookings, so it was recorded already removed.
@@ -417,10 +471,21 @@ export interface DemoTenantResult {
 
 export async function provisionDemoTenant(
   pool: pg.Pool,
-  { slug, edition = '1', now = new Date() }: DemoTenantOptions,
+  { slug, edition = '1', now = new Date(), passwords = {} }: DemoTenantOptions,
 ): Promise<DemoTenantResult> {
   if (!/^[a-z0-9-]{1,32}$/.test(edition))
     throw new DemoTenantError('The edition must be 1-32 of [a-z0-9-].');
+  // Hashed before the transaction so the tenant lock is not held for bcrypt.
+  const hashes: Partial<Record<AccountKey, string>> = {};
+  for (const account of ACCOUNTS) {
+    const password = passwords[account.key];
+    if (password === undefined || password === '') continue;
+    if (Buffer.byteLength(password, 'utf8') > PASSWORD_MAX_UTF8_BYTES)
+      throw new DemoTenantError(
+        `${account.passwordVariable} must be at most ${PASSWORD_MAX_UTF8_BYTES} UTF-8 bytes.`,
+      );
+    hashes[account.key] = await hash(password, BCRYPT_COST);
+  }
   return runTransaction(pool, async (tx) => {
     // The API's tenant guard: serializes with every writer of this tenant.
     const [tenant] = await tx
@@ -445,8 +510,14 @@ export async function provisionDemoTenant(
       .set({ branding: BRANDING, updatedAt: now })
       .where(and(eq(tenants.id, tenantId), isNull(tenants.branding)));
 
-    const membershipIds = await insertStaff(tx, tenantId, slug, id);
-    const actor = membershipIds.recepcion;
+    const { membershipIds, credentials } = await insertAccounts(
+      tx,
+      tenantId,
+      id,
+      hashes,
+    );
+    // The bookings are authored by the Staff membership.
+    const actor = membershipIds.staff;
     await insertCatalog(tx, tenantId, id);
     const calendarId = await insertCalendars(tx, tenantId, id);
     const policy = await insertPolicy(tx, tenantId, id);
@@ -609,6 +680,7 @@ export async function provisionDemoTenant(
     return {
       tenantId,
       anchorDate: plan.anchorDate,
+      credentials,
       trainingBlock,
       created: {
         bookings: created,
@@ -620,67 +692,204 @@ export async function provisionDemoTenant(
   });
 }
 
-async function insertStaff(
+/**
+ * Staff and Evaluador. Validate the global user, membership and role before
+ * setting a credential or using a membership. Only roles owned by the seed
+ * can get missing permissions, and only when no other user has that role.
+ */
+async function insertAccounts(
   tx: DatabaseTransaction,
   tenantId: string,
-  slug: string,
   id: (key: string) => string,
+  hashes: Partial<Record<AccountKey, string>>,
 ) {
-  const keys = [...new Set(STAFF.flatMap((member) => member.permissions))];
   const catalog = await tx
-    .select({ id: permissions.id, key: permissions.key })
-    .from(permissions)
-    .where(inArray(permissions.key, keys));
-  if (catalog.length !== keys.length)
-    throw new DemoTenantError('Apply every migration before the demo data.');
-  const membershipIds = {} as Record<(typeof STAFF)[number]['key'], string>;
-  for (const member of STAFF) {
-    const userId = id(`user:${member.key}`);
-    const roleId = id(`role:${member.key}`);
-    const membershipId = id(`membership:${member.key}`);
-    // No credential: these members exist to be shown, never to log in.
-    await tx
-      .insert(users)
-      .values({
-        id: userId,
-        email: `${member.key}@${slug}.demo.example.com`,
-        fullName: member.fullName,
-        credentialRef: null,
-      })
-      .onConflictDoNothing();
-    await tx
-      .insert(roles)
-      .values({ id: roleId, tenantId, name: member.role })
-      .onConflictDoNothing();
+    .select({
+      id: permissions.id,
+      key: permissions.key,
+      isDelegable: permissions.isDelegable,
+    })
+    .from(permissions);
+  const membershipIds = {} as Record<AccountKey, string>;
+  const credentials = {} as Record<AccountKey, CredentialOutcome>;
+  for (const account of ACCOUNTS) {
+    const wanted =
+      account.permissions === 'DELEGABLE'
+        ? catalog.filter(({ isDelegable }) => isDelegable)
+        : catalog.filter(({ key }) =>
+            (account.permissions as readonly string[]).includes(key),
+          );
+    if (
+      wanted.length === 0 ||
+      (account.permissions !== 'DELEGABLE' &&
+        wanted.length !== account.permissions.length)
+    )
+      throw new DemoTenantError('Apply every migration before the demo data.');
+
+    const passwordHash = hashes[account.key] ?? null;
     const [user] = await tx
-      .select({ id: users.id })
+      .select({
+        id: users.id,
+        credentialRef: users.credentialRef,
+        status: users.status,
+      })
       .from(users)
-      .where(eq(users.id, userId));
-    const [role] = await tx
-      .select({ id: roles.id })
-      .from(roles)
-      .where(and(eq(roles.tenantId, tenantId), eq(roles.id, roleId)));
-    if (!user || !role)
+      .where(sql`lower(${users.email}) = ${account.email.toLowerCase()}`)
+      // A membership insert in another tenant needs a FK lock on this user.
+      .for('update');
+    if (user && user.status !== 'ACTIVE')
       throw new DemoTenantError(
-        `The demo ${member.key} email or role name is already taken.`,
+        `The demo account "${account.email}" is disabled.`,
       );
-    await tx
-      .insert(rolePermissions)
-      .values(
-        catalog
-          .filter(({ key }) =>
-            (member.permissions as readonly string[]).includes(key),
-          )
-          .map(({ id: permissionId }) => ({ tenantId, roleId, permissionId })),
-      )
-      .onConflictDoNothing();
-    await tx
-      .insert(tenantMemberships)
-      .values({ id: membershipId, tenantId, userId, roleId })
-      .onConflictDoNothing();
-    membershipIds[member.key] = membershipId;
+    const userId = user?.id ?? id(`user:${account.key}`);
+    const memberships = user
+      ? await tx
+          .select({
+            id: tenantMemberships.id,
+            tenantId: tenantMemberships.tenantId,
+            roleId: tenantMemberships.roleId,
+            status: tenantMemberships.status,
+          })
+          .from(tenantMemberships)
+          .where(eq(tenantMemberships.userId, userId))
+      : [];
+    if (memberships.some((row) => row.tenantId !== tenantId))
+      throw new DemoTenantError(
+        `The demo account "${account.email}" has a membership in another tenant.`,
+      );
+    const [membership] = memberships;
+    if (membership && membership.status !== 'ACTIVE')
+      throw new DemoTenantError(
+        `The demo account "${account.email}" has an inactive membership.`,
+      );
+
+    const seededRoleId = id(`role:${account.key}`);
+    const matchingRoles = await tx
+      .select({
+        id: roles.id,
+        name: roles.name,
+        systemKey: roles.systemKey,
+        isProtected: roles.isProtected,
+        isActive: roles.isActive,
+      })
+      .from(roles)
+      .where(
+        and(
+          eq(roles.tenantId, tenantId),
+          or(eq(roles.name, account.role), eq(roles.id, seededRoleId)),
+        ),
+      );
+    const [existingRole] = matchingRoles;
+    if (
+      matchingRoles.length > 1 ||
+      (existingRole && existingRole.name !== account.role)
+    )
+      throw new DemoTenantError(
+        `The seeded role ID for "${account.role}" belongs to a differently named role.`,
+      );
+    if (
+      existingRole &&
+      (existingRole.systemKey ||
+        existingRole.isProtected ||
+        !existingRole.isActive)
+    )
+      throw new DemoTenantError(
+        `The role "${account.role}" is a system, protected or inactive role.`,
+      );
+    const roleId = existingRole?.id ?? seededRoleId;
+    if (membership && membership.roleId !== roleId)
+      throw new DemoTenantError(
+        `The demo account "${account.email}" has a membership with a different role; expected "${account.role}".`,
+      );
+
+    const assigned = new Set(
+      existingRole
+        ? (
+            await tx
+              .select({ id: rolePermissions.permissionId })
+              .from(rolePermissions)
+              .where(
+                and(
+                  eq(rolePermissions.tenantId, tenantId),
+                  eq(rolePermissions.roleId, roleId),
+                ),
+              )
+          ).map(({ id: permissionId }) => permissionId)
+        : [],
+    );
+    if (
+      account.permissions === 'DELEGABLE' &&
+      catalog.some(({ id, isDelegable }) => !isDelegable && assigned.has(id))
+    )
+      throw new DemoTenantError(
+        `The role "${account.role}" has a non-delegable permission.`,
+      );
+    const wantedIds = new Set(wanted.map(({ id }) => id));
+    const missing = wanted.filter(({ id }) => !assigned.has(id));
+    if (existingRole && (roleId !== seededRoleId || missing.length > 0)) {
+      const members = await tx
+        .select({ userId: tenantMemberships.userId })
+        .from(tenantMemberships)
+        .where(
+          and(
+            eq(tenantMemberships.tenantId, tenantId),
+            eq(tenantMemberships.roleId, roleId),
+          ),
+        );
+      if (members.some((member) => member.userId !== userId))
+        throw new DemoTenantError(
+          `The role "${account.role}" already has other members.`,
+        );
+    }
+    if (
+      [...assigned].some((permissionId) => !wantedIds.has(permissionId)) ||
+      (roleId !== seededRoleId && missing.length > 0)
+    )
+      throw new DemoTenantError(
+        `The role "${account.role}" does not have the expected permission set.`,
+      );
+
+    if (!user) {
+      await tx.insert(users).values({
+        id: userId,
+        email: account.email,
+        fullName: account.fullName,
+        credentialRef: passwordHash,
+      });
+    } else if (user.credentialRef === null && passwordHash) {
+      await tx
+        .update(users)
+        .set({ credentialRef: passwordHash })
+        .where(eq(users.id, userId));
+    }
+    credentials[account.key] =
+      user && user.credentialRef !== null
+        ? 'EXISTING'
+        : passwordHash
+          ? 'SET'
+          : 'NONE';
+
+    if (!existingRole)
+      await tx
+        .insert(roles)
+        .values({ id: roleId, tenantId, name: account.role });
+    if (missing.length > 0)
+      await tx.insert(rolePermissions).values(
+        missing.map(({ id: permissionId }) => ({
+          tenantId,
+          roleId,
+          permissionId,
+        })),
+      );
+
+    const membershipId = membership?.id ?? id(`membership:${account.key}`);
+    if (!membership)
+      await tx
+        .insert(tenantMemberships)
+        .values({ id: membershipId, tenantId, userId, roleId });
+    membershipIds[account.key] = membershipId;
   }
-  return membershipIds;
+  return { membershipIds, credentials };
 }
 
 async function insertCatalog(
@@ -786,26 +995,27 @@ async function insertCalendars(
     );
   await tx.insert(availabilityRules).values(rows).onConflictDoNothing();
 
-  const diegoId = id('resource:diego');
+  const gonzaloId = id('resource:gonzalo');
   await tx
     .insert(availabilityCalendars)
     .values({
-      id: id('calendar:diego'),
+      id: id('calendar:gonzalo'),
       tenantId,
       scope: 'RESOURCE',
-      resourceId: diegoId,
+      resourceId: gonzaloId,
     })
     .onConflictDoNothing();
-  const [diego] = await tx
+  const [gonzalo] = await tx
     .select({ id: availabilityCalendars.id })
     .from(availabilityCalendars)
-    .where(eq(availabilityCalendars.id, id('calendar:diego')));
-  if (!diego) throw new DemoTenantError('Diego already has another calendar.');
+    .where(eq(availabilityCalendars.id, id('calendar:gonzalo')));
+  if (!gonzalo)
+    throw new DemoTenantError('Gonzalo already has another calendar.');
   await tx
     .insert(availabilityRules)
     .values(
-      ruleRows(tenantId, diego.id, DIEGO_HOURS, (day, n) =>
-        id(`rule:diego:${day}:${n}`),
+      ruleRows(tenantId, gonzalo.id, GONZALO_HOURS, (day, n) =>
+        id(`rule:gonzalo:${day}:${n}`),
       ),
     )
     .onConflictDoNothing();

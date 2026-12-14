@@ -21,6 +21,7 @@
     "test:integration": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "bcrypt": "^6.0.0",
     "drizzle-orm": "catalog:",
     "pg": "8.23.1"
   },
