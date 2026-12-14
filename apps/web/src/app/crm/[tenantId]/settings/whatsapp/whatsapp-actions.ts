@@ -4,10 +4,11 @@ import { problemSchema, uuidSchema } from "@agendoxa/shared";
 import { revalidatePath } from "next/cache";
 import { ApiHttpError } from "@/lib/api/http-client";
 import {
+  getWhatsAppAccess,
   getWhatsAppQr,
-  requireWhatsAppAdmin,
+  whatsappMockEnabled,
   writeWhatsAppSettings,
-} from "@/lib/api/mock-whatsapp-settings";
+} from "@/lib/api/whatsapp-settings";
 import {
   isConnectionLabel,
   isConnectionNumber,
@@ -33,7 +34,7 @@ function writeError(error: unknown) {
     const parsed = problemSchema.safeParse(error.body);
     const reason = parsed.success ? parsed.data.reason : undefined;
     if (error.status === 401 || error.status === 403)
-      return failure("Solo un Admin puede gestionar estas conexiones.");
+      return failure("Tu rol no permite esta acción sobre WhatsApp.");
     if (error.status === 404)
       return failure("La conexión ya no está disponible.");
     if (reason === "number_in_use")
@@ -42,7 +43,8 @@ function writeError(error: unknown) {
       );
     if (reason === "qr_expired")
       return failure(
-        "El QR venció. Solicitá uno nuevo para volver a intentar.",
+        // The API also answers qr_expired while WhatsApp is still preparing the session.
+        "El QR todavía no está listo o ya venció. Volvé a solicitarlo en unos segundos.",
       );
     if (error.status === 409)
       return failure("El estado de la conexión cambió. Recargá la pantalla.");
@@ -114,7 +116,8 @@ async function runWhatsAppCommand(
       const intent = form.get("intent");
       if (intent === "qr")
         return { kind: "qr", qr: await getWhatsAppQr(tenantId, id) };
-      if (intent !== "demo-link")
+      // Linking happens when the phone scans the QR; only the demo simulates it.
+      if (intent !== "demo-link" || !whatsappMockEnabled())
         return failure("Elegí una operación de vinculación.");
       await writeWhatsAppSettings(tenantId, `${path}/demo-link`, "POST");
       return { kind: "ok", message: "Vinculación simulada completada." };
@@ -144,7 +147,9 @@ export async function updateWhatsAppSettings(
   form: FormData,
 ) {
   try {
-    await requireWhatsAppAdmin(tenantId);
+    const access = await getWhatsAppAccess(tenantId);
+    if (command === "ai" ? !access.canManageAi : !access.canManage)
+      return failure("Tu rol no permite esta acción sobre WhatsApp.");
     const result = await runWhatsAppCommand(tenantId, command, id, form);
     if (result.kind !== "error")
       revalidatePath(`/crm/${tenantId}/settings/whatsapp`);
