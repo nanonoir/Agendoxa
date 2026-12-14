@@ -34,7 +34,7 @@ export default function createNextConfig(phase: string): NextConfig {
     devIndicators: { position: "top-left" },
     turbopack: {
       rules: {
-        "*.css": {
+        "globals.css": {
           loaders: ["@tailwindcss/turbopack"],
           as: "*.css",
         },
