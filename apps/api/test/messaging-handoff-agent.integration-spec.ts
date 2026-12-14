@@ -35,11 +35,14 @@ import {
   tenants,
   users,
   userSessions,
+  auditEvents,
+  channelConnections,
 } from '@agendoxa/database';
 import type {
   ChannelConnection,
   ConversationControlState,
   TenantAiSettings,
+  SendManualMessageResponse,
 } from '@agendoxa/shared';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -47,7 +50,7 @@ import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
 import type {
@@ -70,6 +73,7 @@ import {
   WAHA_WEBHOOK_HMAC_ALGORITHM_HEADER,
   WAHA_WEBHOOK_HMAC_HEADER,
 } from '../src/modules/messaging/adapters/in/webhook/waha-webhook-verifier.js';
+import { DrizzleMessagingAuditWriter } from '../src/modules/messaging/adapters/out/persistence/drizzle-messaging-audit.writer.js';
 import { DrizzleWebhookSecretResolver } from '../src/modules/messaging/adapters/out/persistence/drizzle-webhook-secret-resolver.js';
 import {
   AesGcmCredentialCipher,
@@ -262,10 +266,13 @@ describe('MSG-07 human intervention, independent AI controls, LangGraph orchestr
       },
     ]);
 
+    // Spies on the events while persisting them for real, so every audit path
+    // of this suite runs against the `audit_events` constraints.
+    const auditWriter = new DrizzleMessagingAuditWriter();
     const auditSpy: MessagingAuditWriter = {
-      record(_scope: TransactionScope, event: MessagingAuditEvent) {
+      record(scope: TransactionScope, event: MessagingAuditEvent) {
         recordedAuditEvents.push(event);
-        return Promise.resolve();
+        return auditWriter.record(scope, event);
       },
     };
 
@@ -781,6 +788,147 @@ describe('MSG-07 human intervention, independent AI controls, LangGraph orchestr
     expect(actions).toContain('conversation.takeover');
     expect(actions).toContain('tenant.ai_settings_updated');
     expect(actions).toContain('conversation.handback');
+    expect(actions).toContain('conversation.native_intervention');
+
+    const stored = await dbConn.db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.tenantId, tenantA));
+    // Who did it: a phone intervention has no CRM member behind it.
+    expect(
+      stored.find((e) => e.action === 'conversation.native_intervention'),
+    ).toMatchObject({
+      actorKind: 'SYSTEM',
+      actorMembershipId: null,
+      targetType: 'CONVERSATION',
+      channel: 'WHATSAPP',
+    });
+    const takeover = stored.find((e) => e.action === 'conversation.takeover');
+    expect(takeover).toMatchObject({ actorKind: 'MEMBER', channel: 'CRM' });
+    expect(takeover?.actorMembershipId).not.toBeNull();
+    expect(stored.map((e) => e.action)).toEqual(
+      expect.arrayContaining([
+        'tenant.ai_disabled',
+        'tenant.ai_enabled',
+        'messaging.connection_controls_updated',
+      ]),
+    );
+  });
+
+  it('recovers a manual send admitted before a crash exactly once, and never sends one reported as failed', async () => {
+    const server = app.getHttpServer() as App;
+    const worker = app.get(MessagingWorkerService);
+    const outbound = app.get(OutboundDispatchService);
+    const [conv] = await dbConn.db.select().from(conversations).limit(1);
+    const post = (key: string, text: string) =>
+      authed(
+        adminA,
+        request(server)
+          .post(`/api/v1/tenants/${tenantA}/conversations/${conv!.id}/messages`)
+          .set('Idempotency-Key', key)
+          .send({ text }),
+      );
+    const dispatchFor = async (key: string) =>
+      (
+        await dbConn.db
+          .select()
+          .from(outboundDispatches)
+          .where(eq(outboundDispatches.idempotencyKey, key))
+      )[0]!;
+    const sends = (text: string) =>
+      recordedSends.filter((command) => command.text === text).length;
+    const crash = () =>
+      vi
+        .spyOn(outbound, 'executeDispatch')
+        .mockRejectedValueOnce(new Error('process died'));
+
+    // The process dies after committing the message and before submitting it.
+    const spy = crash();
+    await post('crm-crash-recovery-0001', 'Recuperado').expect(500);
+    const pending = await dispatchFor('crm-crash-recovery-0001');
+    expect(pending.dispatchStatus).toBe('PENDING_SEND');
+    const jobs = await dbConn.pool.query(
+      "SELECT 1 FROM pgboss.job WHERE name = 'conversation.reply-dispatch.v1' AND data::text LIKE $1",
+      [`%${pending.id}%`],
+    );
+    expect(jobs.rowCount).toBe(1);
+
+    // The durable job finishes it once; a repeated job or request does not.
+    const action = createScheduledAction({
+      tenantId: tenantA,
+      kind: 'conversation.reply-dispatch.v1',
+      targetId: pending.id,
+      generation: pending.attemptId,
+      dueAt: new Date().toISOString(),
+    });
+    await worker.handleReplyDispatch(action);
+    await worker.handleReplyDispatch(action);
+    await post('crm-crash-recovery-0001', 'Recuperado').expect(201);
+    expect(sends('Recuperado')).toBe(1);
+
+    // Retrying the same request also recovers it, without the job.
+    crash();
+    await post('crm-crash-recovery-0002', 'Reintentado').expect(500);
+    await post('crm-crash-recovery-0002', 'Reintentado').expect(201);
+    await post('crm-crash-recovery-0002', 'Reintentado').expect(201);
+    expect(sends('Reintentado')).toBe(1);
+
+    // Two clicks at once are one message and one send.
+    const [first, second] = await Promise.all([
+      post('crm-double-click-000001', 'Doble'),
+      post('crm-double-click-000001', 'Doble'),
+    ]);
+    expect([first.status, second.status]).toEqual([201, 201]);
+    expect(sends('Doble')).toBe(1);
+
+    // An uncertain result stays uncertain: retrying never sends it again.
+    const send = vi
+      .spyOn(
+        app.get<MessagingTransportPort>(MESSAGING_TRANSPORT_PORT),
+        'sendText',
+      )
+      .mockImplementationOnce((command) => {
+        recordedSends.push(command);
+        return Promise.resolve({
+          kind: 'unknown',
+          correlationRef: command.correlationRef,
+          failure: { code: 'timeout' },
+        });
+      });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await post('crm-uncertain-000000001', 'Incierto');
+      expect(response.status).toBe(201);
+      expect((response.body as SendManualMessageResponse).dispatch.status).toBe(
+        'UNKNOWN',
+      );
+    }
+    expect(sends('Incierto')).toBe(1);
+    send.mockRestore();
+
+    // Blocked at the submission boundary: final, even if the line comes back.
+    crash();
+    await post('crm-blocked-manual-0001', 'Bloqueado').expect(500);
+    const blocked = await dispatchFor('crm-blocked-manual-0001');
+    const setLifecycle = (lifecycle: 'ACTIVE' | 'PAUSED') =>
+      dbConn.db
+        .update(channelConnections)
+        .set({
+          lifecycle,
+          pausedAt: lifecycle === 'PAUSED' ? new Date() : null,
+        })
+        .where(eq(channelConnections.id, connId));
+    await setLifecycle('PAUSED');
+    await expect(
+      outbound.executeDispatch(tenantA, blocked.id),
+    ).rejects.toThrow();
+    await setLifecycle('ACTIVE');
+    await outbound.executeDispatch(tenantA, blocked.id);
+    expect(await dispatchFor('crm-blocked-manual-0001')).toMatchObject({
+      dispatchStatus: 'FAILED_DEFINITIVE',
+      rejectionCode: 'connection_paused',
+    });
+    expect(sends('Bloqueado')).toBe(0);
+    spy.mockRestore();
   });
 
   it('permanently suppresses unsubmitted AI replies on mid-flight takeover, recovers already-admitted AGT-02 commands, enforces connection resource scope, and supports escalateToHuman', async () => {

@@ -25,6 +25,7 @@ import type {
   TransactionRunner,
   TransactionScope,
 } from '../../../../platform/transactions/transaction-runner.js';
+import type { MessagingAuditWriter } from '../ports/messaging-audit.port.js';
 import type { ChannelConnectionRepository } from '../ports/channel-connection.repository.js';
 import type { MessagingIntakeRepository } from '../ports/messaging-intake.repository.js';
 import type {
@@ -103,6 +104,7 @@ export class WebhookIntakeService {
     private readonly customerIdentity: CustomerIdentity,
     private readonly scheduler: SchedulerPort,
     private readonly transport: MessagingTransportPort | null,
+    private readonly audit: MessagingAuditWriter,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -454,6 +456,19 @@ export class WebhookIntakeService {
                   now: receivedAtDate,
                 },
               );
+
+              // The phone took the conversation over; extending a handoff
+              // that was already human is not a new takeover (BR-AUD-01).
+              if (conversation.controlMode !== 'HUMAN') {
+                await this.audit.record(scope, {
+                  tenantId: msg.tenantId,
+                  action: 'conversation.native_intervention',
+                  targetType: 'conversation',
+                  targetId: conversation.id,
+                  actorKind: 'SYSTEM',
+                  occurredAt: receivedAtDate,
+                });
+              }
             }
           }
 

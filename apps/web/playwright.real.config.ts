@@ -8,8 +8,9 @@ import { realStackFile } from "./e2e-real/support";
 // adds the pinned WAHA image on loopback for a real (never linked) QR.
 //
 //   E2E_DATABASE_URL=... pnpm --filter @agendoxa/web test:e2e:real
-const webPort = 3410;
-const apiPort = 3401;
+// Overridable so a second run on the same machine does not collide.
+const webPort = Number(process.env.E2E_WEB_PORT ?? 3410);
+const apiPort = Number(process.env.E2E_API_PORT ?? 3401);
 const webUrl = `http://127.0.0.1:${webPort}`;
 
 export default defineConfig({

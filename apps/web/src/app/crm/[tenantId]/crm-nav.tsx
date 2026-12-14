@@ -37,6 +37,7 @@ export function CrmNav({
   showBookings = false,
   showCustomers = false,
   showNotices = false,
+  showInbox = false,
   showSettings = true,
   session,
 }: {
@@ -45,6 +46,7 @@ export function CrmNav({
   showBookings?: boolean;
   showCustomers?: boolean;
   showNotices?: boolean;
+  showInbox?: boolean;
   showSettings?: boolean;
   session?: CrmNavSession;
 }) {
@@ -58,6 +60,13 @@ export function CrmNav({
       icon: <Icon d="M4 10.5 12 4l8 6.5V20h-5v-6H9v6H4z" />,
     },
   ];
+  if (showInbox)
+    sections.push({
+      href: `${base}/inbox`,
+      active: segment === "inbox",
+      label: "Mensajes",
+      icon: <Icon d="M4 5h16v11H9l-5 4z" />,
+    });
   if (showAgenda)
     sections.push({
       href: `${base}/agenda`,
