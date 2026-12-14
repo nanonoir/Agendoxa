@@ -1,11 +1,10 @@
 "use client";
 
 import type { Resource, Service } from "@agendoxa/shared";
-import { useActionState, useState } from "react";
+import { startTransition, useActionState, useState } from "react";
+import { CrmSelect } from "../../CrmSelect";
 import type { CatalogAction, CatalogActionResult } from "./catalog-actions";
-
-const inputClass =
-  "min-h-11 w-full min-w-0 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground outline-focus disabled:opacity-60";
+import { MultiSelect } from "./MultiSelect";
 
 function nextIdempotencyKey(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
@@ -95,7 +94,7 @@ export function ServiceForm({
               fieldErrors?.name ? `${idPrefix}-name-error` : undefined
             }
             placeholder="Ej.: Corte clásico o Corte y barba"
-            className={inputClass}
+            className="crm-field"
           />
           {fieldErrors?.name ? (
             <p
@@ -131,7 +130,7 @@ export function ServiceForm({
                 ? `${idPrefix}-duration-error`
                 : undefined
             }
-            className={`${inputClass} font-mono`}
+            className="crm-field font-mono"
           />
           {fieldErrors?.durationMinutes ? (
             <p
@@ -163,7 +162,7 @@ export function ServiceForm({
               fieldErrors?.price ? `${idPrefix}-price-error` : undefined
             }
             placeholder="7500.00"
-            className={`${inputClass} font-mono`}
+            className="crm-field font-mono"
           />
           {fieldErrors?.price ? (
             <p
@@ -196,7 +195,7 @@ export function ServiceForm({
                 ? `${idPrefix}-description-error`
                 : undefined
             }
-            className={inputClass}
+            className="crm-field"
           />
           {fieldErrors?.description ? (
             <p
@@ -211,11 +210,7 @@ export function ServiceForm({
       </fieldset>
 
       <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="submit"
-          disabled={pending}
-          className="press min-h-11 rounded-md bg-accent px-4 text-sm font-semibold text-background disabled:opacity-60"
-        >
+        <button type="submit" disabled={pending} className="crm-button primary">
           {pending ? "Guardando…" : submitLabel}
         </button>
         {result ? (
@@ -281,7 +276,18 @@ export function ResourceForm({
   const idPrefix = initial ? `resource-${initial.id}` : "resource-new";
 
   return (
-    <form action={submit} noValidate className="space-y-3">
+    <form
+      action={submit}
+      // Submitting by hand skips React's automatic form reset, which would push
+      // the select's initial value back over the draft.
+      onSubmit={(event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        startTransition(() => submit(data));
+      }}
+      noValidate
+      className="space-y-3"
+    >
       {creating ? (
         <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
       ) : null}
@@ -305,7 +311,7 @@ export function ResourceForm({
               fieldErrors?.name ? `${idPrefix}-name-error` : undefined
             }
             placeholder="Ej.: Martín o Cancha 1"
-            className={inputClass}
+            className="crm-field"
           />
           {fieldErrors?.name ? (
             <p
@@ -320,25 +326,23 @@ export function ResourceForm({
 
         {creating ? (
           <div className="space-y-1">
-            <label
-              htmlFor={`${idPrefix}-kind`}
-              className="block text-sm font-medium text-foreground"
-            >
+            <span className="block text-sm font-medium text-foreground">
               Tipo de recurso
-            </label>
-            <select
+            </span>
+            <CrmSelect
               id={`${idPrefix}-kind`}
               name="kind"
+              label="Tipo de recurso"
               value={kind}
-              onChange={(event) =>
-                setKind(event.target.value as "PROFESSIONAL" | "PHYSICAL")
+              disabled={pending}
+              onValueChange={(value) =>
+                setKind(value as "PROFESSIONAL" | "PHYSICAL")
               }
-              aria-invalid={fieldErrors?.kind ? true : undefined}
-              className={inputClass}
-            >
-              <option value="PROFESSIONAL">Profesional</option>
-              <option value="PHYSICAL">Espacio físico</option>
-            </select>
+              options={[
+                { value: "PROFESSIONAL", label: "Profesional" },
+                { value: "PHYSICAL", label: "Espacio físico" },
+              ]}
+            />
             {fieldErrors?.kind ? (
               <p role="alert" className="text-sm text-status-no-show">
                 {fieldErrors.kind}
@@ -369,7 +373,7 @@ export function ResourceForm({
                 : undefined
             }
             placeholder="Sin orden"
-            className={`${inputClass} font-mono`}
+            className="crm-field font-mono"
           />
           {fieldErrors?.preferenceOrder ? (
             <p
@@ -384,11 +388,7 @@ export function ResourceForm({
       </fieldset>
 
       <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="submit"
-          disabled={pending}
-          className="press min-h-11 rounded-md bg-accent px-4 text-sm font-semibold text-background disabled:opacity-60"
-        >
+        <button type="submit" disabled={pending} className="crm-button primary">
           {pending ? "Guardando…" : submitLabel}
         </button>
         {result ? (
@@ -412,14 +412,17 @@ export function ToggleActiveForm({
   action,
   isActive,
   entityLabel,
+  name,
 }: {
   action: CatalogAction;
   isActive: boolean;
   entityLabel: string;
+  name: string;
 }) {
   const [result, submit, pending] = useActionState(action, null);
+  const label = `${entityLabel} activo`;
   return (
-    <form action={submit} className="space-y-2">
+    <form action={submit} className="space-y-1">
       <input
         type="hidden"
         name="nextActive"
@@ -427,14 +430,19 @@ export function ToggleActiveForm({
       />
       <button
         type="submit"
-        disabled={pending}
-        className="press min-h-11 rounded-md border border-border bg-surface px-3 text-sm font-medium text-foreground hover:border-accent disabled:opacity-60"
+        role="switch"
+        aria-checked={isActive}
+        aria-label={`${label}: ${name}`}
+        aria-disabled={pending || undefined}
+        onClick={(event) => {
+          if (pending) event.preventDefault();
+        }}
+        className="crm-switch"
       >
-        {pending
-          ? "Actualizando…"
-          : isActive
-            ? `Desactivar ${entityLabel}`
-            : `Reactivar ${entityLabel}`}
+        <span className="crm-switch-track" aria-hidden />
+        <span className="text-sm first-letter:uppercase">
+          {pending ? "Actualizando…" : label}
+        </span>
       </button>
       {result ? (
         <p
@@ -450,55 +458,52 @@ export function ToggleActiveForm({
   );
 }
 
-export function CompatibilityRowForm({
-  resource,
-  linked,
+/** One change is one link or unlink request, through the existing actions. */
+export function CompatibilityForm({
+  serviceName,
+  resources,
+  linkedIds,
   linkAction,
   unlinkAction,
 }: {
-  resource: Resource;
-  linked: boolean;
+  serviceName: string;
+  resources: Resource[];
+  linkedIds: string[];
   linkAction: CatalogAction;
   unlinkAction: CatalogAction;
 }) {
-  const [result, submit, pending] = useActionState<
+  const [result, dispatch, pending] = useActionState<
     CatalogActionResult | null,
-    FormData
-  >(
-    async (previous, formData) =>
-      (linked ? unlinkAction : linkAction)(previous, formData),
-    null,
-  );
-  const kindLabel =
-    resource.kind === "PROFESSIONAL" ? "Profesional" : "Espacio físico";
+    { resourceId: string; link: boolean }
+  >(async (previous, { resourceId, link }) => {
+    const formData = new FormData();
+    formData.set("resourceId", resourceId);
+    return (link ? linkAction : unlinkAction)(previous, formData);
+  }, null);
 
   return (
-    <li className="space-y-2 rounded-md border border-border bg-surface p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <p className="wrap-anywhere text-sm font-medium text-foreground">
-            {resource.name}
-          </p>
-          <p className="text-xs text-muted">
-            {kindLabel} · {resource.isActive ? "Activo" : "Inactivo"}
-          </p>
-        </div>
-        <form action={submit}>
-          <input type="hidden" name="resourceId" value={resource.id} />
-          <button
-            type="submit"
-            disabled={pending}
-            className={`press min-h-11 rounded-md px-3 text-sm font-medium disabled:opacity-60 ${
-              linked
-                ? "border border-border bg-background text-foreground hover:border-accent"
-                : "bg-accent font-semibold text-background"
-            }`}
-          >
-            {pending ? "Guardando…" : linked ? "Desvincular" : "Vincular"}
-          </button>
-        </form>
-      </div>
-      {result ? (
+    <div className="space-y-2">
+      <MultiSelect
+        label={`Recursos compatibles con ${serviceName}`}
+        emptyText="Sin recursos vinculados."
+        busy={pending}
+        value={linkedIds}
+        options={resources.map((resource) => ({
+          value: resource.id,
+          label: resource.name,
+          hint: `${
+            resource.kind === "PROFESSIONAL" ? "Profesional" : "Espacio físico"
+          } · ${resource.isActive ? "Activo" : "Inactivo"}`,
+        }))}
+        onToggle={(resourceId, link) =>
+          startTransition(() => dispatch({ resourceId, link }))
+        }
+      />
+      {pending ? (
+        <p role="status" className="text-sm text-muted">
+          Guardando…
+        </p>
+      ) : result ? (
         <p
           role={result.kind === "ok" ? "status" : "alert"}
           className={`text-sm ${
@@ -508,6 +513,6 @@ export function CompatibilityRowForm({
           {result.message}
         </p>
       ) : null}
-    </li>
+    </div>
   );
 }

@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { StorefrontIcon } from "@phosphor-icons/react/dist/ssr/Storefront";
+import { InfoIcon } from "@phosphor-icons/react/dist/ssr/Info";
 import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
@@ -39,12 +41,19 @@ export default async function SettingsPage({
 
   return (
     <>
-      <SectionHeader title="Configuración" />
+      <SectionHeader
+        title="General"
+        description="Identidad y datos de referencia del negocio."
+      />
       <section
         aria-labelledby="business-profile-title"
-        className="space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6"
+        className="crm-panel grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(15rem,30%)]"
       >
-        <h2 id="business-profile-title" className="text-lg font-semibold">
+        <h2
+          id="business-profile-title"
+          className="col-span-full flex items-center gap-2 text-lg font-semibold"
+        >
+          <StorefrontIcon className="text-accent" size={20} aria-hidden />
           Perfil del negocio
         </h2>
         <Suspense
@@ -87,10 +96,7 @@ async function BusinessProfileDetails({
       return (
         <p role="alert">
           Tu sesión terminó.{" "}
-          <Link
-            className="underline underline-offset-4"
-            href="/login?reason=expired"
-          >
+          <Link className="crm-button" href="/login?reason=expired">
             Volver a iniciar sesión
           </Link>
         </p>
@@ -101,10 +107,7 @@ async function BusinessProfileDetails({
     return (
       <form method="get" className="space-y-3">
         <p role="alert">No pudimos cargar el perfil del negocio.</p>
-        <button
-          type="submit"
-          className="min-h-11 rounded-md border border-border px-3 font-medium outline-focus"
-        >
+        <button type="submit" className="crm-button">
           Reintentar
         </button>
       </form>
@@ -122,7 +125,7 @@ async function BusinessProfileDetails({
           saveProfileAction={saveBusinessProfile.bind(null, tenantId)}
         />
       ) : (
-        <>
+        <div className="min-w-0 space-y-3">
           <p className="text-sm text-muted">Solo lectura</p>
           <dl className="grid gap-4 sm:grid-cols-2">
             <div className="min-w-0">
@@ -136,22 +139,28 @@ async function BusinessProfileDetails({
               </dd>
             </div>
           </dl>
-        </>
+        </div>
       )}
-      <dl className="grid gap-4 border-t border-border pt-4 sm:grid-cols-2">
-        <div className="min-w-0">
-          <dt className="text-sm text-muted">Identificador público</dt>
-          <dd className="wrap-break-word">{profile.slug}</dd>
-        </div>
-        <div className="min-w-0">
-          <dt className="text-sm text-muted">Zona horaria</dt>
-          <dd className="wrap-break-word">{profile.timezone}</dd>
-        </div>
-        <div>
-          <dt className="text-sm text-muted">Moneda</dt>
-          <dd>{profile.currency}</dd>
-        </div>
-      </dl>
+      <aside className="min-w-0 space-y-4 border-border max-lg:border-t max-lg:pt-4 lg:border-l lg:pl-6">
+        <h3 className="flex items-center gap-2 font-semibold">
+          <InfoIcon size={20} aria-hidden className="text-accent" />
+          Datos del negocio
+        </h3>
+        <dl className="grid gap-4 sm:grid-cols-3 lg:grid-cols-1">
+          <div className="min-w-0">
+            <dt className="text-sm text-muted">Identificador público</dt>
+            <dd className="wrap-break-word">{profile.slug}</dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-sm text-muted">Zona horaria</dt>
+            <dd className="wrap-break-word">{profile.timezone}</dd>
+          </div>
+          <div>
+            <dt className="text-sm text-muted">Moneda</dt>
+            <dd>{profile.currency}</dd>
+          </div>
+        </dl>
+      </aside>
     </>
   );
 }

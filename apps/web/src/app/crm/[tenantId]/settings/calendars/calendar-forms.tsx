@@ -1,18 +1,25 @@
 "use client";
 
 import { useActionState, useRef, useState, type ReactNode } from "react";
+import { FloppyDiskIcon } from "@phosphor-icons/react/dist/ssr/FloppyDisk";
+import { PlusIcon } from "@phosphor-icons/react/dist/ssr/Plus";
+import { TrashIcon } from "@phosphor-icons/react/dist/ssr/Trash";
 import { weekdays, type WeeklyRule } from "@/lib/api/calendar-contract.mjs";
+import { CrmSelect } from "../../CrmSelect";
+import { DateField, TimeField } from "../../DateField";
 import type { CalendarAction, CalendarResult } from "./calendar-actions";
 
 import { weekdayNames } from "./weekday-names";
 
-const buttonPrimary =
-  "min-h-11 rounded-md bg-accent px-4 text-sm font-medium text-background disabled:opacity-60";
-const buttonSecondary =
-  "min-h-11 rounded-md border border-border px-3 text-sm font-medium disabled:opacity-60";
-const inputLabel = "grid min-w-0 gap-1 text-sm font-medium";
-const input =
-  "min-h-11 w-full min-w-0 rounded-md border border-border bg-background px-2 py-1";
+const inputLabel = "grid min-w-0 content-start gap-1 text-sm font-medium";
+const emptyException = {
+  kind: "BLOCK",
+  startDate: "",
+  startTime: "",
+  endDate: "",
+  endTime: "",
+  reason: "",
+};
 
 function Feedback({ result }: { result: CalendarResult | null }) {
   if (!result) return null;
@@ -60,7 +67,7 @@ export function CalendarButton({
         type="submit"
         disabled={pending}
         aria-label={label}
-        className={buttonSecondary}
+        className="crm-button"
       >
         {pending ? "Guardando…" : children}
       </button>
@@ -89,7 +96,12 @@ export function WeeklyEditor({
   }
 
   return (
-    <form action={submit} className="space-y-3">
+    <form
+      action={submit}
+      // React Aria fields restore mount values on the reset after an action.
+      onResetCapture={(event) => event.preventDefault()}
+      className="space-y-3"
+    >
       <fieldset disabled={pending} className="space-y-3">
         {rows.length === 0 && (
           <p className="text-sm text-muted">Sin franjas semanales.</p>
@@ -97,73 +109,64 @@ export function WeeklyEditor({
         {rows.map((row, index) => (
           <fieldset
             key={row.id}
-            className="grid grid-cols-2 items-end gap-2 rounded-md border border-border p-3 sm:grid-cols-[1fr_1fr_1fr_auto]"
+            className="grid min-w-0 grid-cols-2 items-end gap-2 rounded-xl border border-border p-3 sm:grid-cols-[1fr_1fr_1fr_auto]"
           >
             <legend className="px-1 text-sm text-muted">
               Franja {index + 1}
             </legend>
-            <label className={`${inputLabel} col-span-2 sm:col-span-1`}>
-              Día
-              <select
+            <div className={`${inputLabel} col-span-2 sm:col-span-1`}>
+              <span aria-hidden="true">Día</span>
+              <CrmSelect
+                label={`Día de la franja ${index + 1}`}
                 name="weekday"
-                className={input}
                 value={row.weekday}
-                onChange={(event) => {
-                  const day = weekdays.find(
-                    (weekday) => weekday === event.target.value,
-                  );
+                options={weekdays.map((day) => ({
+                  value: day,
+                  label: weekdayNames[day],
+                }))}
+                onValueChange={(value) => {
+                  const day = weekdays.find((weekday) => weekday === value);
                   if (day) changeRow(row.id, { weekday: day });
                 }}
-              >
-                {weekdays.map((day) => (
-                  <option key={day} value={day}>
-                    {weekdayNames[day]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className={inputLabel}>
-              Inicio
-              <input
-                type="time"
+              />
+            </div>
+            <div className={inputLabel}>
+              <span aria-hidden="true">Inicio</span>
+              <TimeField
+                label={`Inicio de la franja ${index + 1}`}
                 name="startTime"
-                className={input}
                 required
                 value={row.startTime}
-                onChange={(event) =>
-                  changeRow(row.id, { startTime: event.target.value })
-                }
+                onValueChange={(startTime) => changeRow(row.id, { startTime })}
               />
-            </label>
-            <label className={inputLabel}>
-              Fin
-              <input
+            </div>
+            <div className={inputLabel}>
+              <span>Fin</span>
+              <TimeField
+                allowEndOfDay
+                label={`Fin de la franja ${index + 1}`}
                 name="endTime"
-                placeholder="HH:MM"
-                pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00"
-                className={input}
                 required
                 value={row.endTime}
-                onChange={(event) =>
-                  changeRow(row.id, { endTime: event.target.value })
-                }
+                onValueChange={(endTime) => changeRow(row.id, { endTime })}
               />
-            </label>
+            </div>
             <button
               type="button"
-              className={`${buttonSecondary} col-span-2 sm:col-span-1`}
+              className="crm-button col-span-2 sm:col-span-1"
               aria-label={`Quitar franja ${index + 1}`}
               onClick={() =>
                 setRows((current) => current.filter(({ id }) => id !== row.id))
               }
             >
+              <TrashIcon aria-hidden="true" size={18} />
               Quitar
             </button>
           </fieldset>
         ))}
         <button
           type="button"
-          className={buttonSecondary}
+          className="crm-button"
           disabled={rows.length >= 70}
           onClick={() => {
             const id = nextId.current++;
@@ -173,10 +176,12 @@ export function WeeklyEditor({
             ]);
           }}
         >
+          <PlusIcon aria-hidden="true" size={18} />
           Agregar franja
         </button>
       </fieldset>
-      <button type="submit" className={buttonPrimary} disabled={pending}>
+      <button type="submit" className="crm-button primary" disabled={pending}>
+        <FloppyDiskIcon aria-hidden="true" size={18} />
         {pending ? "Guardando…" : "Guardar horarios"}
       </button>
       <Feedback result={result} />
@@ -184,81 +189,107 @@ export function WeeklyEditor({
   );
 }
 
-export function ExceptionEditor({ action }: { action: CalendarAction }) {
-  const [draft, setDraft] = useState({
-    kind: "BLOCK",
-    start: "",
-    end: "",
-    reason: "",
-  });
+export function ExceptionEditor({
+  action,
+  timeZone,
+}: {
+  action: CalendarAction;
+  timeZone: string;
+}) {
+  const [draft, setDraft] = useState(emptyException);
   const [result, submit, pending] = useCalendarAction(
     async (previous, values) => {
       const next = await action(previous, values);
-      if (next.kind === "success") {
-        setDraft({ kind: "BLOCK", start: "", end: "", reason: "" });
-      }
+      if (next.kind === "success") setDraft(emptyException);
       return next;
     },
   );
+  const change = (values: Partial<typeof emptyException>) =>
+    setDraft((current) => ({ ...current, ...values }));
+  const local = (date: string, time: string) =>
+    date && time ? `${date}T${time}` : "";
 
   return (
-    <form action={submit} className="space-y-3 border-t border-border pt-4">
+    <form
+      action={submit}
+      // React Aria fields restore mount values on the reset after an action.
+      onResetCapture={(event) => event.preventDefault()}
+      className="space-y-3 border-t border-border pt-4"
+    >
+      <input
+        type="hidden"
+        name="start"
+        value={local(draft.startDate, draft.startTime)}
+      />
+      <input
+        type="hidden"
+        name="end"
+        value={local(draft.endDate, draft.endTime)}
+      />
       <fieldset disabled={pending} className="grid gap-3 sm:grid-cols-2">
         <legend className="mb-3 text-sm font-semibold">Nueva excepción</legend>
-        <label className={`${inputLabel} sm:col-span-2`}>
-          Tipo
-          <select
+        <div className={`${inputLabel} sm:col-span-2`}>
+          <span aria-hidden="true">Tipo</span>
+          <CrmSelect
+            label="Tipo de excepción"
             name="kind"
-            className={input}
             value={draft.kind}
-            onChange={(event) =>
-              setDraft({ ...draft, kind: event.target.value })
-            }
-          >
-            <option value="BLOCK">Bloqueo</option>
-            <option value="OPENING">Apertura extraordinaria</option>
-          </select>
-        </label>
-        <label className={inputLabel}>
-          Inicio de la excepción
-          <input
-            name="start"
-            type="datetime-local"
-            className={input}
-            required
-            value={draft.start}
-            onChange={(event) =>
-              setDraft({ ...draft, start: event.target.value })
-            }
+            options={[
+              { value: "BLOCK", label: "Bloqueo" },
+              { value: "OPENING", label: "Apertura extraordinaria" },
+            ]}
+            onValueChange={(kind) => change({ kind })}
           />
-        </label>
-        <label className={inputLabel}>
-          Fin de la excepción
-          <input
-            name="end"
-            type="datetime-local"
-            className={input}
+        </div>
+        <fieldset className="grid min-w-0 content-start gap-2">
+          <legend className="mb-1 text-sm font-medium">
+            Inicio de la excepción
+          </legend>
+          <DateField
+            label="Fecha de inicio de la excepción"
+            timeZone={timeZone}
             required
-            value={draft.end}
-            onChange={(event) =>
-              setDraft({ ...draft, end: event.target.value })
-            }
+            value={draft.startDate}
+            onValueChange={(startDate) => change({ startDate })}
           />
-        </label>
+          <TimeField
+            label="Hora de inicio de la excepción"
+            required
+            value={draft.startTime}
+            onValueChange={(startTime) => change({ startTime })}
+          />
+        </fieldset>
+        <fieldset className="grid min-w-0 content-start gap-2">
+          <legend className="mb-1 text-sm font-medium">
+            Fin de la excepción
+          </legend>
+          <DateField
+            label="Fecha de fin de la excepción"
+            timeZone={timeZone}
+            required
+            value={draft.endDate}
+            onValueChange={(endDate) => change({ endDate })}
+          />
+          <TimeField
+            label="Hora de fin de la excepción"
+            required
+            value={draft.endTime}
+            onValueChange={(endTime) => change({ endTime })}
+          />
+        </fieldset>
         <label className={`${inputLabel} sm:col-span-2`}>
           Motivo (opcional)
           <input
             name="reason"
-            className={input}
+            className="crm-field"
             maxLength={500}
             value={draft.reason}
-            onChange={(event) =>
-              setDraft({ ...draft, reason: event.target.value })
-            }
+            onChange={(event) => change({ reason: event.target.value })}
           />
         </label>
       </fieldset>
-      <button type="submit" className={buttonPrimary} disabled={pending}>
+      <button type="submit" className="crm-button primary" disabled={pending}>
+        <FloppyDiskIcon aria-hidden="true" size={18} />
         {pending ? "Guardando…" : "Guardar excepción"}
       </button>
       <Feedback result={result} />

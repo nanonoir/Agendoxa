@@ -11,6 +11,12 @@ Approved D1–D14: retain typography, gold and Midnight, use Phosphor only, pers
 2. Check web lint/types, build and relevant tests. Compare synthetic data across six widths and both themes, keyboard, states and landing. Leave local demo running for owner acceptance.
 3. Pause for manual approval before extension or formal reconciliation.
 
+## Stages 3.5 and 4 — approved after operational acceptance
+
+Build accessible branded controls in web, apply them to CRM and extend the approved shell to General, catalog, calendars, policies and staff. Preserve form serialization, permissions, retries and tenant time; no backend or F7 changes. Validate focused flows, web checks and responsive authenticated/mock previews; pause for manual acceptance.
+
+Implemented locally. Web lint, typecheck, build, changed-file formatting and diff checks passed. Focused Node checks: 26 passed. Authenticated bookings and agenda: 29 passed, 2 mobile-only skips on desktop. Touch simulation confirmed selection after the menu became interactive; physical phone keyboard not tested. Five administration fixtures, bookings and agenda checked at six sizes in both themes before final refinements. Browser spot checks covered profile discard, resource linking/unlinking, calendar month and time selection, schedule save, policy scope and membership role save. No automated administration suite. Demo restored on 3610 without login using separate synthetic businesses. Awaiting owner feedback.
+
 ## Stage 3 — approved operational extension
 Owner approved the pilots and authorized the five operational pages. Apply shared controls and Turnos copy to list, creation and detail, then customer list and profile. Keep return context within the tenant, preserve permissions and retry semantics. Validate web checks, focused flows, keyboard and both themes on synthetic fixtures; leave local preview for manual review before any administration changes.
 
@@ -21,4 +27,4 @@ Web lint, typecheck and build passed. 13 targeted Node tests passed; Playwright 
 
 Pilots approved. The initial standalone WhatsApp fixture is separate from the authenticated preview.
 
-Stage 3 implemented: five operational screens, contextual list returns and confirmation summary. Web lint, typecheck and build passed, as did 35 focused Node tests and 50 booking/lifecycle Playwright checks. Chromium: no document overflow across five screens at six widths in both themes. Verified customer search and limit returns, plus keyboard clearance on both lists and creation at 390px. Customer restriction mutations were not exercised in the browser. Authenticated preview on loopback 3610 with mock 3101; awaiting owner feedback before administration or archival.
+Stage 3 approved: five operational screens, contextual list returns and confirmation summary. Web lint, typecheck and build passed, as did 35 focused Node tests and 50 booking/lifecycle Playwright checks. Chromium: no document overflow across five screens at six widths in both themes. Verified customer search and limit returns, plus keyboard clearance on both lists and creation at 390px. Customer restriction mutations were not exercised in the browser.

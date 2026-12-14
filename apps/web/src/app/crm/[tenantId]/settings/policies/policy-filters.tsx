@@ -2,13 +2,13 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition, type FormEvent, type ReactNode } from "react";
+import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/ssr/ArrowClockwise";
+import { FunnelIcon } from "@phosphor-icons/react/dist/ssr/Funnel";
 import { policyScopes, type PolicyScope } from "@/lib/api/policy-contract.mjs";
+import { CrmSelect } from "../../CrmSelect";
 import { policyScopeLabels } from "./policy-copy";
 
 type CatalogOption = { id: string; name: string };
-
-const select =
-  "min-h-11 w-full min-w-0 rounded-md border border-border bg-background px-2 text-sm";
 
 export function PolicyFilters({
   scope,
@@ -71,76 +71,80 @@ export function PolicyFilters({
 
   return (
     <>
-      <form method="get" onSubmit={apply}>
+      <form method="get" onSubmit={apply} className="crm-panel min-w-0">
         <fieldset
           disabled={applying || loadingResources}
           className="grid items-end gap-3 sm:grid-cols-3"
         >
-          <label className="grid min-w-0 gap-1 text-sm">
-            Ámbito de edición
-            <select
+          <div className="grid min-w-0 gap-1 text-sm">
+            <span aria-hidden="true">Ámbito de edición</span>
+            <CrmSelect
+              label="Ámbito de edición"
               name="scope"
               value={draftScope}
-              className={select}
-              onChange={(event) => setDraftScope(event.target.value)}
-            >
-              {policyScopes.map((item) => (
-                <option key={item} value={item}>
-                  {policyScopeLabels[item]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="grid min-w-0 gap-1 text-sm">
-            Servicio
-            <select
+              disabled={applying || loadingResources}
+              options={policyScopes.map((item) => ({
+                value: item,
+                label: policyScopeLabels[item],
+              }))}
+              onValueChange={setDraftScope}
+            />
+          </div>
+          <div className="grid min-w-0 gap-1 text-sm">
+            <span aria-hidden="true">Servicio</span>
+            <CrmSelect
+              label="Servicio"
               name="service"
               value={draftService}
-              className={select}
-              disabled={!services.length}
-              onChange={(event) => changeService(event.target.value)}
-            >
-              <option value="" disabled>
-                {services.length
-                  ? "Elegí un servicio"
-                  : "Sin servicios disponibles"}
-              </option>
-              {services.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="grid min-w-0 gap-1 text-sm">
-            Recurso compatible
-            <select
+              disabled={applying || loadingResources || !services.length}
+              options={[
+                ...(draftService
+                  ? []
+                  : [
+                      {
+                        value: "",
+                        label: services.length
+                          ? "Elegí un servicio"
+                          : "Sin servicios disponibles",
+                        disabled: true,
+                      },
+                    ]),
+                ...services.map(({ id, name }) => ({ value: id, label: name })),
+              ]}
+              onValueChange={changeService}
+            />
+          </div>
+          <div className="grid min-w-0 gap-1 text-sm">
+            <span aria-hidden="true">Recurso compatible</span>
+            <CrmSelect
+              label="Recurso compatible"
               name="resource"
               value={draftResource}
-              className={select}
-              disabled={!resourceOptions.length}
-              onChange={(event) => setDraftResource(event.target.value)}
-            >
-              <option value="">
-                {loadingResources
-                  ? "Cargando recursos…"
-                  : resourceOptions.length
-                    ? "Elegí un recurso"
-                    : "Sin recursos compatibles"}
-              </option>
-              {resourceOptions.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
+              disabled={applying || loadingResources || !resourceOptions.length}
+              options={[
+                {
+                  value: "",
+                  label: loadingResources
+                    ? "Cargando recursos…"
+                    : resourceOptions.length
+                      ? "Elegí un recurso"
+                      : "Sin recursos compatibles",
+                },
+                ...resourceOptions.map(({ id, name }) => ({
+                  value: id,
+                  label: name,
+                })),
+              ]}
+              onValueChange={setDraftResource}
+            />
+          </div>
           <div>
             <button
               type="submit"
               disabled={resourceError}
-              className="min-h-11 rounded-md border border-border px-3 text-sm font-medium"
+              className="crm-button"
             >
+              <FunnelIcon aria-hidden="true" size={18} />
               Ver políticas
             </button>
           </div>
@@ -155,8 +159,9 @@ export function PolicyFilters({
           <button
             type="button"
             onClick={() => changeService(draftService)}
-            className="min-h-11 rounded-md border border-border px-3 text-sm font-medium"
+            className="crm-button"
           >
+            <ArrowClockwiseIcon aria-hidden="true" size={18} />
             Reintentar
           </button>
         </div>

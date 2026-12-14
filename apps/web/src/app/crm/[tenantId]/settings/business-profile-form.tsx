@@ -2,13 +2,14 @@
 
 import { useRouter } from "next/navigation";
 import { useActionState, useState } from "react";
+import { FloppyDiskIcon } from "@phosphor-icons/react/dist/ssr/FloppyDisk";
+import { ConfirmDialog } from "../ConfirmDialog";
 import type { BusinessProfile } from "@/lib/api/mock-business-profile";
 import { buildProfileUpdate } from "@/lib/api/profile-request";
 import { writeProfileFromBrowser, type ProfileOutcome } from "./profile-client";
 import type { ProfileSaveResult } from "./save-business-profile";
 
-const inputStyle =
-  "w-full rounded-md border border-border bg-background px-3 py-2 text-foreground outline-focus disabled:opacity-70";
+const inputStyle = "crm-field disabled:opacity-70";
 
 export function BusinessProfileForm({
   profile,
@@ -21,6 +22,7 @@ export function BusinessProfileForm({
   expectedUserId?: string | null;
 }) {
   const router = useRouter();
+  const [edited, setEdited] = useState(false);
   const [saved, setSaved] = useState(profile);
   const [name, setName] = useState(profile.name);
   const [branding, setBranding] = useState(profile.branding ?? "");
@@ -60,12 +62,19 @@ export function BusinessProfileForm({
       setName(next.profile.name);
       setBranding(next.profile.branding ?? "");
     }
+    setEdited(false);
     return next;
   }, null);
-  const errors = result?.kind === "validation" ? result.errors : undefined;
+  const errors =
+    !edited && result?.kind === "validation" ? result.errors : undefined;
 
   return (
-    <form action={save} className="space-y-4">
+    <form
+      action={save}
+      aria-busy={pending}
+      onChange={() => setEdited(true)}
+      className="min-w-0 space-y-5"
+    >
       <fieldset disabled={pending} className="space-y-4">
         <div className="space-y-1">
           <label className="block text-sm font-medium" htmlFor="business-name">
@@ -104,10 +113,13 @@ export function BusinessProfileForm({
             onChange={(event) => setBranding(event.target.value)}
             aria-invalid={errors?.branding ? true : undefined}
             aria-describedby={
-              errors?.branding ? "business-branding-error" : undefined
+              errors?.branding ? "business-branding-error" : "branding-hint"
             }
             className={inputStyle}
           />
+          <p id="branding-hint" className="text-sm text-muted">
+            Dejá este campo vacío para quitar la marca.
+          </p>
           {errors?.branding ? (
             <p id="business-branding-error" role="alert" className="text-sm">
               {errors.branding}
@@ -119,21 +131,41 @@ export function BusinessProfileForm({
         <button
           type="submit"
           disabled={pending || !dirty}
-          className="min-h-11 rounded-md bg-accent px-4 text-sm font-semibold text-background outline-focus disabled:opacity-50"
+          className="crm-button primary"
         >
+          <FloppyDiskIcon size={20} aria-hidden />
           {pending ? "Guardando…" : "Guardar cambios"}
         </button>
+        {dirty && !pending && (
+          <>
+            <ConfirmDialog
+              trigger="Descartar"
+              title="¿Descartar los cambios?"
+              description="Se recuperarán el nombre y la marca guardados del negocio."
+              confirm="Descartar cambios"
+              onConfirm={() => {
+                setName(saved.name);
+                setBranding(saved.branding ?? "");
+                setEdited(true);
+                document.getElementById("business-name")?.focus();
+              }}
+            />
+            <p role="status" className="text-sm text-accent">
+              Cambios sin guardar
+            </p>
+          </>
+        )}
         {pending ? (
           <p role="status" className="text-sm text-muted">
             Guardando el perfil.
           </p>
         ) : null}
-        {!pending && result?.kind === "saved" && !dirty ? (
+        {!pending && !edited && result?.kind === "saved" && !dirty ? (
           <p role="status" className="text-sm">
             Cambios guardados.
           </p>
         ) : null}
-        {!pending && result?.kind === "error" ? (
+        {!pending && !edited && result?.kind === "error" ? (
           <p role="alert" className="text-sm">
             {result.message}
           </p>

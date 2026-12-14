@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import type { EffectiveBookingPolicy } from "@agendoxa/shared";
 import { notFound } from "next/navigation";
+import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/ssr/ArrowClockwise";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import {
@@ -40,9 +41,7 @@ import { PolicyFilters } from "./policy-filters";
 
 type Props = PageProps<"/crm/[tenantId]/settings/policies">;
 
-const panel = "space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
-const button =
-  "min-h-11 rounded-md border border-border px-3 text-sm font-medium";
+const panel = "crm-panel min-w-0 space-y-4";
 const headings = {
   TENANT: "Política del negocio",
   SERVICE: "Política del servicio",
@@ -126,7 +125,8 @@ async function PolicyDetails({ params, searchParams }: Props) {
     return (
       <form method="get" className="space-y-3">
         <p role="alert">No pudimos cargar las políticas de reserva.</p>
-        <button type="submit" className={button}>
+        <button type="submit" className="crm-button">
+          <ArrowClockwiseIcon aria-hidden="true" size={18} />
           Reintentar
         </button>
       </form>
@@ -165,12 +165,11 @@ async function PolicyDetails({ params, searchParams }: Props) {
           <h2 className="text-lg font-semibold" id="policy-editor">
             {headings[scope]}
           </h2>
-          {scope === "SERVICE" && service && (
-            <p className="text-sm text-muted">{service.name}</p>
-          )}
-          {scope === "RESOURCE" && resource && (
-            <p className="text-sm text-muted">{resource.name}</p>
-          )}
+          <p className="wrap-anywhere text-sm text-muted">
+            Ámbito: {policyScopeLabels[scope]}
+            {scope === "SERVICE" && service && ` · ${service.name}`}
+            {scope === "RESOURCE" && resource && ` · ${resource.name}`}
+          </p>
           {!canEdit && <p className="text-sm text-muted">Solo lectura</p>}
         </div>
         {!target ? (
@@ -190,15 +189,16 @@ async function PolicyDetails({ params, searchParams }: Props) {
               key={JSON.stringify([userId, target])}
               fields={fields}
               keys={keys}
+              emptyLabel={scope === "TENANT" ? "Predeterminado" : "Heredado"}
               action={saveBookingPolicy.bind(null, tenantId, userId, target)}
             />
           </>
         ) : (
           <dl className="grid gap-3 text-sm sm:grid-cols-2">
             {keys.map((key) => (
-              <div key={key}>
+              <div key={key} className="border-b border-border pb-2">
                 <dt className="text-muted">{policyNumberLabels[key]}</dt>
-                <dd>
+                <dd className="font-medium">
                   {fields[key] ??
                     (scope === "TENANT" ? "Predeterminado" : "Heredado")}
                 </dd>
@@ -255,7 +255,7 @@ async function PolicyDetails({ params, searchParams }: Props) {
             </p>
             <EffectiveValues policy={effective} />
             {effective.deposit.mode !== "DISABLED" && (
-              <p className="rounded-md border border-border p-3 text-sm font-medium">
+              <p className="rounded-xl border border-border p-3 text-sm font-medium">
                 Esta política exige seña. Una reserva sin seña queda bloqueada.
               </p>
             )}

@@ -31,9 +31,12 @@ export default async function SettingsLayout({
   };
   const base = `/crm/${tenantId}/settings`;
   return (
-    <>
+    <div
+      data-crm-wide
+      className="mx-auto flex w-full min-w-0 max-w-7xl flex-col gap-5"
+    >
       <SettingsNav base={base} sections={sections} />
       {children}
-    </>
+    </div>
   );
 }
