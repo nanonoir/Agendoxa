@@ -23,7 +23,13 @@
 //           volume and state.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,13 +72,18 @@ async function setup() {
     'SELECT 1 FROM pg_database WHERE datname = $1',
     [DATABASE],
   );
-  if (exists.rowCount) throw new Error(`${DATABASE} exists without state; run drop first.`);
+  if (exists.rowCount)
+    throw new Error(`${DATABASE} exists without state; run drop first.`);
   await server.query(`CREATE DATABASE "${DATABASE}"`);
   // Checkpoints run as a separate unprivileged role, as in production.
   const agentPassword = randomBytes(18).toString('hex');
   await server.query(`DROP ROLE IF EXISTS ${AGENT_ROLE}`);
-  await server.query(`CREATE ROLE ${AGENT_ROLE} LOGIN PASSWORD '${agentPassword}'`);
-  await server.query(`GRANT CONNECT ON DATABASE "${DATABASE}" TO ${AGENT_ROLE}`);
+  await server.query(
+    `CREATE ROLE ${AGENT_ROLE} LOGIN PASSWORD '${agentPassword}'`,
+  );
+  await server.query(
+    `GRANT CONNECT ON DATABASE "${DATABASE}" TO ${AGENT_ROLE}`,
+  );
   await server.end();
 
   const pool = new pg.Pool({ connectionString: dbUrl.toString(), max: 2 });
@@ -127,7 +138,11 @@ async function setup() {
   await person(tenantId, adminRole, 'admin@f7.local.test');
   await person(tenantId, evaluatorRole, 'evaluador@f7.local.test');
   await person(tenantId, plainRole, 'agenda@f7.local.test');
-  await person(otherTenantId, await business(otherTenantId, 'f7-otro', 'Otro negocio'), 'otro@f7.local.test');
+  await person(
+    otherTenantId,
+    await business(otherTenantId, 'f7-otro', 'Otro negocio'),
+    'otro@f7.local.test',
+  );
 
   const { provisionDemoTenant } = await import('@agendoxa/database');
   await provisionDemoTenant(pool, { slug: SLUG });
@@ -147,11 +162,15 @@ async function setup() {
     { mode: 0o600 },
   );
 
-  const jobs = spawnSync(process.execPath, ['dist/platform/jobs/pg-boss-migrate.cli.js'], {
-    cwd: apiDir,
-    stdio: 'inherit',
-    env: { ...baseEnv(), PGBOSS_DATABASE_URL: dbUrl.toString() },
-  });
+  const jobs = spawnSync(
+    process.execPath,
+    ['dist/platform/jobs/pg-boss-migrate.cli.js'],
+    {
+      cwd: apiDir,
+      stdio: 'inherit',
+      env: { ...baseEnv(), PGBOSS_DATABASE_URL: dbUrl.toString() },
+    },
+  );
   if (jobs.status !== 0) throw new Error('pg-boss migration failed');
   const checkpoints = spawnSync(
     process.execPath,
@@ -166,7 +185,8 @@ async function setup() {
       },
     },
   );
-  if (checkpoints.status !== 0) throw new Error('Checkpoint provisioning failed');
+  if (checkpoints.status !== 0)
+    throw new Error('Checkpoint provisioning failed');
   console.log(`F7 stack set up. State: ${stateFile}`);
 }
 
@@ -190,15 +210,26 @@ async function waha() {
   const { wahaKey } = readState();
   docker(['rm', '-f', WAHA_CONTAINER]);
   const status = docker([
-    'run', '-d', '--name', WAHA_CONTAINER,
-    '-p', `127.0.0.1:${WAHA_PORT}:3000`,
-    '--add-host', 'host.docker.internal:host-gateway',
-    '-v', `${WAHA_VOLUME}:/app/.sessions`,
-    '-e', `WAHA_API_KEY=sha512:${createHash('sha512').update(wahaKey).digest('hex')}`,
-    '-e', 'WHATSAPP_DEFAULT_ENGINE=GOWS',
-    '-e', 'WAHA_DASHBOARD_ENABLED=false',
-    '-e', 'WHATSAPP_SWAGGER_ENABLED=false',
-    '-e', 'WAHA_APPS_ENABLED=false',
+    'run',
+    '-d',
+    '--name',
+    WAHA_CONTAINER,
+    '-p',
+    `127.0.0.1:${WAHA_PORT}:3000`,
+    '--add-host',
+    'host.docker.internal:host-gateway',
+    '-v',
+    `${WAHA_VOLUME}:/app/.sessions`,
+    '-e',
+    `WAHA_API_KEY=sha512:${createHash('sha512').update(wahaKey).digest('hex')}`,
+    '-e',
+    'WHATSAPP_DEFAULT_ENGINE=GOWS',
+    '-e',
+    'WAHA_DASHBOARD_ENABLED=false',
+    '-e',
+    'WHATSAPP_SWAGGER_ENABLED=false',
+    '-e',
+    'WAHA_APPS_ENABLED=false',
     WAHA_IMAGE,
   ]);
   if (status !== 0) throw new Error('Could not start WAHA');
