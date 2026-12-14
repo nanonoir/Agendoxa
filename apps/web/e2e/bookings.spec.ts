@@ -1,4 +1,10 @@
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from "@playwright/test";
 import { tenantId } from "./support";
 
 // OPE-02 bookings against the local mocks (bookings.examples.json, RES-02
@@ -47,11 +53,11 @@ async function openForm(page: Page) {
 }
 
 async function pickExisting(page: Page, query: string, name: string) {
-  await page.getByRole("searchbox", { name: "Nombre o teléfono" }).fill(query);
+  await page.getByRole("combobox", { name: "Nombre o teléfono" }).fill(query);
   await page.getByRole("button", { name: "Buscar" }).click();
   await page
-    .getByRole("list", { name: "Clientes encontrados" })
-    .getByRole("button", { name: new RegExp(name) })
+    .getByRole("listbox", { name: "Clientes encontrados" })
+    .getByRole("option", { name: new RegExp(name) })
     .click();
 }
 
@@ -66,15 +72,33 @@ async function fillNew(page: Page, fullName: string, phone?: string) {
       .fill(phone);
 }
 
+// Touch projects tap, so the menus get real touch pointer events.
+const press = (target: Locator) =>
+  test.info().project.use.hasTouch ? target.tap() : target.click();
+
+// On touch, the menu stays transparent and clipped until the on-screen
+// keyboard settles (about 600 ms without one). Playwright already counts it
+// as visible, and retrying a press scrolls the page, which closes the menu.
+async function pickOption(page: Page, name: string) {
+  await expect(page.locator(".crm-options")).toHaveCSS("opacity", "1");
+  await press(page.getByRole("option", { name, exact: true }));
+}
+
 // Corte with Martín at 13:30 of 14/12/2026, the fixture's free slot.
 async function pickSlot(page: Page, attendee?: string) {
-  await page.getByRole("combobox", { name: "Servicio" }).selectOption("Corte");
-  await page
-    .getByRole("combobox", { name: "Profesional" })
-    .selectOption("Martín");
-  await expect(page.getByRole("textbox", { name: "Día" })).toHaveValue(
-    "2026-12-14",
+  const service = page.getByRole("combobox", { name: "Servicio" });
+  await press(service);
+  await service.fill("Cor");
+  await pickOption(page, "Corte");
+  await expect(service).toHaveValue("Corte");
+  await press(page.getByRole("button", { name: "Opciones de Profesional" }));
+  await pickOption(page, "Martín");
+  await expect(page.getByRole("combobox", { name: "Profesional" })).toHaveValue(
+    "Martín",
   );
+  await expect(
+    page.getByRole("group", { name: "Día", exact: true }),
+  ).toContainText("14/12/2026");
   await choose(page, "13:30");
   if (attendee)
     await page
@@ -172,7 +196,7 @@ test("a booking opens from the list with its history and customer", async ({
 
 test("a booking for an existing customer", async ({ page }) => {
   await openForm(page);
-  const search = page.getByRole("searchbox", { name: "Nombre o teléfono" });
+  const search = page.getByRole("combobox", { name: "Nombre o teléfono" });
   await search.fill("L");
   await page.getByRole("button", { name: "Buscar" }).click();
   await expect(
@@ -227,12 +251,12 @@ test("a registered phone offers the customer just created", async ({
   ).toBeVisible();
   await page.getByRole("button", { name: "Usar el cliente existente" }).click();
   await expect(
-    page.getByRole("searchbox", { name: "Nombre o teléfono" }),
+    page.getByRole("combobox", { name: "Nombre o teléfono" }),
   ).toHaveValue(phone);
-  const found = page.getByRole("list", { name: "Clientes encontrados" });
-  await expect(found.getByRole("button")).toHaveCount(1);
+  const found = page.getByRole("listbox", { name: "Clientes encontrados" });
+  await expect(found.getByRole("option")).toHaveCount(1);
   await expect(
-    found.getByRole("button", { name: new RegExp(first) }),
+    found.getByRole("option", { name: new RegExp(first) }),
   ).toBeVisible();
 });
 
@@ -298,6 +322,10 @@ test("on mobile the bookings screens do not scroll sideways and controls are tap
         );
       const small: string[] = [];
       for (const control of await controls.all()) {
+        // The native autofill inputs of the date and select fields are not
+        // tappable: they live in visually hidden, aria-hidden wrappers.
+        if (await control.evaluate((el) => !!el.closest("[aria-hidden=true]")))
+          continue;
         const box = await control.boundingBox();
         if (box && (box.width < 44 || box.height < 44))
           small.push(

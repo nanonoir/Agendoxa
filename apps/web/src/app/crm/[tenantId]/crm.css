@@ -1,4 +1,5 @@
-[data-crm-theme] {
+[data-crm-theme],
+.crm-overlay {
   --control: light-dark(#857e70, #737f92);
   --selected: color-mix(in srgb, var(--accent) 10%, var(--surface));
   --positive: var(--status-confirmed);
@@ -11,10 +12,12 @@
   --layer-menu: 40;
   accent-color: var(--accent);
 }
-[data-crm-theme="light"] {
+[data-crm-theme="light"],
+body:has([data-crm-theme="light"]) .crm-overlay {
   color-scheme: light;
 }
-[data-crm-theme="dark"] {
+[data-crm-theme="dark"],
+body:has([data-crm-theme="dark"]) .crm-overlay {
   color-scheme: dark;
 }
 [data-crm-theme] :is(input, select, textarea) {
@@ -160,6 +163,153 @@ details[open] > .crm-button:not(.primary) {
   border-radius: 12px;
   background: var(--surface);
   box-shadow: var(--raised);
+}
+.crm-overlay {
+  color: var(--foreground);
+  z-index: 80;
+}
+.crm-backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: #05080eb3;
+  overflow: auto;
+}
+.crm-options {
+  width: var(--trigger-width);
+  min-width: min(13rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+  background: var(--surface);
+  border: 1px solid var(--control);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px #0003;
+  overflow: auto;
+}
+.crm-listbox {
+  padding: 0.25rem;
+  max-height: min(20rem, 48dvh);
+  overflow: auto;
+}
+.crm-option,
+.crm-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  cursor: pointer;
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+.crm-option {
+  border-radius: 8px;
+}
+.crm-option svg {
+  flex-shrink: 0;
+}
+.crm-option[data-selected] {
+  background: var(--selected);
+  font-weight: 600;
+}
+.crm-option[data-focused] {
+  background: var(--foreground);
+  color: var(--background);
+}
+.crm-option[data-disabled] {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.crm-combo {
+  position: relative;
+}
+.crm-combo input {
+  padding-right: 2.75rem;
+}
+.crm-combo button {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 2.75rem;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  border-radius: 10px;
+}
+.crm-combo:focus-within input,
+.crm-select[data-pressed] {
+  border-color: var(--accent);
+}
+@media (forced-colors: none) {
+  [data-crm-theme]
+    input:is([type="checkbox"], [type="radio"]):not(.sr-only, .absolute) {
+    appearance: none;
+    display: inline-grid;
+    place-content: center;
+    flex: none;
+    width: 1.125rem;
+    height: 1.125rem;
+    border: 1px solid var(--control);
+    background: var(--surface);
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  [data-crm-theme] input[type="radio"]:not(.sr-only, .absolute) {
+    border-radius: 50%;
+  }
+  [data-crm-theme]
+    input:is([type="checkbox"], [type="radio"]):not(
+      .sr-only,
+      .absolute
+    ):checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  [data-crm-theme]
+    input[type="checkbox"]:not(.sr-only, .absolute):checked::before {
+    content: "";
+    width: 6px;
+    height: 10px;
+    border: solid var(--background);
+    border-width: 0 2px 2px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+  [data-crm-theme]
+    input[type="radio"]:not(.sr-only, .absolute):checked::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--background);
+  }
+  [data-crm-theme]
+    input[type="checkbox"][role="switch"]:not(.sr-only, .absolute) {
+    width: 2.625rem;
+    height: 1.5rem;
+    border-radius: 2rem;
+    justify-content: start;
+    padding: 3px;
+  }
+  [data-crm-theme]
+    input[type="checkbox"][role="switch"]:not(.sr-only, .absolute)::before {
+    content: "";
+    width: 1rem;
+    height: 1rem;
+    border-radius: 50%;
+    background: var(--foreground);
+    border: none;
+    transform: none;
+  }
+  [data-crm-theme]
+    input[type="checkbox"][role="switch"]:not(
+      .sr-only,
+      .absolute
+    ):checked::before {
+    background: var(--background);
+    transform: translateX(1.125rem);
+  }
 }
 [data-crm-theme] main:has(.crm-operation, .crm-messaging) {
   max-width: 72rem;

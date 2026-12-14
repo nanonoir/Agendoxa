@@ -32,6 +32,7 @@ import {
   shiftDate,
 } from "./agenda-time";
 import { BookingBlock, bookingNote } from "./booking-block";
+import { DateField } from "../DateField";
 import AgendaLoading from "./loading";
 
 type Props = PageProps<"/crm/[tenantId]/agenda">;
@@ -243,14 +244,13 @@ async function AgendaContent({ params, searchParams }: Props) {
             {resourceId && (
               <input type="hidden" name="resourceId" value={resourceId} />
             )}
-            <input
+            <DateField
               key={date}
               required
-              aria-label="Elegir fecha"
-              type="date"
+              label="Elegir fecha"
               name="date"
               defaultValue={date}
-              className="crm-field"
+              timeZone={timezone}
             />
             <button
               type="submit"

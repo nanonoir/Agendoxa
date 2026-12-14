@@ -11,6 +11,8 @@ import { CheckIcon } from "@phosphor-icons/react/dist/ssr/Check";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { clock, longDate } from "../../agenda/agenda-time";
+import { CrmSelect } from "../../CrmSelect";
+import { DateField } from "../../DateField";
 import { formatCustomerName, formatPrice } from "../../customers/customer-copy";
 import {
   freeSlotsAction,
@@ -78,6 +80,9 @@ export function BookingCreateForm({
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [customers, setCustomers] = useState<CustomerSummary[] | null>(null);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const searchRequest = useRef(0);
+  const activeCustomer = customers?.[activeIndex];
   const [customer, setCustomer] = useState<CustomerSummary | null>(null);
   // A new customer is created by POST /bookings itself (bookings.create).
   const [isNew, setIsNew] = useState(false);
@@ -98,7 +103,7 @@ export function BookingCreateForm({
   const [saving, startSave] = useTransition();
   const slotRequest = useRef(0);
   const slotsRef = useRef<HTMLFieldSetElement>(null);
-  const serviceRef = useRef<HTMLSelectElement>(null);
+  const serviceRef = useRef<HTMLInputElement>(null);
   const queryRef = useRef<HTMLInputElement>(null);
   const resources = services.find(({ id }) => id === serviceId)?.resources;
 
@@ -109,6 +114,10 @@ export function BookingCreateForm({
     setSlots(null);
     setSlotsFailed(false);
     setStartAt("");
+    if (!next.date || !next.serviceId) {
+      setSlots([]);
+      return;
+    }
     void freeSlotsAction(tenantId, next.serviceId, next.date)
       .catch(() => ({ ok: false as const }))
       .then((result) => {
@@ -119,6 +128,9 @@ export function BookingCreateForm({
   }
 
   function search(text: string) {
+    const request = ++searchRequest.current;
+    setActiveIndex(-1);
+    setCustomers(null);
     const checked = customerSearch(text);
     if (!checked.ok) {
       setCustomers(null);
@@ -127,11 +139,18 @@ export function BookingCreateForm({
     }
     startSearch(async () => {
       const result = await searchCustomersAction(tenantId, checked.query ?? "");
+      if (request !== searchRequest.current) return;
       setCustomers(result.ok ? result.value : null);
       setSearchNotice(
         result.ok ? null : "No pudimos buscar clientes. Probá de nuevo.",
       );
     });
+  }
+
+  function selectCustomer(item: CustomerSummary) {
+    setCustomer(item);
+    setNotice(null);
+    setActiveIndex(-1);
   }
 
   function submit(acknowledgeBlockedCustomer = false) {
@@ -224,26 +243,24 @@ export function BookingCreateForm({
             <StackIcon size={20} aria-hidden className="text-accent" />1 ·
             Servicio
           </h2>
-          <label className={labelClass}>
-            Servicio
-            <select
+          <div className={labelClass}>
+            <span aria-hidden="true">Servicio</span>
+            <CrmSelect
               ref={serviceRef}
+              label="Servicio"
+              searchable
               value={serviceId}
-              onChange={(event) => {
-                const next = event.target.value;
+              onValueChange={(next) => {
                 setServiceId(next);
                 setResourceId("");
                 loadSlots({ serviceId: next, date });
               }}
-              className={fieldClass}
-            >
-              {services.map(({ id, name }) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
+              options={services.map(({ id, name }) => ({
+                value: id,
+                label: name,
+              }))}
+            />
+          </div>
           {service ? (
             <p className="flex flex-wrap gap-x-3 text-sm text-muted">
               <span>{service.durationMinutes} min</span>
@@ -260,38 +277,38 @@ export function BookingCreateForm({
             Profesional y horario
           </h2>
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className={labelClass}>
-              Profesional
-              <select
+            <div className={labelClass}>
+              <span aria-hidden="true">Profesional</span>
+              <CrmSelect
+                label="Profesional"
+                searchable
                 value={resourceId}
-                onChange={(event) => {
-                  setResourceId(event.target.value);
+                onValueChange={(next) => {
+                  setResourceId(next);
                   setStartAt("");
                 }}
-                className={fieldClass}
-              >
-                <option value="">Cualquiera</option>
-                {resources?.map(({ id, name }) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className={labelClass}>
-              Día
-              <input
-                type="date"
+                options={[
+                  { value: "", label: "Cualquiera" },
+                  ...(resources ?? []).map(({ id, name }) => ({
+                    value: id,
+                    label: name,
+                  })),
+                ]}
+              />
+            </div>
+            <div className={labelClass}>
+              <span aria-hidden="true">Día</span>
+              <DateField
+                label="Día"
                 value={date}
                 required
-                onChange={(event) => {
-                  setDate(event.target.value);
-                  if (event.target.value)
-                    loadSlots({ serviceId, date: event.target.value });
+                timeZone={timeZone}
+                onValueChange={(next) => {
+                  setDate(next);
+                  loadSlots({ serviceId, date: next });
                 }}
-                className={fieldClass}
               />
-            </label>
+            </div>
           </div>
 
           <p role="status" className="sr-only">
@@ -461,8 +478,50 @@ export function BookingCreateForm({
                 id="booking-customer-query"
                 ref={queryRef}
                 type="search"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={!!customers?.length}
+                aria-controls={
+                  customers?.length ? "booking-results" : undefined
+                }
+                aria-activedescendant={
+                  activeCustomer ? `match-${activeCustomer.id}` : undefined
+                }
+                onKeyDown={(event) => {
+                  if (!customers?.length || event.nativeEvent.isComposing)
+                    return;
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setCustomers(null);
+                    setActiveIndex(-1);
+                  } else if (event.key === "Enter" && activeCustomer) {
+                    event.preventDefault();
+                    selectCustomer(activeCustomer);
+                  } else if (
+                    event.key === "ArrowDown" ||
+                    event.key === "ArrowUp"
+                  ) {
+                    event.preventDefault();
+                    const next =
+                      event.key === "ArrowDown"
+                        ? (activeIndex + 1) % customers.length
+                        : activeIndex <= 0
+                          ? customers.length - 1
+                          : activeIndex - 1;
+                    setActiveIndex(next);
+                    document
+                      .getElementById(`match-${customers[next].id}`)
+                      ?.scrollIntoView({ block: "nearest" });
+                  }
+                }}
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => {
+                  searchRequest.current++;
+                  setCustomers(null);
+                  setSearchNotice(null);
+                  setActiveIndex(-1);
+                  setQuery(event.target.value);
+                }}
                 maxLength={100}
                 aria-describedby="booking-customer-hint"
                 placeholder="Ej. Lucía o +5493794..."
@@ -486,21 +545,30 @@ export function BookingCreateForm({
               </p>
             ) : null}
             {customers?.length === 0 ? (
-              <p className="text-sm text-muted">
+              <p role="status" className="text-sm text-muted">
                 No encontramos clientes con esa búsqueda.
               </p>
             ) : null}
             {customers?.length ? (
-              <ul className="space-y-2" aria-label="Clientes encontrados">
-                {customers.map((item) => (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      className={resultClass}
-                      onClick={() => {
-                        setCustomer(item);
-                        setNotice(null);
-                      }}
+              <>
+                <p role="status" className="sr-only">
+                  {customers.length} resultados. Usá las flechas y Enter para
+                  elegir.
+                </p>
+                <ul
+                  id="booking-results"
+                  role="listbox"
+                  className="max-h-64 space-y-2 overflow-auto p-1"
+                  aria-label="Clientes encontrados"
+                >
+                  {customers.map((item) => (
+                    <li
+                      key={item.id}
+                      id={`match-${item.id}`}
+                      role="option"
+                      aria-selected={activeCustomer === item}
+                      className={`${resultClass} cursor-pointer aria-selected:ring-2 aria-selected:ring-focus`}
+                      onClick={() => selectCustomer(item)}
                     >
                       <span className="wrap-break-word">
                         {formatCustomerName(item.fullName)}
@@ -515,10 +583,10 @@ export function BookingCreateForm({
                           Bloqueado
                         </span>
                       ) : null}
-                    </button>
-                  </li>
-                ))}
-              </ul>
+                    </li>
+                  ))}
+                </ul>
+              </>
             ) : null}
           </>
         )}

@@ -15,7 +15,10 @@ import {
   getBookingTimezone,
   listBookings,
 } from "@/lib/api/bookings";
+import { localDate, readNow, shiftDate } from "../agenda/agenda-time";
 import { bookingNameTone, bookingTones } from "../booking-tone";
+import { CrmSelect } from "../CrmSelect";
+import { DateField } from "../DateField";
 import { formatCustomerName } from "../customers/customer-copy";
 import { toCalendarInstant } from "../settings/calendars/calendar-dates";
 import { bookingDay, bookingTimes } from "./booking-copy";
@@ -33,7 +36,6 @@ import BookingsLoading from "./loading";
 type Props = PageProps<"/crm/[tenantId]/bookings">;
 
 const panelClass = "crm-panel";
-const fieldClass = "crm-field";
 const linkClass = "crm-button";
 const description =
   "Incluye turnos cancelados y vencidos. Los horarios corresponden a la zona del negocio.";
@@ -199,11 +201,33 @@ async function BookingsContent({ params, searchParams }: Props) {
         ) : null}
       </div>
       <div className="animate-enter flex flex-col gap-5">
-        <FilterForm filters={filters} base={base} clearHref={clearHref} />
+        <FilterForm
+          filters={filters}
+          base={base}
+          clearHref={clearHref}
+          timeZone={timeZone}
+        />
         {body}
       </div>
     </div>
   );
+}
+
+// Ranges in tenant time; "to" is the first day left out.
+function quickRanges(today: string) {
+  const weekday = (new Date(today).getUTCDay() + 6) % 7; // Monday = 0
+  const monday = shiftDate(today, -weekday);
+  const month = `${today.slice(0, 7)}-01`;
+  return [
+    { label: "Hoy", from: today, to: shiftDate(today, 1) },
+    { label: "Ayer", from: shiftDate(today, -1), to: today },
+    { label: "Esta semana", from: monday, to: shiftDate(monday, 7) },
+    {
+      label: "Este mes",
+      from: month,
+      to: `${shiftDate(month, 31).slice(0, 7)}-01`,
+    },
+  ];
 }
 
 // A GET form: submitting it builds a new URL without the cursor, so a
@@ -212,10 +236,12 @@ function FilterForm({
   filters,
   base,
   clearHref,
+  timeZone,
 }: {
   filters: BookingFilters;
   base: string;
   clearHref: string;
+  timeZone: string;
 }) {
   return (
     <form
@@ -246,26 +272,42 @@ function FilterForm({
           ))}
         </div>
       </fieldset>
+      <nav aria-label="Rangos rápidos" className="flex flex-wrap gap-2">
+        {quickRanges(localDate(readNow(), timeZone)).map(
+          ({ label, from, to }) => (
+            <Link
+              key={label}
+              href={bookingsHref(base, { ...filters, from, to })}
+              aria-current={
+                filters.from === from && filters.to === to ? "true" : undefined
+              }
+              className={linkClass}
+            >
+              {label}
+            </Link>
+          ),
+        )}
+      </nav>
       {/* Dates, order and actions share one row from sm; the actions sit
           on the fields' line, below the labels. */}
       <div className="grid gap-4 sm:flex sm:flex-wrap sm:items-start">
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-muted sm:w-44">
-          Desde
-          <input
-            type="date"
+        <div className="flex flex-col gap-1.5 text-sm font-medium text-muted sm:w-44">
+          <span aria-hidden="true">Desde</span>
+          <DateField
+            label="Desde"
             name="from"
             defaultValue={filters.from}
-            className={fieldClass}
+            timeZone={timeZone}
           />
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-muted sm:w-44">
-          Antes del
-          <input
-            type="date"
+        </div>
+        <div className="flex flex-col gap-1.5 text-sm font-medium text-muted sm:w-44">
+          <span aria-hidden="true">Antes del</span>
+          <DateField
+            label="Antes del"
             name="to"
             defaultValue={filters.to}
-            aria-describedby="bookings-to-note"
-            className={fieldClass}
+            describedBy="bookings-to-note"
+            timeZone={timeZone}
           />
           <span
             id="bookings-to-note"
@@ -273,18 +315,19 @@ function FilterForm({
           >
             Ese día no se incluye.
           </span>
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-muted sm:w-56">
-          Orden
-          <select
+        </div>
+        <div className="flex flex-col gap-1.5 text-sm font-medium text-muted sm:w-56">
+          <span aria-hidden="true">Orden</span>
+          <CrmSelect
+            label="Orden"
             name="sort"
             defaultValue={filters.sort}
-            className={fieldClass}
-          >
-            <option value="startAt">Más antiguas primero</option>
-            <option value="-startAt">Más recientes primero</option>
-          </select>
-        </label>
+            options={[
+              { value: "startAt", label: "Más antiguas primero" },
+              { value: "-startAt", label: "Más recientes primero" },
+            ]}
+          />
+        </div>
         <div className="flex flex-wrap gap-2 sm:mt-[26px]">
           <button type="submit" className="crm-button primary">
             <FunnelIcon size={20} aria-hidden />
