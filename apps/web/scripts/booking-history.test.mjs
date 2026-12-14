@@ -41,9 +41,9 @@ test("an empty history is a contract error, never an empty state", () => {
 });
 
 test("an unknown eventType is a generic change", () => {
-  assert.equal(eventLabel("CREATED"), "Reserva creada");
-  assert.equal(eventLabel("PAYMENT_REVERSED"), "Cambio en la reserva");
-  assert.equal(eventLabel("toString"), "Cambio en la reserva");
+  assert.equal(eventLabel("CREATED"), "Turno creado");
+  assert.equal(eventLabel("PAYMENT_REVERSED"), "Cambio en el turno");
+  assert.equal(eventLabel("toString"), "Cambio en el turno");
 });
 
 test("every actor kind and late change of the fixture has a label", () => {

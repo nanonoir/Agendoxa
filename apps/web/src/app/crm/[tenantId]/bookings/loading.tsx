@@ -5,7 +5,7 @@ import { Skeleton } from "@/components/skeleton";
 export default function BookingsLoading() {
   return (
     <div data-crm-wide role="status" className="flex flex-col gap-6">
-      <span className="sr-only">Cargando las reservas…</span>
+      <span className="sr-only">Cargando los turnos…</span>
       <div className="flex flex-col gap-2">
         <Skeleton className="h-8 w-36" />
         <Skeleton className="h-5 w-full max-w-md" />

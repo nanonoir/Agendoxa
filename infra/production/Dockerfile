@@ -48,8 +48,8 @@ RUN --mount=type=cache,id=agendoxa-pnpm-store,target=/pnpm-store \
       --filter "@agendoxa/api..."
 
 # --- API runtime: NestJS server plus its operational CLIs
-#     (db-migrate, jobs:migrate, agent:provision-checkpoints, operator console,
-#     idempotency purge). Runs as the unprivileged `node` user.
+#     (db-migrate, demo-tenant, jobs:migrate, agent:provision-checkpoints,
+#     operator console, idempotency purge). Runs as the unprivileged `node` user.
 FROM ${NODE_IMAGE} AS api
 ARG GIT_SHA=unknown
 LABEL org.opencontainers.image.title="agendoxa-api" \
@@ -72,6 +72,8 @@ COPY --from=build --chown=root:root /repo/packages/database/drizzle ./packages/d
 COPY --from=build --chown=root:root /repo/packages/shared/package.json ./packages/shared/package.json
 COPY --from=build --chown=root:root /repo/packages/shared/dist ./packages/shared/dist
 COPY --chown=root:root infra/production/runtime/db-migrate.mjs ./apps/api/ops/db-migrate.mjs
+COPY --chown=root:root infra/production/runtime/demo-tenant.mjs ./apps/api/ops/demo-tenant.mjs
+COPY --chown=root:root infra/production/runtime/evaluation-profile.mjs ./apps/api/ops/evaluation-profile.mjs
 WORKDIR /repo/apps/api
 USER node
 EXPOSE 3001

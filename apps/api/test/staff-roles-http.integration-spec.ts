@@ -279,10 +279,17 @@ describe('role administration over HTTP on PostgreSQL (IAM-04)', () => {
       'catalog.manage',
       'customers.manage',
       'customers.restrict',
+      'messaging.ai.manage',
+      'messaging.connections.read',
+      'messaging.conversations.handoff',
+      'messaging.conversations.read',
+      'messaging.conversations.reply',
       'policies.manage',
       'schedule.view',
       'tenant.manage',
     ];
+    // Admin-only catalog keys (migration 0028), besides the probe.
+    const adminOnlyKeys = ['messaging.connections.manage'];
     const permissions = await send(adminA, 'get', A('/permissions'));
     expect(permissions.status).toBe(200);
     expect(permissions.headers['cache-control']).toBe('no-store');
@@ -301,7 +308,7 @@ describe('role administration over HTTP on PostgreSQL (IAM-04)', () => {
     expect(byName('Owners')).toMatchObject({
       systemKey: 'ADMIN',
       isProtected: true,
-      permissions: [...delegableKeys, probeKey].sort(),
+      permissions: [...delegableKeys, ...adminOnlyKeys, probeKey].sort(),
     });
     expect(byName('Catalog')).toMatchObject({
       systemKey: null,

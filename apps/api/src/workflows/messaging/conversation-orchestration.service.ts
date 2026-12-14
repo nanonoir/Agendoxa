@@ -36,6 +36,11 @@ import type {
   ConversationArtifactRepository,
 } from '../../modules/messaging/application/ports/conversation-artifact.repository.js';
 import type { MessagingIntakeRepository } from '../../modules/messaging/application/ports/messaging-intake.repository.js';
+import type {
+  MessagingPresencePort,
+  PresenceSignalResult,
+  TypingSignalCommand,
+} from '../../modules/messaging/application/ports/messaging-presence.port.js';
 import type { ConversationConfirmationService } from '../../modules/messaging/application/use-cases/conversation-confirmation.service.js';
 import type { HandoffControlsService } from '../../modules/messaging/application/use-cases/handoff-controls.service.js';
 import type { OutboundDispatchService } from '../../modules/messaging/application/use-cases/outbound-dispatch.service.js';
@@ -233,6 +238,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
     private readonly notices: Pick<OperationNoticeConnector, 'projectPending'>,
     private readonly deletionRequests?: CustomerDeletionRequestRecorder,
     private readonly now: () => Date = () => new Date(),
+    private readonly presence: MessagingPresencePort | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -369,6 +375,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
           claimId,
           runtimeBatch,
           recipientExternalId: conversation.externalSenderId,
+          providerInstanceKey: conn.providerInstanceKey,
           authorizationRevision: batch.controlRevision,
         };
       },
@@ -377,6 +384,13 @@ export class ConversationOrchestrationService implements OnModuleInit {
     if (!claimed) {
       return null;
     }
+
+    const stopPresence = this.startPresence(claimed.runtimeBatch, {
+      tenantId: action.tenantId,
+      connectionId: claimed.runtimeBatch.context.connectionId,
+      providerInstanceKey: claimed.providerInstanceKey,
+      chatExternalId: claimed.recipientExternalId,
+    });
 
     // Run LangGraph strictly OUTSIDE any database transaction. A recovered
     // batch reuses what was already prepared instead of running again.
@@ -405,6 +419,8 @@ export class ConversationOrchestrationService implements OnModuleInit {
       }
     } catch {
       outcome = { kind: 'failed', failure: { code: 'unavailable' } };
+    } finally {
+      stopPresence();
     }
 
     const doneNow = this.now();
@@ -584,5 +600,69 @@ export class ConversationOrchestrationService implements OnModuleInit {
     });
 
     return outcome;
+  }
+
+  /**
+   * Best-effort read receipt and typing indicator for a claimed batch. Runs
+   * detached so the provider can neither delay nor change the run; the returned
+   * callback queues `stopTyping` behind the signals already in flight.
+   */
+  private startPresence(
+    batch: ConversationBatch,
+    chat: TypingSignalCommand,
+  ): () => void {
+    const presence = this.presence;
+    if (!presence) return () => {};
+
+    const started = (async () => {
+      await this.signalPresence(chat.tenantId, 'mark_read', async () => {
+        const providerMessageIds = await this.transactions.runInTenant(
+          chat.tenantId,
+          (scope) =>
+            this.intake.listInboundProviderMessageIds(
+              scope,
+              chat.tenantId,
+              batch.context.conversationId,
+              batch.messageIds,
+            ),
+        );
+        return providerMessageIds.length > 0
+          ? presence.markRead({ ...chat, providerMessageIds })
+          : null;
+      });
+      await this.signalPresence(chat.tenantId, 'start_typing', () =>
+        presence.startTyping(chat),
+      );
+    })();
+
+    return () => {
+      void started.then(() =>
+        this.signalPresence(chat.tenantId, 'stop_typing', () =>
+          presence.stopTyping(chat),
+        ),
+      );
+    };
+  }
+
+  /** Never rejects. Logs no chat, message or provider error details. */
+  private async signalPresence(
+    tenantId: string,
+    signal: 'mark_read' | 'start_typing' | 'stop_typing',
+    send: () => Promise<PresenceSignalResult | null>,
+  ): Promise<void> {
+    let failureCode: string;
+    try {
+      const result = await send();
+      if (result?.kind !== 'failed') return;
+      failureCode = result.failure.code;
+    } catch {
+      failureCode = 'unavailable';
+    }
+    this.logger.warn({
+      event: 'agent_presence_failed',
+      tenantId,
+      signal,
+      failureCode,
+    });
   }
 }

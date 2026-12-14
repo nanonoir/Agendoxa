@@ -1,12 +1,15 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { PencilSimpleIcon } from "@phosphor-icons/react/dist/ssr/PencilSimple";
+import { PlusIcon } from "@phosphor-icons/react/dist/ssr/Plus";
+import { LoadFailure } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import { catalogEnabled, getCatalogData } from "@/lib/api/mock-catalog";
 import { runCatalogAction, type CatalogCommand } from "./catalog-actions";
 import {
-  CompatibilityRowForm,
+  CompatibilityForm,
   ResourceForm,
   ServiceForm,
   ToggleActiveForm,
@@ -14,9 +17,9 @@ import {
 
 type Props = PageProps<"/crm/[tenantId]/settings/catalog">;
 
-const panelClass =
-  "space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
-const cardClass = "space-y-3 rounded-lg border border-border bg-background p-4";
+const panelClass = "crm-panel space-y-4";
+const cardClass =
+  "min-w-0 space-y-3 rounded-xl border border-border bg-background p-4";
 
 export default function CatalogSettingsPage({ params, searchParams }: Props) {
   if (!catalogEnabled()) notFound();
@@ -53,22 +56,13 @@ async function CatalogContent({ params, searchParams }: Props) {
     data = await getCatalogData(tenantId, includeInactive);
   } catch (error) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
-    if (status === 401 || status === 403) {
-      return <p role="alert">No tenés permiso para consultar el catálogo.</p>;
-    }
-    if (status === 404) {
-      return <p role="alert">No encontramos el catálogo de este negocio.</p>;
-    }
     return (
-      <form method="get" className="space-y-3">
-        <p role="alert">No pudimos cargar los servicios y recursos.</p>
-        <button
-          type="submit"
-          className="press min-h-11 rounded-md border border-border px-3 text-sm font-medium"
-        >
-          Reintentar
-        </button>
-      </form>
+      <LoadFailure
+        status={status}
+        forbidden="No tenés permiso para consultar el catálogo."
+        missing="No encontramos el catálogo de este negocio."
+        failed="No pudimos cargar los servicios y recursos."
+      />
     );
   }
 
@@ -86,15 +80,15 @@ async function CatalogContent({ params, searchParams }: Props) {
 
   return (
     <div className="animate-enter space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm">
+      <div className="crm-panel flex flex-wrap items-center justify-between gap-3 text-sm">
         <p className="text-muted">
           {canManage
-            ? "Los cambios de precio y las desactivaciones aplican solo a nuevas reservas y preservan el historial."
+            ? "Los cambios de precio y las desactivaciones solo afectan a los turnos nuevos."
             : "Solo lectura · Tu rol puede consultar el catálogo, pero no editarlo."}
         </p>
         <Link
           href={includeInactive ? basePath : `${basePath}?includeInactive=true`}
-          className="press inline-flex min-h-11 shrink-0 items-center rounded-md border border-border bg-background px-3 font-medium text-foreground hover:border-accent"
+          className="crm-button shrink-0"
         >
           {includeInactive ? "Ocultar inactivos" : "Mostrar inactivos"}
         </Link>
@@ -112,11 +106,12 @@ async function CatalogContent({ params, searchParams }: Props) {
         </div>
 
         {canManage ? (
-          <details className="rounded-lg border border-border bg-background p-4">
-            <summary className="cursor-pointer py-1 text-sm font-semibold text-foreground">
+          <details>
+            <summary className="crm-button primary">
+              <PlusIcon size={18} aria-hidden />
               Nuevo servicio
             </summary>
-            <div className="mt-3">
+            <div className="mt-3 rounded-xl border border-border bg-background p-4">
               <ServiceForm
                 submitLabel="Crear servicio"
                 action={actionFor("createService")}
@@ -132,7 +127,7 @@ async function CatalogContent({ params, searchParams }: Props) {
               : "No hay servicios activos para mostrar."}
           </p>
         ) : (
-          <div className="grid gap-3">
+          <div className="grid items-start gap-3 lg:grid-cols-2">
             {services.map((service) => {
               const compatible = compatibleByService[service.id] ?? [];
               const compatibleIds = new Set(compatible.map((item) => item.id));
@@ -171,42 +166,66 @@ async function CatalogContent({ params, searchParams }: Props) {
                     </p>
                   ) : null}
 
-                  <div className="space-y-1">
-                    <p className="text-xs font-medium text-muted">
-                      Recursos compatibles
-                    </p>
-                    {compatible.length > 0 ? (
-                      <ul
-                        aria-label={`Recursos compatibles con ${service.name}`}
-                        className="flex flex-wrap gap-2"
-                      >
-                        {compatible.map((resource) => (
-                          <li
-                            key={resource.id}
-                            className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs text-foreground"
-                          >
-                            {resource.name}
-                            {!resource.isActive ? " (inactivo)" : ""}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
+                  {canManage && allResources.length > 0 ? (
+                    <div className="space-y-2">
+                      <CompatibilityForm
+                        serviceName={service.name}
+                        resources={allResources}
+                        linkedIds={[...compatibleIds]}
+                        linkAction={actionFor("linkResource", service.id)}
+                        unlinkAction={actionFor("unlinkResource", service.id)}
+                      />
                       <p className="text-xs text-muted">
-                        Sin recursos vinculados.
+                        Solo se puede reservar este servicio con recursos
+                        compatibles. Desvincular un recurso no afecta a los
+                        turnos agendados.
                       </p>
-                    )}
-                  </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      <p className="text-xs font-medium text-muted">
+                        Recursos compatibles
+                      </p>
+                      {compatible.length > 0 ? (
+                        <ul
+                          aria-label={`Recursos compatibles con ${service.name}`}
+                          className="flex flex-wrap gap-2"
+                        >
+                          {compatible.map((resource) => (
+                            <li
+                              key={resource.id}
+                              className="wrap-anywhere rounded-md border border-border bg-surface px-2.5 py-1 text-xs text-foreground"
+                            >
+                              {resource.name}
+                              {!resource.isActive ? " (inactivo)" : ""}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-xs text-muted">
+                          Sin recursos vinculados.
+                        </p>
+                      )}
+                      {canManage ? (
+                        <p className="text-sm text-muted">
+                          Creá un recurso primero para vincularlo.
+                        </p>
+                      ) : null}
+                    </div>
+                  )}
 
                   {canManage ? (
                     <div className="space-y-2 border-t border-border pt-3">
                       <ToggleActiveForm
                         isActive={service.isActive}
                         entityLabel="servicio"
+                        name={service.name}
                         action={actionFor("toggleServiceActive", service.id)}
                       />
 
-                      <details className="rounded-md border border-border bg-surface p-3">
-                        <summary className="cursor-pointer py-1 text-sm font-medium">
+                      <details>
+                        <summary className="crm-button">
+                          <PencilSimpleIcon size={18} aria-hidden />
                           Editar servicio
                         </summary>
                         <div className="mt-3">
@@ -215,42 +234,6 @@ async function CatalogContent({ params, searchParams }: Props) {
                             submitLabel="Guardar cambios"
                             action={actionFor("updateService", service.id)}
                           />
-                        </div>
-                      </details>
-
-                      <details className="rounded-md border border-border bg-surface p-3">
-                        <summary className="cursor-pointer py-1 text-sm font-medium">
-                          Gestionar compatibilidad ({compatible.length})
-                        </summary>
-                        <div className="mt-3 space-y-3">
-                          <p className="text-xs text-muted">
-                            Solo se puede reservar este servicio con recursos
-                            compatibles. Desvincular un recurso deja intactas
-                            las reservas ya agendadas.
-                          </p>
-                          {allResources.length === 0 ? (
-                            <p className="text-sm text-muted">
-                              Creá un recurso primero para vincularlo.
-                            </p>
-                          ) : (
-                            <ul className="grid gap-2">
-                              {allResources.map((resource) => (
-                                <CompatibilityRowForm
-                                  key={`${service.id}:${resource.id}`}
-                                  resource={resource}
-                                  linked={compatibleIds.has(resource.id)}
-                                  linkAction={actionFor(
-                                    "linkResource",
-                                    service.id,
-                                  )}
-                                  unlinkAction={actionFor(
-                                    "unlinkResource",
-                                    service.id,
-                                  )}
-                                />
-                              ))}
-                            </ul>
-                          )}
                         </div>
                       </details>
                     </div>
@@ -274,11 +257,12 @@ async function CatalogContent({ params, searchParams }: Props) {
         </div>
 
         {canManage ? (
-          <details className="rounded-lg border border-border bg-background p-4">
-            <summary className="cursor-pointer py-1 text-sm font-semibold text-foreground">
+          <details>
+            <summary className="crm-button primary">
+              <PlusIcon size={18} aria-hidden />
               Nuevo recurso
             </summary>
-            <div className="mt-3">
+            <div className="mt-3 rounded-xl border border-border bg-background p-4">
               <ResourceForm
                 submitLabel="Crear recurso"
                 action={actionFor("createResource")}
@@ -294,7 +278,7 @@ async function CatalogContent({ params, searchParams }: Props) {
               : "No hay recursos activos para mostrar."}
           </p>
         ) : (
-          <div className="grid gap-3">
+          <div className="grid items-start gap-3 lg:grid-cols-2">
             {resources.map((resource) => (
               <article
                 key={resource.id}
@@ -337,10 +321,12 @@ async function CatalogContent({ params, searchParams }: Props) {
                     <ToggleActiveForm
                       isActive={resource.isActive}
                       entityLabel="recurso"
+                      name={resource.name}
                       action={actionFor("toggleResourceActive", resource.id)}
                     />
-                    <details className="rounded-md border border-border bg-surface p-3">
-                      <summary className="cursor-pointer py-1 text-sm font-medium">
+                    <details>
+                      <summary className="crm-button">
+                        <PencilSimpleIcon size={18} aria-hidden />
                         Editar recurso
                       </summary>
                       <div className="mt-3">

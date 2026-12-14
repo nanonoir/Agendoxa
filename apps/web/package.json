@@ -9,20 +9,29 @@
     "start": "next start",
     "lint": "eslint --max-warnings=0",
     "typecheck": "next typegen && tsc --noEmit",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:real": "playwright test --config playwright.real.config.ts"
   },
   "dependencies": {
     "@agendoxa/shared": "workspace:*",
     "@fontsource/bricolage-grotesque": "^5.3.1",
     "@fontsource/dm-mono": "^5.3.1",
+    "@fontsource/geist": "^5.3.1",
+    "@fontsource/space-grotesk": "^5.3.1",
+    "@internationalized/date": "^3.12.4",
+    "@phosphor-icons/react": "^2.1.10",
+    "gsap": "^3.15.1",
     "next": "16.4.6",
+    "qrcode": "^1.5.4",
     "react": "19.3.0",
+    "react-aria-components": "^1.23.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^24",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

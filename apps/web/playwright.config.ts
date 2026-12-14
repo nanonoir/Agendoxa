@@ -1,8 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { adminState } from "./e2e/support";
 
-// Browser tests of the CRM agenda (OPE-01) and bookings (OPE-02) against the
-// local mock API.
+// Browser tests of the public landing and the CRM against the local mock API.
 // Playwright starts and stops both servers; a test never needs one open.
 //
 // The web only enables its mocks when API_BASE_URL is exactly
@@ -12,6 +11,21 @@ import { adminState } from "./e2e/support";
 // a server started with other flags.
 const webPort = 3210;
 const webUrl = `http://127.0.0.1:${webPort}`;
+
+const mobile = {
+  ...devices["Desktop Chrome"],
+  viewport: { width: 390, height: 844 },
+  isMobile: true,
+  hasTouch: true,
+  storageState: adminState,
+};
+const desktop = {
+  ...devices["Desktop Chrome"],
+  viewport: { width: 1280, height: 800 },
+  storageState: adminState,
+};
+const lifecycleSpec = /booking-lifecycle\.spec\.ts/;
+const landingSpec = /landing-theme\.spec\.ts/;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -29,24 +43,36 @@ export default defineConfig({
   projects: [
     { name: "setup", testMatch: /auth\.setup\.ts/ },
     {
+      name: "landing",
+      testMatch: landingSpec,
+      use: { ...devices["Desktop Chrome"], viewport: desktop.viewport },
+    },
+    {
       name: "mobile",
       dependencies: ["setup"],
-      use: {
-        ...devices["Desktop Chrome"],
-        viewport: { width: 390, height: 844 },
-        isMobile: true,
-        hasTouch: true,
-        storageState: adminState,
-      },
+      testIgnore: [lifecycleSpec, landingSpec],
+      use: mobile,
     },
     {
       name: "desktop",
       dependencies: ["setup"],
-      use: {
-        ...devices["Desktop Chrome"],
-        viewport: { width: 1280, height: 800 },
-        storageState: adminState,
-      },
+      testIgnore: [lifecycleSpec, landingSpec],
+      use: desktop,
+    },
+    // RES-04 cancels and records outcomes on the shared booking mock, which
+    // would change the status counts the other specs expect: it runs after
+    // them.
+    {
+      name: "mobile-lifecycle",
+      dependencies: ["mobile", "desktop"],
+      testMatch: lifecycleSpec,
+      use: mobile,
+    },
+    {
+      name: "desktop-lifecycle",
+      dependencies: ["mobile", "desktop"],
+      testMatch: lifecycleSpec,
+      use: desktop,
     },
   ],
   webServer: [
@@ -69,6 +95,7 @@ export default defineConfig({
         OPE_01_MOCK_AGENDA: "1",
         OPE_02_MOCK_BOOKINGS: "1",
         OPE_04_MOCK_CUSTOMERS: "1",
+        CFG_06_MOCK_WHATSAPP: "1",
         ACC_01_MOCK_SESSION: "1",
         NEXT_TELEMETRY_DISABLED: "1",
       },

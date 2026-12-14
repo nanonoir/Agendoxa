@@ -1,7 +1,18 @@
 // PostgreSQL 18 / Drizzle implementation of `MessagingIntakeRepository`
 // (MSG-05/07, ADR-0002, ADR-0003, CON-03 §§3–5).
 
-import { and, asc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  max,
+  sql,
+} from 'drizzle-orm';
 import {
   channelConnections,
   conversationBatches,
@@ -32,6 +43,8 @@ import type {
   FailureEvidence,
 } from '../../../application/ports/messaging-transport.port.js';
 import { reconcileDeliveryTransition } from '../../../domain/delivery-state.js';
+
+const MAX_READ_RECEIPT_MESSAGES = 50;
 
 function toPreset(value: number): HandoffPresetMinutes {
   if (value === 15 || value === 30 || value === 60) {
@@ -347,6 +360,60 @@ export class DrizzleMessagingIntakeRepository
         ),
       );
     return row?.id ?? null;
+  }
+
+  async listInboundProviderMessageIds(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+    messageIds: readonly string[],
+  ): Promise<string[]> {
+    if (messageIds.length === 0) return [];
+    const tx = tenantTransactionOf(scope, tenantId);
+    const ofConversation = and(
+      eq(messages.tenantId, tenantId),
+      eq(messages.conversationId, conversationId),
+    );
+    const latestOfBatch = tx
+      .select({ receivedAt: max(messages.receivedAt) })
+      .from(messages)
+      .where(and(ofConversation, inArray(messages.id, [...messageIds])));
+    const rows = await tx
+      .select({ providerMessageId: messages.providerMessageId })
+      .from(messages)
+      .where(
+        and(
+          ofConversation,
+          eq(messages.direction, 'INBOUND'),
+          isNotNull(messages.providerMessageId),
+          lte(messages.receivedAt, latestOfBatch),
+        ),
+      )
+      .orderBy(desc(messages.receivedAt), desc(messages.id))
+      .limit(MAX_READ_RECEIPT_MESSAGES);
+    return rows.flatMap((row) => row.providerMessageId ?? []);
+  }
+
+  async listLatestInboundProviderMessageIds(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+  ): Promise<string[]> {
+    const tx = tenantTransactionOf(scope, tenantId);
+    const rows = await tx
+      .select({ providerMessageId: messages.providerMessageId })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.tenantId, tenantId),
+          eq(messages.conversationId, conversationId),
+          eq(messages.direction, 'INBOUND'),
+          isNotNull(messages.providerMessageId),
+        ),
+      )
+      .orderBy(desc(messages.receivedAt), desc(messages.id))
+      .limit(MAX_READ_RECEIPT_MESSAGES);
+    return rows.flatMap((row) => row.providerMessageId ?? []);
   }
 
   async insertMessage(

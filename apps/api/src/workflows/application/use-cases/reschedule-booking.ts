@@ -358,7 +358,8 @@ export class RescheduleBooking {
 
     let limitReached = false;
     if (!noOp) {
-      if (source.requiredDeposit !== null || source.depositException)
+      // A WhatsApp HOLD records `0.00`: only a positive amount is a deposit.
+      if (Number(source.requiredDeposit) > 0 || source.depositException)
         throw slotRefusal('deposit_required');
       const { rescheduleLimit } = await this.policies.readBookedPair(scope, {
         tenantId,

@@ -1,18 +1,27 @@
 import type { BookingDetail, BookingEvent } from "@agendoxa/shared";
 import Link from "next/link";
+import { ArrowLeftIcon } from "@phosphor-icons/react/dist/ssr/ArrowLeft";
+import { ClockCounterClockwiseIcon } from "@phosphor-icons/react/dist/ssr/ClockCounterClockwise";
+import { UserIcon } from "@phosphor-icons/react/dist/ssr/User";
+import { CalendarCheckIcon } from "@phosphor-icons/react/dist/ssr/CalendarCheck";
+import { bookingsHref, readBookingFilters } from "../booking-filters.mjs";
 import { notFound } from "next/navigation";
 import { Fragment } from "react";
+import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { StatusChip } from "@/components/status-chip";
 import {
   bookingsEnabled,
+  bookingsMockEnabled,
   getBooking,
   getBookingEvents,
+  getBookingPermissions,
   getBookingTimezone,
   type BookingFailure,
 } from "@/lib/api/bookings";
 import { customersEnabled } from "@/lib/api/customers";
-import { clock, localDate, longDate } from "../../agenda/agenda-time";
+import { getCurrentSession } from "@/lib/api/session";
+import { clock, localDate, longDate, readNow } from "../../agenda/agenda-time";
 import {
   bookingOriginLabel,
   depositStateLabel,
@@ -24,10 +33,14 @@ import { BookingFailureNotice } from "../booking-failure";
 import {
   actorLabel,
   eventLabel,
+  eventReasonLabel,
   lateChangeLabel,
   noticeLabel,
   readHistory,
 } from "../booking-history.mjs";
+import { bookingActions } from "../booking-lifecycle.mjs";
+import { runBookingLifecycle } from "./booking-lifecycle-actions";
+import { BookingLifecycle } from "./booking-lifecycle-forms";
 
 type Props = PageProps<"/crm/[tenantId]/bookings/[bookingId]">;
 type History =
@@ -35,10 +48,8 @@ type History =
   | { kind: "contract" }
   | { kind: "failure"; failure: BookingFailure };
 
-const panelClass =
-  "space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
-const actionClass =
-  "press inline-flex min-h-11 items-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:border-accent";
+const panelClass = "crm-panel min-w-0 space-y-4";
+const actionClass = "crm-button";
 
 // A failed or broken history read stays inside its section: the booking
 // itself is still worth showing.
@@ -58,22 +69,30 @@ async function loadHistory(
   }
 }
 
-export default async function BookingDetailPage({ params }: Props) {
+export default async function BookingDetailPage({
+  params,
+  searchParams,
+}: Props) {
   if (!bookingsEnabled()) notFound();
   const { tenantId, bookingId } = await params;
-  const listHref = `/crm/${tenantId}/bookings`;
-  const selfHref = `${listHref}/${bookingId}`;
-  const [detail, history, zone] = await Promise.all([
+  const base = `/crm/${tenantId}/bookings`;
+  const filters = readBookingFilters(await searchParams);
+  const listHref = bookingsHref(base, filters, filters.cursor);
+  const selfHref = bookingsHref(
+    `${base}/${bookingId}`,
+    filters,
+    filters.cursor,
+  );
+  const [detail, history, zone, permissions, session] = await Promise.all([
     getBooking(tenantId, bookingId),
     loadHistory(tenantId, bookingId),
     getBookingTimezone(tenantId),
+    getBookingPermissions(tenantId),
+    bookingsMockEnabled() ? null : getCurrentSession(),
   ]);
   const back = (
-    <Link
-      href={listHref}
-      className="inline-flex min-h-11 items-center self-start text-sm font-medium text-muted underline-offset-4 hover:text-foreground hover:underline"
-    >
-      ← Reservas
+    <Link href={listHref} className="crm-button self-start">
+      <ArrowLeftIcon size={20} aria-hidden /> Volver a Turnos
     </Link>
   );
 
@@ -82,10 +101,10 @@ export default async function BookingDetailPage({ params }: Props) {
     return (
       <>
         {back}
-        <SectionHeader title={gone ? "Reserva no disponible" : "Reserva"} />
+        <SectionHeader title={gone ? "Turno no disponible" : "Turno"} />
         <BookingFailureNotice
           failure={failure}
-          subject="esta reserva"
+          subject="este turno"
           notFound="No existe o no pertenece a este negocio."
           retryHref={selfHref}
         />
@@ -97,6 +116,20 @@ export default async function BookingDetailPage({ params }: Props) {
 
   const { booking } = detail.value;
   const tz = zone.value;
+  // Without the grants, or without the session that signs a command, the
+  // detail stays read-only; the API would refuse the command anyway.
+  const userId =
+    session?.kind === "authenticated" ? session.session.user.id : null;
+  const signed = session === null || userId !== null;
+  const actions = bookingActions(
+    booking,
+    detail.value.noticeMinutes,
+    permissions.ok && signed
+      ? permissions.value
+      : { canCancel: false, canRecordOutcome: false, canCorrectOutcome: false },
+    readNow(),
+  );
+  const command = runBookingLifecycle.bind(null, tenantId, booking.id, userId);
   const day = longDate(localDate(Date.parse(booking.startAt), tz));
   return (
     <>
@@ -108,40 +141,65 @@ export default async function BookingDetailPage({ params }: Props) {
           description={`${day}, ${bookingTimes(booking, tz)} · ${booking.service.name}`}
         />
       </div>
-      <div className="animate-enter space-y-4">
-        <BookingData
-          detail={detail.value}
-          tz={tz}
-          customerHref={
-            customersEnabled()
-              ? `/crm/${tenantId}/customers/${booking.customer.id}`
-              : null
-          }
-        />
+      <div className="crm-turn animate-enter grid items-start gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-5">
+          <BookingData
+            detail={detail.value}
+            tz={tz}
+            customerHref={
+              customersEnabled()
+                ? `/crm/${tenantId}/customers/${booking.customer.id}`
+                : null
+            }
+          />
+          <BookingLifecycle
+            actions={actions}
+            noticeMinutes={detail.value.noticeMinutes}
+            slot={{ startAt: booking.startAt, resourceId: booking.resource.id }}
+            cancelAction={command.bind(null, "cancel")}
+            recordAction={command.bind(null, "record")}
+            correctAction={command.bind(null, "correct")}
+          />
+        </div>
         <section aria-labelledby="booking-history" className={panelClass}>
-          <h2 id="booking-history" className="text-lg font-semibold">
+          <h2
+            id="booking-history"
+            className="flex items-center gap-2 text-lg font-semibold"
+          >
+            <ClockCounterClockwiseIcon
+              size={20}
+              className="text-accent"
+              aria-hidden
+            />
             Historial
           </h2>
           {history.kind === "ok" ? (
             <HistoryList events={history.events} tz={tz} />
           ) : history.kind === "contract" ? (
-            <p role="alert">
-              El historial llegó incompleto y no se puede mostrar. Avisá al
-              equipo técnico.
-            </p>
+            <CrmAlert>
+              <p>
+                El historial llegó incompleto y no se puede mostrar. Avisá al
+                equipo técnico.
+              </p>
+            </CrmAlert>
           ) : history.failure.kind === "unavailable" ? (
-            <div role="alert" className="space-y-3">
+            <CrmAlert
+              actions={
+                <a href={selfHref} className={actionClass}>
+                  Reintentar
+                </a>
+              }
+            >
               <p>No pudimos cargar el historial.</p>
-              <a href={selfHref} className={actionClass}>
-                Reintentar
-              </a>
-            </div>
+            </CrmAlert>
           ) : (
-            <p role="alert">
-              {history.failure.kind === "forbidden"
-                ? "Tu rol no tiene permiso para ver el historial."
-                : "No pudimos mostrar el historial de esta reserva."}
-            </p>
+            <CrmAlert>
+              <p>
+                {history.failure.kind === "forbidden"
+                  ? "Tu rol no tiene permiso para ver el historial."
+                  : "No pudimos mostrar el historial de este turno."}
+              </p>
+            </CrmAlert>
           )}
         </section>
       </div>
@@ -179,8 +237,9 @@ function BookingData({
         <Link
           key="customer"
           href={customerHref}
-          className="inline-flex min-h-11 max-w-full min-w-11 items-center font-medium underline underline-offset-4 [overflow-wrap:anywhere]"
+          className="crm-button max-w-full wrap-anywhere"
         >
+          <UserIcon size={16} aria-hidden />
           {customer}
         </Link>
       ) : (
@@ -219,8 +278,12 @@ function BookingData({
 
   return (
     <section aria-labelledby="booking-data" className={panelClass}>
-      <h2 id="booking-data" className="text-lg font-semibold">
-        Datos de la reserva
+      <h2
+        id="booking-data"
+        className="flex items-center gap-2 text-lg font-semibold"
+      >
+        <CalendarCheckIcon size={20} className="text-accent" aria-hidden />{" "}
+        Datos del turno
       </h2>
       <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[auto_1fr]">
         {rows.map(([term, value], index) => (
@@ -238,7 +301,7 @@ function BookingData({
 
 function HistoryList({ events, tz }: { events: BookingEvent[]; tz: string }) {
   return (
-    <ol className="space-y-3 border-l-2 border-border pl-4">
+    <ol className="crm-timeline ml-1">
       {events.map((event) => {
         const late = lateChangeLabel(event.lateChangeKind);
         return (
@@ -269,7 +332,9 @@ function HistoryList({ events, tz }: { events: BookingEvent[]; tz: string }) {
               {late ? ` · ${late}` : null}
             </p>
             {event.reason ? (
-              <p className="text-sm wrap-break-word">Motivo: {event.reason}</p>
+              <p className="text-sm wrap-break-word">
+                Motivo: {eventReasonLabel(event.reason)}
+              </p>
             ) : null}
           </li>
         );

@@ -1,0 +1,184 @@
+.crm-date {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  color: var(--foreground);
+}
+.crm-date-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 2.75rem;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding-inline-start: 0.75rem;
+}
+.crm-date-group:focus-within {
+  border-color: var(--accent);
+}
+.crm-date[data-invalid] .crm-date-group {
+  border-color: var(--danger);
+}
+.crm-date[data-disabled] .crm-date-group {
+  background: var(--background);
+  color: var(--muted);
+}
+.crm-date-input {
+  display: flex;
+  font-size: 1rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.crm-date-segment {
+  border-radius: 4px;
+  padding: 0.125rem;
+  caret-color: transparent;
+}
+.crm-date-segment[data-placeholder] {
+  color: var(--muted);
+}
+.crm-date-segment:focus {
+  background: var(--accent);
+  color: var(--background);
+}
+.crm-date-button {
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+/* A 44px target inside a 44px field: the button overlaps the field border. */
+.crm-date-group > .crm-date-button {
+  margin-block: -1px;
+}
+.crm-date-button[data-hovered] {
+  color: var(--accent);
+}
+.crm-date-button[data-disabled] {
+  color: var(--muted);
+  cursor: default;
+}
+.crm-date-error {
+  font-size: 0.75rem;
+  color: var(--danger);
+}
+.crm-date-popover {
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: 0 8px 24px #0004;
+}
+.crm-date-dialog {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem;
+}
+.crm-date-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+.crm-time {
+  position: relative;
+  min-width: 0;
+}
+.crm-time > .crm-date-button {
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+.crm-hour {
+  min-width: 2.5rem;
+  min-height: 2.75rem;
+  border: 1px solid var(--control);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.crm-hour[aria-pressed="true"],
+.crm-hour:hover {
+  background: var(--accent);
+  color: var(--background);
+}
+.crm-date-header {
+  width: min(19rem, calc(100vw - 1.25rem));
+}
+.crm-date-header > div:nth-child(3) {
+  max-width: 4.75rem;
+}
+.crm-date-header .crm-select {
+  min-height: 2.75rem;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--foreground);
+  padding-inline: 0.25rem;
+  gap: 0.125rem;
+  font-size: 0.875rem;
+  text-transform: capitalize;
+}
+.crm-date-grid {
+  margin-inline: auto;
+  border-collapse: collapse;
+  text-align: center;
+}
+.crm-date-grid th {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.crm-date-grid td {
+  padding: 1px;
+}
+.crm-date-day {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.crm-date-day[data-outside-month] {
+  display: none;
+}
+.crm-date-day[data-hovered] {
+  border-color: var(--accent);
+}
+.crm-date-today {
+  border-color: var(--control);
+  font-weight: 700;
+}
+.crm-date-day[data-selected] {
+  background: var(--accent);
+  color: var(--background);
+  font-weight: 700;
+}
+.crm-date-footer {
+  display: flex;
+  align-self: stretch;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+/* Phones: a bottom sheet. The overrides beat the inline anchor position. */
+@media (width < 40rem) {
+  .crm-date-popover {
+    position: fixed !important;
+    inset: auto 0 0 0 !important;
+    max-height: 90dvh !important;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}

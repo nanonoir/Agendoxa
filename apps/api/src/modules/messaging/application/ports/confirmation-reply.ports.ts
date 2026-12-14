@@ -15,6 +15,8 @@ export interface ConfirmationChallenge {
   readonly connectionId: string;
   readonly conversationId: string;
   readonly requesterId: string;
+  /** Batch whose run asked, hence the control revision it was asked under. */
+  readonly batchId: string;
   readonly action: ConfirmationAction;
   /** Terms as presented to the customer. */
   readonly termsFingerprint: string;

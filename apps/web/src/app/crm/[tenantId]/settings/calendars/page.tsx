@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { CrmAlert, LoadFailure } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
+import { weekdays, type WeeklyRule } from "@/lib/api/calendar-contract.mjs";
 import { ApiHttpError } from "@/lib/api/http-client";
 import {
   getCalendarExceptions,
@@ -20,12 +22,13 @@ import {
 import {
   CalendarButton,
   ExceptionEditor,
-  WeeklyEditor,
+  ExceptionFilters,
 } from "./calendar-forms";
+import { WeeklyEditor } from "./weekly-editor";
 import { weekdayNames } from "./weekday-names";
 
 type Props = PageProps<"/crm/[tenantId]/settings/calendars">;
-const panel = "space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
+const panel = "crm-panel min-w-0 space-y-4";
 
 export default function CalendarsPage(props: Props) {
   return (
@@ -108,22 +111,13 @@ async function CalendarDetails({ params, searchParams }: Props) {
     details = await loadDetails(tenantId, filters);
   } catch (error) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
-    if (status === 404)
-      return (
-        <p role="alert">No encontramos los calendarios de este negocio.</p>
-      );
-    if (status === 401 || status === 403)
-      return <p role="alert">No tenés permiso para consultar horarios.</p>;
     return (
-      <form method="get" className="space-y-3">
-        <p role="alert">No pudimos cargar los calendarios.</p>
-        <button
-          type="submit"
-          className="min-h-11 rounded-md border border-border px-3 text-sm font-medium"
-        >
-          Reintentar
-        </button>
-      </form>
+      <LoadFailure
+        status={status}
+        forbidden="No tenés permiso para consultar horarios."
+        missing="No encontramos los calendarios de este negocio."
+        failed="No pudimos cargar los calendarios."
+      />
     );
   }
 
@@ -159,7 +153,7 @@ async function CalendarDetails({ params, searchParams }: Props) {
         <Link
           href={`${pathname}?${days}`}
           aria-current={!resource ? "page" : undefined}
-          className="rounded-md border border-border px-3 py-2 text-sm aria-[current=page]:bg-accent aria-[current=page]:text-background"
+          className="crm-button wrap-anywhere"
         >
           Calendario base
         </Link>
@@ -168,7 +162,7 @@ async function CalendarDetails({ params, searchParams }: Props) {
             key={item.id}
             href={`${pathname}?${days}&resource=${item.id}`}
             aria-current={resource?.id === item.id ? "page" : undefined}
-            className="rounded-md border border-border px-3 py-2 text-sm aria-[current=page]:bg-accent aria-[current=page]:text-background"
+            className="crm-button wrap-anywhere"
           >
             {item.name}
           </Link>
@@ -205,28 +199,22 @@ async function CalendarDetails({ params, searchParams }: Props) {
             horario base.
           </p>
         )}
-        {canEditSelected ? (
-          <WeeklyEditor
-            key={calendar.id}
-            initialRules={rules}
-            action={updateCalendar.bind(
-              null,
-              tenantId,
-              userId,
-              "rules",
-              calendar.id,
-            )}
-          />
-        ) : rules.length ? (
-          <ul className="space-y-1 text-sm">
-            {rules.map((rule) => (
-              <li key={`${rule.weekday}-${rule.startTime}`}>
-                {weekdayNames[rule.weekday]} · {rule.startTime} a {rule.endTime}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-muted">Sin franjas semanales.</p>
+        <WeeklySchedule rules={rules} inherited={inherited} />
+        {canEditSelected && (
+          <div className="space-y-3 border-t border-border pt-4">
+            <h3 className="text-sm font-semibold">Editar franjas</h3>
+            <WeeklyEditor
+              key={calendar.id}
+              initialRules={rules}
+              action={updateCalendar.bind(
+                null,
+                tenantId,
+                userId,
+                "rules",
+                calendar.id,
+              )}
+            />
+          </div>
         )}
       </section>
 
@@ -241,39 +229,20 @@ async function CalendarDetails({ params, searchParams }: Props) {
             Los bloqueos tienen prioridad sobre las aperturas.
           </p>
         </div>
-        <form method="get" className="flex flex-wrap items-end gap-2">
-          {resource && (
-            <input type="hidden" name="resource" value={resource.id} />
-          )}
-          <label className="grid min-w-0 gap-1 text-sm">
-            Desde
-            <input
-              type="date"
-              name="from"
-              defaultValue={startDate}
-              required
-              className="min-h-11 min-w-0 rounded-md border border-border bg-background px-2"
-            />
-          </label>
-          <label className="grid min-w-0 gap-1 text-sm">
-            Hasta
-            <input
-              type="date"
-              name="to"
-              defaultValue={endDate}
-              required
-              className="min-h-11 min-w-0 rounded-md border border-border bg-background px-2"
-            />
-          </label>
-          <button
-            type="submit"
-            className="min-h-11 rounded-md border border-border px-3 text-sm font-medium"
-          >
-            Filtrar
-          </button>
-        </form>
+        <ExceptionFilters
+          key={`${calendar.id}-${startDate}-${endDate}`}
+          resourceId={resource?.id}
+          timeZone={timezone}
+          startDate={startDate}
+          endDate={endDate}
+        />
         {!validRange ? (
-          <p role="alert">Ingresá un rango de fechas válido.</p>
+          <CrmAlert variant="warning">
+            <p>
+              Ingresá un rango de fechas válido: «Hasta» tiene que ser posterior
+              a «Desde».
+            </p>
+          </CrmAlert>
         ) : exceptions.length === 0 ? (
           <p className="text-sm text-muted">Sin excepciones en este período.</p>
         ) : (
@@ -288,6 +257,12 @@ async function CalendarDetails({ params, searchParams }: Props) {
                     {item.kind === "BLOCK"
                       ? "Bloqueo"
                       : "Apertura extraordinaria"}
+                    {(inherited || item.calendarId !== calendar.id) && (
+                      <span className="font-normal text-muted">
+                        {" "}
+                        · Del calendario base
+                      </span>
+                    )}
                   </p>
                   <p className="text-muted">
                     {formatCalendarInstant(item.startAt, timezone)} a{" "}
@@ -319,6 +294,7 @@ async function CalendarDetails({ params, searchParams }: Props) {
         {canEditSelected && (
           <ExceptionEditor
             key={calendar.id}
+            timeZone={timezone}
             action={updateCalendar.bind(
               null,
               tenantId,
@@ -330,5 +306,51 @@ async function CalendarDetails({ params, searchParams }: Props) {
         )}
       </section>
     </>
+  );
+}
+
+function WeeklySchedule({
+  rules,
+  inherited,
+}: {
+  rules: WeeklyRule[];
+  inherited: boolean;
+}) {
+  return (
+    <div className="space-y-2">
+      <h3 className="text-sm font-semibold">
+        {inherited ? "Semana heredada del horario base" : "Semana guardada"}
+      </h3>
+      {rules.length === 0 ? (
+        <p className="text-sm text-muted">Sin franjas semanales.</p>
+      ) : (
+        <dl className="divide-y divide-border text-sm lg:grid lg:grid-cols-7 lg:divide-x lg:divide-y-0">
+          {weekdays.map((day) => {
+            const slots = rules
+              .filter((rule) => rule.weekday === day)
+              .sort((a, b) => a.startTime.localeCompare(b.startTime));
+            return (
+              <div
+                key={day}
+                className="grid grid-cols-[6rem_minmax(0,1fr)] gap-3 py-2 lg:grid-cols-1 lg:content-start lg:gap-1 lg:px-2"
+              >
+                <dt className="font-medium">{weekdayNames[day]}</dt>
+                <dd
+                  className={`flex flex-wrap gap-x-4 gap-y-1 tabular-nums ${slots.length ? "" : "text-muted"}`}
+                >
+                  {slots.length
+                    ? slots.map((rule) => (
+                        <span key={rule.startTime}>
+                          {rule.startTime} a {rule.endTime}
+                        </span>
+                      ))
+                    : "Sin franjas"}
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+      )}
+    </div>
   );
 }

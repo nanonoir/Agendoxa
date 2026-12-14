@@ -2,13 +2,16 @@
 
 import { useRouter } from "next/navigation";
 import { useActionState, useState } from "react";
+import { FloppyDiskIcon } from "@phosphor-icons/react/dist/ssr/FloppyDisk";
+import { CrmAlert, FieldError, fieldProps } from "@/components/crm-alert";
+import { useFormValidation } from "@/components/use-form-validation";
+import { ConfirmDialog } from "../ConfirmDialog";
 import type { BusinessProfile } from "@/lib/api/mock-business-profile";
 import { buildProfileUpdate } from "@/lib/api/profile-request";
 import { writeProfileFromBrowser, type ProfileOutcome } from "./profile-client";
 import type { ProfileSaveResult } from "./save-business-profile";
 
-const inputStyle =
-  "w-full rounded-md border border-border bg-background px-3 py-2 text-foreground outline-focus disabled:opacity-70";
+const inputStyle = "crm-field disabled:opacity-70";
 
 export function BusinessProfileForm({
   profile,
@@ -21,6 +24,7 @@ export function BusinessProfileForm({
   expectedUserId?: string | null;
 }) {
   const router = useRouter();
+  const [edited, setEdited] = useState(false);
   const [saved, setSaved] = useState(profile);
   const [name, setName] = useState(profile.name);
   const [branding, setBranding] = useState(profile.branding ?? "");
@@ -60,12 +64,24 @@ export function BusinessProfileForm({
       setName(next.profile.name);
       setBranding(next.profile.branding ?? "");
     }
+    setEdited(false);
     return next;
   }, null);
-  const errors = result?.kind === "validation" ? result.errors : undefined;
+  const { errors: clientErrors, onSubmit, clear } = useFormValidation();
+  const serverErrors =
+    !edited && result?.kind === "validation" ? result.errors : undefined;
+  const errors = { ...serverErrors, ...clientErrors };
 
   return (
-    <form action={save} className="space-y-4">
+    <form
+      action={save}
+      noValidate
+      onSubmit={onSubmit}
+      aria-busy={pending}
+      onInput={clear}
+      onChange={() => setEdited(true)}
+      className="min-w-0 space-y-5"
+    >
       <fieldset disabled={pending} className="space-y-4">
         <div className="space-y-1">
           <label className="block text-sm font-medium" htmlFor="business-name">
@@ -75,18 +91,14 @@ export function BusinessProfileForm({
             id="business-name"
             name="name"
             required
+            data-required-message="Ingresá el nombre del negocio."
             maxLength={120}
             value={name}
             onChange={(event) => setName(event.target.value)}
-            aria-invalid={errors?.name ? true : undefined}
-            aria-describedby={errors?.name ? "business-name-error" : undefined}
+            {...fieldProps("business-name", errors.name)}
             className={`${inputStyle} min-h-11`}
           />
-          {errors?.name ? (
-            <p id="business-name-error" role="alert" className="text-sm">
-              {errors.name}
-            </p>
-          ) : null}
+          <FieldError forId="business-name">{errors.name}</FieldError>
         </div>
         <div className="space-y-1">
           <label
@@ -102,43 +114,63 @@ export function BusinessProfileForm({
             maxLength={2000}
             value={branding}
             onChange={(event) => setBranding(event.target.value)}
-            aria-invalid={errors?.branding ? true : undefined}
-            aria-describedby={
-              errors?.branding ? "business-branding-error" : undefined
-            }
+            {...fieldProps(
+              "business-branding",
+              errors.branding,
+              "branding-hint",
+            )}
             className={inputStyle}
           />
-          {errors?.branding ? (
-            <p id="business-branding-error" role="alert" className="text-sm">
-              {errors.branding}
-            </p>
-          ) : null}
+          <p id="branding-hint" className="text-sm text-muted">
+            Dejá este campo vacío para quitar la marca.
+          </p>
+          <FieldError forId="business-branding">{errors.branding}</FieldError>
         </div>
       </fieldset>
       <div className="flex flex-wrap items-center gap-3">
         <button
           type="submit"
           disabled={pending || !dirty}
-          className="min-h-11 rounded-md bg-accent px-4 text-sm font-semibold text-background outline-focus disabled:opacity-50"
+          className="crm-button primary"
         >
+          <FloppyDiskIcon size={20} aria-hidden />
           {pending ? "Guardando…" : "Guardar cambios"}
         </button>
+        {dirty && !pending && (
+          <>
+            <ConfirmDialog
+              trigger="Descartar"
+              title="¿Descartar los cambios?"
+              description="Se recuperarán el nombre y la marca guardados del negocio."
+              confirm="Descartar cambios"
+              onConfirm={() => {
+                setName(saved.name);
+                setBranding(saved.branding ?? "");
+                setEdited(true);
+                document.getElementById("business-name")?.focus();
+              }}
+            />
+            <p role="status" className="text-sm text-accent">
+              Cambios sin guardar
+            </p>
+          </>
+        )}
         {pending ? (
           <p role="status" className="text-sm text-muted">
             Guardando el perfil.
           </p>
         ) : null}
-        {!pending && result?.kind === "saved" && !dirty ? (
-          <p role="status" className="text-sm">
-            Cambios guardados.
-          </p>
-        ) : null}
-        {!pending && result?.kind === "error" ? (
-          <p role="alert" className="text-sm">
-            {result.message}
-          </p>
-        ) : null}
       </div>
+      {!pending && !edited && result?.kind === "saved" && !dirty ? (
+        <CrmAlert variant="success">
+          <p>Cambios guardados.</p>
+        </CrmAlert>
+      ) : null}
+      {!pending && !edited && result?.kind === "error" ? (
+        <CrmAlert>
+          <p>{result.message}</p>
+        </CrmAlert>
+      ) : null}
     </form>
   );
 }

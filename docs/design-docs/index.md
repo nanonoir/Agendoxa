@@ -4,6 +4,7 @@ This catalog distinguishes proposed technical direction from the [observable arc
 
 | Reference | Responsibility | Declared status |
 |---|---|---|
+| [Functional Pilot specifications](./functional-pilot-specifications.md) | Eight integration specifications for Onflowlabs and Devlights; reuse/gaps, acceptance and operational gates | Proposed against remote `develop`; product-owner scope recorded in the [PRD](../references/agendoxa-functional-pilot.md); not implemented or authorized for release |
 | [Architecture proposal](./target-architecture.md) | Component boundaries, transactional safeguards, tenant isolation, integrations and operational/testing direction | v1.2; reconciled proposal, team review pending, not implemented |
 | [DOM-01 ERD](./erd.md) | 38 candidate entities, relationships, logical attributes and keys, occupancy/financial invariants, compatibility checks and remaining technical choices | In Review; product-owner reconciliation 2026-11-04, team ratification and implementation pending; included in this versioned documentation change; a public business address and Maps link on `Tenant` are proposed 2026-11-12 and not migrated |
 | [DOM-02 tenancy](./tenancy.md) | Data scopes, same-tenant integrity, users and memberships, tenant context, isolation mechanisms and conditions for a future tenant move | In Review; proposal, team ratification and implementation pending; the ERD changes it needed are applied in DOM-01 |

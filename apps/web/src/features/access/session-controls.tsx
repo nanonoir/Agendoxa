@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { CrmAlert } from "@/components/crm-alert";
 import {
   revokeOtherSessionsBrowser,
   signOutBrowser,
@@ -151,9 +152,9 @@ export function SessionControls({
       </div>
 
       {signOutError ? (
-        <p role="alert" className="text-sm text-status-no-show">
-          {signOutError}
-        </p>
+        <CrmAlert className="max-w-md text-left">
+          <p>{signOutError}</p>
+        </CrmAlert>
       ) : null}
 
       {showRevokeForm ? (
@@ -207,16 +208,17 @@ export function SessionControls({
             </button>
           </div>
           {revokeStatus ? (
-            <p
-              role={revokeStatus.kind === "ok" ? "status" : "alert"}
-              className={`text-sm ${
-                revokeStatus.kind === "error"
-                  ? "text-status-no-show"
-                  : "text-foreground"
-              }`}
+            <CrmAlert
+              variant={
+                revokeStatus.kind === "ok"
+                  ? "success"
+                  : revokeStatus.kind === "error"
+                    ? "error"
+                    : "warning"
+              }
             >
-              {revokeStatus.message}
-            </p>
+              <p>{revokeStatus.message}</p>
+            </CrmAlert>
           ) : null}
         </form>
       ) : null}

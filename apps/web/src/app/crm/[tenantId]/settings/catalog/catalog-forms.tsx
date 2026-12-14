@@ -1,11 +1,21 @@
 "use client";
 
 import type { Resource, Service } from "@agendoxa/shared";
-import { useActionState, useState } from "react";
+import { startTransition, useActionState, useState } from "react";
+import { CrmAlert, FieldError, fieldProps } from "@/components/crm-alert";
+import { useFormValidation } from "@/components/use-form-validation";
+import { CrmSelect } from "../../CrmSelect";
 import type { CatalogAction, CatalogActionResult } from "./catalog-actions";
+import { MultiSelect } from "./MultiSelect";
 
-const inputClass =
-  "min-h-11 w-full min-w-0 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground outline-focus disabled:opacity-60";
+function ResultAlert({ result }: { result: CatalogActionResult | null }) {
+  if (!result) return null;
+  return (
+    <CrmAlert variant={result.kind === "ok" ? "success" : "error"}>
+      <p>{result.message}</p>
+    </CrmAlert>
+  );
+}
 
 function nextIdempotencyKey(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
@@ -67,11 +77,20 @@ export function ServiceForm({
     return next;
   }, null);
 
-  const fieldErrors = result?.kind === "error" ? result.fieldErrors : undefined;
+  const serverErrors =
+    result?.kind === "error" ? result.fieldErrors : undefined;
+  const { errors: clientErrors, onSubmit, clear } = useFormValidation();
+  const fieldErrors = { ...serverErrors, ...clientErrors };
   const idPrefix = initial ? `service-${initial.id}` : "service-new";
 
   return (
-    <form action={submit} noValidate className="space-y-3">
+    <form
+      action={submit}
+      noValidate
+      onSubmit={onSubmit}
+      onInput={clear}
+      className="space-y-3"
+    >
       {creating ? (
         <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
       ) : null}
@@ -87,25 +106,15 @@ export function ServiceForm({
             id={`${idPrefix}-name`}
             name="name"
             required
+            data-required-message="Ingresá un nombre de entre 1 y 120 caracteres."
             maxLength={120}
             value={name}
             onChange={(event) => setName(event.target.value)}
-            aria-invalid={fieldErrors?.name ? true : undefined}
-            aria-describedby={
-              fieldErrors?.name ? `${idPrefix}-name-error` : undefined
-            }
+            {...fieldProps(`${idPrefix}-name`, fieldErrors.name)}
             placeholder="Ej.: Corte clásico o Corte y barba"
-            className={inputClass}
+            className="crm-field"
           />
-          {fieldErrors?.name ? (
-            <p
-              id={`${idPrefix}-name-error`}
-              role="alert"
-              className="text-sm text-status-no-show"
-            >
-              {fieldErrors.name}
-            </p>
-          ) : null}
+          <FieldError forId={`${idPrefix}-name`}>{fieldErrors.name}</FieldError>
         </div>
 
         <div className="space-y-1">
@@ -122,26 +131,17 @@ export function ServiceForm({
             inputMode="numeric"
             min={1}
             max={1440}
+            step={1}
             required
+            data-required-message="Ingresá una duración entera entre 1 y 1440 minutos."
             value={durationMinutes}
             onChange={(event) => setDurationMinutes(event.target.value)}
-            aria-invalid={fieldErrors?.durationMinutes ? true : undefined}
-            aria-describedby={
-              fieldErrors?.durationMinutes
-                ? `${idPrefix}-duration-error`
-                : undefined
-            }
-            className={`${inputClass} font-mono`}
+            {...fieldProps(`${idPrefix}-duration`, fieldErrors.durationMinutes)}
+            className="crm-field font-mono"
           />
-          {fieldErrors?.durationMinutes ? (
-            <p
-              id={`${idPrefix}-duration-error`}
-              role="alert"
-              className="text-sm text-status-no-show"
-            >
-              {fieldErrors.durationMinutes}
-            </p>
-          ) : null}
+          <FieldError forId={`${idPrefix}-duration`}>
+            {fieldErrors.durationMinutes}
+          </FieldError>
         </div>
 
         <div className="space-y-1">
@@ -156,24 +156,18 @@ export function ServiceForm({
             name="price"
             inputMode="decimal"
             required
+            data-required-message="Ingresá el precio del servicio."
+            pattern="[0-9]+([.,][0-9]{1,2})?"
+            data-pattern-message="Ingresá un precio válido, solo números y hasta 2 decimales (por ejemplo, 7500.00)."
             value={price}
             onChange={(event) => setPrice(event.target.value)}
-            aria-invalid={fieldErrors?.price ? true : undefined}
-            aria-describedby={
-              fieldErrors?.price ? `${idPrefix}-price-error` : undefined
-            }
+            {...fieldProps(`${idPrefix}-price`, fieldErrors.price)}
             placeholder="7500.00"
-            className={`${inputClass} font-mono`}
+            className="crm-field font-mono"
           />
-          {fieldErrors?.price ? (
-            <p
-              id={`${idPrefix}-price-error`}
-              role="alert"
-              className="text-sm text-status-no-show"
-            >
-              {fieldErrors.price}
-            </p>
-          ) : null}
+          <FieldError forId={`${idPrefix}-price`}>
+            {fieldErrors.price}
+          </FieldError>
         </div>
 
         <div className="space-y-1 sm:col-span-2">
@@ -190,47 +184,21 @@ export function ServiceForm({
             maxLength={2000}
             value={description}
             onChange={(event) => setDescription(event.target.value)}
-            aria-invalid={fieldErrors?.description ? true : undefined}
-            aria-describedby={
-              fieldErrors?.description
-                ? `${idPrefix}-description-error`
-                : undefined
-            }
-            className={inputClass}
+            {...fieldProps(`${idPrefix}-description`, fieldErrors.description)}
+            className="crm-field"
           />
-          {fieldErrors?.description ? (
-            <p
-              id={`${idPrefix}-description-error`}
-              role="alert"
-              className="text-sm text-status-no-show"
-            >
-              {fieldErrors.description}
-            </p>
-          ) : null}
+          <FieldError forId={`${idPrefix}-description`}>
+            {fieldErrors.description}
+          </FieldError>
         </div>
       </fieldset>
 
       <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="submit"
-          disabled={pending}
-          className="press min-h-11 rounded-md bg-accent px-4 text-sm font-semibold text-background disabled:opacity-60"
-        >
+        <button type="submit" disabled={pending} className="crm-button primary">
           {pending ? "Guardando…" : submitLabel}
         </button>
-        {result ? (
-          <p
-            role={result.kind === "ok" ? "status" : "alert"}
-            className={`text-sm ${
-              result.kind === "error"
-                ? "text-status-no-show"
-                : "text-foreground"
-            }`}
-          >
-            {result.message}
-          </p>
-        ) : null}
       </div>
+      <ResultAlert result={result} />
     </form>
   );
 }
@@ -277,11 +245,27 @@ export function ResourceForm({
     return next;
   }, null);
 
-  const fieldErrors = result?.kind === "error" ? result.fieldErrors : undefined;
+  const serverErrors =
+    result?.kind === "error" ? result.fieldErrors : undefined;
+  const { errors: clientErrors, validate, clear } = useFormValidation();
+  const fieldErrors = { ...serverErrors, ...clientErrors };
   const idPrefix = initial ? `resource-${initial.id}` : "resource-new";
 
   return (
-    <form action={submit} noValidate className="space-y-3">
+    <form
+      action={submit}
+      // Submitting by hand skips React's automatic form reset, which would push
+      // the select's initial value back over the draft.
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!validate(event.currentTarget)) return;
+        const data = new FormData(event.currentTarget);
+        startTransition(() => submit(data));
+      }}
+      onInput={clear}
+      noValidate
+      className="space-y-3"
+    >
       {creating ? (
         <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
       ) : null}
@@ -297,53 +281,43 @@ export function ResourceForm({
             id={`${idPrefix}-name`}
             name="name"
             required
+            data-required-message="Ingresá un nombre de entre 1 y 120 caracteres."
             maxLength={120}
             value={name}
             onChange={(event) => setName(event.target.value)}
-            aria-invalid={fieldErrors?.name ? true : undefined}
-            aria-describedby={
-              fieldErrors?.name ? `${idPrefix}-name-error` : undefined
-            }
+            {...fieldProps(`${idPrefix}-name`, fieldErrors.name)}
             placeholder="Ej.: Martín o Cancha 1"
-            className={inputClass}
+            className="crm-field"
           />
-          {fieldErrors?.name ? (
-            <p
-              id={`${idPrefix}-name-error`}
-              role="alert"
-              className="text-sm text-status-no-show"
-            >
-              {fieldErrors.name}
-            </p>
-          ) : null}
+          <FieldError forId={`${idPrefix}-name`}>{fieldErrors.name}</FieldError>
         </div>
 
         {creating ? (
           <div className="space-y-1">
-            <label
-              htmlFor={`${idPrefix}-kind`}
-              className="block text-sm font-medium text-foreground"
-            >
+            <span className="block text-sm font-medium text-foreground">
               Tipo de recurso
-            </label>
-            <select
+            </span>
+            <CrmSelect
               id={`${idPrefix}-kind`}
               name="kind"
+              label="Tipo de recurso"
               value={kind}
-              onChange={(event) =>
-                setKind(event.target.value as "PROFESSIONAL" | "PHYSICAL")
+              disabled={pending}
+              onValueChange={(value) =>
+                setKind(value as "PROFESSIONAL" | "PHYSICAL")
               }
-              aria-invalid={fieldErrors?.kind ? true : undefined}
-              className={inputClass}
-            >
-              <option value="PROFESSIONAL">Profesional</option>
-              <option value="PHYSICAL">Espacio físico</option>
-            </select>
-            {fieldErrors?.kind ? (
-              <p role="alert" className="text-sm text-status-no-show">
-                {fieldErrors.kind}
-              </p>
-            ) : null}
+              options={[
+                { value: "PROFESSIONAL", label: "Profesional" },
+                { value: "PHYSICAL", label: "Espacio físico" },
+              ]}
+              invalid={!!fieldErrors.kind}
+              describedBy={
+                fieldErrors.kind ? `${idPrefix}-kind-error` : undefined
+              }
+            />
+            <FieldError forId={`${idPrefix}-kind`}>
+              {fieldErrors.kind}
+            </FieldError>
           </div>
         ) : null}
 
@@ -360,50 +334,26 @@ export function ResourceForm({
             type="number"
             inputMode="numeric"
             min={0}
+            step={1}
+            data-pattern-message="El orden de preferencia debe ser un entero mayor o igual a 0, o quedar vacío."
             value={preferenceOrder}
             onChange={(event) => setPreferenceOrder(event.target.value)}
-            aria-invalid={fieldErrors?.preferenceOrder ? true : undefined}
-            aria-describedby={
-              fieldErrors?.preferenceOrder
-                ? `${idPrefix}-order-error`
-                : undefined
-            }
+            {...fieldProps(`${idPrefix}-order`, fieldErrors.preferenceOrder)}
             placeholder="Sin orden"
-            className={`${inputClass} font-mono`}
+            className="crm-field font-mono"
           />
-          {fieldErrors?.preferenceOrder ? (
-            <p
-              id={`${idPrefix}-order-error`}
-              role="alert"
-              className="text-sm text-status-no-show"
-            >
-              {fieldErrors.preferenceOrder}
-            </p>
-          ) : null}
+          <FieldError forId={`${idPrefix}-order`}>
+            {fieldErrors.preferenceOrder}
+          </FieldError>
         </div>
       </fieldset>
 
       <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="submit"
-          disabled={pending}
-          className="press min-h-11 rounded-md bg-accent px-4 text-sm font-semibold text-background disabled:opacity-60"
-        >
+        <button type="submit" disabled={pending} className="crm-button primary">
           {pending ? "Guardando…" : submitLabel}
         </button>
-        {result ? (
-          <p
-            role={result.kind === "ok" ? "status" : "alert"}
-            className={`text-sm ${
-              result.kind === "error"
-                ? "text-status-no-show"
-                : "text-foreground"
-            }`}
-          >
-            {result.message}
-          </p>
-        ) : null}
       </div>
+      <ResultAlert result={result} />
     </form>
   );
 }
@@ -412,14 +362,17 @@ export function ToggleActiveForm({
   action,
   isActive,
   entityLabel,
+  name,
 }: {
   action: CatalogAction;
   isActive: boolean;
   entityLabel: string;
+  name: string;
 }) {
   const [result, submit, pending] = useActionState(action, null);
+  const label = `${entityLabel} activo`;
   return (
-    <form action={submit} className="space-y-2">
+    <form action={submit} className="space-y-1">
       <input
         type="hidden"
         name="nextActive"
@@ -427,87 +380,73 @@ export function ToggleActiveForm({
       />
       <button
         type="submit"
-        disabled={pending}
-        className="press min-h-11 rounded-md border border-border bg-surface px-3 text-sm font-medium text-foreground hover:border-accent disabled:opacity-60"
+        role="switch"
+        aria-checked={isActive}
+        aria-label={`${label}: ${name}`}
+        aria-disabled={pending || undefined}
+        onClick={(event) => {
+          if (pending) event.preventDefault();
+        }}
+        className="crm-switch"
       >
-        {pending
-          ? "Actualizando…"
-          : isActive
-            ? `Desactivar ${entityLabel}`
-            : `Reactivar ${entityLabel}`}
+        <span className="crm-switch-track" aria-hidden />
+        <span className="text-sm first-letter:uppercase">
+          {pending ? "Actualizando…" : label}
+        </span>
       </button>
-      {result ? (
-        <p
-          role={result.kind === "ok" ? "status" : "alert"}
-          className={`text-sm ${
-            result.kind === "error" ? "text-status-no-show" : "text-foreground"
-          }`}
-        >
-          {result.message}
-        </p>
-      ) : null}
+      <ResultAlert result={result} />
     </form>
   );
 }
 
-export function CompatibilityRowForm({
-  resource,
-  linked,
+/** One change is one link or unlink request, through the existing actions. */
+export function CompatibilityForm({
+  serviceName,
+  resources,
+  linkedIds,
   linkAction,
   unlinkAction,
 }: {
-  resource: Resource;
-  linked: boolean;
+  serviceName: string;
+  resources: Resource[];
+  linkedIds: string[];
   linkAction: CatalogAction;
   unlinkAction: CatalogAction;
 }) {
-  const [result, submit, pending] = useActionState<
+  const [result, dispatch, pending] = useActionState<
     CatalogActionResult | null,
-    FormData
-  >(
-    async (previous, formData) =>
-      (linked ? unlinkAction : linkAction)(previous, formData),
-    null,
-  );
-  const kindLabel =
-    resource.kind === "PROFESSIONAL" ? "Profesional" : "Espacio físico";
+    { resourceId: string; link: boolean }
+  >(async (previous, { resourceId, link }) => {
+    const formData = new FormData();
+    formData.set("resourceId", resourceId);
+    return (link ? linkAction : unlinkAction)(previous, formData);
+  }, null);
 
   return (
-    <li className="space-y-2 rounded-md border border-border bg-surface p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <p className="wrap-anywhere text-sm font-medium text-foreground">
-            {resource.name}
-          </p>
-          <p className="text-xs text-muted">
-            {kindLabel} · {resource.isActive ? "Activo" : "Inactivo"}
-          </p>
-        </div>
-        <form action={submit}>
-          <input type="hidden" name="resourceId" value={resource.id} />
-          <button
-            type="submit"
-            disabled={pending}
-            className={`press min-h-11 rounded-md px-3 text-sm font-medium disabled:opacity-60 ${
-              linked
-                ? "border border-border bg-background text-foreground hover:border-accent"
-                : "bg-accent font-semibold text-background"
-            }`}
-          >
-            {pending ? "Guardando…" : linked ? "Desvincular" : "Vincular"}
-          </button>
-        </form>
-      </div>
-      {result ? (
-        <p
-          role={result.kind === "ok" ? "status" : "alert"}
-          className={`text-sm ${
-            result.kind === "error" ? "text-status-no-show" : "text-foreground"
-          }`}
-        >
-          {result.message}
+    <div className="space-y-2">
+      <MultiSelect
+        label={`Recursos compatibles con ${serviceName}`}
+        emptyText="Sin recursos vinculados."
+        busy={pending}
+        value={linkedIds}
+        options={resources.map((resource) => ({
+          value: resource.id,
+          label: resource.name,
+          hint: `${
+            resource.kind === "PROFESSIONAL" ? "Profesional" : "Espacio físico"
+          } · ${resource.isActive ? "Activo" : "Inactivo"}`,
+        }))}
+        onToggle={(resourceId, link) =>
+          startTransition(() => dispatch({ resourceId, link }))
+        }
+      />
+      {pending ? (
+        <p role="status" className="text-sm text-muted">
+          Guardando…
         </p>
-      ) : null}
-    </li>
+      ) : (
+        <ResultAlert result={result} />
+      )}
+    </div>
   );
 }

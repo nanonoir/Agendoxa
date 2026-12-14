@@ -78,9 +78,31 @@ export function rejectReply(
   return invented ? 'unsupported' : null;
 }
 
+/** Forms of tú the models slip in despite the instructions. */
+const VOSEO: Record<string, string> = {
+  'te refieres': 'te referís',
+  quieres: 'querés',
+  prefieres: 'preferís',
+  puedes: 'podés',
+  tienes: 'tenés',
+  dime: 'decime',
+};
+const TUTEO = new RegExp(
+  `(?<![\\p{L}])(${Object.keys(VOSEO).join('|')})(?![\\p{L}])`,
+  'giu',
+);
+
+function voseo(found: string): string {
+  const form = VOSEO[found.toLowerCase()]!;
+  return found[0] === found[0]!.toLowerCase()
+    ? form
+    : form[0]!.toUpperCase() + form.slice(1);
+}
+
 /** WhatsApp shows plain text; drop the markup models like to add. */
 export function plainText(text: string): string {
   return text
+    .replace(TUTEO, voseo)
     .replace(/\*\*(.+?)\*\*/gs, '$1')
     .replace(/^#+\s*/gm, '')
     .replace(/`/g, '')
