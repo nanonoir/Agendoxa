@@ -153,7 +153,7 @@ export function CrmNav({
         className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-bar pb-[env(safe-area-inset-bottom)] lg:hidden"
       >
         <ul
-          className="mx-auto grid max-w-lg gap-1 px-2 py-1"
+          className="mx-auto grid max-w-lg px-1 py-1"
           style={{
             gridTemplateColumns: `repeat(${sections.length}, minmax(0, 1fr))`,
           }}
