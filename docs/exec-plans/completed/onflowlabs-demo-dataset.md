@@ -88,4 +88,24 @@ No comprobado: build de la imagen de producción, ejecución del lanzador, ingre
 
 ## Resultado final
 
-Pendiente.
+El trabajo se entrega en dos PR encadenados: PR #318 (`feat/onflowlabs-demo-dataset` ? `develop`, hasta `17aab17`) y PR 2 (esta rama ? `feat/onflowlabs-demo-dataset`). Esta rama incluye D-E y las correcciones de revisi?n hasta `802b651`.
+
+## Implementation Outcome
+
+### Implemented
+
+Dataset tem?tico Onflowlabs, cuentas Staff y Evaluador con guardas; documentaci?n D-A/D-B/D-C; automatizaci?n D-E para retirar la membres?a legacy del evaluador, alinear su contrase?a con revocaci?n de sesiones, adopci?n opcional de configuraci?n, ensayo sin escritura, verificaci?n de acceso y completar permisos delegables faltantes del rol Evaluador bajo guardas.
+
+### Deviations from Design
+
+D-E agreg? automatizaci?n no manual a la entrega inicialmente descrita: retiro seguro de membres?a antigua, alineaci?n de credenciales, adopci?n opcional de horarios/pol?tica y comprobaci?n de ingreso por el lanzador. En revisi?n tambi?n se permiti? completar permisos delegables faltantes ?nicamente para un rol Evaluador no compartido, sin relajar las guardas restantes. La sustituci?n de contrase?a revoca sesiones en la misma transacci?n.
+
+### Validation
+
+Database lint, typecheck, build y `pnpm db:check` pasaron. Las pruebas PostgreSQL `demo-tenant` y `evaluation-profile` pasaron 41/41; API `evaluator-access`, 4/4. Lanzador probado con Docker simulado. PR 1 pas? de FAIL a PASS tras `17aab17`; PR 2 fue PASS WITH FINDINGS y los hallazgos se corrigieron en `802b651`.
+
+No se verificaron build de imagen de producci?n, ejecuci?n real del lanzador ni autenticaci?n real por la API.
+
+### Follow-up
+
+Antes de abrir a clientes reales: ejecutar la salida D-A (cancelar reservas ficticias futuras, retirar bloques de capacitaci?n y detener nuevas ediciones) y rotar o retirar la contrase?a p?blica del evaluador seg?n D-B. Pendiente merge/release y ejecuci?n en el VPS bajo responsabilidad de Nahuel. La desactivaci?n de la membres?a legacy no genera evento de auditor?a; registrar y resolver ese d?ficit antes de depender de la auditor?a para este tipo de cambios.
