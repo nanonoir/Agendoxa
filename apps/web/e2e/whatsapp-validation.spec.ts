@@ -1,11 +1,20 @@
 import { expect, test } from "@playwright/test";
+import { whatsappDemoTenants } from "../src/lib/api/whatsapp-contract.mjs";
+import { admin } from "./support";
+
+test.use({ storageState: { cookies: [], origins: [] } });
 
 test("invalid connection edit focuses the submitted form's own field", async ({
   page,
 }) => {
-  await page.goto(
-    "/crm/00000000-0000-4000-8000-000000001080/settings/whatsapp",
-  );
+  const tenantPath = `/crm/${whatsappDemoTenants.admin}`;
+  await page.goto("/login");
+  await page.getByLabel("Correo electrónico").fill("whatsapp@example.com");
+  await page.getByLabel("Contraseña").fill(admin.password);
+  await page.getByRole("button", { name: "Iniciar sesión" }).click();
+  await expect(page).toHaveURL(new RegExp(`${tenantPath}$`));
+
+  await page.goto(`${tenantPath}/settings/whatsapp`);
   const reception = page.getByRole("region", {
     name: "Recepción",
     exact: true,
