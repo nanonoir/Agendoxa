@@ -14,6 +14,8 @@
 # agendoxa_runtime: DML, no DDL), without stopping the API: the executor takes
 # the same tenant row lock as the API and writes in one transaction -> record
 # the run in releases.log. Prints and records no credentials or database URLs.
+# Optional DEMO_STAFF_PASSWORD and DEMO_EVALUATOR_PASSWORD are forwarded by name
+# from the environment (never as arguments); keep them with sudo --preserve-env.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 require_root
 
@@ -50,6 +52,7 @@ status=0
 DEMO_TENANT_SLUG="$slug" DEMO_SEED_CONFIRM="$confirm" DEMO_SEED_EDITION="$edition" \
   run_api_tool --env-file "$runtime_env" --no-healthcheck \
   -e DEMO_TENANT_SLUG -e DEMO_SEED_CONFIRM -e DEMO_SEED_EDITION \
+  -e DEMO_STAFF_PASSWORD -e DEMO_EVALUATOR_PASSWORD \
   "$image" node ops/demo-tenant.mjs || status=$?
 
 result=ok
