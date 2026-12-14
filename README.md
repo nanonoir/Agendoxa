@@ -138,7 +138,7 @@ Turbo compila las dependencias compartidas antes de iniciar las aplicaciones. De
 
 La API carga el `.env` de la raíz si existe, requiere DATABASE_URL y usa PORT o el puerto 3001. La web usa `apps/web/.env.local`; `API_BASE_URL` (solo del servidor) apunta a la API y vale `http://localhost:3001` por defecto. PostgreSQL se publica en loopback, puerto 5432 por defecto; cambiá POSTGRES_PORT y DATABASE_URL juntos si está ocupado. Las credenciales del ejemplo son solo para desarrollo local. El seed no crea contraseñas ni un login funcional. No subas credenciales reales al repositorio.
 
-**Comprobación rápida:** abrí [salud de la API](http://localhost:3001/health) y después [los servicios de la barbería](http://localhost:3001/api/v1/public/businesses/demo-barber/services). La primera respuesta confirma que la API está levantada; la segunda comprueba la lectura de datos. Para probar Doxa por WhatsApp, usá la [demo en línea](#demo-en-línea).
+**Comprobación rápida:** abrí [salud de la API](http://localhost:3001/health) y después [los servicios de la barbería](http://localhost:3001/api/v1/public/businesses/demo-barber/services). La primera respuesta confirma que la API está levantada; la segunda comprueba la lectura de datos. Para probar Doxa por WhatsApp, usá el [MVP en producción](#mvp-en-producción).
 
 <details>
 <summary><strong>Guía técnica · Web sin base de datos, cuentas locales y escenarios de prueba</strong></summary>
