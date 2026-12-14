@@ -328,7 +328,8 @@ export class ConversationalBookingChanges implements Facade {
           move.destination.serviceId,
           move.destination.resourceId,
         );
-        summary = `Voy a mover tu turno de ${current}, al ${destination.service} con ${destination.resource}, ${when(new Date(move.destination.startAt))}`;
+        const price = Number(move.destination.price).toLocaleString('es-AR');
+        summary = `Voy a mover tu turno de ${current}, al ${destination.service} con ${destination.resource}, ${when(new Date(move.destination.startAt))}, por $${price}`;
       }
 
       const lateAcceptance = late
@@ -541,6 +542,10 @@ export class ConversationalBookingChanges implements Facade {
     const { customer, requestId } = context;
     const { tenantId } = customer;
     const serviceId = action.slot.serviceId.toLowerCase();
+    // By WhatsApp a move keeps the service; changing it is cancel and book, or
+    // personnel. The CRM path still allows it.
+    if (serviceId !== target.serviceId)
+      return refusal(requestId, 'rule_violation', 'service_change_not_allowed');
     const startAt = new Date(action.slot.startAt);
     const isSame = (resourceId: string) =>
       serviceId === target.serviceId &&

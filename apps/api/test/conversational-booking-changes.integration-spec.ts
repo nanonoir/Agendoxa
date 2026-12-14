@@ -550,6 +550,43 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
     ]);
   });
 
+  it('keeps the service of a move and the origin intact until confirmed', async () => {
+    const ids = await seed();
+    const bookingId = await booking(ids);
+    const otherServiceId = randomUUID();
+    const { tenantId, resourceId } = ids;
+    await database.db.insert(services).values({
+      id: otherServiceId,
+      tenantId,
+      name: 'Color',
+      price: '20.00',
+      duration: 30,
+    });
+    await database.db
+      .insert(serviceResources)
+      .values({ tenantId, serviceId: otherServiceId, resourceId });
+    const action = move(ids, bookingId, slotAt(4));
+    const before = await snapshot(bookingId);
+
+    const other = await prepare(ids, {
+      ...action,
+      slot: { ...action.slot, serviceId: otherServiceId },
+    });
+    expect(other.result).toMatchObject({
+      kind: 'refused',
+      error: { reason: 'service_change_not_allowed' },
+    });
+
+    const { result } = await prepare(ids, action);
+    if (result.kind !== 'ok') throw new Error('Preparation refused');
+    // Origin, destination and price are all in what the customer is asked.
+    expect(result.value.summary).toMatch(
+      /Voy a mover tu turno de Corte con Ana, .+, al Corte con Ana, .+, por \$10$/,
+    );
+    await expect(snapshot(bookingId)).resolves.toEqual(before);
+    expect(await noticesOf(ids)).toEqual([]);
+  });
+
   it('keeps the original slot and announces nothing when the destination is taken', async () => {
     const ids = await seed();
     const bookingId = await booking(ids);

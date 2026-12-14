@@ -69,6 +69,7 @@ const SAFE_REFUSAL_REASONS = new Set<string>([
   'deposit_required',
   'late_change_requires_acceptance',
   'reschedule_limit_reached',
+  'service_change_not_allowed',
   'operation_id_conflict',
   'reconciliation_required',
   'action_not_available',

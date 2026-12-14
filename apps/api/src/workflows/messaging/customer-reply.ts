@@ -45,6 +45,8 @@ const REFUSALS: Record<string, string> = {
     'Algo cambió en ese turno y no hice la modificación. ¿Querés que lo revise de nuevo?',
   late_change_requires_acceptance:
     'Ese cambio está fuera de término y necesito que aceptes la condición que te mostré. No hice ningún cambio.',
+  service_change_not_allowed:
+    'Por este chat puedo cambiar el día y la hora, pero no el servicio, así que no hice ningún cambio. Si querés otro servicio, puedo cancelar ese turno y reservar uno nuevo, o pedirlo a una persona del equipo.',
   option_not_offered:
     'Esa opción no está entre las que te mostré. ¿Busco horarios de nuevo?',
   booking_not_selected: '¿Cuál de tus turnos es? Si querés, te los muestro.',
