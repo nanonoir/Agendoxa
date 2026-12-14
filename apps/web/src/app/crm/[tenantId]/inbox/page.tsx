@@ -21,7 +21,6 @@ import {
   listMessages,
   type InboxAccess,
 } from "@/lib/api/inbox";
-import { CrmSelect } from "../CrmSelect";
 import { changeConversationControl, sendReply } from "./inbox-actions";
 import {
   authorLabel,
@@ -32,7 +31,12 @@ import {
   deliveryState,
   escalationLabels,
 } from "./inbox-copy";
-import { ControlForm, InboxRefresh, ReplyForm } from "./inbox-forms";
+import {
+  ControlForm,
+  InboxRefresh,
+  ReplyForm,
+  TakeoverDuration,
+} from "./inbox-forms";
 import { InboxSkeleton } from "./inbox-skeleton";
 
 type Props = PageProps<"/crm/[tenantId]/inbox">;
@@ -341,22 +345,7 @@ function Thread({
           <div className="flex flex-wrap items-start gap-3">
             {!(kind === "crm" && control.handoffKind === "INDEFINITE") && (
               <ControlForm action={command("takeover")} label="Tomar control">
-                <div className="grid min-w-48 gap-1 text-sm">
-                  <span aria-hidden="true" className="font-medium">
-                    Duración
-                  </span>
-                  <CrmSelect
-                    label="Duración"
-                    name="minutes"
-                    defaultValue="0"
-                    options={[
-                      { value: "0", label: "Hasta que la devuelva" },
-                      { value: "15", label: "15 minutos" },
-                      { value: "30", label: "30 minutos" },
-                      { value: "60", label: "60 minutos" },
-                    ]}
-                  />
-                </div>
+                <TakeoverDuration />
               </ControlForm>
             )}
             {control.controlMode === "HUMAN" && (

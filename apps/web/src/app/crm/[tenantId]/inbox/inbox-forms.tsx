@@ -6,7 +6,12 @@ import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/ssr/ArrowClockwis
 import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/ssr/PaperPlaneRight";
 import { CrmAlert, FieldError, fieldProps } from "@/components/crm-alert";
 import { useFormValidation } from "@/components/use-form-validation";
+import { CrmSelect } from "../CrmSelect";
 import type { InboxAction, InboxResult } from "./inbox-actions";
+import {
+  serializeTakeoverMinutes,
+  takeoverDurationOptions,
+} from "./takeover-duration.mjs";
 
 const REFRESH_MS = 10_000;
 
@@ -107,6 +112,29 @@ export function ReplyForm({ action }: { action: InboxAction }) {
       </button>
       <Feedback result={result} />
     </form>
+  );
+}
+
+export function TakeoverDuration() {
+  const defaultValue = takeoverDurationOptions[0].value;
+  const [duration, setDuration] = useState(defaultValue);
+  return (
+    <div className="grid min-w-48 gap-1 text-sm">
+      <span aria-hidden="true" className="font-medium">
+        Duración
+      </span>
+      <CrmSelect
+        label="Duración"
+        defaultValue={defaultValue}
+        onValueChange={setDuration}
+        options={takeoverDurationOptions}
+      />
+      <input
+        type="hidden"
+        name="minutes"
+        value={serializeTakeoverMinutes(duration)}
+      />
+    </div>
   );
 }
 
