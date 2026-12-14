@@ -65,7 +65,7 @@ function money(amount: string): string {
 
 function sentence(text: string): string {
   const trimmed = text.trim();
-  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+  return /[.!?:]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
 /** Wording with the tenant timezone and authorized names of one reply. */
