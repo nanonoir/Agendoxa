@@ -8,6 +8,7 @@ import {
   isNull,
   lt,
   notInArray,
+  or,
 } from 'drizzle-orm';
 import { runTransaction, type DatabaseTransaction } from '../src/client.js';
 import type pg from 'pg';
@@ -283,7 +284,8 @@ export interface DemoPlan {
  * Days from six before to five after the business's today. Past bookings
  * carry their outcome; today's depend on whether they already ended; future
  * ones are confirmed or cancelled ahead of notice. The team training blocks
- * the afternoon two days ahead, so nothing is planned inside it.
+ * the afternoon two days ahead, so nothing is planned inside it; earlier
+ * editions' blocks and bookings are checked when inserting.
  */
 export function planDemo(
   now: Date,
@@ -397,7 +399,20 @@ export interface DemoTenantOptions {
 export interface DemoTenantResult {
   tenantId: string;
   anchorDate: string;
-  created: { bookings: number; skippedOccupied: number };
+  /**
+   * ACTIVE: the edition's training block is in effect. WITHDRAWN: it would
+   * have covered current bookings, so it was recorded already removed.
+   */
+  trainingBlock: 'ACTIVE' | 'WITHDRAWN';
+  created: {
+    bookings: number;
+    /** The resource already had a current booking at that time. */
+    skippedOccupied: number;
+    /** An active block of the base or the resource calendar covers it. */
+    skippedBlocked: number;
+    /** The service or the resource is deactivated. */
+    skippedInactive: number;
+  };
 }
 
 export async function provisionDemoTenant(
@@ -466,11 +481,16 @@ export async function provisionDemoTenant(
       ).map((row) => row.id),
     );
 
-    // An edition keeps the day of its first run, which its training block
-    // records: running it again on any later day plans the same bookings.
+    // An edition keeps the day of its first run. Its training exception
+    // records it (always on the anchor plus two days), whether the block is in
+    // effect or was withdrawn: running it again on any later day plans the
+    // same bookings.
     const exceptionId = id(`e${edition}:exception:training`);
     const [previous] = await tx
-      .select({ startAt: availabilityExceptions.startAt })
+      .select({
+        startAt: availabilityExceptions.startAt,
+        removedAt: availabilityExceptions.removedAt,
+      })
       .from(availabilityExceptions)
       .where(eq(availabilityExceptions.id, exceptionId));
     const plan = planDemo(
@@ -483,24 +503,67 @@ export async function provisionDemoTenant(
           -2,
         ),
     );
-    await tx
-      .insert(availabilityExceptions)
-      .values({
-        id: exceptionId,
+    let trainingBlock: DemoTenantResult['trainingBlock'] = previous?.removedAt
+      ? 'WITHDRAWN'
+      : 'ACTIVE';
+    if (!previous) {
+      // The base calendar's block closes every resource: never put it on a
+      // current booking. It is then kept only as a removed record, which the
+      // CRM and availability ignore, so the edition still remembers its day.
+      const covers = await occupied(
+        tx,
         tenantId,
-        calendarId,
-        kind: 'BLOCK',
-        startAt: plan.block.startAt,
-        endAt: plan.block.endAt,
-        reason: 'Capacitación del equipo',
-        createdByMembershipId: actor,
-        createdAt: new Date(now.getTime() - DAY_MS),
-        updatedAt: new Date(now.getTime() - DAY_MS),
-      })
-      .onConflictDoNothing();
+        null,
+        plan.block.startAt,
+        plan.block.endAt,
+      );
+      const recordedAt = new Date(now.getTime() - DAY_MS);
+      trainingBlock = covers ? 'WITHDRAWN' : 'ACTIVE';
+      await tx
+        .insert(availabilityExceptions)
+        .values({
+          id: exceptionId,
+          tenantId,
+          calendarId,
+          kind: 'BLOCK',
+          startAt: plan.block.startAt,
+          endAt: plan.block.endAt,
+          reason: 'Capacitación del equipo',
+          createdByMembershipId: actor,
+          createdAt: recordedAt,
+          updatedAt: recordedAt,
+          removedAt: covers ? recordedAt : null,
+          removedByMembershipId: covers ? actor : null,
+        })
+        .onConflictDoNothing();
+    }
 
+    // Only what the CRM could still book: an active service on an active
+    // resource, outside every block in effect and every current booking.
+    const activeServices = new Set(
+      (
+        await tx
+          .select({ id: services.id })
+          .from(services)
+          .where(
+            and(eq(services.tenantId, tenantId), eq(services.isActive, true)),
+          )
+      ).map((row) => row.id),
+    );
+    const activeResources = new Set(
+      (
+        await tx
+          .select({ id: resources.id })
+          .from(resources)
+          .where(
+            and(eq(resources.tenantId, tenantId), eq(resources.isActive, true)),
+          )
+      ).map((row) => row.id),
+    );
     let created = 0;
     let skippedOccupied = 0;
+    let skippedBlocked = 0;
+    let skippedInactive = 0;
     for (const booking of plan.bookings) {
       const bookingId = id(booking.key);
       const customerId = id(booking.customer.key);
@@ -510,7 +573,18 @@ export async function provisionDemoTenant(
         .from(bookings)
         .where(eq(bookings.id, bookingId));
       if (existing) continue;
+      const serviceId = id(`service:${booking.service.key}`);
       const resourceId = id(`resource:${booking.resource}`);
+      if (!activeServices.has(serviceId) || !activeResources.has(resourceId)) {
+        skippedInactive++;
+        continue;
+      }
+      if (
+        await blocked(tx, tenantId, resourceId, booking.startAt, booking.endAt)
+      ) {
+        skippedBlocked++;
+        continue;
+      }
       if (
         await occupied(tx, tenantId, resourceId, booking.startAt, booking.endAt)
       ) {
@@ -521,7 +595,7 @@ export async function provisionDemoTenant(
         tenantId,
         bookingId,
         customerId,
-        serviceId: id(`service:${booking.service.key}`),
+        serviceId,
         resourceId,
         actor,
         booking,
@@ -535,7 +609,13 @@ export async function provisionDemoTenant(
     return {
       tenantId,
       anchorDate: plan.anchorDate,
-      created: { bookings: created, skippedOccupied },
+      trainingBlock,
+      created: {
+        bookings: created,
+        skippedOccupied,
+        skippedBlocked,
+        skippedInactive,
+      },
     };
   });
 }
@@ -770,11 +850,14 @@ async function insertPolicy(
   return { notice: policy.notice ?? 600 };
 }
 
-/** Any claim of the resource that still means a real visit or occupancy. */
+/**
+ * Any claim that still means a real visit or occupancy, on the resource or,
+ * without one, on any resource of the tenant.
+ */
 async function occupied(
   tx: DatabaseTransaction,
   tenantId: string,
-  resourceId: string,
+  resourceId: string | null,
   startAt: Date,
   endAt: Date,
 ) {
@@ -791,10 +874,49 @@ async function occupied(
     .where(
       and(
         eq(slotClaims.tenantId, tenantId),
-        eq(slotClaims.resourceId, resourceId),
+        resourceId ? eq(slotClaims.resourceId, resourceId) : undefined,
         lt(slotClaims.startAt, endAt),
         gt(slotClaims.endAt, startAt),
         notInArray(bookings.status, ['CANCELLED', 'EXPIRED']),
+      ),
+    );
+  return row!.total > 0;
+}
+
+/**
+ * An active BLOCK (not removed) of the base calendar, which applies to every
+ * resource, or of the resource's own calendar, as availability reads them:
+ * the demo's training and any block the team adds.
+ */
+async function blocked(
+  tx: DatabaseTransaction,
+  tenantId: string,
+  resourceId: string,
+  startAt: Date,
+  endAt: Date,
+) {
+  const [row] = await tx
+    .select({ total: count() })
+    .from(availabilityExceptions)
+    .innerJoin(
+      availabilityCalendars,
+      and(
+        eq(availabilityCalendars.tenantId, availabilityExceptions.tenantId),
+        eq(availabilityCalendars.id, availabilityExceptions.calendarId),
+      ),
+    )
+    .where(
+      and(
+        eq(availabilityExceptions.tenantId, tenantId),
+        eq(availabilityExceptions.kind, 'BLOCK'),
+        isNull(availabilityExceptions.removedAt),
+        isNull(availabilityCalendars.archivedAt),
+        or(
+          eq(availabilityCalendars.scope, 'TENANT'),
+          eq(availabilityCalendars.resourceId, resourceId),
+        ),
+        lt(availabilityExceptions.startAt, endAt),
+        gt(availabilityExceptions.endAt, startAt),
       ),
     );
   return row!.total > 0;

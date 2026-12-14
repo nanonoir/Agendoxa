@@ -27,6 +27,8 @@ let pool: pg.Pool;
 
 // A Wednesday 10:00 in Buenos Aires: past, today and future days all apply.
 const now = new Date('2026-12-16T13:00:00Z');
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const demo = { id: randomUUID(), slug: 'barberia-demo' };
 const other = { id: randomUUID(), slug: 'otro-negocio' };
 
@@ -79,6 +81,46 @@ const one = async <T extends pg.QueryResultRow>(
   text: string,
   values: unknown[] = [],
 ) => (await pool.query<T>(text, values)).rows;
+
+// Active blocks of the base calendar (they close every resource) or of a
+// resource's own calendar, and the bookings that still mean a visit.
+const ACTIVE_BLOCKS = `
+  SELECT x.id, x.start_at, x.end_at, cal.scope, cal.resource_id
+  FROM availability_exceptions x
+  JOIN availability_calendars cal
+    ON cal.tenant_id = x.tenant_id AND cal.id = x.calendar_id
+  WHERE x.tenant_id = $1 AND x.kind = 'BLOCK' AND x.removed_at IS NULL
+    AND cal.archived_at IS NULL`;
+const CURRENT_BOOKINGS = `
+  SELECT b.id, c.resource_id, c.start_at, c.end_at
+  FROM bookings b
+  JOIN slot_claims c
+    ON c.tenant_id = b.tenant_id AND c.booking_id = b.id AND c.kind = 'BOOKING'
+  WHERE b.tenant_id = $1 AND b.status NOT IN ('CANCELLED', 'EXPIRED')`;
+const TOUCHES = `(bl.scope = 'TENANT' OR bl.resource_id = bk.resource_id)
+  AND tstzrange(bl.start_at, bl.end_at) && tstzrange(bk.start_at, bk.end_at)`;
+
+/** Checked from both sides: no booking inside a block, no block on a booking. */
+async function blockConflicts(tenantId: string) {
+  const bookingsInBlocks = await one(
+    `SELECT bk.id FROM (${CURRENT_BOOKINGS}) bk
+     WHERE EXISTS (SELECT 1 FROM (${ACTIVE_BLOCKS}) bl WHERE ${TOUCHES})`,
+    [tenantId],
+  );
+  const blocksOnBookings = await one(
+    `SELECT bl.id FROM (${ACTIVE_BLOCKS}) bl
+     WHERE EXISTS (SELECT 1 FROM (${CURRENT_BOOKINGS}) bk WHERE ${TOUCHES})`,
+    [tenantId],
+  );
+  return { bookingsInBlocks, blocksOnBookings };
+}
+const NO_CONFLICTS = { bookingsInBlocks: [], blocksOnBookings: [] };
+
+async function freshTenant(slug: string) {
+  const tenant = { id: randomUUID(), slug };
+  await bootstrap(tenant);
+  return tenant;
+}
 
 beforeAll(async () => {
   await admin.query(`CREATE DATABASE "${databaseName}"`);
@@ -237,8 +279,14 @@ describe('demo tenant provisioning', () => {
       slug: demo.slug,
       now: new Date(now.getTime() + 3 * 86_400_000),
     });
-    expect(again.created).toEqual({ bookings: 0, skippedOccupied: 0 });
-    expect(later.created).toEqual({ bookings: 0, skippedOccupied: 0 });
+    const nothing = {
+      bookings: 0,
+      skippedOccupied: 0,
+      skippedBlocked: 0,
+      skippedInactive: 0,
+    };
+    expect(again.created).toEqual(nothing);
+    expect(later.created).toEqual(nothing);
     expect(await tableCounts()).toEqual(before);
     const [afterRows] = await one<{ digest: string }>(
       `SELECT md5(string_agg(b::text, ',' ORDER BY b.id)) AS digest FROM bookings b`,
@@ -263,6 +311,123 @@ describe('demo tenant provisioning', () => {
       [demo.id],
     );
     expect(overlaps).toEqual([]);
+    expect(await blockConflicts(demo.id)).toEqual(NO_CONFLICTS);
+  });
+
+  // Edition 1 runs on day D and blocks D+2 from 16:00 to 20:00 (local).
+  // Its own block lands on edition 1 bookings one or three days later, so it
+  // is only recorded as removed; two days later it falls on a free Sunday noon.
+  it.each([
+    ['one day later', DAY, 'WITHDRAWN'],
+    [
+      'two days later, while its block is in effect',
+      2 * DAY + 7 * HOUR,
+      'ACTIVE',
+    ],
+    ['three days later', 3 * DAY, 'WITHDRAWN'],
+  ] as const)(
+    'a new edition run %s keeps bookings and blocks apart',
+    async (label, delay, trainingBlock) => {
+      const tenant = await freshTenant(`sucesiva-${delay / HOUR}`);
+      await provisionDemoTenant(pool, { slug: tenant.slug, now });
+      expect(await blockConflicts(tenant.id)).toEqual(NO_CONFLICTS);
+      const later = new Date(now.getTime() + delay);
+      const second = await provisionDemoTenant(pool, {
+        slug: tenant.slug,
+        edition: '2',
+        now: later,
+      });
+      expect(second.created.bookings, label).toBeGreaterThan(0);
+      expect(second.trainingBlock).toBe(trainingBlock);
+      expect(await blockConflicts(tenant.id)).toEqual(NO_CONFLICTS);
+
+      // Running edition 2 again, that day or later, adds nothing.
+      const before = await tableCounts();
+      for (const extra of [0, 2 * DAY]) {
+        const again = await provisionDemoTenant(pool, {
+          slug: tenant.slug,
+          edition: '2',
+          now: new Date(later.getTime() + extra),
+        });
+        expect(again.created.bookings).toBe(0);
+        expect(again.anchorDate).toBe(second.anchorDate);
+        expect(again.trainingBlock).toBe(trainingBlock);
+      }
+      expect(await tableCounts()).toEqual(before);
+    },
+  );
+
+  it('a new edition respects blocks the team added', async () => {
+    const tenant = await freshTenant('bloqueos-equipo');
+    await provisionDemoTenant(pool, { slug: tenant.slug, now });
+    const [diego] = await one<{ id: string; membership: string }>(
+      `SELECT cal.id, (SELECT m.id FROM tenant_memberships m
+                       WHERE m.tenant_id = cal.tenant_id LIMIT 1) AS membership
+       FROM availability_calendars cal JOIN resources r ON r.id = cal.resource_id
+       WHERE cal.tenant_id = $1 AND r.name LIKE 'Diego%'`,
+      [tenant.id],
+    );
+    const [base] = await one<{ id: string }>(
+      `SELECT id FROM availability_calendars WHERE tenant_id = $1 AND scope = 'TENANT'`,
+      [tenant.id],
+    );
+    // Diego is away for days; the whole business closes one morning.
+    await pool.query(
+      `INSERT INTO availability_exceptions
+         (tenant_id, calendar_id, kind, start_at, end_at, reason, created_by_membership_id)
+       VALUES ($1, $2, 'BLOCK', $4, $5, 'Licencia', $6),
+              ($1, $3, 'BLOCK', $7, $8, 'Corte de luz', $6)`,
+      [
+        tenant.id,
+        diego!.id,
+        base!.id,
+        new Date(now.getTime() + DAY),
+        new Date(now.getTime() + 5 * DAY),
+        diego!.membership,
+        new Date(now.getTime() + 2 * DAY - 3 * HOUR),
+        new Date(now.getTime() + 2 * DAY + 3 * HOUR),
+      ],
+    );
+    // The team's blocks fall on edition 1 bookings on purpose (the CRM lets
+    // a block coexist with them); edition 2 must not add any.
+    const teamConflicts = await blockConflicts(tenant.id);
+    expect(teamConflicts.bookingsInBlocks.length).toBeGreaterThan(0);
+    const second = await provisionDemoTenant(pool, {
+      slug: tenant.slug,
+      edition: '2',
+      now: new Date(now.getTime() + DAY),
+    });
+    expect(second.created.bookings).toBeGreaterThan(0);
+    expect(second.created.skippedBlocked).toBeGreaterThan(0);
+    expect(await blockConflicts(tenant.id)).toEqual(teamConflicts);
+  });
+
+  it('a new edition skips deactivated services and resources', async () => {
+    const tenant = await freshTenant('catalogo-inactivo');
+    await provisionDemoTenant(pool, { slug: tenant.slug, now });
+    await pool.query(
+      `UPDATE services SET is_active = false WHERE tenant_id = $1 AND name LIKE 'Corte y barba%'`,
+      [tenant.id],
+    );
+    await pool.query(
+      `UPDATE resources SET is_active = false WHERE tenant_id = $1 AND name LIKE 'Lucía%'`,
+      [tenant.id],
+    );
+    const inactive = `
+      SELECT count(*) AS total FROM bookings b
+      JOIN slot_claims c ON c.tenant_id = b.tenant_id AND c.booking_id = b.id
+      JOIN services s ON s.id = b.service_id JOIN resources r ON r.id = c.resource_id
+      WHERE b.tenant_id = $1 AND (NOT s.is_active OR NOT r.is_active)`;
+    const [before] = await one<{ total: string }>(inactive, [tenant.id]);
+    expect(Number(before!.total)).toBeGreaterThan(0);
+    const second = await provisionDemoTenant(pool, {
+      slug: tenant.slug,
+      edition: '2',
+      now: new Date(now.getTime() + DAY),
+    });
+    expect(second.created.bookings).toBeGreaterThan(0);
+    expect(second.created.skippedInactive).toBeGreaterThan(0);
+    expect(await one(inactive, [tenant.id])).toEqual([before]);
   });
 
   it('refuses a tenant whose policy requires a deposit', async () => {

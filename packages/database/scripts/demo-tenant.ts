@@ -25,7 +25,10 @@ try {
   console.log(
     `Demo data for "${slug}" (edition ${edition}, today ${result.anchorDate} in the business timezone): ` +
       `${result.created.bookings} new bookings, ` +
-      `${result.created.skippedOccupied} skipped on occupied slots. ` +
+      `${result.created.skippedOccupied} skipped on occupied slots, ` +
+      `${result.created.skippedBlocked} inside active blocks, ` +
+      `${result.created.skippedInactive} on deactivated services or resources; ` +
+      `training block ${result.trainingBlock === 'ACTIVE' ? 'in effect' : 'withdrawn (it would cover current bookings)'}. ` +
       'No credentials, holds, messages or jobs were created.',
   );
 } catch (error) {

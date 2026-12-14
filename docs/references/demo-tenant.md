@@ -31,7 +31,7 @@ DEMO_TENANT_SLUG=barberia-demo DEMO_SEED_CONFIRM=barberia-demo pnpm db:demo-tena
 | `DEMO_SEED_CONFIRM` | Sí | Debe repetir exactamente el slug; sin eso no se conecta. |
 | `DEMO_SEED_EDITION` | No (`1`) | Lote de reservas; ver [actualización](#actualización). |
 
-La salida informa solo el slug, la edición, la fecha de referencia y cuántas reservas creó u omitió.
+La salida informa solo el slug, la edición, la fecha de referencia, cuántas reservas creó, cuántas omitió y por qué (horario ocupado, bloqueo vigente o servicio o recurso desactivado), y si el bloqueo de capacitación de esa edición quedó vigente o retirado.
 
 ## Qué crea
 
@@ -44,7 +44,7 @@ Todo con `tenant_id` del negocio de demo, salvo los dos usuarios de ejemplo, que
 | Servicios | Corte clásico (30 min), Corte y barba (45), Perfilado de barba (30), Corte infantil (30) y Color y corte (90), con precio. |
 | Compatibilidad | Martín hace todo; Lucía no hace barba; Diego no hace color ni corte infantil. |
 | Horarios | Calendario base: lunes a viernes 9–13 y 14–20; sábado 9–14; domingo 10–14. Diego tiene su calendario: martes a viernes 10–14 y 15–19, sábado 10–14. |
-| Excepción | Bloqueo “Capacitación del equipo” la tarde de dentro de dos días. |
+| Excepción | Bloqueo “Capacitación del equipo” la tarde de dentro de dos días, en el calendario base. Si ese rango ya tiene reservas vigentes, queda registrado como retirado (ver [actualización](#actualización)). |
 | Política | Negocio sin seña, aviso de cancelación de 120 minutos, anticipación mínima de 30 minutos, sin recordatorios ni tope de reservas futuras. La asignación queda en el valor por defecto del negocio (`PREFERENCE_ORDER`, CAT-03). |
 | Personal | Sofía Ruiz (rol Recepción: agenda, crear, cancelar, reprogramar, registrar resultado y clientes) y Martín Paz (rol Barbero: agenda y registrar resultado). Sin credencial: no pueden iniciar sesión. |
 | Clientes | 24 con teléfono del rango ficticio reservado +1 202 555 0100–0123. Preferencia de recordatorio sin definir. |
@@ -72,7 +72,7 @@ PostgreSQL vuelve a comprobar en la misma transacción la exclusión de ocupaci�
 
 ### Ejecutarlo otra vez
 
-Las fechas se calculan en la zona horaria del negocio respecto de la primera ejecución de cada edición, que queda registrada en su bloqueo de capacitación. Correrlo de nuevo, el mismo día o cualquier otro, recalcula el mismo plan y no crea ni modifica nada: ni clientes ni reservas. La prueba de integración lo verifica comparando la cantidad de filas de todas las tablas y el contenido de las reservas.
+Las fechas se calculan en la zona horaria del negocio respecto de la primera ejecución de cada edición. Esa fecha de referencia queda en la excepción de capacitación de la edición (id determinista `e<edición>:exception:training`), que siempre empieza dos días después: la fecha local de su inicio menos dos días es la referencia. La fila existe aunque el bloqueo no se haya aplicado, porque entonces se guarda ya retirada (`removed_at` y `removed_by_membership_id` de Recepción, en la misma inserción); la API ignora las excepciones retiradas tanto en los listados del CRM como en la disponibilidad, así que solo sirve de registro. Correrlo de nuevo, el mismo día o cualquier otro, recalcula el mismo plan y no crea ni modifica nada: ni clientes ni reservas. La prueba de integración lo verifica comparando la cantidad de filas de todas las tablas y el contenido de las reservas.
 
 Por eso los datos envejecen. Una semana después, el “hoy” de la demo queda vacío y las reservas confirmadas de entonces aparecen pendientes de cerrar.
 
@@ -84,7 +84,15 @@ Para poblar de nuevo los días alrededor de hoy, ejecutá una edición nueva:
 DEMO_TENANT_SLUG=barberia-demo DEMO_SEED_CONFIRM=barberia-demo DEMO_SEED_EDITION=2 pnpm db:demo-tenant
 ```
 
-Agrega un lote nuevo de reservas y su bloqueo, con fechas relativas al día de esa ejecución. Omite cualquier horario donde el profesional ya tenga una reserva que no esté cancelada o vencida, incluidas las que creó el evaluador, y lo informa como “skipped”. El catálogo, los horarios, el personal y los clientes no cambian.
+Agrega un lote nuevo de reservas y su bloqueo, con fechas relativas al día de esa ejecución. El catálogo, los horarios, el personal y los clientes no cambian. Respeta lo que ya hay en el negocio, de ediciones anteriores o del evaluador:
+
+- **Bloqueo de la edición.** Se aplica solo si ninguna reserva vigente (que no esté cancelada ni vencida) cae en su rango, en cualquier recurso, porque un bloqueo del calendario base cierra a todos. Si alguna cae, no se aplica: se guarda retirado, solo como registro de la fecha de referencia, y la salida lo informa como `withdrawn`.
+- **Reservas omitidas.** Cada reserva del plan se omite y se cuenta si:
+  - el servicio o el recurso está desactivado (`is_active = false`);
+  - cae en un bloqueo vigente (`BLOCK` sin `removed_at`) del calendario base o del calendario propio de su recurso, incluidos los de ediciones anteriores y los que agregue el equipo;
+  - el recurso ya tiene una reserva vigente en ese horario.
+
+Correr otra vez la misma edición no crea nada: las reservas ya creadas se saltean por su id, y las omitidas se vuelven a evaluar contra el mismo estado. Solo se crearían si después se libera su horario o se reactiva su catálogo, y siempre dentro del mismo plan.
 
 ### Limpieza
 
@@ -108,7 +116,7 @@ La verificación local confirmó `0` HOLDs, operaciones, avisos, despachos y con
 3. Ejecutar el comando dos veces y contar las filas de cada tabla, en total y por negocio. La segunda ejecución informa `0 new bookings` y todas las cantidades coinciden.
 4. Levantar la API (`IDENTITY_HTTP_ENABLED=true`) y la web sin mocks contra esa base. Con el Admin del negocio, recorrer Inicio, Agenda, Reservas, Clientes y Configuración, y crear un turno en un hueco libre. El turno nuevo aparece en la agenda y en el historial del cliente.
 5. Con el Admin del otro negocio, `/crm/<id del demo>` no muestra datos y la API responde `404` a reservas, clientes y una reserva del demo, también pedida bajo su propio negocio.
-6. `pnpm --filter @agendoxa/database test:integration` cubre la idempotencia, el aislamiento, las invariantes, las negativas y una edición nueva.
+6. `pnpm --filter @agendoxa/database test:integration` cubre la idempotencia, el aislamiento, las invariantes y las negativas. También cubre ediciones nuevas uno, dos y tres días después de la primera (la de dos días corre mientras el bloqueo de la primera está vigente) y bloqueos agregados por el equipo, y comprueba en los dos sentidos que ninguna reserva vigente queda en un bloqueo vigente ni al revés. Además verifica que no se reserven servicios ni recursos desactivados.
 
 ## Producción (propuesta para aprobar)
 
