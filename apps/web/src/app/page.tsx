@@ -352,8 +352,19 @@ export default async function Home() {
                   <p>{copy}</p>
                   {number === "01" && (
                     <figure className={styles.preview}>
+                      {/* One capture per theme; CSS shows the one matching
+                          the landing theme. */}
                       <Image
-                        src="/landing/crm-agenda.webp"
+                        className={styles.shotLight}
+                        src="/landing/crm-agenda-light.webp"
+                        alt="Agenda del CRM con turnos de ejemplo distribuidos por profesional"
+                        width={1600}
+                        height={1375}
+                        sizes="(max-width: 700px) 90vw, 45vw"
+                      />
+                      <Image
+                        className={styles.shotDark}
+                        src="/landing/crm-agenda-dark.webp"
                         alt="Agenda del CRM con turnos de ejemplo distribuidos por profesional"
                         width={1600}
                         height={1375}

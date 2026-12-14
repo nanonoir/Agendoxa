@@ -545,6 +545,13 @@ html:has(.menu[open]) {
   --halo-blue: #3d6bff33;
   --floor: #e8b04a40;
 }
+.shotDark,
+[data-landing-theme="dark"] .shotLight {
+  display: none;
+}
+[data-landing-theme="dark"] .shotDark {
+  display: block;
+}
 [data-landing-theme="dark"] .logoLight {
   display: none;
 }
@@ -557,8 +564,12 @@ html:has(.menu[open]) {
     --halo-blue: #3d6bff33;
     --floor: #e8b04a40;
   }
+  [data-landing-theme="system"] .shotLight,
   [data-landing-theme="system"] .logoLight {
     display: none;
+  }
+  [data-landing-theme="system"] .shotDark {
+    display: block;
   }
   [data-landing-theme="system"] .logoDark {
     display: block;
