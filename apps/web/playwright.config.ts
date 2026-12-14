@@ -90,6 +90,7 @@ export default defineConfig({
         OPE_01_MOCK_AGENDA: "1",
         OPE_02_MOCK_BOOKINGS: "1",
         OPE_04_MOCK_CUSTOMERS: "1",
+        CFG_06_MOCK_WHATSAPP: "1",
         ACC_01_MOCK_SESSION: "1",
         NEXT_TELEMETRY_DISABLED: "1",
       },
