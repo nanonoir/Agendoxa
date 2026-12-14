@@ -1,5 +1,3 @@
-"use client";
-
 import Image from "next/image";
 import Link from "next/link";
 import { useSelectedLayoutSegment } from "next/navigation";
@@ -34,6 +32,7 @@ export function CrmNav({
   showInbox,
   showSettings = true,
   session,
+  onToggleTheme,
 }: {
   base: string;
   showAgenda?: boolean;
@@ -43,6 +42,7 @@ export function CrmNav({
   showInbox?: boolean;
   showSettings?: boolean;
   session?: CrmNavSession;
+  onToggleTheme: () => void;
 }) {
   const segment = useSelectedLayoutSegment();
   const sections = [
@@ -127,7 +127,7 @@ export function CrmNav({
           <nav aria-label="Secciones del CRM" className="hidden lg:block">
             <ul className="flex items-center gap-1">{links(false)}</ul>
           </nav>
-          <ThemeToggle />
+          <ThemeToggle onClick={onToggleTheme} />
           {session && <AccountMenu session={session} />}
         </div>
       </header>
@@ -143,22 +143,12 @@ export function CrmNav({
   );
 }
 
-function ThemeToggle() {
+function ThemeToggle({ onClick }: { onClick: () => void }) {
   return (
     <button
       type="button"
       className="crm-button ml-auto shrink-0"
-      onClick={(event) => {
-        const root =
-          event.currentTarget.closest<HTMLElement>("[data-crm-theme]");
-        if (!root) return;
-        const dark =
-          root.dataset.crmTheme === "dark" ||
-          (root.dataset.crmTheme === "system" &&
-            window.matchMedia("(prefers-color-scheme: dark)").matches);
-        root.dataset.crmTheme = dark ? "light" : "dark";
-        document.cookie = `crm-theme=${root.dataset.crmTheme}; Path=/crm; Max-Age=31536000; SameSite=Lax`;
-      }}
+      onClick={onClick}
     >
       <span className="dark:hidden">
         <MoonIcon size={20} aria-hidden />
