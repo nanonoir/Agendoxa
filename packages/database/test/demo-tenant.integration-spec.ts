@@ -667,7 +667,8 @@ describe('demo provisioning with isolated accounts', () => {
       /already has other members/,
     ],
     ['non-delegable permission', /non-delegable permission/],
-    ['incomplete non-seeded role', /expected permission set/],
+    ['incomplete role with other members', /already has other members/],
+    ['incomplete Staff role', /expected permission set/],
   ] as const)(
     'refuses %s and leaves every row unchanged',
     async (scenario, error) => {
@@ -675,7 +676,7 @@ describe('demo provisioning with isolated accounts', () => {
       const userId = randomUUID();
       const roleId = [
         'role with other members',
-        'incomplete non-seeded role',
+        'incomplete role with other members',
       ].includes(scenario)
         ? randomUUID()
         : demoId(tenant.id, 'role:evaluador');
@@ -736,8 +737,15 @@ describe('demo provisioning with isolated accounts', () => {
             [tenant.id, userId],
           );
           break;
+        case 'incomplete Staff role':
+          await pool.query(
+            `INSERT INTO roles (tenant_id, name) VALUES ($1, 'Staff')`,
+            [tenant.id],
+          );
+          break;
         case 'role with other members':
         case 'seeded role with other members and missing permissions':
+        case 'incomplete role with other members':
           if (scenario === 'role with other members')
             await pool.query(
               `INSERT INTO role_permissions (tenant_id, role_id, permission_id)
@@ -944,6 +952,50 @@ describe('demo provisioning with isolated accounts', () => {
       provisionDemoTenant(pool, { slug: tenant.slug, now }),
     ).rejects.toThrow(/already has other members/);
     expect(await snapshotTables()).toEqual(before);
+  });
+
+  it('completes an existing Evaluador role nobody else uses', async () => {
+    const tenant = await freshTenant('completa-rol');
+    const legacy = await legacyEvaluator(tenant.id);
+    await pool.query(
+      `DELETE FROM role_permissions WHERE role_id = $1 AND permission_id IN
+         (SELECT id FROM permissions WHERE key LIKE 'messaging.%')`,
+      [legacy.roleId],
+    );
+    const keys = async (where: string, values: unknown[] = []) =>
+      (
+        await one<{ key: string }>(
+          `SELECT p.key FROM permissions p WHERE ${where} ORDER BY p.key`,
+          values,
+        )
+      ).map(({ key }) => key);
+    const delegable = await keys('p.is_delegable');
+    const missing = delegable.filter((key) => key.startsWith('messaging.'));
+    expect(missing.length).toBeGreaterThan(0);
+
+    const before = await snapshotTables();
+    const planned = await provisionDemoTenant(pool, {
+      slug: tenant.slug,
+      now,
+      dryRun: true,
+    });
+    expect(planned.evaluatorPermissionsAdded).toEqual(missing);
+    expect(await snapshotTables()).toEqual(before);
+
+    const result = await provisionDemoTenant(pool, { slug: tenant.slug, now });
+    expect(result.evaluatorPermissionsAdded).toEqual(missing);
+    expect(formatDemoTenantSummary(tenant.slug, '1', result)).toContain(
+      `added to the existing Evaluador role: ${missing.join(', ')}.`,
+    );
+    expect(
+      await keys(
+        'p.id IN (SELECT permission_id FROM role_permissions WHERE role_id = $1)',
+        [legacy.roleId],
+      ),
+    ).toEqual(delegable);
+
+    const again = await provisionDemoTenant(pool, { slug: tenant.slug, now });
+    expect(again.evaluatorPermissionsAdded).toEqual([]);
   });
 
   const weeklyRows = Object.entries(TENANT_HOURS).flatMap(
@@ -1196,6 +1248,7 @@ describe('demo tenant command', () => {
           retired: ['evaluador@onflowlabs.com'],
           protected: [],
         },
+        evaluatorPermissionsAdded: [],
         trainingBlock: 'WITHDRAWN',
         created: {
           bookings: 0,
@@ -1211,6 +1264,7 @@ describe('demo tenant command', () => {
         'training block withdrawn (it would cover current bookings). ' +
         'Base hours replaced; deposit policy unchanged. ' +
         'Legacy evaluator memberships deactivated: evaluador@onflowlabs.com; left as Admin or protected: none. ' +
+        'Permissions added to the existing Evaluador role: none. ' +
         'Accounts: staff credential kept (already had one), evaluador credential aligned. ' +
         'No holds, messages or jobs were created.',
     );

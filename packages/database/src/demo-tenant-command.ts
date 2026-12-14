@@ -83,6 +83,7 @@ export function formatDemoTenantSummary(
     `training block ${result.trainingBlock === 'ACTIVE' ? 'in effect' : 'withdrawn (it would cover current bookings)'}. ` +
     `Base hours ${config.hours.toLowerCase()}; deposit policy ${config.deposit.toLowerCase()}. ` +
     `Legacy evaluator memberships deactivated: ${list(legacyEvaluators.retired)}; left as Admin or protected: ${list(legacyEvaluators.protected)}. ` +
+    `Permissions added to the existing Evaluador role: ${list(result.evaluatorPermissionsAdded)}. ` +
     `Accounts: staff credential ${describe(result.credentials.staff)}, evaluador credential ${describe(result.credentials.evaluador)}. ` +
     'No holds, messages or jobs were created.'
   );

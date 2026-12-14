@@ -482,6 +482,8 @@ export interface DemoTenantResult {
   config: DemoConfigOutcome;
   /** Legacy evaluator emails: deactivated in this run, or left as protected. */
   legacyEvaluators: { retired: string[]; protected: string[] };
+  /** Delegable permission keys added to an already existing Evaluador role. */
+  evaluatorPermissionsAdded: string[];
   /**
    * ACTIVE: the edition's training block is in effect. WITHDRAWN: it would
    * have covered current bookings, so it was recorded already removed.
@@ -548,15 +550,16 @@ export async function provisionDemoTenant(
 
     // Before the accounts: their role check ignores the members retired here.
     const legacy = await retireLegacyEvaluators(tx, tenantId, now);
-    const { membershipIds, credentials } = await insertAccounts(
-      tx,
-      tenantId,
-      id,
-      hashes,
-      passwords,
-      legacy.retiredUserIds,
-      now,
-    );
+    const { membershipIds, credentials, evaluatorPermissionsAdded } =
+      await insertAccounts(
+        tx,
+        tenantId,
+        id,
+        hashes,
+        passwords,
+        legacy.retiredUserIds,
+        now,
+      );
     // The bookings are authored by the Staff membership.
     const actor = membershipIds.staff;
     await insertCatalog(tx, tenantId, id);
@@ -729,6 +732,7 @@ export async function provisionDemoTenant(
         retired: legacy.retired,
         protected: legacy.protected,
       },
+      evaluatorPermissionsAdded,
       trainingBlock,
       created: {
         bookings: created,
@@ -814,8 +818,9 @@ async function retireLegacyEvaluators(
 
 /**
  * Staff and Evaluador. Validate the global user, membership and role before
- * setting a credential or using a membership. Only roles owned by the seed
- * can get missing permissions, and only when no other user has that role.
+ * setting a credential or using a membership. A role gets missing permissions
+ * only when no other user has it: the seeded roles, and an existing Evaluador
+ * role, which takes the missing delegable ones.
  */
 async function insertAccounts(
   tx: DatabaseTransaction,
@@ -835,6 +840,7 @@ async function insertAccounts(
     .from(permissions);
   const membershipIds = {} as Record<AccountKey, string>;
   const credentials = {} as Record<AccountKey, CredentialOutcome>;
+  let evaluatorPermissionsAdded: string[] = [];
   for (const account of ACCOUNTS) {
     const wanted =
       account.permissions === 'DELEGABLE'
@@ -972,7 +978,10 @@ async function insertAccounts(
     }
     if (
       [...assigned].some((permissionId) => !wantedIds.has(permissionId)) ||
-      (roleId !== seededRoleId && missing.length > 0)
+      // Completing it broadens nobody else's access: the members check above.
+      (account.permissions !== 'DELEGABLE' &&
+        roleId !== seededRoleId &&
+        missing.length > 0)
     )
       throw new DemoTenantError(
         `The role "${account.role}" does not have the expected permission set.`,
@@ -1017,6 +1026,8 @@ async function insertAccounts(
           permissionId,
         })),
       );
+    if (account.permissions === 'DELEGABLE' && existingRole)
+      evaluatorPermissionsAdded = missing.map(({ key }) => key).sort();
 
     const membershipId = membership?.id ?? id(`membership:${account.key}`);
     if (!membership)
@@ -1025,7 +1036,7 @@ async function insertAccounts(
         .values({ id: membershipId, tenantId, userId, roleId });
     membershipIds[account.key] = membershipId;
   }
-  return { membershipIds, credentials };
+  return { membershipIds, credentials, evaluatorPermissionsAdded };
 }
 
 async function insertCatalog(

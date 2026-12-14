@@ -58,6 +58,7 @@ Elecciones de implementación:
 - D-C: dominio correcto `devlights`.
 - D-E: sin pasos manuales. El script desactiva en el negocio provisionado solo la membresía de `evaluador@onflowlabs.com` (nunca Admin o protegida, ni otros negocios, sin borrar); alinea siempre la credencial del evaluador con `DEMO_EVALUATOR_PASSWORD` tras pasar las guardas (reemplaza la regla de no pisarla solo para el evaluador); con `DEMO_ADOPT_CONFIG=true` reemplaza horarios base y quita la seña; `DEMO_SEED_DRY_RUN=true` no escribe; el lanzador verifica el ingreso.
   - Ajuste derivado: la guarda «el rol no tiene otros miembros» no cuenta las membresías de evaluadores anteriores que quedan desactivadas. Las demás guardas no cambian.
+  - Ampliación (sin pasos manuales): si al rol «Evaluador» existente le faltan permisos delegables, el script los agrega y los informa, solo si no lo usa nadie más que el evaluador. Se sigue rechazando con permisos no delegables, rol protegido, de sistema o inactivo, u otros miembros (incluidos los desactivados que no sean evaluadores anteriores, porque recuperarían un rol ampliado).
 
 ## Validación
 
@@ -80,7 +81,7 @@ Validación de D-E (2026-12-14):
 - `pnpm --filter @agendoxa/database lint`, `typecheck` y `build`; `pnpm db:check`: correctos.
 - Integración PostgreSQL de `demo-tenant` y `evaluation-profile`: 39/39. La verificación del ingreso se prueba con un `fetch` simulado.
 - `bash -n` de `demo-tenant.sh` y `git diff --check`: correctos. Una copia del lanzador con `docker`, `id`, `install` y el backup simulados recorrió éxito, ensayo rechazado, verificación fallida, release anterior y solo ensayo.
-- Riesgo abierto: un rol «Evaluador» ya creado se reutiliza solo con exactamente los permisos delegables; si el de producción tiene menos, el ensayo lo rechazará.
+- Ampliación del rol «Evaluador» incompleto: database `lint`, `typecheck` y `build`, `pnpm db:check`, las dos specs de integración (41/41) y `git diff --check`: correctos.
 
 No comprobado: build de la imagen de producción, ejecución del lanzador, ingreso real por la API con las cuentas creadas y estado del negocio desplegado (horarios, política, cuenta y rol del evaluador ya existentes).
 
