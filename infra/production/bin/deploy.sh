@@ -62,6 +62,7 @@ abort_before_migration() {
     AGENDOXA_RELEASE="$previous" compose --profile app up -d --wait --no-deps api \
       || log "previous API did not start; see deployment-runbook.md#rollback"
   fi
+  systemctl start agendoxa-idempotency-purge.timer 2>/dev/null || true
   exit 1
 }
 
@@ -87,7 +88,7 @@ if [[ "$skip_migrations" == false ]]; then
     || abort_before_migration "cut-over backup failed"
 
   # From here a failure leaves the API stopped and the backup as recovery point.
-  trap 'log "ERROR: migration step failed; API left stopped. Recover with restore-db.sh $backup --confirm and deploy.sh $previous --skip-migrations (deployment-runbook.md#rollback)"' ERR
+  trap 'log "ERROR: migration step failed; API left stopped. Recover with restore-db.sh $backup --confirm, then git -C $AGENDOXA_REPO_DIR checkout --detach $previous and deploy.sh $previous --skip-migrations (deployment-runbook.md#rollback)"' ERR
 
   log "roles and database ACLs"
   apply_roles
