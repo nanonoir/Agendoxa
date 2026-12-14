@@ -11,6 +11,7 @@ import {
 import type { z } from 'zod';
 import type { ResolvedProfile } from '../runtime/model-profile.js';
 import { classifyExplicitConsent } from '../../messaging/index.js';
+import type { ModelHistoryMessage } from '../runtime/history-budget.js';
 import {
   ModelTransientFailure,
   type ModelInput,
@@ -18,7 +19,11 @@ import {
   type ModelTurn,
   type UnresolvedReference,
 } from '../runtime/model-port.js';
-import { CONFIRMATION_PROMPT, slotKey } from '../runtime/runtime-state.js';
+import {
+  CONFIRMATION_PROMPT,
+  slotKey,
+  type PendingChoice,
+} from '../runtime/runtime-state.js';
 import { toLocalMoment } from '../runtime/local-time.js';
 import type {
   CustomerAction,
@@ -28,6 +33,13 @@ import type {
   ToolProposal,
 } from '../tools/contracts.js';
 import {
+  askProfessional,
+  askService,
+  pickChoice,
+  serviceCandidates,
+} from './dialogue-choices.js';
+import {
+  asksForPerson,
   changeRequest,
   currentCustomerText,
   isOnRequestedDay,
@@ -103,6 +115,7 @@ export class DialogueModel implements ModelPort {
   private bookings: readonly CustomerBooking[] | null = null;
   private lastAttempt = -1;
   private changing: ChangeRequest | null = null;
+  private clarified = false;
 
   constructor(private readonly client: DialogueClient) {}
 
@@ -183,7 +196,8 @@ export class DialogueModel implements ModelPort {
   private decided(input: ModelInput): ModelTurn | undefined {
     const { booking, history, business } = input;
     if (!business || booking.unresolved) return undefined;
-    if (input.toolCalls === 1) return this.afterListing(input);
+    if (input.toolCalls === 1)
+      return this.afterListing(input) ?? this.afterClarified(input);
     if (input.toolCalls !== 0) return undefined;
     const text = currentCustomerText(history);
 
@@ -213,6 +227,9 @@ export class DialogueModel implements ModelPort {
       return undefined;
     }
 
+    const resolved = this.resolveChoice(input, text);
+    if (resolved) return resolved;
+
     // While changing a booking, a chosen time is its new time, not a new one.
     if (booking.offer && !booking.change?.manageable.length) {
       const [only, ...others] = booking.offered;
@@ -222,7 +239,12 @@ export class DialogueModel implements ModelPort {
         classifyExplicitConsent(text, 'confirmHoldWithoutDeposit') ===
           'affirmative'
           ? only
-          : namedOffer(text, booking.offered, business.timezone);
+          : namedOffer(
+              text,
+              booking.offered,
+              business.timezone,
+              input.directory?.professionals ?? [],
+            );
       if (slot)
         return this.recorded(
           'reservar',
@@ -234,6 +256,99 @@ export class DialogueModel implements ModelPort {
     return this.changing
       ? this.recorded('ver_mis_turnos', LIST_BOOKINGS)
       : undefined;
+  }
+
+  /** The answer to a service or professional this dialogue asked about. */
+  private resolveChoice(
+    input: ModelInput,
+    text: string,
+  ): ModelTurn | undefined {
+    const { choice } = input.booking;
+    if (!choice || !input.directory) return undefined;
+    const all =
+      choice.kind === 'service'
+        ? input.directory.services
+        : input.directory.professionals;
+    const options = choice.ids.flatMap(
+      (id) => all.find((item) => item.id === id) ?? [],
+    );
+    // Only as an answer to our own question.
+    const asked = lastAssistantText(input.history);
+    if (!options.every(({ name }) => asked.includes(name))) return undefined;
+    const picked = pickChoice(text, options, all);
+    if (!picked) return undefined;
+    const { search } = choice;
+    const serviceId = choice.kind === 'service' ? picked.id : search.serviceId!;
+    const resourceId =
+      choice.kind === 'service' ? search.resourceId : picked.id;
+    const seen = this.offeredAt(input, serviceId, search).filter(
+      ({ resource }) =>
+        resource.mode === 'SPECIFIC' && resource.resourceId === resourceId,
+    );
+    if (
+      choice.kind === 'professional' &&
+      search.time &&
+      seen.length === 1 &&
+      !input.booking.change?.manageable.length
+    )
+      return this.recorded(
+        'reservar',
+        propose({ name: 'createHold', arguments: { slot: seen[0]! } }),
+      );
+    this.clarified = true;
+    this.steps[0] = {
+      name: 'buscar_horarios',
+      args: {
+        servicio: input.directory.services.find(({ id }) => id === serviceId)
+          ?.name,
+        desde: search.from,
+        hasta: search.to,
+      },
+      preference: { part: search.part, time: search.time },
+    };
+    return propose({
+      name: 'findFreeSlots',
+      arguments: {
+        serviceId,
+        resource: resourceId
+          ? { mode: 'SPECIFIC', resourceId }
+          : { mode: 'ANY' },
+        from: search.from,
+        to: search.to,
+      },
+    });
+  }
+
+  /** The clarified search ran: the backend lists it, no model needed. */
+  private afterClarified(input: ModelInput): ModelTurn | undefined {
+    if (
+      !this.clarified ||
+      input.toolOutcome?.kind !== 'ok' ||
+      input.toolOutcome.tool !== 'findFreeSlots'
+    )
+      return undefined;
+    const offer = this.found
+      .slice(0, MAX_OFFER)
+      .map(({ selection }) => selection);
+    return { kind: 'reply', ...(offer.length ? { offer } : {}) };
+  }
+
+  /** Offered slots that fit what a search asks for. */
+  private offeredAt(
+    input: ModelInput,
+    serviceId: string,
+    { from, to, time }: PendingChoice['search'],
+  ): SlotSelection[] {
+    const { timezone } = input.business!;
+    return input.booking.offered.filter((slot) => {
+      const moment = toLocalMoment(slot.startAt, timezone);
+      return (
+        slot.serviceId === serviceId &&
+        moment.date >= from &&
+        moment.date <= to &&
+        (!time || moment.time === time)
+      );
+    });
   }
 
   /** The listing asked for by `decided`: resolve which booking it is. */
@@ -550,26 +665,93 @@ export class DialogueModel implements ModelPort {
           { discardPending: true },
         );
       }
-      case 'derivar':
-        return {
-          kind: 'handoff',
-          cause: HANDOFF_REASONS[(data as Args<'derivar'>).motivo],
-        };
+      case 'derivar': {
+        const cause = HANDOFF_REASONS[(data as Args<'derivar'>).motivo];
+        return cause !== 'human_requested' || this.wantsPerson(input.history)
+          ? { kind: 'handoff', cause }
+          : {
+              kind: 'reply',
+              text: `Perdón si te confundí. Sigamos: ${
+                input.booking.offered.length
+                  ? '¿cuál de los horarios que te mostré te queda mejor?'
+                  : '¿qué turno necesitás?'
+              } Si preferís hablar con alguien del equipo, pedimelo.`,
+            };
+      }
     }
   }
 
+  /** Explicitly, or by accepting our own offer of one. */
+  private wantsPerson(history: readonly ModelHistoryMessage[]): boolean {
+    const text = currentCustomerText(history);
+    return (
+      asksForPerson(text) ||
+      (/te paso con (?:una persona|alguien)/i.test(
+        lastAssistantText(history),
+      ) &&
+        classifyExplicitConsent(text) === 'affirmative')
+    );
+  }
+
   private search(
-    { servicio, profesional, desde, hasta }: Args<'buscar_horarios'>,
+    {
+      servicio,
+      profesional,
+      desde,
+      hasta,
+      franja,
+      hora,
+    }: Args<'buscar_horarios'>,
     input: ModelInput,
   ): ModelTurn {
-    const service = matchName(servicio, input.directory?.services ?? []);
-    if (!service) return unresolved('findFreeSlots', 'service_not_found');
+    const services = input.directory?.services ?? [];
+    const professionals = input.directory?.professionals ?? [];
     const named = profesional && !ANYONE.test(profesional) ? profesional : null;
-    const professional = named
-      ? matchName(named, input.directory?.professionals ?? [])
-      : undefined;
-    if (named && !professional)
-      return unresolved('findFreeSlots', 'professional_not_found');
+    const professional = named ? matchName(named, professionals) : undefined;
+    const range = searchRange(input.business!.localDate, desde, hasta);
+    const pending = {
+      ...range,
+      part: franja ?? null,
+      time: hora ?? null,
+    };
+    const service = matchName(servicio, services);
+    if (!service) {
+      const candidates = serviceCandidates(servicio, services);
+      return candidates.length > 1
+        ? {
+            kind: 'reply',
+            text: askService(candidates),
+            choice: {
+              kind: 'service',
+              ids: candidates.map(({ id }) => id),
+              search: {
+                ...pending,
+                serviceId: null,
+                resourceId: professional?.id ?? null,
+              },
+            },
+          }
+        : unresolved('findFreeSlots', 'service_not_found');
+    }
+    if (named && !professional && professionals.length > 0) {
+      const search = { ...pending, serviceId: service.id, resourceId: null };
+      const offered = new Set(
+        this.offeredAt(input, service.id, search).flatMap(({ resource }) =>
+          resource.mode === 'SPECIFIC' ? [resource.resourceId] : [],
+        ),
+      );
+      const fitting = professionals.filter(({ id }) => offered.has(id));
+      const options = fitting.length > 0 ? fitting : professionals;
+      return {
+        kind: 'reply',
+        text: askProfessional(options),
+        choice: {
+          kind: 'professional',
+          ids: options.map(({ id }) => id),
+          search,
+        },
+      };
+    }
     return propose({
       name: 'findFreeSlots',
       arguments: {
@@ -577,7 +759,7 @@ export class DialogueModel implements ModelPort {
         resource: professional
           ? { mode: 'SPECIFIC', resourceId: professional.id }
           : { mode: 'ANY' },
-        ...searchRange(input.business!.localDate, desde, hasta),
+        ...range,
       },
     });
   }

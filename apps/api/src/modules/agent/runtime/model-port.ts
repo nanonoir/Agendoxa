@@ -11,7 +11,7 @@ import type {
   ModelHistoryMessage,
 } from './history-budget.js';
 import type { ResolvedProfile } from './model-profile.js';
-import type { BookingMemory } from './runtime-state.js';
+import type { BookingMemory, PendingChoice } from './runtime-state.js';
 
 export type HandoffRequest =
   'human_requested' | 'deletion_requested' | 'monetary_consequence';
@@ -19,7 +19,6 @@ export type HandoffRequest =
 /** What the customer named and the backend could not match to a reference. */
 export type UnresolvedReference =
   | 'service_not_found'
-  | 'professional_not_found'
   | 'option_not_offered'
   | 'booking_not_selected'
   | 'nothing_to_confirm';
@@ -35,6 +34,8 @@ export type ModelTurn =
       readonly discardPending?: boolean;
       readonly text?: string;
       readonly offer?: readonly SlotSelection[];
+      /** Asked in this reply, so the answer can be resolved by the backend. */
+      readonly choice?: PendingChoice;
     }
   /** Spends one tool call without executing anything, and feeds back. */
   | {

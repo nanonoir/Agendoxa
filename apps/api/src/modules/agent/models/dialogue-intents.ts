@@ -7,7 +7,7 @@ import type { ModelHistoryMessage } from '../runtime/history-budget.js';
 import { addDays, toLocalMoment } from '../runtime/local-time.js';
 import type { SlotSelection } from '../tools/contracts.js';
 
-const plain = (text: string) =>
+export const plain = (text: string) =>
   text
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
@@ -48,34 +48,57 @@ const NUMBER_WORDS = [
   'once',
   'doce',
 ];
-const ORDINALS = ['primer', 'segund', 'tercer', 'cuart', 'quint'];
+export const ORDINALS = ['primer', 'segund', 'tercer', 'cuart', 'quint'];
 const WEEKDAY = '(lunes|martes|miercoles|jueves|viernes|sabado|domingo)';
 
 /** Words that ask for the booking without naming which one. */
-const NOISE =
+export const NOISE =
   /\b(?:por favor|porfavor|porfa|gracias|si|sisi|dale|ok|oka|bueno|listo|che|quiero|quisiera|confirmame|confirmamelo|confirma|confirmalo|confirmo|reservame|reservalo|reserva|agendame|agendalo|guardame|guardamelo|anotame|me|lo|turno|horario)\b/g;
 
 const TIME = `(?:(?:la|el) de )?(?:a )?(?:la|las) (\\d{1,2}|${NUMBER_WORDS.join('|')})(?:[:.](\\d{2}))?(?: ?hs?)?(?: (y media|y cuarto|menos cuarto))?(?: de la (manana|tarde))?`;
 const OPTION = `(?:(?:la|el) )?(?:opcion|numero) (\\d)|(?:la|el) (\\d|(?:${ORDINALS.join('|')})[oa]?|ultim[oa])`;
 const SELECTION = new RegExp(
-  `^(?:(?:para )?el ${WEEKDAY} )?(?:${TIME}|${OPTION})(?: (?:del |el )?${WEEKDAY})?$`,
+  `^(?:(?:para )?el ${WEEKDAY} )?(?:${TIME}|${OPTION})(?: (?:del |el )?${WEEKDAY})?(?: con (?!(?:mi|mis|la|el|un|una) )([a-z]+))?$`,
 );
 
 /**
  * The one offered slot the message names by time or position, if the message
- * says nothing else than that and, maybe, that it wants it.
+ * says nothing else than that and, maybe, that it wants it. A name that
+ * matches nobody does not undo a choice the time already settles; one that
+ * names somebody else does.
  */
 export function namedOffer(
   text: string,
   offered: readonly SlotSelection[],
   timezone: string,
+  professionals: readonly { readonly id: string; readonly name: string }[],
 ): SlotSelection | undefined {
   if (text.includes('?')) return undefined;
   const rest = plain(text).replace(NOISE, ' ').replace(/\s+/g, ' ').trim();
   const match = SELECTION.exec(rest);
   if (!match) return undefined;
-  const [, before, hour, minute, fraction, part, numbered, option, after] =
-    match;
+  const [
+    ,
+    before,
+    hour,
+    minute,
+    fraction,
+    part,
+    numbered,
+    option,
+    after,
+    name,
+  ] = match;
+  const named = name
+    ? professionals.filter((item) => plain(item.name).split(' ').includes(name))
+    : [];
+  const agrees = (slot: SlotSelection) =>
+    named.length === 0 ||
+    (slot.resource.mode === 'SPECIFIC' &&
+      named.some(
+        ({ id }) =>
+          slot.resource.mode === 'SPECIFIC' && id === slot.resource.resourceId,
+      ));
   const weekday = before ?? after;
   const onDay = (slot: SlotSelection) =>
     !weekday ||
@@ -89,7 +112,7 @@ export function namedOffer(
         ? Number(word) - 1
         : ORDINALS.findIndex((stem) => word.startsWith(stem));
     const slot = offered[index];
-    return slot && onDay(slot) ? slot : undefined;
+    return slot && onDay(slot) && agrees(slot) ? slot : undefined;
   }
 
   const spoken = /^\d+$/.test(hour)
@@ -119,7 +142,32 @@ export function namedOffer(
     (slot) =>
       onDay(slot) && wanted.has(toLocalMoment(slot.startAt, timezone).time),
   );
-  return matches.length === 1 ? matches[0] : undefined;
+  const [only, ...others] = matches;
+  return only && others.length === 0 && agrees(only) ? only : undefined;
+}
+
+const PEOPLE =
+  '(?:persona|humano|alguien|encargad[oa]|duen[oa]|recepcionista|asesora?|operadora?|jef[ea]|equipo)';
+const ASKS_PERSON = [
+  // "quiero hablar con alguien", "pasame con el encargado"
+  new RegExp(
+    `\\b(?:hablar|hablo|hablame|comunicar\\w*|comunicame|pasame|paseme|derivame|deriven|atienda|atiendan|contactar\\w*|llame|llamen|llamame|chatear)\\b.*\\b${PEOPLE}\\b`,
+  ),
+  // "necesito un humano"
+  /\b(?:quiero|necesito|prefiero) (?:con )?(?:(?:un|una|el|la) )?(?:persona|humano|encargad[oa]|asesora?|operadora?|atencion humana)\b/,
+  // "encargado por favor"
+  /^(?:con )?(?:(?:un|una|el|la) )?(?:persona|humano|encargad[oa])(?: (?:por favor|porfavor|porfa))?$/,
+];
+const DECLINES_PERSON =
+  /\b(?:no (?:quiero|necesito|hace falta)|sin) (?:hablar con )?(?:(?:un|una|el|la|ninguna?) )?(?:persona|humano|encargad[oa]|nadie)\b/;
+
+/** Only these words may end in a takeover asked for by the customer. */
+export function asksForPerson(text: string): boolean {
+  const said = plain(text);
+  return (
+    !DECLINES_PERSON.test(said) &&
+    ASKS_PERSON.some((pattern) => pattern.test(said))
+  );
 }
 
 export interface ChangeRequest {

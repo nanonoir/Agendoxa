@@ -120,10 +120,7 @@ describe('dialogue model', () => {
     });
   });
 
-  it.each([
-    [{ servicio: 'masajes' }, 'service_not_found'],
-    [{ servicio: 'corte', profesional: 'Raul' }, 'professional_not_found'],
-  ])(
+  it.each([[{ servicio: 'masajes' }, 'service_not_found']])(
     'reports an unknown name instead of guessing: %o',
     async (args, reason) => {
       const { ask } = scripted([
@@ -438,7 +435,13 @@ describe('dialogue model', () => {
     ['pagos', 'monetary_consequence'],
   ])('hands off %s', async (motivo, cause) => {
     const { ask } = scripted(['derivar', { motivo }]);
-    await expect(ask()).resolves.toEqual({ kind: 'handoff', cause });
+    const history = [
+      { author: 'CUSTOMER' as const, text: 'Quiero hablar con una persona' },
+    ];
+    await expect(ask(context({ history }))).resolves.toEqual({
+      kind: 'handoff',
+      cause,
+    });
   });
 
   it('keeps unsafe wording out, with a backend reply as fallback', async () => {
@@ -848,6 +851,229 @@ describe('turns settled without the model', () => {
     await expect(
       ask(context(), new RunModelRetry(model)),
     ).resolves.toMatchObject({ kind: 'reply' });
+  });
+});
+
+describe('service, professional and takeover of the second manual run', () => {
+  const PERFILADO = '99999999-9999-4999-8999-999999999993';
+  const BARBA = '99999999-9999-4999-8999-999999999994';
+  const DIEGO = '88888888-8888-4888-8888-888888888883';
+  const directory = {
+    services: [
+      { id: CUT, name: 'Corte clásico' },
+      { id: PERFILADO, name: 'Perfilado de barba' },
+      { id: BARBA, name: 'Corte y barba' },
+    ],
+    professionals: [
+      { id: MARTIN, name: 'Martín' },
+      { id: DIEGO, name: 'Diego' },
+    ],
+  };
+  // Friday 18/12, tenant time.
+  const perfilado = (startAt: string, resourceId = MARTIN) => ({
+    ...slot(startAt, resourceId),
+    serviceId: PERFILADO,
+  });
+  const HALF_PAST_TEN = perfilado('2026-12-18T13:30:00.000Z');
+  const HALF_PAST_ELEVEN = perfilado('2026-12-18T14:30:00.000Z', DIEGO);
+  const offered = {
+    ...emptyBookingMemory(),
+    offered: [HALF_PAST_TEN, HALF_PAST_ELEVEN],
+    offer: { batchId: BATCH, artifactId: CONFIRMATION },
+  };
+  const said = (text: string, asked = '¿Cuál te queda mejor?') => [
+    { author: 'AI' as const, text: asked },
+    { author: 'CUSTOMER' as const, text },
+  ];
+  const question = '¿Querés Perfilado de barba o Corte y barba?';
+  const asking = {
+    ...emptyBookingMemory(),
+    choice: {
+      kind: 'service' as const,
+      ids: [PERFILADO, BARBA],
+      search: {
+        serviceId: null,
+        resourceId: null,
+        from: '2026-12-18',
+        to: '2026-12-18',
+        part: null,
+        time: null,
+      },
+    },
+  };
+
+  it('asks which service instead of saying there is no time', async () => {
+    const { ask } = scripted([
+      'buscar_horarios',
+      { servicio: 'barba', desde: '2026-12-18' },
+    ]);
+    await expect(ask(context({ directory }))).resolves.toEqual({
+      kind: 'reply',
+      text: question,
+      choice: asking.choice,
+    });
+  });
+
+  it.each([
+    'Es lo mismo perfilado de barba que barba sos tonto?',
+    'perfilado de barba',
+    'el perfilado',
+    'la primera',
+  ])(
+    'resumes the same day search from "%s" and lists it with no model',
+    async (text) => {
+      const { ask, seen } = scripted();
+      const input = context({
+        directory,
+        booking: asking,
+        history: said(text, question),
+      });
+      await expect(ask(input)).resolves.toEqual({
+        kind: 'proposal',
+        proposal: {
+          name: 'findFreeSlots',
+          arguments: {
+            serviceId: PERFILADO,
+            resource: { mode: 'ANY' },
+            from: '2026-12-18',
+            to: '2026-12-18',
+          },
+        },
+      });
+      await expect(
+        ask({
+          ...input,
+          toolCalls: 1,
+          toolOutcome: found(HALF_PAST_TEN, HALF_PAST_ELEVEN),
+        }),
+      ).resolves.toEqual({
+        kind: 'reply',
+        offer: [HALF_PAST_TEN, HALF_PAST_ELEVEN],
+      });
+      expect(seen).toHaveLength(0);
+    },
+  );
+
+  it.each(['barba', 'un corte clásico', 'cuánto sale el perfilado?'])(
+    'leaves "%s" to the model',
+    async (text) => {
+      const { ask, seen } = scripted('Te cuento.');
+      await ask(
+        context({
+          directory,
+          booking: asking,
+          history: said(text, question),
+        }),
+      );
+      expect(seen).toHaveLength(1);
+    },
+  );
+
+  it('takes the only offered slot at that time despite the nickname', async () => {
+    const { ask, seen } = scripted();
+    await expect(
+      ask(
+        context({
+          directory,
+          booking: offered,
+          history: said('Agendame el viernes a las 10:30 con tincho'),
+        }),
+      ),
+    ).resolves.toEqual({
+      kind: 'proposal',
+      proposal: { name: 'createHold', arguments: { slot: HALF_PAST_TEN } },
+    });
+    expect(seen).toHaveLength(0);
+  });
+
+  it('does not take a slot of somebody else the customer named', async () => {
+    const { ask, seen } = scripted('¿Con quién querés?');
+    await ask(
+      context({
+        directory,
+        booking: offered,
+        history: said('a las 10:30 con Diego'),
+      }),
+    );
+    expect(seen).toHaveLength(1);
+  });
+
+  it('asks who was meant and follows the answer', async () => {
+    const { ask } = scripted([
+      'buscar_horarios',
+      {
+        servicio: 'Perfilado de barba',
+        desde: '2026-12-18',
+        hora: '10:30',
+        profesional: 'tincho',
+      },
+    ]);
+    const turn = await ask(context({ directory, booking: offered }));
+    expect(turn).toMatchObject({
+      kind: 'reply',
+      text: '¿Te referís a Martín?',
+      choice: { kind: 'professional', ids: [MARTIN] },
+    });
+    if (turn.kind !== 'reply') return;
+    for (const text of ['si', 'Tincho es el apodo de Martin te falla?']) {
+      const next = scripted();
+      await expect(
+        next.ask(
+          context({
+            directory,
+            booking: { ...offered, choice: turn.choice },
+            history: said(text, turn.text),
+          }),
+        ),
+      ).resolves.toEqual({
+        kind: 'proposal',
+        proposal: { name: 'createHold', arguments: { slot: HALF_PAST_TEN } },
+      });
+    }
+  });
+
+  it('lists the team when the name fits nobody in particular', async () => {
+    const { ask } = scripted([
+      'buscar_horarios',
+      { servicio: 'Perfilado', desde: '2026-12-18', profesional: 'tincho' },
+    ]);
+    await expect(ask(context({ directory }))).resolves.toMatchObject({
+      text: '¿Con quién preferís: Martín o Diego? Si te da igual, busco con cualquiera.',
+    });
+  });
+
+  it.each([
+    'Tincho es el apodo de Martin... te falla?',
+    'sos tonto',
+    'quiero un turno para otra persona',
+    'no quiero hablar con una persona',
+  ])('does not hand off on "%s"', async (text) => {
+    const { ask } = scripted(['derivar', { motivo: 'persona' }]);
+    const turn = await ask(context({ history: said(text) }));
+    expect(turn).toMatchObject({ kind: 'reply' });
+    expect(JSON.stringify(turn)).toContain('Sigamos');
+  });
+
+  it.each([
+    ['Quiero hablar con una persona'],
+    ['pasame con el encargado'],
+    ['necesito un humano'],
+    ['que me atienda alguien'],
+    ['encargado por favor'],
+    ['dale', 'Si querés, te paso con una persona del equipo.'],
+  ])('hands off on the explicit request "%s"', async (text, asked?: string) => {
+    const { ask } = scripted(['derivar', { motivo: 'persona' }]);
+    await expect(ask(context({ history: said(text, asked) }))).resolves.toEqual(
+      { kind: 'handoff', cause: 'human_requested' },
+    );
+  });
+
+  it('rewrites the tuteo a model slips in', async () => {
+    const { ask } = scripted('¿A qué servicio te refieres? Dime.');
+    await expect(ask()).resolves.toEqual({
+      kind: 'reply',
+      text: '¿A qué servicio te referís? Decime.',
+    });
   });
 });
 

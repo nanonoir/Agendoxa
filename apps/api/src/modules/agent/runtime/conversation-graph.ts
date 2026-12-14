@@ -515,7 +515,12 @@ export function compileConversationGraph(
                   booking: discardBookingChoices(state.booking),
                   candidates: [],
                 }
-              : {}),
+              : // A question stays open only until the next answer of ours.
+                turn.choice || state.booking.choice
+                ? {
+                    booking: { ...state.booking, choice: turn.choice ?? null },
+                  }
+                : {}),
           };
         }
         if (

@@ -93,8 +93,6 @@ export function renderContext(input: ModelInput): string {
 const UNRESOLVED: Record<UnresolvedReference, (input: ModelInput) => string> = {
   service_not_found: (input) =>
     `Ningún servicio coincide claramente. Servicios: ${names(input.directory?.services)}. Preguntá cuál quiere.`,
-  professional_not_found: (input) =>
-    `Ese profesional no atiende por acá. Profesionales: ${names(input.directory?.professionals)}.`,
   option_not_offered: () =>
     'Ese número no corresponde a una opción válida. Buscá u ofrecé horarios.',
   booking_not_selected: () =>

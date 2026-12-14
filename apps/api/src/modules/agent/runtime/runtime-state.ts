@@ -47,6 +47,23 @@ export interface UnresolvedOperation {
   readonly inputFingerprint: string;
 }
 
+/** A search waiting for the customer to say which service or professional. */
+export interface PendingChoice {
+  readonly kind: 'service' | 'professional';
+  /** The options asked about, in the order they were listed. */
+  readonly ids: readonly Uuid[];
+  readonly search: {
+    /** Null while the service is the question. */
+    readonly serviceId: Uuid | null;
+    /** Null for anyone, or while the professional is the question. */
+    readonly resourceId: Uuid | null;
+    readonly from: LocalDate;
+    readonly to: LocalDate;
+    readonly part: 'mañana' | 'tarde' | 'noche' | null;
+    readonly time: string | null;
+  };
+}
+
 /**
  * Structured dialogue state carried across batches. Backend-derived from
  * validated proposals and port results only, never from model or customer text.
@@ -69,6 +86,7 @@ export interface BookingMemory {
   readonly offer: { readonly batchId: Uuid; readonly artifactId: Uuid } | null;
   readonly hold: PendingHold | null;
   readonly change?: ChangeDialogue;
+  readonly choice?: PendingChoice | null;
   readonly unresolved: UnresolvedOperation | null;
 }
 
@@ -259,6 +277,7 @@ export function applyToolOutcome(
       attendeeName: attendeeName ?? null,
       offered: [],
       offer: null,
+      choice: null,
       hold: {
         batchId,
         bookingId: outcome.value.booking.id,

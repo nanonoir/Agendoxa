@@ -49,8 +49,6 @@ const REFUSALS: Record<string, string> = {
     'Esa opción no está entre las que te mostré. ¿Busco horarios de nuevo?',
   booking_not_selected: '¿Cuál de tus turnos es? Si querés, te los muestro.',
   service_not_found: '¿Qué servicio querés? Si te sirve, te paso la lista.',
-  professional_not_found:
-    'No encontré a esa persona entre quienes atienden por acá. ¿Busco con cualquiera del equipo?',
   nothing_to_confirm: 'No tengo nada pendiente de confirmar. ¿Qué necesitás?',
 };
 
