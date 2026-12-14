@@ -26,7 +26,7 @@ El seed requiere NODE_ENV=development. Agrega demo-barber y demo-club, servicios
 | `pnpm db:check` | Comprobar metadata de migraciones; no diferencias contra una base en ejecución |
 | `pnpm db:migrate` | Aplicar migraciones pendientes a DATABASE_URL y cerrar el pool |
 | `pnpm db:seed` | Cargar los datos de desarrollo de forma repetible |
-| `pnpm db:demo-tenant` | Completar un negocio de demo existente con datos sintéticos; ver [tenant de demostración](../../docs/references/demo-tenant.md) |
+| `pnpm db:demo-tenant` | Completar un negocio existente con el dataset de Onflowlabs (servicios, equipo, clientes, reservas y las cuentas Staff y Evaluador con contraseña de `DEMO_STAFF_PASSWORD` y `DEMO_EVALUATOR_PASSWORD`, hasheada con bcrypt); ver [tenant de demostración](../../docs/references/demo-tenant.md) |
 
 Para mecanismos SQL: `pnpm --filter @agendoxa/database exec drizzle-kit generate --custom --name change-name`, y editar el SQL creado. Versionar SQL, snapshots y journal juntos. No usar `drizzle-kit push`: no sustituye las migraciones ni sus garantías SQL manuales. Aplicar migraciones desde un único proceso controlado; nunca al iniciar cada instancia de API. Una migración publicada/aplicada es inmutable: se agrega otra para modificarla.
 

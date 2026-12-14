@@ -1,18 +1,18 @@
-# Tenant de demostración
+# Tenant de demostración (dataset de Onflowlabs)
 
-`pnpm db:demo-tenant` completa un negocio **ya existente** con datos sintéticos persistidos en PostgreSQL, para que un evaluador recorra el CRM (Inicio, Agenda, Reservas, Clientes y Configuración) sin pantallas vacías y pueda crear y modificar reservas reales. No crea el negocio, no crea credenciales y no produce efectos externos.
+`pnpm db:demo-tenant` completa un negocio **ya existente** con el dataset de Onflowlabs, persistido en PostgreSQL, para que un evaluador recorra el CRM (Inicio, Agenda, Reservas, Clientes y Configuración) sin pantallas vacías y pueda crear y modificar reservas reales. No crea el negocio ni a su dueño (el Admin sale de la consola de operador) y no produce efectos externos. Crea las cuentas **Staff** y **Evaluador**, con la contraseña que recibe por entorno ([cuentas](#cuentas)).
 
 Código: [`packages/database/src/demo-tenant.ts`](../../packages/database/src/demo-tenant.ts) (dataset y escritura) y [`demo-tenant-command.ts`](../../packages/database/src/demo-tenant-command.ts) (guardas y resumen), exportados por `@agendoxa/database`. Los usan el comando local [`scripts/demo-tenant.ts`](../../packages/database/scripts/demo-tenant.ts) y el ejecutor de producción [`ops/demo-tenant.mjs`](../../infra/production/runtime/demo-tenant.mjs) (ver [producción](#producción)). Prueba: [`test/demo-tenant.integration-spec.ts`](../../packages/database/test/demo-tenant.integration-spec.ts).
 
 ## Precondiciones
 
 1. Base migrada (`pnpm db:migrate`): el script necesita el catálogo de permisos y el esquema actuales.
-2. El negocio existe y tiene su primer Admin. Se crea con la [consola de operador](operator-console-runbook.md), opción **2 Create business**. El alta deja el negocio, su rol ADMIN, la membresía del Admin y un calendario `TENANT` vacío. El script no crea usuarios con contraseña.
+2. El negocio existe y tiene su primer Admin. Se crea con la [consola de operador](operator-console-runbook.md), opción **2 Create business**. El alta deja el negocio, su rol ADMIN, la membresía del Admin y un calendario `TENANT` vacío. El dueño (`nahuel@onflowlabs.com`) es ese Admin: se crea con la consola, con una contraseña ingresada ahí; el script no lo crea ni lo toca.
 3. El negocio está vacío de configuración propia. El script se niega a mezclar sus horarios con los de otro calendario base y exige una política de negocio sin seña.
 
 ### Crear el negocio en local
 
-La consola rechaza Windows y exige una cuenta POSIX nominada, un mapa `/etc/agendoxa/operators.json` propiedad de `root` y un TTY real. Desde Linux o macOS, con la API compilada, seguí el [runbook](operator-console-runbook.md) y ejecutá `pnpm --filter @agendoxa/api operator:console`. Respondé, por ejemplo: nombre `Barbería La Esquina`, slug `barberia-demo`, zona `America/Argentina/Buenos_Aires`, moneda `ARS`, Admin nuevo. La contraseña se escribe oculta y no se guarda en ningún archivo del repositorio.
+La consola rechaza Windows y exige una cuenta POSIX nominada, un mapa `/etc/agendoxa/operators.json` propiedad de `root` y un TTY real. Desde Linux o macOS, con la API compilada, seguí el [runbook](operator-console-runbook.md) y ejecutá `pnpm --filter @agendoxa/api operator:console`. Respondé, por ejemplo: nombre `Onflowlabs`, slug `onflowlabs`, zona `America/Argentina/Buenos_Aires`, moneda `ARS`, Admin nuevo. La contraseña se escribe oculta y no se guarda en ningún archivo del repositorio.
 
 Desde Windows sirve un contenedor Linux descartable (`node:24-bookworm`) con una copia del repositorio, `pnpm install --frozen-lockfile`, la compilación de shared, database y API, una cuenta no privilegiada mapeada en `/etc/agendoxa/operators.json` y `DATABASE_URL` apuntando a `host.docker.internal`. Ejecutá la consola con `docker exec -it --user <cuenta>`. Esa prueba local no certifica la configuración del piloto.
 
@@ -21,7 +21,10 @@ Desde Windows sirve un contenedor Linux descartable (`node:24-bookworm`) con una
 Desde la raíz, con `DATABASE_URL` de la base local (lo toma de `.env`):
 
 ```bash
-DEMO_TENANT_SLUG=barberia-demo DEMO_SEED_CONFIRM=barberia-demo pnpm db:demo-tenant
+DEMO_TENANT_SLUG=onflowlabs DEMO_SEED_CONFIRM=onflowlabs \
+  DEMO_STAFF_PASSWORD='<contraseña del staff>' \
+  DEMO_EVALUATOR_PASSWORD='<contraseña del evaluador>' \
+  pnpm db:demo-tenant
 ```
 
 | Variable | Obligatoria | Uso |
@@ -30,24 +33,28 @@ DEMO_TENANT_SLUG=barberia-demo DEMO_SEED_CONFIRM=barberia-demo pnpm db:demo-tena
 | `DEMO_TENANT_SLUG` | Sí | Slug del negocio de demo. |
 | `DEMO_SEED_CONFIRM` | Sí | Debe repetir exactamente el slug; sin eso no se conecta. |
 | `DEMO_SEED_EDITION` | No (`1`) | Lote de reservas; ver [actualización](#actualización). |
+| `DEMO_STAFF_PASSWORD` | No | Contraseña de `staff@onflowlabs.com`. Nunca se imprime. |
+| `DEMO_EVALUATOR_PASSWORD` | No | Contraseña de `evaluador@devlights.com` (la pública del [README](../../README.md#demo-en-línea) durante la evaluación MVP). Nunca se imprime. |
 
-La salida informa solo el slug, la edición, la fecha de referencia, cuántas reservas creó, cuántas omitió y por qué (horario ocupado, bloqueo vigente o servicio o recurso desactivado), y si el bloqueo de capacitación de esa edición quedó vigente o retirado.
+Una contraseña pesa como máximo 72 bytes UTF-8 (el límite de bcrypt y del ingreso de la API); si lo supera, el comando se niega y no escribe nada.
+
+La salida informa solo el slug, la edición, la fecha de referencia, el estado de cada credencial (`set`, `kept` o `not set`), cuántas reservas creó, cuántas omitió y por qué (horario ocupado, bloqueo vigente o servicio o recurso desactivado), y si el bloqueo de capacitación de esa edición quedó vigente o retirado.
 
 ## Qué crea
 
-Todo con `tenant_id` del negocio de demo, salvo los dos usuarios de ejemplo, que son globales por diseño y tienen el correo `<rol>@<slug>.demo.example.com`.
+Todo con `tenant_id` del negocio, salvo los dos usuarios de las cuentas, que son globales por diseño (`staff@onflowlabs.com` y `evaluador@devlights.com`).
 
 | Dato | Contenido |
 |---|---|
-| Perfil | Completa la descripción (`branding`) solo si está vacía. No cambia el nombre, slug, zona ni moneda. |
-| Recursos | Martín, Lucía y Diego (`PROFESSIONAL`), con `preference_order` 1, 2 y 3. |
-| Servicios | Corte clásico (30 min), Corte y barba (45), Perfilado de barba (30), Corte infantil (30) y Color y corte (90), con precio. |
-| Compatibilidad | Martín hace todo; Lucía no hace barba; Diego no hace color ni corte infantil. |
-| Horarios | Calendario base: lunes a viernes 9–13 y 14–20; sábado 9–14; domingo 10–14. Diego tiene su calendario: martes a viernes 10–14 y 15–19, sábado 10–14. |
-| Excepción | Bloqueo “Capacitación del equipo” la tarde de dentro de dos días, en el calendario base. Si ese rango ya tiene reservas vigentes, queda registrado como retirado (ver [actualización](#actualización)). |
+| Perfil | Completa la descripción (`branding`, «Onflowlabs — Mantené tu negocio en corriente.») solo si está vacía. No cambia el nombre, slug, zona ni moneda. |
+| Recursos | Nahuel, Agustín, Nuria y Gonzalo (`PROFESSIONAL`), con `preference_order` 1 a 4. |
+| Servicios | Diagnóstico inicial (45 min), Asesoría de solución (30), Reunión de mejora o nuevo alcance (45) y Revisión de propuesta (30), todos sin cargo (precio `0.00`). |
+| Compatibilidad | Nahuel hace todo; Agustín y Nuria hacen diagnóstico, asesoría y revisión; Gonzalo hace asesoría, mejora y revisión. |
+| Horarios | Calendario base: lunes a viernes 9–18; sábado 9–13; domingo cerrado. Gonzalo tiene su calendario: martes a jueves 9–18. |
+| Excepción | Bloqueo “Capacitación del equipo” en las últimas horas de dentro de dos días (15–18 un día hábil, 11–13 el sábado), en el calendario base. Si ese rango ya tiene reservas vigentes, queda registrado como retirado (ver [actualización](#actualización)). |
 | Política | Negocio sin seña, aviso de cancelación de 120 minutos, anticipación mínima de 30 minutos, sin recordatorios ni tope de reservas futuras. La asignación queda en el valor por defecto del negocio (`PREFERENCE_ORDER`, CAT-03). |
-| Personal | Sofía Ruiz (rol Recepción: agenda, crear, cancelar, reprogramar, registrar resultado y clientes) y Martín Paz (rol Barbero: agenda y registrar resultado). Sin credencial: no pueden iniciar sesión. |
-| Clientes | 24 con teléfono del rango ficticio reservado +1 202 555 0100–0123. Preferencia de recordatorio sin definir. |
+| Cuentas | `staff@onflowlabs.com` (rol **Staff**: agenda, crear, cancelar, reprogramar, registrar resultado y clientes) y `evaluador@devlights.com` (rol **Evaluador**: todos los permisos delegables del catálogo, D15/D19). Ver [cuentas](#cuentas). |
+| Clientes | 24 dueños de pymes ficticios, con teléfono del rango reservado +1 202 555 0100–0123. Preferencia de recordatorio sin definir. |
 | Reservas | Entre 30 y 50, desde seis días antes hasta cinco después, en estados confirmada, completada, ausente y cancelada. |
 
 No siembra conversaciones, avisos internos, pagos, restricciones ni turnos `HOLD`.
@@ -56,7 +63,7 @@ No siembra conversaciones, avisos internos, pagos, restricciones ni turnos `HOLD
 
 Cada reserva reproduce lo que escribe la API ([`create-prepared-crm-booking`](../../apps/api/src/workflows/application/use-cases/create-prepared-crm-booking.ts), [repositorios de resultado y cancelación](../../apps/api/src/modules/bookings/adapters/out/persistence/)):
 
-- Origen `CRM`, autor la membresía de Recepción, precio acordado igual al del servicio, `required_deposit` nulo (la seña se lee `NOT_REQUIRED`), aviso y modo de cobro copiados de la política y del negocio.
+- Origen `CRM`, autor la membresía de Staff, precio acordado igual al del servicio, `required_deposit` nulo (la seña se lee `NOT_REQUIRED`), aviso y modo de cobro copiados de la política y del negocio.
 - Un único claim `BOOKING` sobre un recurso compatible, dentro de las ventanas efectivas del recurso (su calendario reemplaza al base y los bloqueos del negocio también lo afectan), alineado a la grilla de 15 minutos y sin solaparse con otra reserva vigente.
 - Historial: `CREATED` hacia `CONFIRMED`. Un resultado agrega `OUTCOME_RECORDED` diez minutos después del fin y cierra el claim con ese estado. Al registrarse después del fin, no queda `PRIVATE_REMAINDER`. Una cancelación agrega `CANCELLED` por pedido del cliente, antes del aviso, y cierra el claim con `CUSTOMER_REQUEST`.
 - Nada ocurre después de la ejecución: las de hoy que todavía no terminaron quedan confirmadas, igual que la última de ayer. El CRM la muestra pendiente de cerrar.
@@ -67,12 +74,33 @@ PostgreSQL vuelve a comprobar en la misma transacción la exclusión de ocupaci�
 
 - Identificadores UUID v5 derivados de un namespace fijo, del id del negocio y de una clave estable. Las inserciones usan `ON CONFLICT DO NOTHING`. Ninguna fila de otro negocio puede compartir esos IDs.
 - Una sola transacción, con el mismo bloqueo del negocio que usa la API (`FOR NO KEY UPDATE`). Si algo falla, no queda nada escrito.
-- No usa `TRUNCATE`, `DELETE` ni DDL. La única actualización completa la descripción vacía del negocio.
-- Rechaza sin escribir si falta el negocio, el catálogo de permisos o el calendario base; si el calendario base ya tiene horarios ajenos; si la política exige seña, o si el correo o el nombre de rol de ejemplo ya están en uso.
+- No usa `TRUNCATE`, `DELETE` ni DDL. Las únicas actualizaciones completan la descripción vacía del negocio y la credencial vacía de un usuario de las cuentas.
+- Rechaza sin escribir si falta el negocio, el catálogo de permisos o el calendario base; si el calendario base ya tiene horarios ajenos; si la política exige seña, si un rol de las cuentas choca con un rol de sistema, o si una contraseña supera los 72 bytes.
+
+## Cuentas
+
+| Cuenta | Rol | Contraseña |
+|---|---|---|
+| `nahuel@onflowlabs.com` | Admin | La del alta con la consola. El script no la crea ni la toca. |
+| `staff@onflowlabs.com` | Staff | `DEMO_STAFF_PASSWORD` |
+| `evaluador@devlights.com` | Evaluador | `DEMO_EVALUATOR_PASSWORD` |
+
+- **Hash.** bcrypt con costo 12, el de la API (`BcryptPasswordHasher` y `identity-runtime-config`), guardado en `users.credential_ref`. Se calcula antes de abrir la transacción. La contraseña no se escribe en ningún archivo, no se registra ni aparece en el resumen o en los errores.
+- **Sin variable.** La cuenta se crea igual, sin credencial: no puede iniciar sesión. Los datos y la autoría de las reservas (membresía Staff) no cambian. Una ejecución posterior con la variable completa esa credencial vacía.
+- **Usuario existente.** Se reconoce por correo, sin distinguir mayúsculas, y se reutiliza. Si ya tiene credencial, **no se pisa** aunque haya contraseña en el entorno: la salida informa `kept`; para rotarla se usa la consola de operador. Su membresía existente tampoco se reasigna. Si el rol `Staff` o `Evaluador` ya existe en el negocio, se reutiliza y solo se le agregan los permisos que falten; nunca se le quitan.
+- **Permisos del Evaluador.** Se leen del catálogo (`is_delegable`), no de una lista fija, como el rol de la evaluación. Quedan fuera los permisos solo Admin (roles, eliminación del negocio, ciclo de vida de conexiones de WhatsApp; ver D15 en [functional-pilot-specifications](../design-docs/functional-pilot-specifications.md)).
+- **Producción.** El lanzador [`demo-tenant.sh`](../../infra/production/bin/demo-tenant.sh) reenvía ambas variables al contenedor. `sudo` descarta el entorno, así que se leen sin eco (no quedan en el historial ni en la línea de comando) y se conservan explícitamente. Requiere una release que incluya este cambio.
+
+  ```bash
+  read -rs DEMO_STAFF_PASSWORD; read -rs DEMO_EVALUATOR_PASSWORD
+  export DEMO_STAFF_PASSWORD DEMO_EVALUATOR_PASSWORD
+  sudo --preserve-env=DEMO_STAFF_PASSWORD,DEMO_EVALUATOR_PASSWORD infra/production/bin/demo-tenant.sh onflowlabs
+  unset DEMO_STAFF_PASSWORD DEMO_EVALUATOR_PASSWORD
+  ```
 
 ### Ejecutarlo otra vez
 
-Las fechas se calculan en la zona horaria del negocio respecto de la primera ejecución de cada edición. Esa fecha de referencia queda en la excepción de capacitación de la edición (id determinista `e<edición>:exception:training`), que siempre empieza dos días después: la fecha local de su inicio menos dos días es la referencia. La fila existe aunque el bloqueo no se haya aplicado, porque entonces se guarda ya retirada (`removed_at` y `removed_by_membership_id` de Recepción, en la misma inserción); la API ignora las excepciones retiradas tanto en los listados del CRM como en la disponibilidad, así que solo sirve de registro. Correrlo de nuevo, el mismo día o cualquier otro, recalcula el mismo plan y no crea ni modifica nada: ni clientes ni reservas. La prueba de integración lo verifica comparando la cantidad de filas de todas las tablas y el contenido de las reservas.
+Las fechas se calculan en la zona horaria del negocio respecto de la primera ejecución de cada edición. Esa fecha de referencia queda en la excepción de capacitación de la edición (id determinista `e<edición>:exception:training`), que siempre empieza dos días después: la fecha local de su inicio menos dos días es la referencia. La fila existe aunque el bloqueo no se haya aplicado, porque entonces se guarda ya retirada (`removed_at` y `removed_by_membership_id` de Staff, en la misma inserción); la API ignora las excepciones retiradas tanto en los listados del CRM como en la disponibilidad, así que solo sirve de registro. Correrlo de nuevo, el mismo día o cualquier otro, recalcula el mismo plan y no crea ni modifica nada: ni clientes ni reservas. La prueba de integración lo verifica comparando la cantidad de filas de todas las tablas y el contenido de las reservas.
 
 Por eso los datos envejecen. Una semana después, el “hoy” de la demo queda vacío y las reservas confirmadas de entonces aparecen pendientes de cerrar.
 
@@ -81,7 +109,7 @@ Por eso los datos envejecen. Una semana después, el “hoy” de la demo queda 
 Para poblar de nuevo los días alrededor de hoy, ejecutá una edición nueva:
 
 ```bash
-DEMO_TENANT_SLUG=barberia-demo DEMO_SEED_CONFIRM=barberia-demo DEMO_SEED_EDITION=2 pnpm db:demo-tenant
+DEMO_TENANT_SLUG=onflowlabs DEMO_SEED_CONFIRM=onflowlabs DEMO_SEED_EDITION=2 pnpm db:demo-tenant
 ```
 
 Agrega un lote nuevo de reservas y su bloqueo, con fechas relativas al día de esa ejecución. El catálogo, los horarios, el personal y los clientes no cambian. Respeta lo que ya hay en el negocio, de ediciones anteriores o del evaluador:
@@ -96,7 +124,18 @@ Correr otra vez la misma edición no crea nada: las reservas ya creadas se salte
 
 ### Limpieza
 
-El esquema prohíbe borrar reservas, claims e historial, así que no hay una limpieza destructiva. Usá un negocio dedicado a la demo. Para retirarlo, desactivá desde el CRM o la consola las membresías y los servicios o recursos que correspondan. Si hace falta liberar horarios futuros, cancelá esas reservas con la API: solo las del negocio de demo, identificadas por su `tenant_id`.
+El esquema prohíbe borrar reservas, claims e historial, así que no hay una limpieza destructiva.
+
+#### Salida antes de abrir a clientes (D-A)
+
+Durante la evaluación MVP el dataset se aplica sobre el negocio real de Onflowlabs (decisión del 2026-12-14): todavía no hay clientes reales ni WhatsApp abierto a clientes. Antes de abrirlo es obligatorio:
+
+1. Cancelar por la API las reservas ficticias futuras: las de los IDs deterministas del dataset (UUID v5 de `<tenant>:e<edición>:booking:…`) y los clientes del rango +1 202 555 01xx.
+2. Retirar los bloqueos de capacitación (`e<edición>:exception:training`) que sigan vigentes.
+3. No correr nuevas ediciones.
+4. Rotar o dar de baja `evaluador@devlights.com` y `staff@onflowlabs.com` (D-B, en el [README](../../README.md#demo-en-línea)).
+
+El historial ficticio permanece: el esquema prohíbe borrarlo. Para un negocio de demo aparte, usá un negocio dedicado y retirá desde el CRM o la consola las membresías y los servicios o recursos que correspondan.
 
 ## Efectos externos
 
@@ -149,6 +188,6 @@ Si la ejecución falla, la transacción revierte y no queda nada escrito. Si ter
 
 Implementado con los valores por defecto de la propuesta:
 
-- el demo vive en la misma instancia que los negocios reales, como un negocio aparte; el aislamiento lo da `tenant_id`, y los dos usuarios de ejemplo son globales;
+- el demo vive en la misma instancia que los negocios reales, como un negocio aparte (salvo la ventana D-A sobre Onflowlabs); el aislamiento lo da `tenant_id`, y los dos usuarios de las cuentas son globales;
 - usa la credencial `agendoxa_runtime`, no un rol dedicado;
 - el lanzador es solo para root, no se expone a las cuentas de operador.
