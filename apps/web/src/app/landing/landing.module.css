@@ -51,6 +51,85 @@
 .word > span {
   display: inline-block;
 }
+/* Entrance begins with the landing styles, independently of hydration.
+   Backwards fill stages the delay; the static styles are the resting state. */
+@media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+  .landing [data-enter]:not([data-enter="mask"]),
+  .landing [data-enter="mask"] [data-word] {
+    animation-duration: 0.65s;
+    animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1);
+    animation-delay: var(--entrance-delay, 0s);
+    animation-fill-mode: backwards;
+  }
+  .landing :is([data-enter="slide-up"], [data-enter="slide-down"]) {
+    animation-name: entranceSlide;
+  }
+  .landing [data-enter="slide-up"] {
+    --entrance-y: 24px;
+  }
+  .landing [data-enter="slide-down"] {
+    --entrance-y: -24px;
+  }
+  .landing [data-enter="scale"] {
+    animation-name: entranceScale;
+    --entrance-delay: 0.2s;
+  }
+  .landing [data-enter="mask"] {
+    --entrance-delay: 0.1s;
+  }
+  .landing [data-enter="mask"] [data-word] {
+    animation-name: entranceMask;
+  }
+  .hero [data-enter="mask"] > span:nth-of-type(2) {
+    --entrance-delay: 0.2s;
+  }
+  .header .nav[data-enter] {
+    --entrance-delay: 0.1s;
+  }
+  .hero [data-enter="mask"] > span:nth-of-type(3) {
+    --entrance-delay: 0.3s;
+  }
+  .header .smallAction[data-enter] {
+    --entrance-delay: 0.2s;
+  }
+  .hero [data-enter="mask"] > em {
+    --entrance-delay: 0.4s;
+  }
+  .hero [data-enter="mask"] > em > span:nth-of-type(2),
+  .hero .lead[data-enter] {
+    --entrance-delay: 0.5s;
+  }
+  .hero .actions > a[data-enter] {
+    --entrance-delay: 0.6s;
+  }
+  .hero .actions > a[data-enter]:nth-child(2) {
+    --entrance-delay: 0.7s;
+  }
+  .hero .heroFoot[data-enter] {
+    --entrance-delay: 0.8s;
+  }
+  .landing [data-enter]:not([data-enter="mask"]):is(:focus, :focus-within) {
+    opacity: 1 !important;
+    translate: none !important;
+  }
+}
+@keyframes entranceSlide {
+  from {
+    opacity: 0;
+    translate: 0 var(--entrance-y);
+  }
+}
+@keyframes entranceScale {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@keyframes entranceMask {
+  from {
+    transform: translateY(110%);
+  }
+}
 .skip {
   position: fixed;
   z-index: 5;

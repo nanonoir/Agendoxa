@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { connection } from "next/server";
 import { DoxaChat } from "./landing/doxa-chat";
-import { LandingMenu } from "./landing/landing-menu";
+import { LandingMotion } from "./landing/landing-motion";
 import styles from "./landing/landing.module.css";
 import { Words } from "./landing/words";
 
@@ -545,7 +545,7 @@ export default async function Home() {
           </div>
         </div>
       </footer>
-      <LandingMenu />
+      <LandingMotion />
     </div>
   );
 }
