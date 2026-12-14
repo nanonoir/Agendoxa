@@ -3,9 +3,13 @@ import type {
   ConversationSummary,
   MessagePage,
 } from "@agendoxa/shared";
+import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { ArrowLeftIcon } from "@phosphor-icons/react/dist/ssr/ArrowLeft";
+import { CaretRightIcon } from "@phosphor-icons/react/dist/ssr/CaretRight";
+import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import {
@@ -17,6 +21,7 @@ import {
   listMessages,
   type InboxAccess,
 } from "@/lib/api/inbox";
+import { CrmSelect } from "../CrmSelect";
 import { changeConversationControl, sendReply } from "./inbox-actions";
 import {
   authorLabel,
@@ -28,12 +33,12 @@ import {
   escalationLabels,
 } from "./inbox-copy";
 import { ControlForm, InboxRefresh, ReplyForm } from "./inbox-forms";
+import { InboxSkeleton } from "./inbox-skeleton";
 
 type Props = PageProps<"/crm/[tenantId]/inbox">;
 
-const panel = "rounded-xl border border-border bg-surface p-4";
-const linkClass =
-  "press inline-flex min-h-11 items-center rounded-md border border-border bg-background px-3 text-sm font-medium";
+const panel = "crm-panel";
+const linkClass = "crm-button";
 
 const first = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
@@ -47,13 +52,7 @@ export default function InboxPage({ params, searchParams }: Props) {
         description="Conversaciones de WhatsApp: respondé, tomá el control y devolvelo a Doxa."
       />
       {/* No key: refreshing must keep a half-written reply. */}
-      <Suspense
-        fallback={
-          <p role="status" className="text-muted">
-            Cargando conversaciones…
-          </p>
-        }
-      >
+      <Suspense fallback={<InboxSkeleton />}>
         <Inbox params={params} searchParams={searchParams} />
       </Suspense>
     </div>
@@ -87,17 +86,20 @@ async function Inbox({ params, searchParams }: Props) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
     if (status === 401 || status === 403)
       return (
-        <p role="alert">
-          Tu rol no permite ver las conversaciones de WhatsApp.
-        </p>
+        <CrmAlert>
+          <p>Tu rol no permite ver las conversaciones de WhatsApp.</p>
+        </CrmAlert>
       );
     return (
-      <div role="alert" className="space-y-3">
+      <CrmAlert
+        actions={
+          <Link href={base} className={linkClass}>
+            Reintentar
+          </Link>
+        }
+      >
         <p>No pudimos cargar las conversaciones.</p>
-        <Link href={base} className={linkClass}>
-          Reintentar
-        </Link>
-      </div>
+      </CrmAlert>
     );
   }
 
@@ -128,16 +130,24 @@ async function Inbox({ params, searchParams }: Props) {
   const at = (instant: string) => time.format(new Date(instant));
 
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)]">
+    <div className="animate-enter grid items-start gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
       <section
         aria-label="Conversaciones"
-        className={`space-y-2 ${selectedId ? "hidden lg:block" : ""}`}
+        className={`min-w-0 space-y-3 ${selectedId ? "hidden lg:block" : ""}`}
       >
         <InboxRefresh />
         {page.items.length === 0 && (
-          <p className={`${panel} text-sm text-muted`}>
-            Todavía no hay conversaciones.
-          </p>
+          <div
+            className={`${panel} grid justify-items-center text-center text-sm text-muted`}
+          >
+            <Image
+              src="/doxa-agent/states/doxa-waving.webp"
+              alt=""
+              width={104}
+              height={104}
+            />
+            <p>Todavía no hay conversaciones.</p>
+          </div>
         )}
         <ul className="space-y-2">
           {page.items.map((conversation) => (
@@ -150,10 +160,10 @@ async function Inbox({ params, searchParams }: Props) {
                 aria-current={
                   conversation.id === selectedId ? "true" : undefined
                 }
-                className="press block space-y-1 rounded-xl border border-border bg-surface p-3 hover:border-accent aria-[current=true]:border-accent"
+                className="press block min-h-11 space-y-1 rounded-xl border border-border bg-surface p-4 hover:border-accent aria-[current=true]:border-accent aria-[current=true]:bg-(--selected)"
               >
                 <span className="flex items-baseline justify-between gap-2">
-                  <span className="truncate font-semibold">
+                  <span className="min-w-0 truncate font-semibold">
                     {contactName(conversation)}
                   </span>
                   {conversation.lastMessageAt && (
@@ -165,10 +175,17 @@ async function Inbox({ params, searchParams }: Props) {
                 <span className="block truncate text-xs text-muted">
                   {conversation.connectionLabel}
                 </span>
-                <span className="block text-xs">
-                  {controlLabels[controlKind(conversation)]}
-                  {conversation.control.ambiguitySuspended &&
-                    " · Requiere revisión"}
+                <span className="flex items-center justify-between gap-2 text-xs">
+                  <span className="min-w-0 wrap-anywhere">
+                    {controlLabels[controlKind(conversation)]}
+                    {conversation.control.ambiguitySuspended &&
+                      " · Requiere revisión"}
+                  </span>
+                  <CaretRightIcon
+                    size={16}
+                    className="shrink-0 text-accent"
+                    aria-hidden
+                  />
                 </span>
               </Link>
             </li>
@@ -208,12 +225,12 @@ async function Inbox({ params, searchParams }: Props) {
             href={href({ list: listCursor })}
             className={`${linkClass} lg:hidden`}
           >
-            ← Conversaciones
+            <ArrowLeftIcon size={20} aria-hidden /> Conversaciones
           </Link>
           {threadFailed && (
-            <p role="alert" className={panel}>
-              No pudimos cargar esta conversación.
-            </p>
+            <CrmAlert variant="warning">
+              <p>No pudimos cargar esta conversación.</p>
+            </CrmAlert>
           )}
           {thread && (
             <Thread
@@ -278,21 +295,23 @@ function Thread({
         className={`${panel} space-y-3`}
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-lg font-semibold">{contactName(conversation)}</h2>
+          <h2 className="min-w-0 text-lg font-semibold wrap-anywhere">
+            {contactName(conversation)}
+          </h2>
           {customerId && access.canSeeCustomers && (
             <Link
               href={`/crm/${tenantId}/customers/${customerId}`}
-              className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
+              className="crm-button"
             >
               Ver ficha del cliente
             </Link>
           )}
         </div>
-        <p className="text-sm text-muted">
+        <p className="text-sm text-muted wrap-anywhere">
           Conexión: {conversation.connectionLabel}
           {blocked ? ` · ${blocked}` : ""}
         </p>
-        <p className="text-sm font-medium">
+        <p className="inline-flex max-w-full rounded-full border border-border bg-bar px-3 py-1 text-sm font-medium wrap-anywhere">
           {controlLabels[kind]}
           {control.takenOverByMembershipId === access.membershipId &&
             " · la tomaste vos"}
@@ -302,33 +321,42 @@ function Thread({
           {control.handoffKind === "INDEFINITE" && " · hasta que la devuelvas"}
         </p>
         {control.escalationReason && (
-          <p className="text-sm">
-            {escalationLabels[control.escalationReason] ?? "Doxa pidió ayuda."}{" "}
-            {control.escalationSummary}
-          </p>
+          <CrmAlert variant="info">
+            <p>
+              {escalationLabels[control.escalationReason] ??
+                "Doxa pidió ayuda."}{" "}
+              {control.escalationSummary}
+            </p>
+          </CrmAlert>
         )}
         {control.ambiguitySuspended && (
-          <p className="text-sm">
-            Hay un mensaje sin autor confirmado: las respuestas automáticas
-            están suspendidas.
-          </p>
+          <CrmAlert variant="warning">
+            <p>
+              Hay un mensaje sin autor confirmado: las respuestas automáticas
+              están suspendidas.
+            </p>
+          </CrmAlert>
         )}
         {access.canHandoff && (
           <div className="flex flex-wrap items-start gap-3">
             {!(kind === "crm" && control.handoffKind === "INDEFINITE") && (
               <ControlForm action={command("takeover")} label="Tomar control">
-                <label className="grid gap-1 text-sm">
-                  Duración
-                  <select
+                <div className="grid min-w-48 gap-1 text-sm">
+                  <span aria-hidden="true" className="font-medium">
+                    Duración
+                  </span>
+                  <CrmSelect
+                    label="Duración"
                     name="minutes"
-                    className="min-h-11 rounded-md border border-border bg-background px-3 text-sm"
-                  >
-                    <option value="">Hasta que la devuelva</option>
-                    <option value="15">15 minutos</option>
-                    <option value="30">30 minutos</option>
-                    <option value="60">60 minutos</option>
-                  </select>
-                </label>
+                    defaultValue="0"
+                    options={[
+                      { value: "0", label: "Hasta que la devuelva" },
+                      { value: "15", label: "15 minutos" },
+                      { value: "30", label: "30 minutos" },
+                      { value: "60", label: "60 minutos" },
+                    ]}
+                  />
+                </div>
               </ControlForm>
             )}
             {control.controlMode === "HUMAN" && (
@@ -366,10 +394,10 @@ function Thread({
             return (
               <li
                 key={message.id}
-                className={`max-w-[85%] space-y-1 rounded-xl border border-border p-3 ${
+                className={`max-w-[92%] space-y-1 rounded-xl border p-3 sm:max-w-[85%] ${
                   message.direction === "OUTBOUND"
-                    ? "ml-auto bg-bar"
-                    : "bg-background"
+                    ? "ml-auto border-accent/40 bg-(--selected)"
+                    : "border-border bg-background"
                 }`}
               >
                 <p className="text-xs text-muted">
@@ -383,7 +411,7 @@ function Thread({
                 </p>
                 {delivery && (
                   <p
-                    className={`text-xs ${delivery.tone ? "text-status-no-show" : "text-muted"}`}
+                    className={`text-xs ${delivery.tone ? "font-medium text-status-no-show" : "text-muted"}`}
                   >
                     {delivery.label}
                   </p>
@@ -400,9 +428,11 @@ function Thread({
       </section>
 
       {access.canReply && (
-        <section aria-label="Responder" className={`${panel} space-y-2`}>
+        <section aria-label="Responder" className={`${panel} space-y-3`}>
           {blocked ? (
-            <p className="text-sm">{blocked} No se puede responder.</p>
+            <CrmAlert variant="warning">
+              <p>{blocked} No se puede responder.</p>
+            </CrmAlert>
           ) : (
             <>
               {control.controlMode === "AI" && (
