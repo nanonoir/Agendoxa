@@ -47,6 +47,14 @@ import {
   type MessagingTransportPort,
   type SendTextCommand,
 } from '../src/modules/messaging/application/ports/index.js';
+import {
+  MESSAGING_INTAKE_REPOSITORY,
+  type MessagingIntakeRepository,
+} from '../src/modules/messaging/application/ports/messaging-intake.repository.js';
+import {
+  TRANSACTION_RUNNER,
+  type TransactionRunner,
+} from '../src/platform/transactions/transaction-runner.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
 import { FakeMessagingTransportDouble } from './doubles/messaging-transport.double.js';
 
@@ -629,5 +637,27 @@ describe('MSG-06 conversations inbox, message history, cursor pagination & CRM m
       actorKind: 'MEMBER',
       channel: 'CRM',
     });
+  });
+
+  it('lists the latest inbound provider ids of one conversation, newest first', async () => {
+    const intake = app.get<MessagingIntakeRepository>(
+      MESSAGING_INTAKE_REPOSITORY,
+    );
+    const runner = app.get<TransactionRunner>(TRANSACTION_RUNNER);
+    const ids = (conversationId: string) =>
+      runner.runInTenant(tenantA, (scope) =>
+        intake.listLatestInboundProviderMessageIds(
+          scope,
+          tenantA,
+          conversationId,
+        ),
+      );
+    // Outbound messages and other conversations never appear.
+    expect(await ids(convA1)).toEqual([
+      'msg-hist-3',
+      'msg-hist-2',
+      'msg-hist-1',
+    ]);
+    expect(await ids(convA2)).toEqual([]);
   });
 });

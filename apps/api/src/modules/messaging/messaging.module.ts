@@ -373,6 +373,7 @@ function buildOptionalWahaBundle(
         OutboundDispatchService,
         SCHEDULER_PORT,
         MESSAGING_AUDIT_WRITER,
+        MESSAGING_PRESENCE_PORT,
       ],
       useFactory: (
         transactions: TransactionRunner,
@@ -382,6 +383,7 @@ function buildOptionalWahaBundle(
         outbound: OutboundDispatchService,
         scheduler: SchedulerPort,
         audit: MessagingAuditWriter,
+        presence: MessagingPresencePort | null,
       ) =>
         new ConversationsService(
           transactions,
@@ -391,6 +393,7 @@ function buildOptionalWahaBundle(
           outbound,
           scheduler,
           audit,
+          presence,
         ),
     },
     {

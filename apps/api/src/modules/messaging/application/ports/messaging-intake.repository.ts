@@ -224,6 +224,13 @@ export interface MessagingIntakeRepository {
     messageIds: readonly string[],
   ): Promise<string[]>;
 
+  /** Same as above, up to now: the conversation's latest inbound messages. */
+  listLatestInboundProviderMessageIds(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+  ): Promise<string[]>;
+
   insertMessage(
     scope: TransactionScope,
     input: {

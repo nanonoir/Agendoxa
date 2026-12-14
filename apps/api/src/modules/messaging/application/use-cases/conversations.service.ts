@@ -3,6 +3,7 @@
 // two-phase transport submission, correlation, or uncertain-outcome recovery.
 
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import type {
   ConversationListQuery,
   ConversationPage,
@@ -22,6 +23,7 @@ import {
   type SchedulerPort,
 } from '../../../../platform/jobs/index.js';
 import type { TransactionRunner } from '../../../../platform/transactions/transaction-runner.js';
+import type { MessagingPresencePort } from '../ports/messaging-presence.port.js';
 import type { MessagingAuditWriter } from '../ports/messaging-audit.port.js';
 import type { ConversationsQueryRepository } from '../ports/conversations-query.repository.js';
 import type {
@@ -64,6 +66,8 @@ function toDeliveryProjection(
 }
 
 export class ConversationsService {
+  private readonly logger = new Logger(ConversationsService.name);
+
   constructor(
     private readonly transactions: TransactionRunner,
     private readonly permissions: PermissionChecker,
@@ -72,6 +76,7 @@ export class ConversationsService {
     private readonly outbound: OutboundDispatchService,
     private readonly scheduler: SchedulerPort,
     private readonly audit: MessagingAuditWriter,
+    private readonly presence: MessagingPresencePort | null = null,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -401,9 +406,73 @@ export class ConversationsService {
       throw new ConversationNotFoundError();
     }
 
+    // Only once WhatsApp has the reply: nothing is marked read for a send
+    // that failed, was suppressed or is still uncertain.
+    if (
+      ['ACCEPTED', 'DELIVERED', 'READ'].includes(finalDispatch.dispatchStatus)
+    ) {
+      this.markCustomerMessagesRead(context.tenantId, finalDispatch);
+    }
+
     return {
       message: hydratedMessage,
       dispatch: toDeliveryProjection(finalDispatch),
     };
+  }
+
+  /**
+   * Best-effort read receipt after a manual reply. Detached: it never delays,
+   * retries or changes the send, and it logs no chat, message or error detail.
+   */
+  private markCustomerMessagesRead(
+    tenantId: string,
+    dispatch: OutboundDispatchRecord,
+  ): void {
+    const presence = this.presence;
+    if (!presence) return;
+    void (async () => {
+      try {
+        const target = await this.transactions.runInTenant(
+          tenantId,
+          async (scope) => {
+            const connection = await this.intake.readConnectionRuntimeControl(
+              scope,
+              tenantId,
+              dispatch.connectionId,
+            );
+            const providerMessageIds =
+              await this.intake.listLatestInboundProviderMessageIds(
+                scope,
+                tenantId,
+                dispatch.conversationId,
+              );
+            return connection && providerMessageIds.length > 0
+              ? { connection, providerMessageIds }
+              : null;
+          },
+        );
+        if (!target) return;
+        const result = await presence.markRead({
+          tenantId,
+          connectionId: dispatch.connectionId,
+          providerInstanceKey: target.connection.providerInstanceKey,
+          chatExternalId: dispatch.recipientExternalId,
+          providerMessageIds: target.providerMessageIds,
+        });
+        if (result.kind !== 'failed') return;
+        this.logPresenceFailure(tenantId, result.failure.code);
+      } catch {
+        this.logPresenceFailure(tenantId, 'unavailable');
+      }
+    })();
+  }
+
+  private logPresenceFailure(tenantId: string, failureCode: string): void {
+    this.logger.warn({
+      event: 'manual_reply_presence_failed',
+      tenantId,
+      signal: 'mark_read',
+      failureCode,
+    });
   }
 }
