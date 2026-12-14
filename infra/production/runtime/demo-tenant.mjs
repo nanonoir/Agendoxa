@@ -10,6 +10,7 @@ import {
   formatDemoTenantSummary,
   parseDemoTenantCommand,
   provisionDemoTenant,
+  verifyDemoEvaluator,
 } from "@agendoxa/database";
 
 const command = parseDemoTenantCommand(process.env);
@@ -17,7 +18,7 @@ if ("error" in command) {
   console.error(command.error);
   process.exit(1);
 }
-const { slug, edition, passwords } = command;
+const { slug, edition, ...options } = command;
 
 const databaseUrl = process.env.DATABASE_URL ?? "";
 if (!databaseUrl.trim()) {
@@ -27,12 +28,25 @@ if (!databaseUrl.trim()) {
 
 const connection = createDatabase(databaseUrl);
 try {
-  const result = await provisionDemoTenant(connection.pool, {
-    slug,
-    edition,
-    passwords,
-  });
-  console.log(formatDemoTenantSummary(slug, edition, result));
+  // DEMO_VERIFY=true only signs the evaluator in against the running API.
+  if (process.env.DEMO_VERIFY === "true") {
+    const check = await verifyDemoEvaluator(connection.pool, {
+      slug,
+      apiUrl: process.env.DEMO_VERIFY_API_URL ?? "",
+      origin: process.env.DEMO_VERIFY_ORIGIN ?? "",
+      password: options.passwords.evaluador ?? "",
+    });
+    console.log(
+      `Evaluator verified: signed in with role ${check.role} and its ${check.permissions} delegable permissions.`,
+    );
+  } else {
+    const result = await provisionDemoTenant(connection.pool, {
+      slug,
+      edition,
+      ...options,
+    });
+    console.log(formatDemoTenantSummary(slug, edition, result));
+  }
 } catch (error) {
   if (!(error instanceof DemoTenantError)) throw error;
   console.error(error.message);

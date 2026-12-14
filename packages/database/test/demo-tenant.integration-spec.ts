@@ -18,6 +18,8 @@ import {
   ACCOUNTS,
   BCRYPT_COST,
   CUSTOMERS,
+  LEGACY_EVALUATOR_EMAILS,
+  TENANT_HOURS,
   demoId,
 } from '../src/demo-tenant.js';
 import {
@@ -25,6 +27,7 @@ import {
   formatDemoTenantSummary,
   parseDemoTenantCommand,
   provisionDemoTenant,
+  verifyDemoEvaluator,
 } from '../src/index.js';
 
 const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
@@ -544,7 +547,7 @@ describe('demo provisioning with isolated accounts', () => {
       )
     )[0]?.credential_ref;
 
-  it('creates the accounts without credential when no password is given, then fills it once', async () => {
+  it('creates the accounts without credential, fills them later and only realigns the evaluator', async () => {
     const tenant = await freshTenant('sin-clave');
     const first = await provisionDemoTenant(pool, { slug: tenant.slug, now });
     expect(first.credentials).toEqual({ staff: 'NONE', evaluador: 'NONE' });
@@ -567,7 +570,20 @@ describe('demo provisioning with isolated accounts', () => {
     const kept = await credentialOf('evaluador@devlights.com');
     expect(await compare(PASSWORDS.evaluador, kept!)).toBe(true);
 
-    // ...and never overwrites one that exists.
+    // The same passwords again change nothing...
+    const same = await provisionDemoTenant(pool, {
+      slug: tenant.slug,
+      now,
+      passwords: PASSWORDS,
+    });
+    expect(same.credentials).toEqual({
+      staff: 'EXISTING',
+      evaluador: 'UNCHANGED',
+    });
+    expect(await credentialOf('evaluador@devlights.com')).toBe(kept);
+
+    // ...and new ones only replace the evaluator's public password.
+    const staffKept = await credentialOf('staff@onflowlabs.com');
     const again = await provisionDemoTenant(pool, {
       slug: tenant.slug,
       now,
@@ -575,12 +591,14 @@ describe('demo provisioning with isolated accounts', () => {
     });
     expect(again.credentials).toEqual({
       staff: 'EXISTING',
-      evaluador: 'EXISTING',
+      evaluador: 'ALIGNED',
     });
-    expect(await credentialOf('evaluador@devlights.com')).toBe(kept);
+    expect(await credentialOf('staff@onflowlabs.com')).toBe(staffKept);
+    const aligned = await credentialOf('evaluador@devlights.com');
+    expect(await compare('Otra-clave-2!', aligned!)).toBe(true);
   });
 
-  it('reuses an existing user and role by email and name without rewriting them', async () => {
+  it('reuses an existing user and role, aligning only the evaluator credential', async () => {
     const tenant = await freshTenant('cuentas-previas');
     // The evaluator was created earlier (operator console) with a verifier.
     const verifier = 'existing-verifier';
@@ -611,12 +629,14 @@ describe('demo provisioning with isolated accounts', () => {
       now,
       passwords: PASSWORDS,
     });
-    expect(result.credentials).toEqual({ staff: 'SET', evaluador: 'EXISTING' });
-    expect(
-      await one(`SELECT credential_ref FROM users WHERE lower(email) = $1`, [
-        'evaluador@devlights.com',
-      ]),
-    ).toEqual([{ credential_ref: verifier }]);
+    expect(result.credentials).toEqual({ staff: 'SET', evaluador: 'ALIGNED' });
+    const [stored] = await one<{ credential_ref: string }>(
+      `SELECT credential_ref FROM users WHERE lower(email) = $1`,
+      ['evaluador@devlights.com'],
+    );
+    expect(await compare(PASSWORDS.evaluador, stored!.credential_ref)).toBe(
+      true,
+    );
     const members = await one(
       `SELECT id, role_id FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2`,
       [tenant.id, userId],
@@ -788,7 +808,311 @@ describe('demo provisioning with isolated accounts', () => {
       slug: 'onflowlabs',
       edition: '1',
       passwords: { staff: 'a' },
+      adoptConfig: false,
+      dryRun: false,
     });
+  });
+
+  // What the operator console and the CRM left in production: a legacy
+  // evaluator account as the member of a hand-made "Evaluador" role.
+  async function legacyEvaluator(tenantId: string, roleName = 'Evaluador') {
+    const userId = randomUUID();
+    const roleId = randomUUID();
+    await pool.query(
+      `INSERT INTO users (id, email, full_name, credential_ref)
+       VALUES ($1, $2, 'Evaluador anterior', 'legacy-verifier')`,
+      [userId, 'Evaluador@Onflowlabs.com'],
+    );
+    await pool.query(
+      `INSERT INTO roles (tenant_id, id, name) VALUES ($1, $2, $3)`,
+      [tenantId, roleId, roleName],
+    );
+    await pool.query(
+      `INSERT INTO role_permissions (tenant_id, role_id, permission_id)
+       SELECT $1, $2, id FROM permissions WHERE is_delegable`,
+      [tenantId, roleId],
+    );
+    await pool.query(
+      `INSERT INTO tenant_memberships (tenant_id, role_id, user_id) VALUES ($1, $2, $3)`,
+      [tenantId, roleId, userId],
+    );
+    return { userId, roleId };
+  }
+
+  const membershipsOf = (userId: string) =>
+    one(
+      `SELECT tenant_id, status, deactivated_at, role_id FROM tenant_memberships
+       WHERE user_id = $1 ORDER BY tenant_id`,
+      [userId],
+    );
+
+  it('retires only the legacy evaluator membership of this tenant, once', async () => {
+    const tenant = await freshTenant('retiro');
+    const elsewhere = await freshTenant('retiro-ajeno');
+    const legacy = await legacyEvaluator(tenant.id);
+    await pool.query(
+      `INSERT INTO tenant_memberships (tenant_id, role_id, user_id)
+       SELECT tenant_id, id, $2 FROM roles WHERE tenant_id = $1 AND system_key = 'ADMIN'`,
+      [elsewhere.id, legacy.userId],
+    );
+    const outside = () =>
+      one(`SELECT * FROM tenant_memberships WHERE tenant_id = $1 ORDER BY id`, [
+        elsewhere.id,
+      ]);
+    const outsideBefore = await outside();
+
+    const first = await provisionDemoTenant(pool, {
+      slug: tenant.slug,
+      now,
+      passwords: PASSWORDS,
+    });
+    expect(first.legacyEvaluators).toEqual({
+      retired: [...LEGACY_EVALUATOR_EMAILS],
+      protected: [],
+    });
+    expect(await outside()).toEqual(outsideBefore);
+    expect(await membershipsOf(legacy.userId)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          tenant_id: tenant.id,
+          status: 'DEACTIVATED',
+          deactivated_at: now,
+        }),
+      ]),
+    );
+    // The account and its credential stay: nothing is deleted.
+    expect(await credentialOf('Evaluador@Onflowlabs.com')).toBe(
+      'legacy-verifier',
+    );
+
+    const before = await snapshotTables();
+    const again = await provisionDemoTenant(pool, {
+      slug: tenant.slug,
+      now,
+      passwords: PASSWORDS,
+    });
+    expect(again.legacyEvaluators).toEqual({ retired: [], protected: [] });
+    expect(await snapshotTables()).toEqual(before);
+  });
+
+  it.each(['system', 'protected'] as const)(
+    'never deactivates a legacy evaluator with a %s role',
+    async (kind) => {
+      const tenant = await freshTenant('retiro-admin');
+      const userId = randomUUID();
+      await pool.query(
+        `INSERT INTO users (id, email, full_name) VALUES ($1, $2, 'Anterior')`,
+        [userId, LEGACY_EVALUATOR_EMAILS[0]],
+      );
+      if (kind === 'protected')
+        await pool.query(
+          `INSERT INTO roles (tenant_id, name, is_protected) VALUES ($1, 'Fijo', true)`,
+          [tenant.id],
+        );
+      await pool.query(
+        `INSERT INTO tenant_memberships (tenant_id, role_id, user_id)
+         SELECT tenant_id, id, $2 FROM roles WHERE tenant_id = $1 AND name = $3`,
+        [tenant.id, userId, kind === 'system' ? 'Admin' : 'Fijo'],
+      );
+      const before = await membershipsOf(userId);
+      const result = await provisionDemoTenant(pool, {
+        slug: tenant.slug,
+        now,
+      });
+      expect(result.legacyEvaluators).toEqual({
+        retired: [],
+        protected: [...LEGACY_EVALUATOR_EMAILS],
+      });
+      expect(await membershipsOf(userId)).toEqual(before);
+    },
+  );
+
+  it('still refuses a role shared with a teammate who is not a legacy account', async () => {
+    const tenant = await freshTenant('retiro-equipo');
+    const legacy = await legacyEvaluator(tenant.id);
+    const teammate = randomUUID();
+    await pool.query(
+      `INSERT INTO users (id, email, full_name) VALUES ($1, 'equipo@example.com', 'Equipo')`,
+      [teammate],
+    );
+    await pool.query(
+      `INSERT INTO tenant_memberships (tenant_id, role_id, user_id) VALUES ($1, $2, $3)`,
+      [tenant.id, legacy.roleId, teammate],
+    );
+    const before = await snapshotTables();
+    await expect(
+      provisionDemoTenant(pool, { slug: tenant.slug, now }),
+    ).rejects.toThrow(/already has other members/);
+    expect(await snapshotTables()).toEqual(before);
+  });
+
+  const weeklyRows = Object.entries(TENANT_HOURS).flatMap(
+    ([weekday, windows]) =>
+      windows.map(([from, to]) => [Number(weekday), from, to] as const),
+  );
+  async function ownHours(
+    tenantId: string,
+    rows: readonly (readonly [number, string, string])[],
+  ) {
+    for (const [weekday, from, to] of rows)
+      await pool.query(
+        `INSERT INTO availability_rules (tenant_id, calendar_id, weekday, start_time, end_time)
+         SELECT tenant_id, id, $2, $3, $4 FROM availability_calendars
+         WHERE tenant_id = $1 AND scope = 'TENANT'`,
+        [tenantId, weekday, from, to],
+      );
+  }
+  const baseHours = (tenantId: string) =>
+    one<{ id: string; weekday: number; from: string; to: string }>(
+      `SELECT r.id, r.weekday, to_char(r.start_time, 'HH24:MI') AS from,
+              to_char(r.end_time, 'HH24:MI') AS to
+       FROM availability_rules r
+       JOIN availability_calendars c ON c.id = r.calendar_id
+       WHERE r.tenant_id = $1 AND c.scope = 'TENANT' ORDER BY r.weekday, r.id`,
+      [tenantId],
+    );
+
+  it('replaces different hours and a deposit only when asked to adopt', async () => {
+    const tenant = await freshTenant('adopta');
+    await ownHours(tenant.id, [[1, '10:00', '12:00']]);
+    await pool.query(
+      `INSERT INTO booking_policies (tenant_id, scope, notice, deposit_mode, deposit_value)
+       VALUES ($1, 'TENANT', 90, 'PERCENTAGE', 30)`,
+      [tenant.id],
+    );
+    const before = await snapshotTables();
+    await expect(
+      provisionDemoTenant(pool, { slug: tenant.slug, now }),
+    ).rejects.toThrow(/own hours.*DEMO_ADOPT_CONFIG/);
+    expect(await snapshotTables()).toEqual(before);
+
+    const result = await provisionDemoTenant(pool, {
+      slug: tenant.slug,
+      now,
+      adoptConfig: true,
+    });
+    expect(result.config).toEqual({ hours: 'REPLACED', deposit: 'DISABLED' });
+    expect(
+      (await baseHours(tenant.id)).map((row) => [
+        row.weekday,
+        row.from,
+        row.to,
+      ]),
+    ).toEqual(weeklyRows);
+    expect(
+      await one(
+        `SELECT notice, deposit_mode, deposit_value FROM booking_policies WHERE tenant_id = $1`,
+        [tenant.id],
+      ),
+    ).toEqual([{ notice: 90, deposit_mode: 'DISABLED', deposit_value: null }]);
+
+    const again = await provisionDemoTenant(pool, {
+      slug: tenant.slug,
+      now,
+      adoptConfig: true,
+    });
+    expect(again.config).toEqual({ hours: 'UNCHANGED', deposit: 'UNCHANGED' });
+  });
+
+  it('keeps identical hours saved by the CRM, without the flag', async () => {
+    const tenant = await freshTenant('mismas-horas');
+    await ownHours(tenant.id, weeklyRows);
+    const before = await baseHours(tenant.id);
+    const result = await provisionDemoTenant(pool, { slug: tenant.slug, now });
+    expect(result.config).toEqual({ hours: 'UNCHANGED', deposit: 'CREATED' });
+    expect(await baseHours(tenant.id)).toEqual(before);
+  });
+
+  it('reports the whole run of a dry run and writes nothing', async () => {
+    const tenant = await freshTenant('ensayo');
+    const legacy = await legacyEvaluator(tenant.id);
+    await ownHours(tenant.id, [[1, '10:00', '12:00']]);
+    const before = await snapshotTables();
+    const options = {
+      slug: tenant.slug,
+      now,
+      passwords: PASSWORDS,
+      adoptConfig: true,
+    };
+    const planned = await provisionDemoTenant(pool, {
+      ...options,
+      dryRun: true,
+    });
+    expect(planned.dryRun).toBe(true);
+    expect(await snapshotTables()).toEqual(before);
+    expect(await membershipsOf(legacy.userId)).toEqual([
+      expect.objectContaining({ status: 'ACTIVE' }),
+    ]);
+    expect(formatDemoTenantSummary(tenant.slug, '1', planned)).toMatch(
+      /^\[dry run: nothing was written\] /,
+    );
+
+    // The real run does exactly what the dry run reported.
+    const real = await provisionDemoTenant(pool, options);
+    expect({ ...planned, dryRun: false }).toEqual(real);
+    expect(real.created.bookings).toBeGreaterThan(0);
+
+    // A refusal is the same in a dry run.
+    await expect(
+      provisionDemoTenant(pool, { slug: 'no-existe', dryRun: true }),
+    ).rejects.toBeInstanceOf(DemoTenantError);
+  });
+
+  it('verifies the evaluator sign-in and its delegable permissions', async () => {
+    const tenant = await freshTenant('verificacion');
+    const delegable = (
+      await one<{ key: string }>(
+        `SELECT key FROM permissions WHERE is_delegable ORDER BY key`,
+      )
+    ).map(({ key }) => key);
+    const calls: string[] = [];
+    const api =
+      (status: number, permissions: string[]): typeof fetch =>
+      (input, init) => {
+        const url = input as string;
+        calls.push(`${init?.method ?? 'GET'} ${url}`);
+        if (init?.method === 'DELETE')
+          return Promise.resolve(new Response(null, { status: 204 }));
+        if (url.endsWith('/session'))
+          return Promise.resolve(
+            Response.json(
+              {
+                csrfToken: 'csrf',
+                memberships: [{ tenantId: 't1', tenantSlug: tenant.slug }],
+              },
+              { status, headers: { 'set-cookie': 'session=abc; HttpOnly' } },
+            ),
+          );
+        return Promise.resolve(
+          Response.json({
+            role: { name: 'Evaluador', systemKey: null },
+            permissions,
+          }),
+        );
+      };
+    const check = {
+      slug: tenant.slug,
+      apiUrl: 'http://api:3001',
+      origin: 'https://crm.example.test',
+      password: PASSWORDS.evaluador,
+    };
+    await expect(
+      verifyDemoEvaluator(pool, { ...check, fetch: api(200, delegable) }),
+    ).resolves.toEqual({ role: 'Evaluador', permissions: delegable.length });
+    expect(calls).toEqual([
+      'POST http://api:3001/api/v1/session',
+      'GET http://api:3001/api/v1/tenants/t1/me',
+      'DELETE http://api:3001/api/v1/session',
+    ]);
+    await expect(
+      verifyDemoEvaluator(pool, { ...check, fetch: api(401, delegable) }),
+    ).rejects.toThrow('The evaluator sign-in returned HTTP 401.');
+    await expect(
+      verifyDemoEvaluator(pool, {
+        ...check,
+        fetch: api(200, delegable.slice(1)),
+      }),
+    ).rejects.toThrow(`missing ${delegable[0]}; extra none`);
   });
 });
 
@@ -821,14 +1145,43 @@ describe('demo tenant command', () => {
         DEMO_SEED_CONFIRM: 'onflowlabs',
         DEMO_SEED_EDITION: ' ',
       }),
-    ).toEqual({ slug: 'onflowlabs', edition: '1', passwords: {} });
+    ).toEqual({
+      slug: 'onflowlabs',
+      edition: '1',
+      passwords: {},
+      adoptConfig: false,
+      dryRun: false,
+    });
     expect(
       parseDemoTenantCommand({
         DEMO_TENANT_SLUG: 'onflowlabs',
         DEMO_SEED_CONFIRM: 'onflowlabs',
         DEMO_SEED_EDITION: '2',
       }),
-    ).toEqual({ slug: 'onflowlabs', edition: '2', passwords: {} });
+    ).toEqual({
+      slug: 'onflowlabs',
+      edition: '2',
+      passwords: {},
+      adoptConfig: false,
+      dryRun: false,
+    });
+  });
+
+  it('reads the opt-ins and refuses a misspelled one', () => {
+    const env = {
+      DEMO_TENANT_SLUG: 'onflowlabs',
+      DEMO_SEED_CONFIRM: 'onflowlabs',
+    };
+    expect(
+      parseDemoTenantCommand({
+        ...env,
+        DEMO_ADOPT_CONFIG: 'true',
+        DEMO_SEED_DRY_RUN: 'true',
+      }),
+    ).toMatchObject({ adoptConfig: true, dryRun: true });
+    expect(parseDemoTenantCommand({ ...env, DEMO_SEED_DRY_RUN: '1' })).toEqual({
+      error: 'Set DEMO_SEED_DRY_RUN to true or false, or leave it unset.',
+    });
   });
 
   it('summarizes the run without identifiers or credentials', () => {
@@ -836,7 +1189,13 @@ describe('demo tenant command', () => {
       formatDemoTenantSummary('onflowlabs', '2', {
         tenantId: demo.id,
         anchorDate: '2026-12-16',
-        credentials: { staff: 'SET', evaluador: 'EXISTING' },
+        credentials: { staff: 'EXISTING', evaluador: 'ALIGNED' },
+        dryRun: false,
+        config: { hours: 'REPLACED', deposit: 'UNCHANGED' },
+        legacyEvaluators: {
+          retired: ['evaluador@onflowlabs.com'],
+          protected: [],
+        },
         trainingBlock: 'WITHDRAWN',
         created: {
           bookings: 0,
@@ -850,7 +1209,9 @@ describe('demo tenant command', () => {
         '0 new bookings, 3 skipped on occupied slots, 1 inside active blocks, ' +
         '0 on deactivated services or resources; ' +
         'training block withdrawn (it would cover current bookings). ' +
-        'Accounts: staff credential set, evaluador credential kept (already had one). ' +
+        'Base hours replaced; deposit policy unchanged. ' +
+        'Legacy evaluator memberships deactivated: evaluador@onflowlabs.com; left as Admin or protected: none. ' +
+        'Accounts: staff credential kept (already had one), evaluador credential aligned. ' +
         'No holds, messages or jobs were created.',
     );
   });

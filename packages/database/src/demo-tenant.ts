@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { hash } from 'bcrypt';
+import { compare, hash } from 'bcrypt';
 import {
   and,
   count,
@@ -222,6 +222,8 @@ export const ACCOUNTS = [
     fullName: 'Staff Onflowlabs',
     role: 'Staff',
     passwordVariable: 'DEMO_STAFF_PASSWORD',
+    // An existing credential is never overwritten.
+    alignCredential: false,
     // Like the former front desk: agenda, bookings and customers.
     permissions: [
       'schedule.view',
@@ -238,11 +240,19 @@ export const ACCOUNTS = [
     fullName: 'Evaluador Devlights',
     role: 'Evaluador',
     passwordVariable: 'DEMO_EVALUATOR_PASSWORD',
+    // Public during the MVP evaluation (D-B): kept equal to the variable (D-E).
+    alignCredential: true,
     // Every delegable permission (functional pilot D15/D19), read from the catalog.
     permissions: 'DELEGABLE',
   },
 ] as const;
 type AccountKey = (typeof ACCOUNTS)[number]['key'];
+
+/**
+ * Earlier evaluator accounts (D-E). Their membership in the provisioned tenant
+ * is deactivated, never deleted; an Admin, system or protected one is left.
+ */
+export const LEGACY_EVALUATOR_EMAILS = ['evaluador@onflowlabs.com'] as const;
 
 /** Same work factor as the API's runtime (`identity-runtime-config`). */
 export const BCRYPT_COST = 12;
@@ -441,18 +451,37 @@ export interface DemoTenantOptions {
    * An account without one is created without credential and cannot sign in.
    */
   passwords?: Partial<Record<AccountKey, string | undefined>>;
+  /**
+   * Replaces different base calendar hours with the dataset's and disables the
+   * tenant policy's deposit (D-A). Without it, either one refuses the run.
+   */
+  adoptConfig?: boolean;
+  /** Runs every check and write under the tenant lock, then rolls back. */
+  dryRun?: boolean;
 }
 
 /**
- * SET: the credential was written now. EXISTING: the user already had one and
- * it was left untouched. NONE: no password was given (or none is stored).
+ * SET: the user had no credential and got one now. EXISTING: it had one, left
+ * untouched. ALIGNED: it was replaced to match the given password. UNCHANGED:
+ * it already matched. NONE: no password was given (or none is stored).
  */
-export type CredentialOutcome = 'SET' | 'EXISTING' | 'NONE';
+export type CredentialOutcome =
+  'SET' | 'EXISTING' | 'ALIGNED' | 'UNCHANGED' | 'NONE';
+
+export interface DemoConfigOutcome {
+  hours: 'CREATED' | 'UNCHANGED' | 'REPLACED';
+  deposit: 'CREATED' | 'UNCHANGED' | 'DISABLED';
+}
 
 export interface DemoTenantResult {
   tenantId: string;
   anchorDate: string;
   credentials: Record<AccountKey, CredentialOutcome>;
+  /** With a dry run, everything below is what would have happened. */
+  dryRun: boolean;
+  config: DemoConfigOutcome;
+  /** Legacy evaluator emails: deactivated in this run, or left as protected. */
+  legacyEvaluators: { retired: string[]; protected: string[] };
   /**
    * ACTIVE: the edition's training block is in effect. WITHDRAWN: it would
    * have covered current bookings, so it was recorded already removed.
@@ -471,7 +500,14 @@ export interface DemoTenantResult {
 
 export async function provisionDemoTenant(
   pool: pg.Pool,
-  { slug, edition = '1', now = new Date(), passwords = {} }: DemoTenantOptions,
+  {
+    slug,
+    edition = '1',
+    now = new Date(),
+    passwords = {},
+    adoptConfig = false,
+    dryRun = false,
+  }: DemoTenantOptions,
 ): Promise<DemoTenantResult> {
   if (!/^[a-z0-9-]{1,32}$/.test(edition))
     throw new DemoTenantError('The edition must be 1-32 of [a-z0-9-].');
@@ -486,7 +522,7 @@ export async function provisionDemoTenant(
       );
     hashes[account.key] = await hash(password, BCRYPT_COST);
   }
-  return runTransaction(pool, async (tx) => {
+  const provisioned = runTransaction(pool, async (tx) => {
     // The API's tenant guard: serializes with every writer of this tenant.
     const [tenant] = await tx
       .select({
@@ -510,17 +546,23 @@ export async function provisionDemoTenant(
       .set({ branding: BRANDING, updatedAt: now })
       .where(and(eq(tenants.id, tenantId), isNull(tenants.branding)));
 
+    // Before the accounts: their role check ignores the members retired here.
+    const legacy = await retireLegacyEvaluators(tx, tenantId, now);
     const { membershipIds, credentials } = await insertAccounts(
       tx,
       tenantId,
       id,
       hashes,
+      passwords,
+      legacy.retiredUserIds,
+      now,
     );
     // The bookings are authored by the Staff membership.
     const actor = membershipIds.staff;
     await insertCatalog(tx, tenantId, id);
-    const calendarId = await insertCalendars(tx, tenantId, id);
-    const policy = await insertPolicy(tx, tenantId, id);
+    const calendar = await insertCalendars(tx, tenantId, id, adoptConfig);
+    const calendarId = calendar.id;
+    const policy = await insertPolicy(tx, tenantId, id, adoptConfig, now);
 
     await tx
       .insert(customers)
@@ -677,10 +719,16 @@ export async function provisionDemoTenant(
       });
       created++;
     }
-    return {
+    const result: DemoTenantResult = {
       tenantId,
       anchorDate: plan.anchorDate,
       credentials,
+      dryRun,
+      config: { hours: calendar.outcome, deposit: policy.outcome },
+      legacyEvaluators: {
+        retired: legacy.retired,
+        protected: legacy.protected,
+      },
       trainingBlock,
       created: {
         bookings: created,
@@ -689,7 +737,79 @@ export async function provisionDemoTenant(
         skippedInactive,
       },
     };
+    if (dryRun) throw new DryRunRollback(result);
+    return result;
   });
+  try {
+    return await provisioned;
+  } catch (error) {
+    if (error instanceof DryRunRollback) return error.result;
+    throw error;
+  }
+}
+
+/** Carries a dry run's report out of the transaction it rolls back. */
+class DryRunRollback extends Error {
+  constructor(readonly result: DemoTenantResult) {
+    super('dry run');
+  }
+}
+
+/**
+ * Deactivates this tenant's memberships of the legacy evaluator emails. Other
+ * tenants are never read or written, and nothing is deleted.
+ */
+async function retireLegacyEvaluators(
+  tx: DatabaseTransaction,
+  tenantId: string,
+  now: Date,
+) {
+  const retired: string[] = [];
+  const kept: string[] = [];
+  const retiredUserIds = new Set<string>();
+  for (const email of LEGACY_EVALUATOR_EMAILS) {
+    const [member] = await tx
+      .select({
+        id: tenantMemberships.id,
+        userId: tenantMemberships.userId,
+        status: tenantMemberships.status,
+        systemKey: roles.systemKey,
+        isProtected: roles.isProtected,
+      })
+      .from(tenantMemberships)
+      .innerJoin(users, eq(users.id, tenantMemberships.userId))
+      .innerJoin(
+        roles,
+        and(
+          eq(roles.tenantId, tenantMemberships.tenantId),
+          eq(roles.id, tenantMemberships.roleId),
+        ),
+      )
+      .where(
+        and(
+          eq(tenantMemberships.tenantId, tenantId),
+          sql`lower(${users.email}) = ${email.toLowerCase()}`,
+        ),
+      );
+    if (!member) continue;
+    if (member.systemKey || member.isProtected) {
+      kept.push(email);
+      continue;
+    }
+    retiredUserIds.add(member.userId);
+    if (member.status === 'DEACTIVATED') continue;
+    await tx
+      .update(tenantMemberships)
+      .set({ status: 'DEACTIVATED', deactivatedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(tenantMemberships.tenantId, tenantId),
+          eq(tenantMemberships.id, member.id),
+        ),
+      );
+    retired.push(email);
+  }
+  return { retired, protected: kept, retiredUserIds };
 }
 
 /**
@@ -702,6 +822,9 @@ async function insertAccounts(
   tenantId: string,
   id: (key: string) => string,
   hashes: Partial<Record<AccountKey, string>>,
+  passwords: NonNullable<DemoTenantOptions['passwords']>,
+  retiredUserIds: ReadonlySet<string>,
+  now: Date,
 ) {
   const catalog = await tx
     .select({
@@ -836,7 +959,13 @@ async function insertAccounts(
             eq(tenantMemberships.roleId, roleId),
           ),
         );
-      if (members.some((member) => member.userId !== userId))
+      // A retired legacy evaluator has no access and is not a teammate.
+      if (
+        members.some(
+          (member) =>
+            member.userId !== userId && !retiredUserIds.has(member.userId),
+        )
+      )
         throw new DemoTenantError(
           `The role "${account.role}" already has other members.`,
         );
@@ -849,6 +978,19 @@ async function insertAccounts(
         `The role "${account.role}" does not have the expected permission set.`,
       );
 
+    const stored = user?.credentialRef ?? null;
+    let outcome: CredentialOutcome;
+    if (stored === null) outcome = passwordHash ? 'SET' : 'NONE';
+    else if (!account.alignCredential || !passwordHash) outcome = 'EXISTING';
+    // The API only accepts bcrypt at its own cost, so another cost is not it.
+    else
+      outcome =
+        stored.slice(3, 7) === `$${BCRYPT_COST}$` &&
+        (await compare(passwords[account.key]!, stored))
+          ? 'UNCHANGED'
+          : 'ALIGNED';
+    credentials[account.key] = outcome;
+
     if (!user) {
       await tx.insert(users).values({
         id: userId,
@@ -856,18 +998,12 @@ async function insertAccounts(
         fullName: account.fullName,
         credentialRef: passwordHash,
       });
-    } else if (user.credentialRef === null && passwordHash) {
+    } else if (outcome === 'SET' || outcome === 'ALIGNED') {
       await tx
         .update(users)
-        .set({ credentialRef: passwordHash })
+        .set({ credentialRef: passwordHash, updatedAt: now })
         .where(eq(users.id, userId));
     }
-    credentials[account.key] =
-      user && user.credentialRef !== null
-        ? 'EXISTING'
-        : passwordHash
-          ? 'SET'
-          : 'NONE';
 
     if (!existingRole)
       await tx
@@ -956,6 +1092,7 @@ async function insertCalendars(
   tx: DatabaseTransaction,
   tenantId: string,
   id: (key: string) => string,
+  adoptConfig: boolean,
 ) {
   // The operator console creates the TENANT calendar with the business.
   await tx
@@ -975,25 +1112,39 @@ async function insertCalendars(
   const rows = ruleRows(tenantId, calendar.id, TENANT_HOURS, (day, n) =>
     id(`rule:tenant:${day}:${n}`),
   );
-  const foreign = await tx
-    .select({ total: count() })
+  const baseRules = and(
+    eq(availabilityRules.tenantId, tenantId),
+    eq(availabilityRules.calendarId, calendar.id),
+  );
+  const current = await tx
+    .select({
+      weekday: availabilityRules.weekday,
+      startTime: availabilityRules.startTime,
+      endTime: availabilityRules.endTime,
+    })
     .from(availabilityRules)
-    .where(
-      and(
-        eq(availabilityRules.tenantId, tenantId),
-        eq(availabilityRules.calendarId, calendar.id),
-        notInArray(
-          availabilityRules.id,
-          rows.map((row) => row.id),
-        ),
-      ),
-    );
-  // Bookings are planned on these hours: never mix them with other ones.
-  if (foreign[0]!.total > 0)
-    throw new DemoTenantError(
-      'The business calendar already has its own hours; use an empty demo tenant.',
-    );
-  await tx.insert(availabilityRules).values(rows).onConflictDoNothing();
+    .where(baseRules);
+  // Compared by content: the CRM gives new ids when it saves the same hours.
+  const signature = (list: typeof current) =>
+    list
+      .map(
+        (rule) =>
+          `${rule.weekday} ${rule.startTime.slice(0, 5)}-${rule.endTime.slice(0, 5)}`,
+      )
+      .sort()
+      .join();
+  let outcome: DemoConfigOutcome['hours'] = 'UNCHANGED';
+  if (signature(current) !== signature(rows)) {
+    // Bookings are planned on these hours: never mix them with other ones.
+    if (current.length > 0 && !adoptConfig)
+      throw new DemoTenantError(
+        'The business calendar already has its own hours; use an empty demo tenant or set DEMO_ADOPT_CONFIG=true to replace them.',
+      );
+    outcome = current.length > 0 ? 'REPLACED' : 'CREATED';
+    // Weekly rules are replaced as a whole, as the CRM's calendar admin does.
+    await tx.delete(availabilityRules).where(baseRules);
+    await tx.insert(availabilityRules).values(rows);
+  }
 
   const gonzaloId = id('resource:gonzalo');
   await tx
@@ -1019,16 +1170,18 @@ async function insertCalendars(
       ),
     )
     .onConflictDoNothing();
-  return calendar.id;
+  return { id: calendar.id, outcome };
 }
 
 async function insertPolicy(
   tx: DatabaseTransaction,
   tenantId: string,
   id: (key: string) => string,
+  adoptConfig: boolean,
+  now: Date,
 ) {
   // No deposit; cancellations up to two hours ahead; bookings 30 minutes ahead.
-  await tx
+  const inserted = await tx
     .insert(bookingPolicies)
     .values({
       id: id('policy:tenant'),
@@ -1038,26 +1191,35 @@ async function insertPolicy(
       bookingLead: 30,
       depositMode: 'DISABLED',
     })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ id: bookingPolicies.id });
+  const tenantPolicy = and(
+    eq(bookingPolicies.tenantId, tenantId),
+    eq(bookingPolicies.scope, 'TENANT'),
+  );
   const [policy] = await tx
     .select({
       notice: bookingPolicies.notice,
       depositMode: bookingPolicies.depositMode,
-      depositRefundPolicy: bookingPolicies.depositRefundPolicy,
     })
     .from(bookingPolicies)
-    .where(
-      and(
-        eq(bookingPolicies.tenantId, tenantId),
-        eq(bookingPolicies.scope, 'TENANT'),
-      ),
-    );
-  if (!policy || (policy.depositMode ?? 'DISABLED') !== 'DISABLED')
-    throw new DemoTenantError(
-      'The demo bookings need a tenant policy without deposit.',
-    );
+    .where(tenantPolicy);
+  if (!policy) throw new DemoTenantError('The tenant policy was not stored.');
+  let outcome: DemoConfigOutcome['deposit'] =
+    inserted.length > 0 ? 'CREATED' : 'UNCHANGED';
+  if ((policy.depositMode ?? 'DISABLED') !== 'DISABLED') {
+    if (!adoptConfig)
+      throw new DemoTenantError(
+        'The demo bookings need a tenant policy without deposit; set DEMO_ADOPT_CONFIG=true to disable it.',
+      );
+    await tx
+      .update(bookingPolicies)
+      .set({ depositMode: 'DISABLED', depositValue: null, updatedAt: now })
+      .where(tenantPolicy);
+    outcome = 'DISABLED';
+  }
   // 600 is the API's default notice when the policy leaves it unset.
-  return { notice: policy.notice ?? 600 };
+  return { notice: policy.notice ?? 600, outcome };
 }
 
 /**

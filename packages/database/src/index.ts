@@ -8,6 +8,7 @@ export {
   DemoTenantError,
   provisionDemoTenant,
   type CredentialOutcome,
+  type DemoConfigOutcome,
   type DemoTenantOptions,
   type DemoTenantResult,
 } from './demo-tenant.js';
@@ -23,4 +24,8 @@ export {
   parseDemoTenantCommand,
   type DemoTenantCommand,
 } from './demo-tenant-command.js';
+export {
+  verifyDemoEvaluator,
+  type DemoEvaluatorCheck,
+} from './demo-tenant-verify.js';
 export * from './schema/index.js';
