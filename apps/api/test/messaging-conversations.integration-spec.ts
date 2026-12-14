@@ -164,13 +164,11 @@ describe('MSG-06 conversations inbox, message history, cursor pagination & CRM m
       },
     ]);
 
-    const permReadId = randomUUID();
-    await dbConn.db.insert(permissions).values({
-      id: permReadId,
-      key: 'messaging.conversations.read',
-      description: 'Read conversations',
-      isDelegable: true,
-    });
+    // Catalog row from migration 0028.
+    const [{ id: permReadId }] = await dbConn.db
+      .select({ id: permissions.id })
+      .from(permissions)
+      .where(eq(permissions.key, 'messaging.conversations.read'));
     await dbConn.db.insert(rolePermissions).values({
       tenantId: tenantA,
       roleId: roleReaderA,

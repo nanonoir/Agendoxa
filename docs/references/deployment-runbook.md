@@ -115,6 +115,15 @@ Completa un negocio de demo con datos sintéticos ([detalle](demo-tenant.md#prod
    - Un fallo revierte la transacción: no queda nada escrito.
    - Si el resultado no sirve: `sudo infra/production/bin/restore-db.sh <backup pre-demo-<slug>> --confirm` y después `deploy.sh <sha actual> --skip-migrations` (sección 6). Se pierde lo escrito por **todos** los negocios después del backup: registrar la decisión.
 
+## 8 bis. Acceso y perfil de evaluación (piloto funcional, SPEC-01)
+
+Para el negocio operativo (Onflowlabs). **No** usar `demo-tenant.sh` sobre él.
+
+1. **Cuenta del evaluador.** Con la consola de operador (sección 7): crear la cuenta `evaluador@devlights.com` con contraseña ingresada en la terminal (nunca en el repositorio, la landing, los logs ni la evidencia). Desde el CRM, el Admin crea el rol personalizado «Evaluador» con los permisos delegables que correspondan y, con la consola, **Agregar membresía** vincula la cuenta a ese rol.
+2. **Límites garantizados por backend.** Roles y membresías son solo del Admin (`system_key = ADMIN`); `messaging.connections.manage` (alta, pausa, reanudación, retiro, QR y secreto del webhook) y `messaging.ai.manage` no son delegables (migración `0028`), así que ningún rol personalizado puede retirar o revincular WhatsApp ni cambiar la IA. No existe un comando de eliminación del negocio. No se entregan credenciales de operador de plataforma. Evidencia: `apps/api/test/evaluator-access.integration-spec.ts`.
+3. **Perfil de evaluación.** `sudo infra/production/bin/evaluation-profile.sh <slug>` (backup `pre-eval-<slug>`, confirmación del slug). Solo agrega 12 clientes ficticios (teléfonos `+1 202 555 0150–0161`) y reservas terminales que terminaron al menos un día antes de su primera ejecución, sobre servicios y recursos activos del propio negocio, salteando horarios ya ocupados. No escribe configuración, ocupación actual o futura, mensajes ni trabajos. Aborta sin escribir si falta el Admin, hay seña en la política del negocio o no hay un servicio activo en un recurso activo. Repetirlo no escribe nada.
+4. **Retiro.** Desactivar la membresía del evaluador desde el CRM; el historial y el perfil no se borran (inmutabilidad de reservas y eventos). Cualquier eliminación de datos personales sigue el procedimiento manual de RF-13.
+
 ## 9. Capacidades y activación
 
 | Capacidad | Estado en esta entrega | Mecanismo |
