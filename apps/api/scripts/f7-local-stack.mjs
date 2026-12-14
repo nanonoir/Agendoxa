@@ -257,6 +257,9 @@ function api() {
       IDENTITY_PUBLIC_ORIGIN: WEB_ORIGIN,
       CRM_ALLOWED_ORIGIN: WEB_ORIGIN,
       JOBS_ENABLED: 'true',
+      // Conversational cancel/reschedule (SPEC-06); off unless the caller opts in.
+      AGENT_BOOKING_CHANGES_ENABLED:
+        process.env.AGENT_BOOKING_CHANGES_ENABLED === 'true' ? 'true' : 'false',
       MESSAGING_CREDENTIALS_KEY: state.credentialsKey,
       WAHA_BASE_URL: `http://127.0.0.1:${WAHA_PORT}`,
       WAHA_API_KEY: state.wahaKey,
