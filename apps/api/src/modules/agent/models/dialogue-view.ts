@@ -99,8 +99,14 @@ const UNRESOLVED: Record<UnresolvedReference, (input: ModelInput) => string> = {
     'Ese número no corresponde a una opción válida. Buscá u ofrecé horarios.',
   booking_not_selected: () =>
     'No está claro cuál turno. Mostrale sus turnos y preguntá cuál.',
-  nothing_to_confirm: () =>
-    'No hay nada pendiente de confirmar. No digas que se hizo algo; preguntá qué necesita.',
+  nothing_to_confirm: (input) =>
+    input.booking.offered.length > 0
+      ? `No hay nada pendiente de confirmar, pero sí opciones ofrecidas: ${input.booking.offered
+          .map((slot, index) => `${index + 1}) ${describeSlot(input, slot)}`)
+          .join(
+            '; ',
+          )}. Preguntale cuál quiere (o usá reservar si ya la eligió). No digas que se hizo algo.`
+      : 'No hay nada pendiente de confirmar. No digas que se hizo algo; preguntá qué necesita.',
 };
 
 const REFUSED: Record<string, string> = {

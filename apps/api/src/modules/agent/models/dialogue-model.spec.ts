@@ -350,6 +350,85 @@ describe('dialogue model', () => {
     });
   });
 
+  describe('confirmar with nothing pending', () => {
+    const offered = (...slots: SlotSelection[]) => ({
+      ...emptyBookingMemory(),
+      offered: slots,
+    });
+
+    it('holds the one offered option the last assistant turn singled out', async () => {
+      const { ask } = scripted(['confirmar']);
+      await expect(
+        ask(
+          context({
+            booking: offered(TEN, ELEVEN),
+            history: [
+              { author: 'CUSTOMER', text: '¿atiende Martín?' },
+              {
+                author: 'AI',
+                text: 'Sí, atiende. ¿Te gustaría reservar a las 11:00?',
+              },
+              { author: 'CUSTOMER', text: 'Si confirmame' },
+            ],
+          }),
+        ),
+      ).resolves.toEqual({
+        kind: 'proposal',
+        proposal: { name: 'createHold', arguments: { slot: ELEVEN } },
+      });
+    });
+
+    it('lists the offered options instead of repeating the refusal', async () => {
+      const { ask, seen } = scripted(['confirmar'], 'ok');
+      const input = context({ booking: offered(TEN, ELEVEN) });
+      await expect(ask(input)).resolves.toMatchObject({
+        reason: 'nothing_to_confirm',
+      });
+      await ask(
+        context({
+          ...input,
+          toolCalls: 1,
+          toolOutcome: {
+            kind: 'refused',
+            tool: 'confirmHoldWithoutDeposit',
+            reason: 'nothing_to_confirm',
+          } as ModelInput['toolOutcome'],
+        }),
+      ).catch(() => undefined);
+      const rendered = seen
+        .flatMap(({ messages }) => messages.map(({ text }) => text))
+        .join('\n');
+      expect(rendered).toContain('1) ');
+      expect(rendered).toContain('2) ');
+    });
+  });
+
+  it('words a single fallback offer in the singular', async () => {
+    const malformed = new ModelTransientFailure('malformed_output');
+    const { ask, model } = scripted(
+      ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-12' }],
+      malformed,
+      malformed,
+    );
+    const retry = new RunModelRetry(model);
+    await ask(context(), retry);
+    const customer = {
+      fullName: null,
+      customerSince: '2026-01-15T12:00:00.000Z',
+      completedCount: 0,
+      lastVisitAt: null,
+      usualService: null,
+      usualProfessional: null,
+      upcomingCount: 0,
+    };
+    await expect(
+      ask(context({ toolCalls: 1, toolOutcome: found(TEN), customer }), retry),
+    ).resolves.toEqual({
+      kind: 'reply',
+      text: 'Para un turno nuevo, esta es la opción disponible:',
+      offer: [TEN],
+    });
+  });
   it.each([
     ['persona', 'human_requested'],
     ['borrar_datos', 'deletion_requested'],

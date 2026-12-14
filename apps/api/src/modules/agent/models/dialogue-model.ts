@@ -165,10 +165,16 @@ export class DialogueModel implements ModelPort {
     ) {
       return undefined;
     }
+    const offer = this.found
+      .slice(0, MAX_OFFER)
+      .map(({ selection }) => selection);
     return {
       kind: 'reply',
-      text: 'Para un turno nuevo, estas son las opciones disponibles:',
-      offer: this.found.slice(0, MAX_OFFER).map(({ selection }) => selection),
+      text:
+        offer.length === 1
+          ? 'Para un turno nuevo, esta es la opción disponible:'
+          : 'Para un turno nuevo, estas son las opciones disponibles:',
+      offer,
     };
   }
 
@@ -490,7 +496,8 @@ export class DialogueModel implements ModelPort {
     });
   }
 
-  private confirm({ booking }: ModelInput): ModelTurn {
+  private confirm(input: ModelInput): ModelTurn {
+    const { booking } = input;
     const pending = booking.change?.pending;
     if (pending) {
       const { action, confirmationId, lateAcceptanceId } = pending;
@@ -515,8 +522,25 @@ export class DialogueModel implements ModelPort {
         },
       });
     const [only, ...others] = booking.offered;
-    return only && others.length === 0
-      ? propose({ name: 'createHold', arguments: { slot: only } })
+    if (only && others.length === 0)
+      return propose({ name: 'createHold', arguments: { slot: only } });
+    const singled = this.singledOut(input);
+    return singled
+      ? propose({ name: 'createHold', arguments: { slot: singled } })
       : unresolved('confirmHoldWithoutDeposit', 'nothing_to_confirm');
+  }
+
+  /** The one offered slot whose time the last assistant turn clearly named. */
+  private singledOut({ booking, history, business }: ModelInput) {
+    const last = history.findLast(({ author }) => author !== 'CUSTOMER')?.text;
+    if (!last || !business || booking.offered.length < 2) return undefined;
+    const matches = booking.offered.filter((slot) => {
+      const { time } = toLocalMoment(slot.startAt, business.timezone);
+      return (
+        last.includes(time) ||
+        new RegExp(`\\b${time.replace(/^0/, '')}(?!\\d)`).test(last)
+      );
+    });
+    return matches.length === 1 ? matches[0] : undefined;
   }
 }
