@@ -55,7 +55,12 @@ export function LandingMotion() {
         menu,
         "click",
         (event) => {
-          if ((event.target as Element).closest("button, a")) menu.close();
+          if (
+            (event.target as Element).closest(
+              "button:not([data-theme-toggle]), a",
+            )
+          )
+            menu.close();
         },
         cleanups,
       );

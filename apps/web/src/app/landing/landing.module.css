@@ -13,8 +13,28 @@
   color: var(--ink);
   font-family: var(--landing-body), sans-serif;
 }
+/* Native controls, scrollbars and the page background behind the landing
+   follow an explicit choice instead of the OS. */
+html:has(.landing[data-landing-theme="light"]) {
+  color-scheme: light;
+}
+html:has(.landing[data-landing-theme="dark"]) {
+  color-scheme: dark;
+}
+/* Dark theme: an explicit "dark" choice, or "system" with a dark OS
+   preference. Every dark rule below repeats this pair of selectors. */
+.landing[data-landing-theme="dark"] {
+  --ink: #eceef2;
+  --muted: #d0d3da;
+  --label: #e8b04a;
+  --paper: #0e1014;
+  --panel: #161a21;
+  --line: #30353e;
+  --accent: #e8b04a;
+  --focus-ring: #7fb2ff;
+}
 @media (prefers-color-scheme: dark) {
-  .landing {
+  .landing[data-landing-theme="system"] {
     --ink: #eceef2;
     --muted: #d0d3da;
     --label: #e8b04a;
@@ -211,11 +231,73 @@
   min-height: 44px;
   white-space: nowrap;
 }
+[data-landing-theme="dark"] .smallAction {
+  background: var(--gold);
+  color: var(--night);
+}
 @media (prefers-color-scheme: dark) {
-  .smallAction {
+  [data-landing-theme="system"] .smallAction {
     background: var(--gold);
     color: var(--night);
   }
+}
+.menuActions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1rem;
+}
+.headerEnd {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  gap: 0.5rem;
+}
+.themeToggle {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.themeToggle[data-hovered] {
+  color: var(--accent);
+}
+.themeToggle[data-focus-visible] {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.themeToDark,
+.themeToLight {
+  display: contents;
+}
+.themeToLight,
+[data-landing-theme="dark"] .themeToDark {
+  display: none;
+}
+[data-landing-theme="dark"] .themeToLight {
+  display: contents;
+}
+@media (prefers-color-scheme: dark) {
+  [data-landing-theme="system"] .themeToDark {
+    display: none;
+  }
+  [data-landing-theme="system"] .themeToLight {
+    display: contents;
+  }
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .menuButton {
   display: none;
@@ -458,16 +540,27 @@ html:has(.menu[open]) {
 .logoDark {
   display: none;
 }
+[data-landing-theme="dark"] .stage {
+  --halo-gold: color-mix(in srgb, var(--gold) 26%, transparent);
+  --halo-blue: #3d6bff33;
+  --floor: #e8b04a40;
+}
+[data-landing-theme="dark"] .logoLight {
+  display: none;
+}
+[data-landing-theme="dark"] .logoDark {
+  display: block;
+}
 @media (prefers-color-scheme: dark) {
-  .stage {
+  [data-landing-theme="system"] .stage {
     --halo-gold: color-mix(in srgb, var(--gold) 26%, transparent);
     --halo-blue: #3d6bff33;
     --floor: #e8b04a40;
   }
-  .logoLight {
+  [data-landing-theme="system"] .logoLight {
     display: none;
   }
-  .logoDark {
+  [data-landing-theme="system"] .logoDark {
     display: block;
   }
 }
@@ -765,6 +858,10 @@ html:has(.menu[open]) {
   }
   .menuButton {
     display: grid;
+  }
+  /* The header has no room beside the logo; the toggle lives in the menu. */
+  .headerEnd .themeToggle {
+    display: none;
   }
 }
 @media (max-width: 700px) {

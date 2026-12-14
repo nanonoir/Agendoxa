@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import Image from "next/image";
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { DoxaChat } from "./landing/doxa-chat";
 import { LandingMotion } from "./landing/landing-motion";
 import styles from "./landing/landing.module.css";
+import { ThemeToggle } from "./landing/theme-toggle";
 import { Words } from "./landing/words";
 
 const space = localFont({
@@ -96,7 +98,7 @@ const features = [
   ],
 ];
 // Brand-kit horizontal logo (viewBox 1734 × 408). The light variant has
-// Midnight text for light surfaces; CSS swaps it with prefers-color-scheme.
+// Midnight text for light surfaces; CSS swaps it with the effective theme.
 function BrandLogo({ height }: { height: number }) {
   const width = Math.round((height * 1734) / 408);
   return (
@@ -129,6 +131,10 @@ const structuredData = {
 
 export default async function Home() {
   await connection();
+  // Stored choice from ThemeToggle; "system" follows prefers-color-scheme.
+  const storedTheme = (await cookies()).get("landing-theme")?.value;
+  const theme =
+    storedTheme === "light" || storedTheme === "dark" ? storedTheme : "system";
   const crmEnabled = process.env.LANDING_CRM_ENABLED === "true";
   const email = process.env.LANDING_DEVLIGHTS_EMAIL?.trim();
   const password = process.env.LANDING_DEVLIGHTS_PASSWORD;
@@ -157,6 +163,7 @@ export default async function Home() {
       className={`${styles.landing} ${space.variable} ${geist.variable}`}
       lang="es-AR"
       data-landing
+      data-landing-theme={theme}
     >
       <script type="application/ld+json">
         {JSON.stringify(structuredData)}
@@ -185,15 +192,18 @@ export default async function Home() {
               </a>
             ))}
           </nav>
-          <a
-            className={styles.smallAction}
-            href={contactHref}
-            rel={whatsapp ? "noreferrer" : undefined}
-            data-enter="slide-down"
-            data-magnet
-          >
-            Hablar con Doxa <span aria-hidden="true">→</span>
-          </a>
+          <div className={styles.headerEnd}>
+            <ThemeToggle />
+            <a
+              className={styles.smallAction}
+              href={contactHref}
+              rel={whatsapp ? "noreferrer" : undefined}
+              data-enter="slide-down"
+              data-magnet
+            >
+              Hablar con Doxa <span aria-hidden="true">→</span>
+            </a>
+          </div>
           <button
             className={styles.menuButton}
             type="button"
@@ -211,9 +221,12 @@ export default async function Home() {
       <dialog id="landing-menu" className={styles.menu} aria-label="Menú">
         <div className={styles.menuTop}>
           <BrandLogo height={30} />
-          <button type="button" aria-label="Cerrar menú">
-            <span aria-hidden="true">×</span>
-          </button>
+          <div className={styles.menuActions}>
+            <ThemeToggle />
+            <button type="button" aria-label="Cerrar menú">
+              <span aria-hidden="true">×</span>
+            </button>
+          </div>
         </div>
         <nav aria-label="Principal">
           {links.map(([label, href]) => (
