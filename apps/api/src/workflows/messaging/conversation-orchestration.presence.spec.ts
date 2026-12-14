@@ -83,8 +83,10 @@ function setup(options: Options = {}) {
       return Promise.resolve();
     },
     findNextReadyBatchForConversation: () => Promise.resolve(null),
-    listInboundProviderMessageIds: () =>
-      Promise.resolve(['provider-1', 'provider-2']),
+    // Includes a message received while AI was off, outside the claimed batch.
+    listInboundProviderMessageIds: vi.fn((..._args: unknown[]) =>
+      Promise.resolve(['provider-2', 'provider-1', 'provider-unclaimed']),
+    ),
   };
 
   const signal = (name: string) =>
@@ -139,23 +141,36 @@ function setup(options: Options = {}) {
         dueAt: new Date().toISOString(),
       }),
     );
-  return { run, runBatch, presence, calls, batchStatus: () => status };
+  return {
+    run,
+    runBatch,
+    intake,
+    presence,
+    calls,
+    batchStatus: () => status,
+  };
 }
 
 const signals = (calls: string[]) =>
   calls.filter((name) => name !== 'runBatch');
 
 describe('ConversationOrchestrationService presence', () => {
-  it('marks the claimed batch read, types and then stops', async () => {
-    const { run, presence, calls } = setup();
+  it('marks read up to the claimed batch, types and then stops', async () => {
+    const { run, intake, presence, calls } = setup();
 
     await run();
 
     await vi.waitFor(() => expect(presence.stopTyping).toHaveBeenCalledOnce());
     expect(signals(calls)).toEqual(['markRead', 'startTyping', 'stopTyping']);
+    expect(intake.listInboundProviderMessageIds).toHaveBeenCalledWith(
+      expect.anything(),
+      TENANT,
+      'conversation',
+      ['message-1', 'message-2'],
+    );
     expect(presence.markRead).toHaveBeenCalledWith({
       ...CHAT,
-      providerMessageIds: ['provider-1', 'provider-2'],
+      providerMessageIds: ['provider-2', 'provider-1', 'provider-unclaimed'],
     });
     expect(presence.startTyping).toHaveBeenCalledWith(CHAT);
     expect(presence.stopTyping).toHaveBeenCalledWith(CHAT);

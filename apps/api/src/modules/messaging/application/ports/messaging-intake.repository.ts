@@ -212,7 +212,11 @@ export interface MessagingIntakeRepository {
     providerMessageId: string,
   ): Promise<string | null>;
 
-  /** Provider IDs of those inbound messages of one conversation that have one. */
+  /**
+   * Provider IDs of the conversation's inbound messages received up to the
+   * latest of `messageIds`, including earlier ones that were never batched.
+   * Newest first, at most 50.
+   */
   listInboundProviderMessageIds(
     scope: TransactionScope,
     tenantId: string,
