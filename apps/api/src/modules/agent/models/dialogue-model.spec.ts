@@ -8,7 +8,10 @@ import {
   RunModelRetry,
 } from '../runtime/model-port.js';
 import { resolveAgentProfile } from '../runtime/model-profile.js';
-import { emptyBookingMemory } from '../runtime/runtime-state.js';
+import {
+  CONFIRMATION_PROMPT,
+  emptyBookingMemory,
+} from '../runtime/runtime-state.js';
 import type {
   CustomerBookingStatus,
   SlotSelection,
@@ -654,6 +657,198 @@ describe('dialogue model', () => {
       ]);
     },
   );
+});
+
+describe('turns settled without the model', () => {
+  // The chat of the failed manual run: Thursday 17/12, tenant time.
+  const NINE = slot('2026-12-17T12:00:00.000Z');
+  const TEN_THIRTY = slot('2026-12-17T13:30:00.000Z');
+  const offered = {
+    ...emptyBookingMemory(),
+    offered: [NINE, TEN_THIRTY],
+    offer: { batchId: BATCH, artifactId: CONFIRMATION },
+  };
+  const held = {
+    ...emptyBookingMemory(),
+    hold: {
+      batchId: BATCH,
+      bookingId: BOOKING,
+      confirmationId: CONFIRMATION,
+      expiresAt: NINE.startAt,
+      payment: 'NOT_REQUIRED' as const,
+    },
+  };
+  const changing = (kind: 'CANCEL' | 'RESCHEDULE') => ({
+    ...emptyBookingMemory(),
+    change: {
+      manageable: [BOOKING],
+      pending: {
+        batchId: BATCH,
+        action:
+          kind === 'CANCEL'
+            ? { kind, bookingId: BOOKING }
+            : { kind, bookingId: BOOKING, slot: TEN_THIRTY },
+        confirmationId: CONFIRMATION,
+        lateAcceptanceId: null,
+      },
+    },
+  });
+  const said = (text: string, asked = `Resumen.\n${CONFIRMATION_PROMPT}`) => [
+    { author: 'AI' as const, text: asked },
+    { author: 'CUSTOMER' as const, text },
+  ];
+
+  it.each([
+    'A las 9 confirmame porfavor',
+    'a las nueve',
+    'el jueves a las 9:00',
+    'La primera, confirmame',
+    'opcion 1',
+  ])('holds the offered option named by "%s"', async (text) => {
+    const { ask, seen } = scripted();
+    await expect(
+      ask(context({ booking: offered, history: said(text, '¿Cuál?') })),
+    ).resolves.toEqual({
+      kind: 'proposal',
+      proposal: { name: 'createHold', arguments: { slot: NINE } },
+    });
+    expect(seen).toHaveLength(0);
+  });
+
+  it.each([
+    'a las 4',
+    'a las 9 para mi hijo',
+    '¿a las 9 atiende Sofía?',
+    'no, a las 9 no',
+    'el viernes a las 9',
+  ])('leaves "%s" to the model', async (text) => {
+    const { ask, seen } = scripted('¿Qué horario querés?');
+    await ask(context({ booking: offered, history: said(text, '¿Cuál?') }));
+    expect(seen).toHaveLength(1);
+  });
+
+  it.each(['Sisi', 'Sí', 'dale', 'confirmo', 'ok', 'de una', 'listo'])(
+    'confirms the held slot on "%s"',
+    async (text) => {
+      const { ask, seen } = scripted();
+      await expect(
+        ask(context({ booking: held, history: said(text) })),
+      ).resolves.toEqual({
+        kind: 'proposal',
+        proposal: {
+          name: 'confirmHoldWithoutDeposit',
+          arguments: { bookingId: BOOKING, confirmationId: CONFIRMATION },
+        },
+      });
+      expect(seen).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    ['CANCEL', 'sí, cancelalo', 'cancelOwnBooking'],
+    ['RESCHEDULE', 'sisi', 'rescheduleOwnBooking'],
+  ] as const)('confirms a pending %s on "%s"', async (kind, text, name) => {
+    const { ask, seen } = scripted();
+    await expect(
+      ask(context({ booking: changing(kind), history: said(text) })),
+    ).resolves.toMatchObject({ proposal: { name } });
+    expect(seen).toHaveLength(0);
+  });
+
+  it.each([held, changing('CANCEL')])(
+    'drops what is pending on a no',
+    async (booking) => {
+      const { ask, seen } = scripted();
+      await expect(
+        ask(context({ booking, history: said('no, mejor no') })),
+      ).resolves.toMatchObject({ kind: 'reply', discardPending: true });
+      expect(seen).toHaveLength(0);
+    },
+  );
+
+  it('does not read a yes to another question as a confirmation', async () => {
+    const { ask, seen } = scripted('Te cuento.');
+    await ask(
+      context({ booking: held, history: said('si', '¿Te cuento más?') }),
+    );
+    expect(seen).toHaveLength(1);
+  });
+
+  const thursday = {
+    id: BOOKING,
+    serviceName: 'Corte y barba',
+    resourceName: 'Lucía',
+    startAt: NINE.startAt,
+    endAt: NINE.startAt,
+    status: 'CONFIRMED' as const,
+  };
+  const monday = {
+    ...thursday,
+    id: ACCEPTANCE,
+    startAt: '2026-12-14T14:15:00.000Z',
+  };
+  const listed = (request: string) =>
+    context({
+      toolCalls: 1,
+      history: said(request, '¡Listo!'),
+      booking: {
+        ...emptyBookingMemory(),
+        change: { manageable: [ACCEPTANCE, BOOKING], pending: null },
+      },
+      toolOutcome: {
+        kind: 'ok',
+        tool: 'listOwnBookings',
+        value: { items: [monday, thursday] },
+      },
+    });
+  const start = (request: string) =>
+    context({ history: said(request, '¡Listo!') });
+
+  it('asks the new time of the appointment named by day, with no model call', async () => {
+    const request = 'Quiero reprogramar mi turno del jueves';
+    const { ask, seen } = scripted();
+    await expect(ask(start(request))).resolves.toMatchObject({
+      proposal: { name: 'listOwnBookings' },
+    });
+    await expect(ask(listed(request))).resolves.toEqual({
+      kind: 'reply',
+      text: '¿Para qué día y a qué hora querés mover tu turno de Corte y barba con Lucía, jueves 17/12 a las 09:00?',
+    });
+    expect(seen).toHaveLength(0);
+  });
+
+  it('prepares the cancellation of the appointment named by day', async () => {
+    const request = 'Quiero cancelar mi turno del jueves';
+    const { ask, seen } = scripted();
+    await ask(start(request));
+    await expect(ask(listed(request))).resolves.toEqual({
+      kind: 'proposal',
+      proposal: {
+        name: 'prepareCustomerAction',
+        arguments: { action: { kind: 'CANCEL', bookingId: BOOKING } },
+      },
+    });
+    expect(seen).toHaveLength(0);
+  });
+
+  it('asks which one when the request names no appointment', async () => {
+    const request = 'quiero cancelar mi turno';
+    const { ask } = scripted();
+    await ask(start(request));
+    const reply = await ask(listed(request));
+    expect(reply).toMatchObject({ kind: 'reply' });
+    expect(JSON.stringify(reply)).toContain('¿Cuál querés cancelar?');
+  });
+
+  it('answers a short rate limit safely instead of handing off', async () => {
+    const limited = new ModelTransientFailure('rate_limited', {
+      retryAfterMs: 1,
+    });
+    const { ask, model } = scripted(limited, limited);
+    await expect(
+      ask(context(), new RunModelRetry(model)),
+    ).resolves.toMatchObject({ kind: 'reply' });
+  });
 });
 
 describe('dialogue references', () => {

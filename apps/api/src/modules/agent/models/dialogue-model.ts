@@ -10,6 +10,7 @@ import {
 } from '@langchain/core/messages';
 import type { z } from 'zod';
 import type { ResolvedProfile } from '../runtime/model-profile.js';
+import { classifyExplicitConsent } from '../../messaging/index.js';
 import {
   ModelTransientFailure,
   type ModelInput,
@@ -17,7 +18,7 @@ import {
   type ModelTurn,
   type UnresolvedReference,
 } from '../runtime/model-port.js';
-import { slotKey } from '../runtime/runtime-state.js';
+import { CONFIRMATION_PROMPT, slotKey } from '../runtime/runtime-state.js';
 import { toLocalMoment } from '../runtime/local-time.js';
 import type {
   CustomerAction,
@@ -26,6 +27,14 @@ import type {
   SlotSelection,
   ToolProposal,
 } from '../tools/contracts.js';
+import {
+  changeRequest,
+  currentCustomerText,
+  isOnRequestedDay,
+  lastAssistantText,
+  namedOffer,
+  type ChangeRequest,
+} from './dialogue-intents.js';
 import { DIALOGUE_SYSTEM_PROMPT } from './dialogue-prompt.js';
 import {
   FOUND_NUMBER_BASE,
@@ -80,12 +89,20 @@ const LIST_BOOKINGS = propose({ name: 'listOwnBookings', arguments: {} });
 const ANYONE = /^(cualquiera|indistinto|el que sea|no importa|quien sea)$/i;
 const HAS_TIME = /\d{1,2}[:.]\d{2}/;
 const MAX_OFFER = 5;
+/** Longer waits are an exhausted quota, which a person must see. */
+const BUSY_WINDOW_MS = 60_000;
+/** BR-AGT-06: a busy provider is said safely; it is no reason for a takeover. */
+const BUSY: ModelTurn = {
+  kind: 'reply',
+  text: 'Ahora mismo no pude procesar tu mensaje y no hice ningún cambio. ¿Me lo repetís en un minuto? Si preferís, te paso con una persona del equipo.',
+};
 
 export class DialogueModel implements ModelPort {
   private readonly steps: Step[] = [];
   private readonly found: FoundSlot[] = [];
   private bookings: readonly CustomerBooking[] | null = null;
   private lastAttempt = -1;
+  private changing: ChangeRequest | null = null;
 
   constructor(private readonly client: DialogueClient) {}
 
@@ -96,6 +113,8 @@ export class DialogueModel implements ModelPort {
   ): Promise<ModelTurn> {
     if (!input?.business) throw new Error('Dialogue context is required');
     this.observe(input);
+    const decided = this.decided(input);
+    if (decided) return decided;
     const messages = this.messages(input);
     const isRetry = this.lastAttempt === input.toolCalls;
     this.lastAttempt = input.toolCalls;
@@ -116,6 +135,16 @@ export class DialogueModel implements ModelPort {
           throw new ModelTransientFailure(error.code, { fallback });
         }
       }
+      // No command ran: the model is never asked again after one.
+      if (
+        error instanceof ModelTransientFailure &&
+        error.code === 'rate_limited' &&
+        (error.options.retryAfterMs ?? 0) < BUSY_WINDOW_MS
+      )
+        throw new ModelTransientFailure(error.code, {
+          ...error.options,
+          fallback: BUSY,
+        });
       throw error;
     }
     const { text, toolCall } = completion;
@@ -147,6 +176,121 @@ export class DialogueModel implements ModelPort {
         preference: { part: search?.franja, time: search?.hora },
       };
     }
+    return turn;
+  }
+
+  /** A turn that needs no model: the state and the reply settle it. */
+  private decided(input: ModelInput): ModelTurn | undefined {
+    const { booking, history, business } = input;
+    if (!business || booking.unresolved) return undefined;
+    if (input.toolCalls === 1) return this.afterListing(input);
+    if (input.toolCalls !== 0) return undefined;
+    const text = currentCustomerText(history);
+
+    const pending = booking.change?.pending;
+    const command = pending
+      ? pending.action.kind === 'CANCEL'
+        ? 'cancelOwnBooking'
+        : 'rescheduleOwnBooking'
+      : booking.hold?.payment === 'NOT_REQUIRED'
+        ? 'confirmHoldWithoutDeposit'
+        : null;
+    if (command) {
+      // Only as an answer to our own question.
+      if (!lastAssistantText(history).includes(CONFIRMATION_PROMPT))
+        return undefined;
+      const consent = classifyExplicitConsent(text, command);
+      if (consent === 'affirmative')
+        return this.recorded('confirmar', this.confirm(input));
+      if (consent === 'negative')
+        return {
+          kind: 'reply',
+          discardPending: true,
+          text: pending
+            ? 'Listo, no hice ningún cambio: tu turno sigue como estaba. ¿Necesitás algo más?'
+            : 'Listo, no lo confirmo: ese horario se libera solo al vencer. ¿Necesitás algo más?',
+        };
+      return undefined;
+    }
+
+    // While changing a booking, a chosen time is its new time, not a new one.
+    if (booking.offer && !booking.change?.manageable.length) {
+      const [only, ...others] = booking.offered;
+      const slot =
+        only &&
+        others.length === 0 &&
+        classifyExplicitConsent(text, 'confirmHoldWithoutDeposit') ===
+          'affirmative'
+          ? only
+          : namedOffer(text, booking.offered, business.timezone);
+      if (slot)
+        return this.recorded(
+          'reservar',
+          propose({ name: 'createHold', arguments: { slot } }),
+        );
+    }
+
+    this.changing = changeRequest(text);
+    return this.changing
+      ? this.recorded('ver_mis_turnos', LIST_BOOKINGS)
+      : undefined;
+  }
+
+  /** The listing asked for by `decided`: resolve which booking it is. */
+  private afterListing(input: ModelInput): ModelTurn | undefined {
+    const wanted = this.changing;
+    if (
+      !wanted ||
+      input.toolOutcome?.kind !== 'ok' ||
+      input.toolOutcome.tool !== 'listOwnBookings' ||
+      !this.bookings
+    )
+      return undefined;
+    // The backend words an empty list.
+    if (this.bookings.length === 0) return { kind: 'reply' };
+    const { timezone, localDate } = input.business!;
+    const matches = this.bookings.filter(({ startAt }) =>
+      isOnRequestedDay(startAt, wanted.day, localDate, timezone),
+    );
+    const describe = ({
+      serviceName,
+      resourceName,
+      startAt,
+    }: CustomerBooking) => {
+      const { day, time } = toLocalMoment(startAt, timezone);
+      return `${serviceName} con ${resourceName}, ${day} a las ${time}`;
+    };
+    const [only, ...others] = matches;
+    const cancel = wanted.kind === 'CANCEL';
+    if (only && others.length === 0)
+      return cancel
+        ? this.recorded(
+            'cancelar_turno',
+            propose({
+              name: 'prepareCustomerAction',
+              arguments: { action: { kind: 'CANCEL', bookingId: only.id } },
+            }),
+            input.toolCalls,
+          )
+        : {
+            kind: 'reply',
+            text: `¿Para qué día y a qué hora querés mover tu turno de ${describe(only)}?`,
+          };
+    const listed = only ? matches : this.bookings;
+    return {
+      kind: 'reply',
+      text: [
+        only ? 'Tenés estos turnos:' : 'Ese día no tenés turnos. Tenés estos:',
+        ...listed.map((item, index) => `${index + 1}. ${describe(item)}`),
+        `¿Cuál querés ${cancel ? 'cancelar' : 'cambiar, y para cuándo'}?`,
+      ].join('\n'),
+    };
+  }
+
+  /** Keeps the run transcript whole for any later model step. */
+  private recorded(name: string, turn: ModelTurn, step = 0): ModelTurn {
+    if (turn.kind === 'proposal')
+      this.steps[step] = { name, args: {}, preference: {} };
     return turn;
   }
 

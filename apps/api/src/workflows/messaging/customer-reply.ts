@@ -8,6 +8,7 @@ import type {
 } from '../../modules/agent/runtime/conversation-graph.js';
 import { toLocalMoment } from '../../modules/agent/runtime/local-time.js';
 import {
+  CONFIRMATION_PROMPT as CONFIRM,
   MAX_OFFERED_SLOTS,
   projectSlots,
   slotKey,
@@ -27,7 +28,6 @@ export interface CustomerReply {
 }
 
 const PERSON = 'Si querés, te paso con una persona del equipo.';
-const CONFIRM = '¿Lo confirmás? Respondeme sí o no.';
 
 const REFUSALS: Record<string, string> = {
   deposit_required:

@@ -23,6 +23,9 @@ import {
 
 export const CONVERSATION_STATE_VERSION = 3 as const;
 
+/** Closes every backend request for confirmation. */
+export const CONFIRMATION_PROMPT = '¿Lo confirmás? Respondeme sí o no.';
+
 /** Sequential tool invocations per execution, replays included. */
 export const MAX_TOOL_CALLS = 8;
 export const MAX_OFFERED_SLOTS = 5;
@@ -245,8 +248,9 @@ export function applyToolOutcome(
     }
     return {
       ...settled,
-      // Its confirmation is now the last one asked.
-      change: { ...settled.change, pending: null },
+      // Its confirmation is now the last one asked, and a new booking ends any
+      // earlier listing of bookings to change.
+      change: { manageable: [], pending: null },
       intent: 'book',
       stage: 'awaiting_confirmation',
       serviceId: slot.serviceId,
