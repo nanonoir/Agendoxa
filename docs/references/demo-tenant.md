@@ -8,7 +8,7 @@ Código: [`packages/database/src/demo-tenant.ts`](../../packages/database/src/de
 
 1. Base migrada (`pnpm db:migrate`): el script necesita el catálogo de permisos y el esquema actuales.
 2. El negocio existe y tiene su primer Admin. Se crea con la [consola de operador](operator-console-runbook.md), opción **2 Create business**. El alta deja el negocio, su rol ADMIN, la membresía del Admin y un calendario `TENANT` vacío. El dueño (`nahuel@onflowlabs.com`) es ese Admin: se crea con la consola, con una contraseña ingresada ahí; el script no lo crea ni lo toca.
-3. El negocio está vacío de configuración propia. El script se niega a mezclar sus horarios con los de otro calendario base y exige una política de negocio sin seña.
+3. Por defecto, el calendario base debe estar vacío o tener los mismos horarios que el dataset, y la política del negocio no debe exigir seña. Con `DEMO_ADOPT_CONFIG=true`, la ejecución puede [reemplazar los horarios base y quitar la seña](#adoptar-la-configuración) en lugar de rechazar la configuración.
 
 ### Crear el negocio en local
 
@@ -34,11 +34,15 @@ DEMO_TENANT_SLUG=onflowlabs DEMO_SEED_CONFIRM=onflowlabs \
 | `DEMO_SEED_CONFIRM` | Sí | Debe repetir exactamente el slug; sin eso no se conecta. |
 | `DEMO_SEED_EDITION` | No (`1`) | Lote de reservas; ver [actualización](#actualización). |
 | `DEMO_STAFF_PASSWORD` | No | Contraseña de `staff@onflowlabs.com`. Nunca se imprime. |
-| `DEMO_EVALUATOR_PASSWORD` | No | Contraseña de `evaluador@devlights.com` (la pública del [README](../../README.md#demo-en-línea) durante la evaluación MVP). Nunca se imprime. |
+| `DEMO_EVALUATOR_PASSWORD` | No (sí en producción) | Contraseña de `evaluador@devlights.com` (la pública del [README](../../README.md#demo-en-línea) durante la evaluación MVP). La credencial se alinea con este valor ([cuentas](#cuentas)). Nunca se imprime. |
+| `DEMO_ADOPT_CONFIG` | No (`false`) | Con `true`, reemplaza horarios base distintos y quita la seña ([adoptar la configuración](#adoptar-la-configuración)). |
+| `DEMO_SEED_DRY_RUN` | No (`false`) | Con `true`, hace todo bajo el mismo bloqueo, informa el resultado y revierte: no escribe nada. |
+
+`DEMO_ADOPT_CONFIG` y `DEMO_SEED_DRY_RUN` aceptan solo `true` o `false`; otro valor se rechaza, para que un ensayo mal escrito no escriba.
 
 Una contraseña pesa como máximo 72 bytes UTF-8 (el límite de bcrypt y del ingreso de la API); si lo supera, el comando se niega y no escribe nada.
 
-La salida informa solo el slug, la edición, la fecha de referencia, el estado de cada credencial (`set`, `kept` o `not set`), cuántas reservas creó, cuántas omitió y por qué (horario ocupado, bloqueo vigente o servicio o recurso desactivado), y si el bloqueo de capacitación de esa edición quedó vigente o retirado.
+La salida informa solo el slug, la edición, la fecha de referencia, el estado de cada credencial (`set`, `kept`, `aligned`, `unchanged` o `not set`), qué pasó con los horarios base y la seña, qué membresías de evaluadores anteriores desactivó, qué permisos agregó al rol Evaluador, cuántas reservas creó, cuántas omitió y por qué (horario ocupado, bloqueo vigente o servicio o recurso desactivado), y si el bloqueo de capacitación de esa edición quedó vigente o retirado.
 
 ## Qué crea
 
@@ -74,8 +78,8 @@ PostgreSQL vuelve a comprobar en la misma transacción la exclusión de ocupaci�
 
 - Identificadores UUID v5 derivados de un namespace fijo, del id del negocio y de una clave estable. La repetición omite filas existentes por sus IDs o valida que la cuenta y el rol sean compatibles antes de reutilizarlos.
 - Una sola transacción, con el mismo bloqueo del negocio que usa la API (`FOR NO KEY UPDATE`). También bloquea los usuarios globales existentes mientras verifica sus membresías. Si algo falla, no queda nada escrito.
-- No usa `TRUNCATE`, `DELETE` ni DDL. Las únicas actualizaciones completan la descripción vacía del negocio y la credencial vacía de un usuario de las cuentas.
-- Rechaza sin escribir si falta el negocio, el catálogo de permisos o el calendario base; si el calendario base ya tiene horarios ajenos; si la política exige seña; si hay un conflicto de cuentas o roles (ver [cuentas](#cuentas)); o si una contraseña supera los 72 bytes.
+- No usa `TRUNCATE` ni DDL, y no borra cuentas, membresías, reservas ni historial. Fuera de lo que crea, solo puede: completar la descripción vacía del negocio, completar la credencial vacía de las cuentas, alinear la del evaluador y revocar sus sesiones si se reemplaza, desactivar la membresía de un evaluador anterior, agregar al rol Evaluador existente los permisos delegables que le falten y, con `DEMO_ADOPT_CONFIG=true`, reemplazar las reglas semanales del calendario base (borrándolas y volviéndolas a insertar, como el CRM) y quitar la seña de la política.
+- Rechaza sin escribir si falta el negocio, el catálogo de permisos o el calendario base; si, sin `DEMO_ADOPT_CONFIG=true`, el calendario base tiene horarios distintos o la política exige seña; si hay un conflicto de cuentas o roles (ver [cuentas](#cuentas)); o si una contraseña supera los 72 bytes. Horarios idénticos a los del dataset no se tocan ni se rechazan, aunque el CRM los haya guardado con otros IDs.
 
 ## Cuentas
 
@@ -87,17 +91,21 @@ PostgreSQL vuelve a comprobar en la misma transacción la exclusión de ocupaci�
 
 - **Hash.** bcrypt con costo 12, el de la API (`BcryptPasswordHasher` y `identity-runtime-config`), guardado en `users.credential_ref`. Se calcula antes de abrir la transacción. La contraseña no se escribe en ningún archivo, no se registra ni aparece en el resumen o en los errores.
 - **Sin variable.** La cuenta se crea igual, sin credencial: no puede iniciar sesión. Los datos y la autoría de las reservas (membresía Staff) no cambian. Una ejecución posterior con la variable completa esa credencial vacía.
-- **Usuario existente.** Se reconoce por correo, sin distinguir mayúsculas. Antes de completar una credencial vacía o reutilizar una membresía, el script aborta si el usuario está deshabilitado, si tiene cualquier membresía en otro negocio o si su membresía local está inactiva o apunta a un rol distinto del esperado (por ejemplo, Admin). No reasigna membresías ni sobrescribe credenciales: si ya hay una, la salida informa `kept`; para rotarla se usa la consola de operador.
-- **Rol existente.** Se rechaza un rol inactivo, de sistema o protegido, un ID reservado para el seed que ya tenga otro nombre, o permisos que el seed no espera. Un rol homónimo con otro ID solo se reutiliza si su conjunto de permisos coincide exactamente y no tiene otros miembros. Al rol con ID determinista se le pueden agregar permisos faltantes solo si no tiene otros miembros. Nunca se quitan permisos; si hay un conflicto, se revierte toda la ejecución.
+- **Usuario existente.** Se reconoce por correo, sin distinguir mayúsculas. Antes de completar una credencial vacía o reutilizar una membresía, el script aborta si el usuario está deshabilitado, si tiene cualquier membresía en otro negocio o si su membresía local está inactiva o apunta a un rol distinto del esperado (por ejemplo, Admin). No reasigna membresías. La credencial del staff no se sobrescribe (`kept`; para rotarla se usa la consola de operador) y la del dueño no se toca.
+- **Alineación del Evaluador.** Después de pasar las guardas, la credencial se alinea con `DEMO_EVALUATOR_PASSWORD` (D-E: es pública por D-B). Si la reemplaza (`aligned`), la misma transacción revoca las sesiones que el evaluador aún no tenía revocadas, como en un restablecimiento por operador. Si ya coincide (`unchanged`) o la ejecución es un ensayo, las sesiones se conservan.
+- **Rol existente.** Se rechaza un rol inactivo, de sistema o protegido, un ID reservado para el seed que ya tenga otro nombre, o permisos que el seed no espera. Un rol homónimo con otro ID solo se reutiliza si no tiene otros miembros (no cuentan las membresías de evaluadores anteriores que este script deja desactivadas). Si al rol **Evaluador** le faltan permisos delegables, el script los agrega y los informa (también en el ensayo); el rol Staff hecho a mano debe coincidir exactamente. Al rol con ID determinista se le pueden agregar permisos faltantes solo si no tiene otros miembros. Nunca se quitan permisos; si hay un conflicto, se revierte toda la ejecución.
 - **Permisos del Evaluador.** Se leen del catálogo (`is_delegable`), no de una lista fija, como el rol de la evaluación. Si el rol ya tiene un permiso no delegable, se rechaza la ejecución. Quedan fuera los permisos solo Admin (roles, eliminación del negocio, ciclo de vida de conexiones de WhatsApp; ver D15 en [functional-pilot-specifications](../design-docs/functional-pilot-specifications.md)).
-- **Producción.** El lanzador [`demo-tenant.sh`](../../infra/production/bin/demo-tenant.sh) reenvía ambas variables al contenedor. `sudo` descarta el entorno, así que se leen sin eco (no quedan en el historial ni en la línea de comando) y se conservan explícitamente. Requiere una release que incluya este cambio.
+- **Evaluadores anteriores (D-E).** Antes de revisar las cuentas, desactiva en el negocio provisionado, y solo en él, la membresía de los correos de `LEGACY_EVALUATOR_EMAILS` (hoy `evaluador@onflowlabs.com`). No toca membresías de Admin, de sistema o protegidas (se informan), ni otros negocios, y no borra la cuenta ni su credencial. Es idempotente. No deja evento de auditoría: queda en la salida y en `releases.log`.
 
-  ```bash
-  read -rs DEMO_STAFF_PASSWORD; read -rs DEMO_EVALUATOR_PASSWORD
-  export DEMO_STAFF_PASSWORD DEMO_EVALUATOR_PASSWORD
-  sudo --preserve-env=DEMO_STAFF_PASSWORD,DEMO_EVALUATOR_PASSWORD infra/production/bin/demo-tenant.sh onflowlabs
-  unset DEMO_STAFF_PASSWORD DEMO_EVALUATOR_PASSWORD
-  ```
+### Adoptar la configuración
+
+`DEMO_ADOPT_CONFIG=true` (D-A: todavía no hay clientes reales) cambia la configuración propia del negocio en lugar de rechazarla:
+
+- si las reglas semanales del calendario base difieren del dataset, las reemplaza todas (`replaced`);
+- si la política del negocio exige seña, la deja en `DISABLED` sin monto (`disabled`) y conserva el resto.
+
+Los calendarios por recurso, las excepciones y las políticas por servicio o recurso no se tocan. Sin la variable, ambos casos siguen rechazando.
+
 
 ### Ejecutarlo otra vez
 
@@ -113,7 +121,7 @@ Para poblar de nuevo los días alrededor de hoy, ejecutá una edición nueva:
 DEMO_TENANT_SLUG=onflowlabs DEMO_SEED_CONFIRM=onflowlabs DEMO_SEED_EDITION=2 pnpm db:demo-tenant
 ```
 
-Agrega un lote nuevo de reservas y su bloqueo, con fechas relativas al día de esa ejecución. El catálogo, los horarios, el personal y los clientes no cambian. Respeta lo que ya hay en el negocio, de ediciones anteriores o del evaluador:
+Agrega un lote nuevo de reservas y su bloqueo, con fechas relativas al día de esa ejecución. El catálogo, los horarios, el personal y los clientes no cambian (salvo la alineación de la contraseña del evaluador). Respeta lo que ya hay en el negocio, de ediciones anteriores o del evaluador:
 
 - **Bloqueo de la edición.** Se aplica solo si ninguna reserva vigente (que no esté cancelada ni vencida) cae en su rango, en cualquier recurso, porque un bloqueo del calendario base cierra a todos. Si alguna cae, no se aplica: se guarda retirado, solo como registro de la fecha de referencia, y la salida lo informa como `withdrawn`.
 - **Reservas omitidas.** Cada reserva del plan se omite y se cuenta si:
@@ -133,7 +141,7 @@ Durante la evaluación MVP el dataset se aplica sobre el negocio real de Onflowl
 
 1. Cancelar por la API las reservas ficticias futuras: las de los IDs deterministas del dataset (UUID v5 de `<tenant>:e<edición>:booking:…`) y los clientes del rango +1 202 555 01xx.
 2. Retirar los bloqueos de capacitación (`e<edición>:exception:training`) que sigan vigentes.
-3. No correr nuevas ediciones.
+3. No volver a correr el script sobre este negocio: además de sumar reservas, volvería a alinear la contraseña pública del evaluador.
 4. Rotar o dar de baja `evaluador@devlights.com` y `staff@onflowlabs.com` (D-B, en el [README](../../README.md#demo-en-línea)).
 
 El historial ficticio permanece: el esquema prohíbe borrarlo. Para un negocio de demo aparte, usá un negocio dedicado y retirá desde el CRM o la consola las membresías y los servicios o recursos que correspondan.
@@ -166,18 +174,29 @@ Se ejecuta **solo con la aprobación de Nahuel** y **nunca sobre La Cortada** ni
 
 La imagen de la API trae solo código compilado, sin `tsx` ni `packages/database/scripts`. Por eso la provisión vive en `packages/database/src` y la imagen incluye [`infra/production/runtime/demo-tenant.mjs`](../../infra/production/runtime/demo-tenant.mjs), copiado a `apps/api/ops/demo-tenant.mjs` con el mismo mecanismo que `ops/db-migrate.mjs`. Aplica las mismas guardas y escribe el mismo resumen que `pnpm db:demo-tenant`.
 
+Un solo comando desde la raíz del repositorio en el host, con la release que incluya este cambio ya desplegada:
+
+```bash
+sudo DEMO_ADOPT_CONFIG=true infra/production/bin/demo-tenant.sh onflowlabs
+```
+
+Pide el slug, la contraseña del evaluador y la del staff (sin eco; vacía para no fijarla) y hace el resto. `DEMO_ADOPT_CONFIG=true` solo hace falta si el negocio tiene otros horarios o exige seña. Para ensayar sin escribir: `sudo DEMO_SEED_DRY_RUN=true infra/production/bin/demo-tenant.sh onflowlabs`.
+
 El lanzador [`infra/production/bin/demo-tenant.sh <slug>`](../../infra/production/bin/demo-tenant.sh):
 
 1. Exige root, el slug como único argumento y una terminal interactiva, y pide escribir el slug otra vez. No lee `DEMO_SEED_CONFIRM` del entorno: la confirmación es lo que se escribe en la terminal.
-2. Acepta `DEMO_SEED_EDITION` opcional, un entero positivo (`1` por defecto).
-3. Toma `backup-db.sh pre-demo-<slug>` y aborta, sin escribir nada, si el backup falla.
-4. Ejecuta `node ops/demo-tenant.mjs` en la imagen de la versión actual (`state/current-release`) con `run_api_tool`, igual que las migraciones: solo lectura, `cap-drop ALL`, `no-new-privileges` y la red de la base. **No detiene la API.** La provisión toma el mismo bloqueo del negocio que la API y escribe en una sola transacción.
-5. Usa la credencial de `database-runtime.env` y rechaza el archivo si no es `agendoxa_runtime`. Nunca usa la del migrador.
-6. Agrega a `state/releases.log` una línea `demo-tenant` con fecha, release, slug, edición, directorio del backup y resultado (`ok` o `failed(exit=N)`), sin credenciales ni URLs de base.
+2. Acepta `DEMO_SEED_EDITION` (entero positivo, `1` por defecto), `DEMO_ADOPT_CONFIG` y `DEMO_SEED_DRY_RUN`. Rechaza una release cuyo ejecutor no tenga ensayo.
+3. Lee `DEMO_EVALUATOR_PASSWORD` (obligatoria) y `DEMO_STAFF_PASSWORD` del entorno o las pide sin eco. Llegan al contenedor por nombre, nunca como argumento.
+4. Toma `backup-db.sh pre-demo-<slug>` y aborta, sin escribir nada, si el backup falla.
+5. Ejecuta `node ops/demo-tenant.mjs` como ensayo en la imagen de la versión actual (`state/current-release`) con `run_api_tool`: solo lectura, `cap-drop ALL`, `no-new-privileges` y la red de la base. Si el ensayo se niega, muestra la razón y termina sin escribir.
+6. Ejecuta la provisión real. **No detiene la API**: toma el mismo bloqueo del negocio y escribe en una sola transacción.
+7. Verifica contra la API en marcha (`http://api:3001`, con el `IDENTITY_PUBLIC_ORIGIN` de `api.env`): el evaluador ingresa por `POST /api/v1/session`, su contexto en el negocio tiene el rol «Evaluador» y exactamente los permisos delegables, y cierra la sesión. Si falla, los datos ya quedaron escritos: el comando termina con error y lo registra.
+8. Usa la credencial de `database-runtime.env` y rechaza el archivo si no es `agendoxa_runtime`. Nunca usa la del migrador.
+9. Agrega a `state/releases.log` una línea `demo-tenant` con fecha, release, slug, edición, `adopt`, directorio del backup, resultado, `verify` y el resumen, sin contraseñas ni URLs de base.
 
 ### Credencial
 
-`agendoxa_runtime` ya tiene lo que la provisión necesita, sin grants nuevos. [`10-app-grants.sql`](../../infra/production/sql/10-app-grants.sql) le da `SELECT, INSERT, UPDATE, DELETE` sobre todas las tablas de `public` y [`90-verify-privileges.sql`](../../infra/production/sql/90-verify-privileges.sql) lo comprueba. La provisión lee e inserta en las tablas de [qué crea](#qué-crea), lee `permissions` y actualiza `tenants`. Ese `UPDATE` también cubre el `FOR NO KEY UPDATE` del bloqueo. No necesita DDL ni `TRUNCATE`. Los límites del rol (`statement_timeout` de 30 s e `idle_in_transaction_session_timeout` de 60 s) alcanzan: cada sentencia es acotada y la transacción no queda inactiva.
+`agendoxa_runtime` ya tiene lo que la provisión necesita, sin grants nuevos. [`10-app-grants.sql`](../../infra/production/sql/10-app-grants.sql) le da `SELECT, INSERT, UPDATE, DELETE` sobre todas las tablas de `public` y [`90-verify-privileges.sql`](../../infra/production/sql/90-verify-privileges.sql) lo comprueba. Esto incluye el bloqueo `FOR NO KEY UPDATE` de `tenants` y el `UPDATE` de `user_sessions` al revocar sesiones. No necesita DDL ni `TRUNCATE`. Los límites del rol (`statement_timeout` de 30 s e `idle_in_transaction_session_timeout` de 60 s) alcanzan: cada sentencia es acotada y la transacción no queda inactiva.
 
 Ese permiso es más amplio de lo necesario ([TD-13](../exec-plans/tech-debt-tracker.md)). Un rol `agendoxa_demo_seed` limitado a esas tablas sería más estricto, pero requiere un grant nuevo y no se agregó.
 
