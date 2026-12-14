@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/ssr/ArrowClockwise";
-import { FunnelIcon } from "@phosphor-icons/react/dist/ssr/Funnel";
+import { CrmAlert, LoadFailure } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { weekdays, type WeeklyRule } from "@/lib/api/calendar-contract.mjs";
 import { ApiHttpError } from "@/lib/api/http-client";
@@ -13,7 +12,6 @@ import {
   getCalendarTimezone,
   getWeeklyRules,
 } from "@/lib/api/mock-calendars";
-import { DateField } from "../../DateField";
 import { updateCalendar } from "./calendar-actions";
 import {
   addCalendarDays,
@@ -24,8 +22,9 @@ import {
 import {
   CalendarButton,
   ExceptionEditor,
-  WeeklyEditor,
+  ExceptionFilters,
 } from "./calendar-forms";
+import { WeeklyEditor } from "./weekly-editor";
 import { weekdayNames } from "./weekday-names";
 
 type Props = PageProps<"/crm/[tenantId]/settings/calendars">;
@@ -112,20 +111,13 @@ async function CalendarDetails({ params, searchParams }: Props) {
     details = await loadDetails(tenantId, filters);
   } catch (error) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
-    if (status === 404)
-      return (
-        <p role="alert">No encontramos los calendarios de este negocio.</p>
-      );
-    if (status === 401 || status === 403)
-      return <p role="alert">No tenés permiso para consultar horarios.</p>;
     return (
-      <form method="get" className="space-y-3">
-        <p role="alert">No pudimos cargar los calendarios.</p>
-        <button type="submit" className="crm-button">
-          <ArrowClockwiseIcon aria-hidden="true" size={18} />
-          Reintentar
-        </button>
-      </form>
+      <LoadFailure
+        status={status}
+        forbidden="No tenés permiso para consultar horarios."
+        missing="No encontramos los calendarios de este negocio."
+        failed="No pudimos cargar los calendarios."
+      />
     );
   }
 
@@ -237,41 +229,20 @@ async function CalendarDetails({ params, searchParams }: Props) {
             Los bloqueos tienen prioridad sobre las aperturas.
           </p>
         </div>
-        <form
+        <ExceptionFilters
           key={`${calendar.id}-${startDate}-${endDate}`}
-          method="get"
-          className="flex flex-wrap items-end gap-2"
-        >
-          {resource && (
-            <input type="hidden" name="resource" value={resource.id} />
-          )}
-          <div className="grid min-w-0 gap-1 text-sm">
-            <span aria-hidden="true">Desde</span>
-            <DateField
-              label="Desde"
-              timeZone={timezone}
-              name="from"
-              defaultValue={startDate}
-              required
-            />
-          </div>
-          <div className="grid min-w-0 gap-1 text-sm">
-            <span aria-hidden="true">Hasta</span>
-            <DateField
-              label="Hasta"
-              timeZone={timezone}
-              name="to"
-              defaultValue={endDate}
-              required
-            />
-          </div>
-          <button type="submit" className="crm-button">
-            <FunnelIcon aria-hidden="true" size={18} />
-            Filtrar
-          </button>
-        </form>
+          resourceId={resource?.id}
+          timeZone={timezone}
+          startDate={startDate}
+          endDate={endDate}
+        />
         {!validRange ? (
-          <p role="alert">Ingresá un rango de fechas válido.</p>
+          <CrmAlert variant="warning">
+            <p>
+              Ingresá un rango de fechas válido: «Hasta» tiene que ser posterior
+              a «Desde».
+            </p>
+          </CrmAlert>
         ) : exceptions.length === 0 ? (
           <p className="text-sm text-muted">Sin excepciones en este período.</p>
         ) : (

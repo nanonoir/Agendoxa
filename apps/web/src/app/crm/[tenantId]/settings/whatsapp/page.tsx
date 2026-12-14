@@ -7,6 +7,7 @@ import { TrashIcon } from "@phosphor-icons/react/dist/ssr/Trash";
 import { PauseIcon } from "@phosphor-icons/react/dist/ssr/Pause";
 import { PlayIcon } from "@phosphor-icons/react/dist/ssr/Play";
 import { notFound } from "next/navigation";
+import { CrmAlert, LoadFailure } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import {
@@ -15,7 +16,12 @@ import {
 } from "@/lib/api/mock-whatsapp-settings";
 import type { WhatsAppConnection } from "@/lib/api/whatsapp-contract.mjs";
 import { updateWhatsAppSettings } from "./whatsapp-actions";
-import { ConnectionForm, PairingForm, WhatsAppForm } from "./whatsapp-forms";
+import {
+  ConnectionForm,
+  PairingForm,
+  RetireConfirmation,
+  WhatsAppForm,
+} from "./whatsapp-forms";
 
 type Props = PageProps<"/crm/[tenantId]/settings/whatsapp">;
 const panel = "crm-panel space-y-4";
@@ -59,22 +65,13 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
     data = await getWhatsAppSettings(tenantId);
   } catch (error) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
-    if (status === 401 || status === 403)
-      return (
-        <p role="alert">Solo un Admin puede gestionar estas conexiones.</p>
-      );
-    if (status === 404)
-      return <p role="alert">No encontramos las conexiones de este negocio.</p>;
     return (
-      <form method="get" className="space-y-3">
-        <p role="alert">No pudimos cargar las conexiones de WhatsApp.</p>
-        <button
-          type="submit"
-          className="min-h-11 rounded-md border border-border px-3 text-sm font-medium"
-        >
-          Reintentar
-        </button>
-      </form>
+      <LoadFailure
+        status={status}
+        forbidden="Solo un Admin puede gestionar estas conexiones."
+        missing="No encontramos las conexiones de este negocio."
+        failed="No pudimos cargar las conexiones de WhatsApp."
+      />
     );
   }
   const { aiEnabled, connections, resources } = data;
@@ -214,9 +211,9 @@ function ConnectionCard({
         </div>
       </dl>
       {error === "PROVIDER_UNAVAILABLE" && (
-        <p className="text-sm text-status-no-show">
-          WhatsApp no respondió en este escenario de prueba.
-        </p>
+        <CrmAlert>
+          <p>WhatsApp no respondió en este escenario de prueba.</p>
+        </CrmAlert>
       )}
       {lifecycle !== "RETIRED" && (
         <div className="flex flex-wrap items-start gap-2">
@@ -273,15 +270,7 @@ function ConnectionCard({
                 )}
                 label="Confirmar retiro"
               >
-                <label className="crm-choice">
-                  <input
-                    type="checkbox"
-                    name="confirmed"
-                    required
-                    className="size-4 accent-accent"
-                  />
-                  Confirmo el retiro de esta conexión
-                </label>
+                <RetireConfirmation />
               </WhatsAppForm>
             </div>
           </details>

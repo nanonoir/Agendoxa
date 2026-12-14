@@ -7,6 +7,7 @@ import { CalendarCheckIcon } from "@phosphor-icons/react/dist/ssr/CalendarCheck"
 import { bookingsHref, readBookingFilters } from "../booking-filters.mjs";
 import { notFound } from "next/navigation";
 import { Fragment } from "react";
+import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { StatusChip } from "@/components/status-chip";
 import {
@@ -175,23 +176,30 @@ export default async function BookingDetailPage({
           {history.kind === "ok" ? (
             <HistoryList events={history.events} tz={tz} />
           ) : history.kind === "contract" ? (
-            <p role="alert">
-              El historial llegó incompleto y no se puede mostrar. Avisá al
-              equipo técnico.
-            </p>
+            <CrmAlert>
+              <p>
+                El historial llegó incompleto y no se puede mostrar. Avisá al
+                equipo técnico.
+              </p>
+            </CrmAlert>
           ) : history.failure.kind === "unavailable" ? (
-            <div role="alert" className="space-y-3">
+            <CrmAlert
+              actions={
+                <a href={selfHref} className={actionClass}>
+                  Reintentar
+                </a>
+              }
+            >
               <p>No pudimos cargar el historial.</p>
-              <a href={selfHref} className={actionClass}>
-                Reintentar
-              </a>
-            </div>
+            </CrmAlert>
           ) : (
-            <p role="alert">
-              {history.failure.kind === "forbidden"
-                ? "Tu rol no tiene permiso para ver el historial."
-                : "No pudimos mostrar el historial de este turno."}
-            </p>
+            <CrmAlert>
+              <p>
+                {history.failure.kind === "forbidden"
+                  ? "Tu rol no tiene permiso para ver el historial."
+                  : "No pudimos mostrar el historial de este turno."}
+              </p>
+            </CrmAlert>
           )}
         </section>
       </div>

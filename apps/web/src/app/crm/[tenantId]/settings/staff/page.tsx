@@ -1,6 +1,7 @@
 import { Fragment, Suspense } from "react";
 import { notFound } from "next/navigation";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/ssr/PencilSimple";
+import { LoadFailure } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import { getIdentityStaffAccess } from "@/lib/api/identity-staff-access";
@@ -49,24 +50,13 @@ async function StaffDetails({ params }: Pick<Props, "params">) {
       : await getIdentityStaffAccess(tenantId);
   } catch (error) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
-    if (status === 401 || status === 403) {
-      return (
-        <p role="alert">Solo un Admin puede administrar roles y membresías.</p>
-      );
-    }
-    if (status === 404)
-      return (
-        <p role="alert">
-          No encontramos los datos de personal de este negocio.
-        </p>
-      );
     return (
-      <form method="get" className="space-y-3">
-        <p role="alert">No pudimos cargar los roles y membresías.</p>
-        <button type="submit" className="crm-button">
-          Reintentar
-        </button>
-      </form>
+      <LoadFailure
+        status={status}
+        forbidden="Solo un Admin puede administrar roles y membresías."
+        missing="No encontramos los datos de personal de este negocio."
+        failed="No pudimos cargar los roles y membresías."
+      />
     );
   }
 

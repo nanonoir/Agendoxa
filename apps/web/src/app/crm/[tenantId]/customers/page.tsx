@@ -11,6 +11,7 @@ import { UserPlusIcon } from "@phosphor-icons/react/dist/ssr/UserPlus";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/ssr/CaretRight";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import {
   customersEnabled,
@@ -92,23 +93,30 @@ async function CustomersContent({ params, searchParams }: Props) {
           title="Clientes"
           description="Buscá clientes del negocio y consultá sus indicadores y restricciones."
         />
-        <div role="alert" className={panelClass}>
-          {status === 401 || status === 403 ? (
+        {status === 401 || status === 403 ? (
+          <CrmAlert>
             <p>No tenés permiso para consultar los clientes de este negocio.</p>
-          ) : status === 404 ? (
+          </CrmAlert>
+        ) : status === 404 ? (
+          <CrmAlert variant="warning">
             <p>No encontramos los clientes de este negocio.</p>
-          ) : (
-            <form method="get" className="space-y-3">
+          </CrmAlert>
+        ) : (
+          <form method="get" noValidate>
+            {effectiveQuery ? (
+              <input type="hidden" name="query" value={effectiveQuery} />
+            ) : null}
+            <CrmAlert
+              actions={
+                <button type="submit" className={buttonLinkClass}>
+                  Reintentar
+                </button>
+              }
+            >
               <p>No pudimos cargar el listado de clientes.</p>
-              {effectiveQuery ? (
-                <input type="hidden" name="query" value={effectiveQuery} />
-              ) : null}
-              <button type="submit" className={buttonLinkClass}>
-                Reintentar
-              </button>
-            </form>
-          )}
-        </div>
+            </CrmAlert>
+          </form>
+        )}
       </>
     );
   }
@@ -145,7 +153,12 @@ async function CustomersContent({ params, searchParams }: Props) {
             aria-label="Búsqueda de clientes"
             className="min-w-0 flex-[1_1_26rem]"
           >
-            <form method="get" action={basePath} className="space-y-2">
+            <form
+              method="get"
+              action={basePath}
+              noValidate
+              className="space-y-2"
+            >
               <label
                 htmlFor="customers-search"
                 className="block text-sm font-medium text-muted"
@@ -184,15 +197,17 @@ async function CustomersContent({ params, searchParams }: Props) {
                 código de país.
               </p>
               {queryTooShort ? (
-                <p role="status" className="text-xs text-status-no-show">
-                  Ingresá al menos 2 caracteres para aplicar la búsqueda; se
-                  muestra el listado general.
-                </p>
+                <CrmAlert variant="warning">
+                  <p>
+                    Ingresá al menos 2 caracteres para aplicar la búsqueda; se
+                    muestra el listado general.
+                  </p>
+                </CrmAlert>
               ) : null}
               {queryTooLong ? (
-                <p role="status" className="text-xs text-status-no-show">
-                  La búsqueda no puede superar los 100 caracteres.
-                </p>
+                <CrmAlert variant="warning">
+                  <p>La búsqueda no puede superar los 100 caracteres.</p>
+                </CrmAlert>
               ) : null}
             </form>
           </section>

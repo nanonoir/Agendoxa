@@ -27,7 +27,6 @@ import {
   DateSegment,
   Dialog,
   DialogTrigger,
-  FieldError,
   Group,
   I18nProvider,
   Popover,
@@ -43,11 +42,21 @@ type FieldProps = {
   defaultValue?: string;
   onValueChange?: (value: string) => void;
   required?: boolean;
+  /** Marks the field invalid; the caller shows the message (FieldError). */
+  invalid?: boolean;
   disabled?: boolean;
   /** Accessible name; a visible caption is the caller's. */
   label: string;
   describedBy?: string;
 };
+
+/** An HH:mm clock text; with `allowEndOfDay`, also 24:00 (a weekly end). */
+export function isClockText(text: string, allowEndOfDay = false) {
+  return (
+    /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text) ||
+    (allowEndOfDay && text === "24:00")
+  );
+}
 
 function read<T>(parse: (text: string) => T, text: string | undefined) {
   if (!text) return null;
@@ -89,6 +98,7 @@ export function DateField({
   defaultValue,
   onValueChange,
   required,
+  invalid,
   disabled,
   label,
   describedBy,
@@ -112,6 +122,9 @@ export function DateField({
         name={name}
         value={date}
         isRequired={required}
+        isInvalid={invalid}
+        // Native validation would show the browser's English bubble.
+        validationBehavior="aria"
         isDisabled={disabled}
         aria-label={label}
         aria-describedby={describedBy}
@@ -130,7 +143,6 @@ export function DateField({
             <CalendarBlankIcon size={20} aria-hidden />
           </Button>
         </Group>
-        <FieldError className="crm-date-error" />
         <Popover
           className="crm-overlay crm-date-popover"
           placement="bottom start"
@@ -232,6 +244,7 @@ export function TimeField({
   defaultValue,
   onValueChange,
   required,
+  invalid,
   disabled,
   label,
   describedBy,
@@ -278,8 +291,11 @@ export function TimeField({
           name={name}
           disabled={disabled}
           placeholder="HH:MM"
-          pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00"
-          required={required}
+          // No native pattern/required: the browser would show its English
+          // bubble. The form checks the text itself with isClockText.
+          aria-required={required || undefined}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
           value={text}
           onChange={(event) => onValueChange?.(event.target.value)}
         />
@@ -293,6 +309,8 @@ export function TimeField({
           id={id}
           value={time}
           isRequired={required}
+          isInvalid={invalid}
+          validationBehavior="aria"
           isDisabled={disabled}
           aria-label={label}
           aria-describedby={describedBy}
@@ -306,7 +324,6 @@ export function TimeField({
           }}
         >
           <Group className="crm-date-group">{segments}</Group>
-          <FieldError className="crm-date-error" />
         </AriaTimeField>
         {quickPick}
       </div>

@@ -24,6 +24,9 @@ type Props = {
   onValueChange?: (value: string) => void;
   disabled?: boolean;
   required?: boolean;
+  /** Marks the field invalid; the caller shows the message (FieldError). */
+  invalid?: boolean;
+  describedBy?: string;
   searchable?: boolean;
   ref?: Ref<HTMLInputElement>;
 };
@@ -38,13 +41,20 @@ export function CrmSelect({
   onValueChange,
   disabled,
   required,
+  invalid,
+  describedBy,
   searchable,
   ref,
 }: Props) {
   const props = {
     "aria-label": label,
+    "aria-describedby": describedBy,
     name,
     isRequired: required,
+    isInvalid: invalid,
+    // The browser's own validation bubbles are English: the form reports
+    // errors itself, in Spanish.
+    validationBehavior: "aria" as const,
     isDisabled: disabled,
     value,
     defaultValue:

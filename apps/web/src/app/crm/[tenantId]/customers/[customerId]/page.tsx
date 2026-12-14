@@ -11,6 +11,7 @@ import { ClockCounterClockwiseIcon } from "@phosphor-icons/react/dist/ssr/ClockC
 import { ShieldIcon } from "@phosphor-icons/react/dist/ssr/Shield";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { StatusChip } from "@/components/status-chip";
 import {
@@ -119,26 +120,32 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
     return (
       <>
         <SectionHeader title="Ficha de cliente" />
-        <div role="alert" className={panelClass}>
-          {status === 401 || status === 403 ? (
-            <p>No tenés permiso para ver este cliente.</p>
-          ) : status === 404 ? (
-            <p>No encontramos este cliente en el negocio activo.</p>
-          ) : (
-            <form method="get" className="space-y-3">
-              {contextFields}
-              <p>No pudimos cargar la ficha del cliente.</p>
-              <button type="submit" className={buttonLinkClass}>
-                Reintentar
-              </button>
-            </form>
-          )}
-          <div>
-            <Link href={listPath} className={buttonLinkClass}>
-              Volver a clientes
-            </Link>
-          </div>
-        </div>
+        <form method="get" noValidate className="space-y-3">
+          {contextFields}
+          <CrmAlert
+            variant={status === 404 ? "warning" : "error"}
+            actions={
+              <>
+                {status === 401 || status === 403 || status === 404 ? null : (
+                  <button type="submit" className={buttonLinkClass}>
+                    Reintentar
+                  </button>
+                )}
+                <Link href={listPath} className={buttonLinkClass}>
+                  Volver a clientes
+                </Link>
+              </>
+            }
+          >
+            <p>
+              {status === 401 || status === 403
+                ? "No tenés permiso para ver este cliente."
+                : status === 404
+                  ? "No encontramos este cliente en el negocio activo."
+                  : "No pudimos cargar la ficha del cliente."}
+            </p>
+          </CrmAlert>
+        </form>
       </>
     );
   }
@@ -195,36 +202,28 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
       <div className="animate-enter grid gap-5 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start">
         <div className="flex flex-col gap-5 lg:col-start-2 lg:row-start-1">
           {restriction === "BLOCKED" ? (
-            <aside
+            <CrmAlert
+              variant="error"
               role="status"
-              aria-label="Advertencia de cliente bloqueado"
-              title="BLOCKED · BR-CLI-09"
-              className="space-y-2 rounded-xl border border-status-no-show/35 bg-status-no-show/12 p-4 sm:p-5"
+              title="Cliente con bloqueo activo"
             >
-              <h2 className="font-semibold text-foreground">
-                Cliente con bloqueo activo
-              </h2>
-              <p className="text-sm text-muted">
+              <p>
                 {permissions.canCreateBooking
                   ? "Podés darle un turno excepcional desde el CRM confirmando la advertencia. El bloqueo sigue vigente."
                   : "Solo quien puede crear turnos puede darle uno excepcional desde el CRM. El bloqueo sigue vigente."}
               </p>
-            </aside>
+            </CrmAlert>
           ) : restriction === "FULL_PREPAYMENT" ? (
-            <aside
+            <CrmAlert
+              variant="warning"
               role="status"
-              aria-label="Restricción de pago total requerido"
-              title="FULL_PREPAYMENT · BR-SEN-04 · BR-CLI-09"
-              className="space-y-2 rounded-xl border border-status-hold/35 bg-status-hold/12 p-4 sm:p-5"
+              title="Pago total requerido (100%)"
             >
-              <h2 className="font-semibold text-foreground">
-                Pago total requerido (100%)
-              </h2>
-              <p className="text-sm text-muted">
+              <p>
                 Esta restricción exige el pago total. La versión actual del CRM
                 rechaza el alta de turnos mientras esté activa.
               </p>
-            </aside>
+            </CrmAlert>
           ) : (
             <div className="rounded-xl border border-status-confirmed/35 bg-status-confirmed/12 p-4 text-sm font-semibold text-foreground sm:p-5">
               Sin restricción activa
@@ -387,28 +386,31 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
             </div>
 
             {bookingsError ? (
-              <div role="alert" className="space-y-3 text-sm">
-                <p className="text-foreground">
-                  {bookingsError === "forbidden"
-                    ? "No tenés permiso para ver el historial de turnos."
-                    : "No pudimos cargar el historial de turnos en este momento."}
-                </p>
-                {bookingsError === "unavailable" ? (
-                  <form method="get">
-                    {contextFields}
-                    {bookingCursor ? (
-                      <input
-                        type="hidden"
-                        name="bookingCursor"
-                        value={bookingCursor}
-                      />
-                    ) : null}
-                    <button type="submit" className={buttonLinkClass}>
-                      Reintentar
-                    </button>
-                  </form>
+              <form method="get" noValidate>
+                {contextFields}
+                {bookingCursor ? (
+                  <input
+                    type="hidden"
+                    name="bookingCursor"
+                    value={bookingCursor}
+                  />
                 ) : null}
-              </div>
+                <CrmAlert
+                  actions={
+                    bookingsError === "unavailable" ? (
+                      <button type="submit" className={buttonLinkClass}>
+                        Reintentar
+                      </button>
+                    ) : undefined
+                  }
+                >
+                  <p>
+                    {bookingsError === "forbidden"
+                      ? "No tenés permiso para ver el historial de turnos."
+                      : "No pudimos cargar el historial de turnos en este momento."}
+                  </p>
+                </CrmAlert>
+              </form>
             ) : !bookingsPage || bookingsPage.items.length === 0 ? (
               <p className="text-sm text-muted">
                 Este cliente todavía no tiene turnos registrados en este

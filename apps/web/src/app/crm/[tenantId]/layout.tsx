@@ -15,6 +15,7 @@ import {
   getTenantAccess,
   isLegacyUnauthenticatedDemo,
 } from "@/lib/api/session";
+import { CrmLocaleProvider } from "./crm-locale-provider";
 import { CrmNav } from "./crm-nav";
 
 const CONFIGURATION_PERMISSIONS = new Set([
@@ -68,20 +69,22 @@ export default async function CrmLayout({
 
   if (isLegacyUnauthenticatedDemo()) {
     return (
-      <div
-        data-crm-theme={theme}
-        className="flex flex-1 flex-col bg-background text-foreground"
-      >
-        <CrmNav
-          base={base}
-          showAgenda={canShowAgendaNav(null)}
-          showBookings={canShowBookingsNav(null)}
-          showCustomers={canShowCustomersNav(null)}
-        />
-        <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 pt-8 pb-28 lg:pb-12 lg:has-data-crm-wide:max-w-none lg:has-data-crm-wide:px-8">
-          {children}
-        </main>
-      </div>
+      <CrmLocaleProvider>
+        <div
+          data-crm-theme={theme}
+          className="flex flex-1 flex-col bg-background text-foreground"
+        >
+          <CrmNav
+            base={base}
+            showAgenda={canShowAgendaNav(null)}
+            showBookings={canShowBookingsNav(null)}
+            showCustomers={canShowCustomersNav(null)}
+          />
+          <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 pt-8 pb-28 lg:pb-12 lg:has-data-crm-wide:max-w-none lg:has-data-crm-wide:px-8">
+            {children}
+          </main>
+        </div>
+      </CrmLocaleProvider>
     );
   }
 
@@ -115,27 +118,29 @@ export default async function CrmLayout({
   );
 
   return (
-    <div
-      data-crm-theme={theme}
-      className="flex flex-1 flex-col bg-background text-foreground"
-    >
-      <CrmNav
-        base={base}
-        showAgenda={canShowAgendaNav(context)}
-        showBookings={canShowBookingsNav(context)}
-        showCustomers={canShowCustomersNav(context)}
-        showSettings={canShowSettingsNav(context)}
-        session={{
-          userFullName: session.user.fullName,
-          tenantName: activeMembership?.tenantName ?? null,
-          roleName: context.role.name,
-          canSwitchBusiness: session.memberships.length > 1,
-          csrfToken: session.csrfToken,
-        }}
-      />
-      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 pt-8 pb-28 lg:pb-12 lg:has-data-crm-wide:max-w-none lg:has-data-crm-wide:px-8">
-        {children}
-      </main>
-    </div>
+    <CrmLocaleProvider>
+      <div
+        data-crm-theme={theme}
+        className="flex flex-1 flex-col bg-background text-foreground"
+      >
+        <CrmNav
+          base={base}
+          showAgenda={canShowAgendaNav(context)}
+          showBookings={canShowBookingsNav(context)}
+          showCustomers={canShowCustomersNav(context)}
+          showSettings={canShowSettingsNav(context)}
+          session={{
+            userFullName: session.user.fullName,
+            tenantName: activeMembership?.tenantName ?? null,
+            roleName: context.role.name,
+            canSwitchBusiness: session.memberships.length > 1,
+            csrfToken: session.csrfToken,
+          }}
+        />
+        <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 pt-8 pb-28 lg:pb-12 lg:has-data-crm-wide:max-w-none lg:has-data-crm-wide:px-8">
+          {children}
+        </main>
+      </div>
+    </CrmLocaleProvider>
   );
 }

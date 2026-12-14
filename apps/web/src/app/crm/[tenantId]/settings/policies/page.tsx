@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import type { EffectiveBookingPolicy } from "@agendoxa/shared";
 import { notFound } from "next/navigation";
-import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/ssr/ArrowClockwise";
+import { LoadFailure } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import {
@@ -118,18 +118,13 @@ async function PolicyDetails({ params, searchParams }: Props) {
     details = await loadPolicies(tenantId, filters);
   } catch (error) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
-    if (status === 404)
-      return <p role="alert">No encontramos las políticas de este negocio.</p>;
-    if (status === 401 || status === 403)
-      return <p role="alert">No tenés permiso para ver las políticas.</p>;
     return (
-      <form method="get" className="space-y-3">
-        <p role="alert">No pudimos cargar las políticas de reserva.</p>
-        <button type="submit" className="crm-button">
-          <ArrowClockwiseIcon aria-hidden="true" size={18} />
-          Reintentar
-        </button>
-      </form>
+      <LoadFailure
+        status={status}
+        forbidden="No tenés permiso para ver las políticas."
+        missing="No encontramos las políticas de este negocio."
+        failed="No pudimos cargar las políticas de reserva."
+      />
     );
   }
 

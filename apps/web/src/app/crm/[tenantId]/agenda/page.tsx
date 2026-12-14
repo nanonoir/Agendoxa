@@ -14,6 +14,7 @@ import { CheckIcon } from "@phosphor-icons/react/dist/ssr/Check";
 import { ArrowRightIcon } from "@phosphor-icons/react/dist/ssr/ArrowRight";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import {
   agendaEnabled,
@@ -107,29 +108,33 @@ async function AgendaContent({ params, searchParams }: Props) {
     return (
       <>
         <SectionHeader title="Agenda" />
-        <div role="alert" className={panelClass}>
-          {status === 401 || status === 403 ? (
+        {status === 401 || status === 403 ? (
+          <CrmAlert>
             <p>No tenés permiso para ver la agenda de este negocio.</p>
-          ) : status === 404 ? (
+          </CrmAlert>
+        ) : status === 404 ? (
+          <CrmAlert variant="warning">
             <p>No encontramos la agenda de este negocio.</p>
-          ) : (
-            <form method="get" className="space-y-3">
+          </CrmAlert>
+        ) : (
+          <form method="get" noValidate>
+            {requested ? (
+              <input type="hidden" name="date" value={requested} />
+            ) : null}
+            {resourceId ? (
+              <input type="hidden" name="resourceId" value={resourceId} />
+            ) : null}
+            <CrmAlert
+              actions={
+                <button type="submit" className="crm-button">
+                  Reintentar
+                </button>
+              }
+            >
               <p>No pudimos cargar la agenda.</p>
-              {requested ? (
-                <input type="hidden" name="date" value={requested} />
-              ) : null}
-              {resourceId ? (
-                <input type="hidden" name="resourceId" value={resourceId} />
-              ) : null}
-              <button
-                type="submit"
-                className={`${linkClass} border-border font-medium`}
-              >
-                Reintentar
-              </button>
-            </form>
-          )}
-        </div>
+            </CrmAlert>
+          </form>
+        )}
       </>
     );
   }
@@ -240,7 +245,11 @@ async function AgendaContent({ params, searchParams }: Props) {
               <CaretRightIcon size={20} aria-hidden />
             </Link>
           </nav>
-          <form action={base} className="flex min-w-0 items-center gap-2">
+          <form
+            action={base}
+            noValidate
+            className="flex min-w-0 items-center gap-2"
+          >
             {resourceId && (
               <input type="hidden" name="resourceId" value={resourceId} />
             )}

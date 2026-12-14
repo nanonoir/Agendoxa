@@ -2,6 +2,7 @@ import Link from "next/link";
 import { CaretLeftIcon } from "@phosphor-icons/react/dist/ssr/CaretLeft";
 import { bookingsHref, readBookingFilters } from "../booking-filters.mjs";
 import { notFound } from "next/navigation";
+import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import {
   bookingsEnabled,
@@ -64,14 +65,18 @@ export default async function NewBookingPage({ params, searchParams }: Props) {
     return (
       <>
         {header}
-        <div
-          role="alert"
-          className="mx-auto w-full max-w-2xl space-y-3 rounded-xl border border-border bg-surface p-4 sm:p-6"
-        >
-          <p>Tu rol no tiene permiso para dar turnos.</p>
-          <Link href={base + listQuery} className={linkClass}>
-            Volver a Turnos
-          </Link>
+        <div className="mx-auto w-full max-w-2xl">
+          <CrmAlert
+            variant="error"
+            title="Sin permiso para dar turnos"
+            actions={
+              <Link href={base + listQuery} className={linkClass}>
+                Volver a Turnos
+              </Link>
+            }
+          >
+            Tu rol no tiene permiso para dar turnos.
+          </CrmAlert>
         </div>
       </>
     );

@@ -2,14 +2,15 @@
 
 import { useActionState, useRef, useState, type ReactNode } from "react";
 import { FloppyDiskIcon } from "@phosphor-icons/react/dist/ssr/FloppyDisk";
-import { PlusIcon } from "@phosphor-icons/react/dist/ssr/Plus";
-import { TrashIcon } from "@phosphor-icons/react/dist/ssr/Trash";
-import { weekdays, type WeeklyRule } from "@/lib/api/calendar-contract.mjs";
+import { FunnelIcon } from "@phosphor-icons/react/dist/ssr/Funnel";
+import { CrmAlert, FieldError, fieldProps } from "@/components/crm-alert";
+import {
+  useFormValidation,
+  type FieldErrors,
+} from "@/components/use-form-validation";
 import { CrmSelect } from "../../CrmSelect";
-import { DateField, TimeField } from "../../DateField";
+import { DateField, isClockText, TimeField } from "../../DateField";
 import type { CalendarAction, CalendarResult } from "./calendar-actions";
-
-import { weekdayNames } from "./weekday-names";
 
 const inputLabel = "grid min-w-0 content-start gap-1 text-sm font-medium";
 const emptyException = {
@@ -20,17 +21,18 @@ const emptyException = {
   endTime: "",
   reason: "",
 };
+const isoDate = /^\d{4}-\d{2}-\d{2}$/;
 
-function Feedback({ result }: { result: CalendarResult | null }) {
+export function Feedback({ result }: { result: CalendarResult | null }) {
   if (!result) return null;
   return (
-    <p role={result.kind === "error" ? "alert" : "status"} className="text-sm">
-      {result.message}
-    </p>
+    <CrmAlert variant={result.kind === "error" ? "error" : "success"}>
+      <p>{result.message}</p>
+    </CrmAlert>
   );
 }
 
-function useCalendarAction(action: CalendarAction) {
+export function useCalendarAction(action: CalendarAction) {
   const attempt = useRef<{ signature: string; key: string } | null>(null);
   return useActionState<CalendarResult | null, FormData>(
     async (previous, values) => {
@@ -76,115 +78,81 @@ export function CalendarButton({
   );
 }
 
-export function WeeklyEditor({
-  action,
-  initialRules,
+/** The `from`/`to` day filter of the exceptions list (a plain GET form). */
+export function ExceptionFilters({
+  resourceId,
+  timeZone,
+  startDate,
+  endDate,
 }: {
-  action: CalendarAction;
-  initialRules: WeeklyRule[];
+  resourceId?: string;
+  timeZone: string;
+  startDate: string;
+  endDate: string;
 }) {
-  const [result, submit, pending] = useCalendarAction(action);
-  const [rows, setRows] = useState(() =>
-    initialRules.map((rule, id) => ({ ...rule, id })),
-  );
-  const nextId = useRef(initialRules.length);
-
-  function changeRow(id: number, values: Partial<WeeklyRule>) {
-    setRows((current) =>
-      current.map((row) => (row.id === id ? { ...row, ...values } : row)),
-    );
-  }
-
+  const { errors, onSubmit } = useFormValidation((form) => {
+    const data = new FormData(form);
+    const from = String(data.get("from") ?? "");
+    const to = String(data.get("to") ?? "");
+    const found: FieldErrors = {};
+    if (!isoDate.test(from))
+      found["exceptions-from"] = "Elegí la fecha inicial.";
+    if (!isoDate.test(to)) found["exceptions-to"] = "Elegí la fecha final.";
+    else if (isoDate.test(from) && to < from)
+      found["exceptions-to"] =
+        "La fecha final no puede ser anterior a la inicial.";
+    return found;
+  });
   return (
     <form
-      action={submit}
-      // React Aria fields restore mount values on the reset after an action.
-      onResetCapture={(event) => event.preventDefault()}
-      className="space-y-3"
+      method="get"
+      noValidate
+      onSubmit={onSubmit}
+      className="flex flex-wrap items-start gap-2"
     >
-      <fieldset disabled={pending} className="space-y-3">
-        {rows.length === 0 && (
-          <p className="text-sm text-muted">Sin franjas semanales.</p>
-        )}
-        {rows.map((row, index) => (
-          <fieldset
-            key={row.id}
-            className="grid min-w-0 grid-cols-2 items-end gap-2 rounded-xl border border-border p-3 sm:grid-cols-[1fr_1fr_1fr_auto]"
-          >
-            <legend className="px-1 text-sm text-muted">
-              Franja {index + 1}
-            </legend>
-            <div className={`${inputLabel} col-span-2 sm:col-span-1`}>
-              <span aria-hidden="true">Día</span>
-              <CrmSelect
-                label={`Día de la franja ${index + 1}`}
-                name="weekday"
-                value={row.weekday}
-                options={weekdays.map((day) => ({
-                  value: day,
-                  label: weekdayNames[day],
-                }))}
-                onValueChange={(value) => {
-                  const day = weekdays.find((weekday) => weekday === value);
-                  if (day) changeRow(row.id, { weekday: day });
-                }}
-              />
-            </div>
-            <div className={inputLabel}>
-              <span aria-hidden="true">Inicio</span>
-              <TimeField
-                label={`Inicio de la franja ${index + 1}`}
-                name="startTime"
-                required
-                value={row.startTime}
-                onValueChange={(startTime) => changeRow(row.id, { startTime })}
-              />
-            </div>
-            <div className={inputLabel}>
-              <span>Fin</span>
-              <TimeField
-                allowEndOfDay
-                label={`Fin de la franja ${index + 1}`}
-                name="endTime"
-                required
-                value={row.endTime}
-                onValueChange={(endTime) => changeRow(row.id, { endTime })}
-              />
-            </div>
-            <button
-              type="button"
-              className="crm-button col-span-2 sm:col-span-1"
-              aria-label={`Quitar franja ${index + 1}`}
-              onClick={() =>
-                setRows((current) => current.filter(({ id }) => id !== row.id))
-              }
-            >
-              <TrashIcon aria-hidden="true" size={18} />
-              Quitar
-            </button>
-          </fieldset>
-        ))}
-        <button
-          type="button"
-          className="crm-button"
-          disabled={rows.length >= 70}
-          onClick={() => {
-            const id = nextId.current++;
-            setRows((current) => [
-              ...current,
-              { id, weekday: "MONDAY", startTime: "", endTime: "" },
-            ]);
-          }}
-        >
-          <PlusIcon aria-hidden="true" size={18} />
-          Agregar franja
-        </button>
-      </fieldset>
-      <button type="submit" className="crm-button primary" disabled={pending}>
-        <FloppyDiskIcon aria-hidden="true" size={18} />
-        {pending ? "Guardando…" : "Guardar horarios"}
+      {resourceId && <input type="hidden" name="resource" value={resourceId} />}
+      <div className="grid min-w-0 gap-1 text-sm">
+        <span aria-hidden="true">Desde</span>
+        <DateField
+          id="exceptions-from"
+          label="Desde"
+          timeZone={timeZone}
+          name="from"
+          defaultValue={startDate}
+          required
+          invalid={!!errors["exceptions-from"]}
+          describedBy={
+            fieldProps("exceptions-from", errors["exceptions-from"])[
+              "aria-describedby"
+            ]
+          }
+        />
+        <FieldError forId="exceptions-from">
+          {errors["exceptions-from"]}
+        </FieldError>
+      </div>
+      <div className="grid min-w-0 gap-1 text-sm">
+        <span aria-hidden="true">Hasta</span>
+        <DateField
+          id="exceptions-to"
+          label="Hasta"
+          timeZone={timeZone}
+          name="to"
+          defaultValue={endDate}
+          required
+          invalid={!!errors["exceptions-to"]}
+          describedBy={
+            fieldProps("exceptions-to", errors["exceptions-to"])[
+              "aria-describedby"
+            ]
+          }
+        />
+        <FieldError forId="exceptions-to">{errors["exceptions-to"]}</FieldError>
+      </div>
+      <button type="submit" className="crm-button mt-6">
+        <FunnelIcon aria-hidden="true" size={18} />
+        Filtrar
       </button>
-      <Feedback result={result} />
     </form>
   );
 }
@@ -204,14 +172,45 @@ export function ExceptionEditor({
       return next;
     },
   );
-  const change = (values: Partial<typeof emptyException>) =>
+  const { errors, onSubmit, setErrors } = useFormValidation(() => {
+    const found: FieldErrors = {};
+    const { startDate, startTime, endDate, endTime } = draft;
+    if (!isoDate.test(startDate))
+      found["exception-start-date"] = "Elegí la fecha de inicio.";
+    if (!isClockText(startTime))
+      found["exception-start-time"] = startTime
+        ? "Ingresá una hora de inicio válida (HH:MM)."
+        : "Elegí la hora de inicio.";
+    if (!isoDate.test(endDate))
+      found["exception-end-date"] = "Elegí la fecha de fin.";
+    if (!isClockText(endTime))
+      found["exception-end-time"] = endTime
+        ? "Ingresá una hora de fin válida (HH:MM)."
+        : "Elegí la hora de fin.";
+    if (
+      Object.keys(found).length === 0 &&
+      local(endDate, endTime) <= local(startDate, startTime)
+    )
+      found["exception-end-date"] = "El fin debe ser posterior al inicio.";
+    return found;
+  });
+  const change = (values: Partial<typeof emptyException>) => {
     setDraft((current) => ({ ...current, ...values }));
-  const local = (date: string, time: string) =>
-    date && time ? `${date}T${time}` : "";
+    setErrors({});
+  };
+  function local(date: string, time: string) {
+    return date && time ? `${date}T${time}` : "";
+  }
+  const field = (id: string) => ({
+    invalid: !!errors[id],
+    describedBy: fieldProps(id, errors[id])["aria-describedby"],
+  });
 
   return (
     <form
       action={submit}
+      noValidate
+      onSubmit={onSubmit}
       // React Aria fields restore mount values on the reset after an action.
       onResetCapture={(event) => event.preventDefault()}
       className="space-y-3 border-t border-border pt-4"
@@ -246,36 +245,56 @@ export function ExceptionEditor({
             Inicio de la excepción
           </legend>
           <DateField
+            id="exception-start-date"
             label="Fecha de inicio de la excepción"
             timeZone={timeZone}
             required
+            {...field("exception-start-date")}
             value={draft.startDate}
             onValueChange={(startDate) => change({ startDate })}
           />
+          <FieldError forId="exception-start-date">
+            {errors["exception-start-date"]}
+          </FieldError>
           <TimeField
+            id="exception-start-time"
             label="Hora de inicio de la excepción"
             required
+            {...field("exception-start-time")}
             value={draft.startTime}
             onValueChange={(startTime) => change({ startTime })}
           />
+          <FieldError forId="exception-start-time">
+            {errors["exception-start-time"]}
+          </FieldError>
         </fieldset>
         <fieldset className="grid min-w-0 content-start gap-2">
           <legend className="mb-1 text-sm font-medium">
             Fin de la excepción
           </legend>
           <DateField
+            id="exception-end-date"
             label="Fecha de fin de la excepción"
             timeZone={timeZone}
             required
+            {...field("exception-end-date")}
             value={draft.endDate}
             onValueChange={(endDate) => change({ endDate })}
           />
+          <FieldError forId="exception-end-date">
+            {errors["exception-end-date"]}
+          </FieldError>
           <TimeField
+            id="exception-end-time"
             label="Hora de fin de la excepción"
             required
+            {...field("exception-end-time")}
             value={draft.endTime}
             onValueChange={(endTime) => change({ endTime })}
           />
+          <FieldError forId="exception-end-time">
+            {errors["exception-end-time"]}
+          </FieldError>
         </fieldset>
         <label className={`${inputLabel} sm:col-span-2`}>
           Motivo (opcional)

@@ -1,4 +1,8 @@
 import { createCrmBookingWithoutDepositRequestSchema } from "@agendoxa/shared";
+import {
+  ACTION_LABELS,
+  GENERIC_ERROR,
+} from "../../../../../lib/api/crm-errors.mjs";
 
 // Pure logic of the OPE-02 manual booking form (CON-02 §7.5), kept apart for
 // its tests: the request body, the Idempotency-Key of each attempt and what
@@ -237,9 +241,10 @@ export function createFailureCopy(failure) {
     const [message, action, label] = known;
     return { message, action, label };
   }
+  // An unplanned refusal: never show its code, only what to do about it.
   return {
-    message: `No se pudo dar el turno (${failure.reason ?? failure.code}).`,
-    action: "none",
-    label: "",
+    message: GENERIC_ERROR,
+    action: "reload",
+    label: ACTION_LABELS.reload,
   };
 }

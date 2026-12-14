@@ -1,6 +1,9 @@
 "use client";
 
 import { startTransition, useActionState, useRef, useState } from "react";
+import { CrmAlert, FieldError, fieldProps } from "@/components/crm-alert";
+import { useFormValidation } from "@/components/use-form-validation";
+import { UNCERTAIN_ERROR } from "@/lib/api/crm-errors.mjs";
 import { noticeLabel } from "../booking-history.mjs";
 import {
   outcomeLabel,
@@ -54,8 +57,7 @@ function useLifecycleForm(
     } catch {
       return {
         kind: "error",
-        message:
-          "No pudimos confirmar el resultado. Reintentá el mismo envío para recuperarlo.",
+        message: UNCERTAIN_ERROR,
         retrySameRequest: true,
       };
     }
@@ -78,22 +80,23 @@ function Failure({
 }) {
   if (!state) return null;
   return (
-    <div
-      role="alert"
-      className="space-y-2 rounded-md border border-status-no-show/50 bg-status-no-show/10 px-3 py-2 text-sm"
+    <CrmAlert
+      variant={state.lateChange ? "warning" : "error"}
+      actions={
+        state.retrySameRequest ? (
+          <button
+            type="button"
+            onClick={retry}
+            disabled={pending}
+            className={secondaryClass}
+          >
+            Reintentar el mismo envío
+          </button>
+        ) : undefined
+      }
     >
       <p>{state.message}</p>
-      {state.retrySameRequest ? (
-        <button
-          type="button"
-          onClick={retry}
-          disabled={pending}
-          className={secondaryClass}
-        >
-          Reintentar el mismo envío
-        </button>
-      ) : null}
-    </div>
+    </CrmAlert>
   );
 }
 
@@ -101,11 +104,13 @@ function Reason({
   id,
   label,
   required,
+  requiredMessage,
   error,
 }: {
   id: string;
   label: string;
   required: boolean;
+  requiredMessage: string;
   error?: string;
 }) {
   return (
@@ -119,19 +124,11 @@ function Reason({
         rows={2}
         maxLength={500}
         required={required}
-        aria-invalid={error ? "true" : undefined}
-        aria-describedby={error ? `${id}-error` : undefined}
+        data-required-message={requiredMessage}
+        {...fieldProps(id, error)}
         className={`${fieldClass} min-h-20`}
       />
-      {error ? (
-        <p
-          id={`${id}-error`}
-          role="alert"
-          className="text-sm text-status-no-show"
-        >
-          {error}
-        </p>
-      ) : null}
+      <FieldError forId={id}>{error}</FieldError>
     </div>
   );
 }
@@ -165,12 +162,9 @@ export function BookingLifecycle({
         Acciones
       </h2>
       {done ? (
-        <p
-          role="status"
-          className="rounded-md border border-status-confirmed/50 bg-status-confirmed/10 px-3 py-2 text-sm"
-        >
-          {done}
-        </p>
+        <CrmAlert variant="success">
+          <p>{done}</p>
+        </CrmAlert>
       ) : null}
       {actions.record ? (
         <RecordForm action={recordAction} onSuccess={setDone} />
@@ -206,18 +200,36 @@ function RecordForm({
     action,
     onSuccess,
   );
+  const { errors, onSubmit, clear } = useFormValidation();
   return (
-    <form action={formAction} className={subsectionClass}>
-      <fieldset className="space-y-2">
+    <form
+      action={formAction}
+      noValidate
+      onSubmit={onSubmit}
+      onInput={clear}
+      className={subsectionClass}
+    >
+      <fieldset
+        className="space-y-2"
+        aria-invalid={errors.outcome ? true : undefined}
+        aria-describedby={errors.outcome ? "record-outcome-error" : undefined}
+      >
         <legend className="mb-2 font-medium">¿Cómo terminó el turno?</legend>
         <div className="flex flex-col gap-2 sm:flex-row">
           {(["COMPLETED", "NO_SHOW"] as const).map((outcome) => (
             <label key={outcome} className={choiceClass}>
-              <input type="radio" name="outcome" value={outcome} required />
+              <input
+                type="radio"
+                name="outcome"
+                value={outcome}
+                required
+                data-required-message="Elegí si asistió o estuvo ausente."
+              />
               {outcomeLabel(outcome)}
             </label>
           ))}
         </div>
+        <FieldError forId="record-outcome">{errors.outcome}</FieldError>
       </fieldset>
       <Failure state={state} pending={pending} retry={retry} />
       <button type="submit" disabled={pending} className={primaryClass}>
@@ -241,8 +253,15 @@ function CorrectForm({
     onSuccess,
   );
   const from = to === "COMPLETED" ? "NO_SHOW" : "COMPLETED";
+  const { errors, onSubmit, clear } = useFormValidation();
   return (
-    <form action={formAction} className={subsectionClass}>
+    <form
+      action={formAction}
+      noValidate
+      onSubmit={onSubmit}
+      onInput={clear}
+      className={subsectionClass}
+    >
       <input type="hidden" name="outcome" value={to} />
       <p className="text-sm">
         Resultado registrado: <strong>{outcomeLabel(from)}</strong>. Si fue un
@@ -252,7 +271,8 @@ function CorrectForm({
         id="correct-reason"
         label="Motivo de la corrección (obligatorio)"
         required
-        error={state?.fieldErrors?.reason}
+        requiredMessage="Contá por qué corregís el resultado."
+        error={errors.reason ?? state?.fieldErrors?.reason}
       />
       <Failure state={state} pending={pending} retry={retry} />
       <button type="submit" disabled={pending} className={secondaryClass}>
@@ -285,6 +305,7 @@ function CancelForm({
     action,
     onSuccess,
   );
+  const { errors, onSubmit, clear } = useFormValidation();
   if (!open)
     return (
       <div className={subsectionClass}>
@@ -301,7 +322,13 @@ function CancelForm({
   // Late when this screen computes it, or when the API says so.
   const late = customer && (options.late || state?.lateChange === true);
   return (
-    <form action={formAction} className={subsectionClass}>
+    <form
+      action={formAction}
+      noValidate
+      onSubmit={onSubmit}
+      onInput={clear}
+      className={subsectionClass}
+    >
       <input type="hidden" name="startAt" value={slot.startAt} />
       <input type="hidden" name="resourceId" value={slot.resourceId} />
       <fieldset className="space-y-2">
@@ -344,19 +371,32 @@ function CancelForm({
           customer ? "Motivo (opcional)" : "Motivo del negocio (obligatorio)"
         }
         required={!customer}
-        error={state?.fieldErrors?.reason}
+        requiredMessage="Contá el motivo del negocio para cancelar."
+        error={errors.reason ?? state?.fieldErrors?.reason}
       />
       {late ? (
-        <div className="space-y-2 rounded-md border border-status-hold/50 bg-status-hold/10 px-3 py-2 text-sm">
+        <CrmAlert variant="warning">
           <p>
             Faltan menos de {noticeLabel(noticeMinutes)} para el turno: queda
             registrada como cancelación tardía.
           </p>
           <label className="flex min-h-11 items-center gap-2">
-            <input type="checkbox" name="acceptLate" required />
+            <input
+              type="checkbox"
+              name="acceptLate"
+              required
+              data-required-message="Confirmá que el cliente acepta la consecuencia de cancelar tarde."
+              aria-invalid={errors.acceptLate ? true : undefined}
+              aria-describedby={
+                errors.acceptLate ? "cancel-accept-late-error" : undefined
+              }
+            />
             El cliente acepta la consecuencia de cancelar tarde
           </label>
-        </div>
+          <FieldError forId="cancel-accept-late">
+            {errors.acceptLate}
+          </FieldError>
+        </CrmAlert>
       ) : null}
       <p className="text-sm text-muted">
         Se libera el horario y no se puede deshacer.

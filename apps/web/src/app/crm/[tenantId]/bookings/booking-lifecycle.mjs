@@ -2,6 +2,11 @@
 // tests. They mirror the API (CancelBooking, BookingOutcomes) only to decide
 // what to offer: the API checks state, time and permission again.
 
+import {
+  GENERIC_ERROR,
+  UNCERTAIN_ERROR,
+} from "../../../../lib/api/crm-errors.mjs";
+
 const MINUTE_MS = 60_000;
 /** A no-show is recorded from 15 minutes after the start (BookingOutcomes). */
 export const NO_SHOW_GRACE_MINUTES = 15;
@@ -156,19 +161,16 @@ export function lifecycleFailure(failure, command) {
           })
         : fail("Revisá los datos del formulario y volvé a enviar.");
     case "unavailable":
-      return fail(
-        "No pudimos confirmar el resultado. Reintentá el mismo envío para recuperarlo.",
-        { retrySameRequest: true },
-      );
+      return fail(UNCERTAIN_ERROR, { retrySameRequest: true });
     case "refused":
       if (failure.retryWithSameKey)
         return fail(
           "La operación sigue en curso o la agenda está ocupada. Esperá un momento y reintentá el mismo envío.",
           { retrySameRequest: true },
         );
+      // An unplanned refusal never shows its code.
       return fail(
-        (failure.reason && refusals[failure.reason]) ??
-          `No se pudo completar la operación (${failure.reason ?? failure.code}).`,
+        (failure.reason && refusals[failure.reason]) ?? GENERIC_ERROR,
         failure.reason === "late_change_requires_acceptance"
           ? { lateChange: true }
           : undefined,

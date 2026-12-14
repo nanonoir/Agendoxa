@@ -8,6 +8,7 @@ import { ListChecksIcon } from "@phosphor-icons/react/dist/ssr/ListChecks";
 import { UsersIcon } from "@phosphor-icons/react/dist/ssr/Users";
 import { ClockIcon } from "@phosphor-icons/react/dist/ssr/Clock";
 import { Suspense } from "react";
+import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { Skeleton } from "@/components/skeleton";
 import { StatusChip } from "@/components/status-chip";
@@ -52,7 +53,7 @@ export default async function OperationPage({
       <>
         <SectionHeader title="Operación" />
         {access.failure.kind === "forbidden" ? (
-          <div className={`${panelClass} space-y-2`}>
+          <CrmAlert variant="info">
             <p>
               Tu rol no tiene permiso para ver turnos, reservas ni clientes de
               este negocio.
@@ -61,7 +62,7 @@ export default async function OperationPage({
               Las secciones que podés usar están en el menú. Si necesitás ver la
               operación, pedile acceso a quien administra el negocio.
             </p>
-          </div>
+          </CrmAlert>
         ) : (
           <BookingFailureNotice
             failure={access.failure}

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/ssr/PencilSimple";
 import { PlusIcon } from "@phosphor-icons/react/dist/ssr/Plus";
+import { LoadFailure } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import { catalogEnabled, getCatalogData } from "@/lib/api/mock-catalog";
@@ -55,19 +56,13 @@ async function CatalogContent({ params, searchParams }: Props) {
     data = await getCatalogData(tenantId, includeInactive);
   } catch (error) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
-    if (status === 401 || status === 403) {
-      return <p role="alert">No tenés permiso para consultar el catálogo.</p>;
-    }
-    if (status === 404) {
-      return <p role="alert">No encontramos el catálogo de este negocio.</p>;
-    }
     return (
-      <form method="get" className="space-y-3">
-        <p role="alert">No pudimos cargar los servicios y recursos.</p>
-        <button type="submit" className="crm-button">
-          Reintentar
-        </button>
-      </form>
+      <LoadFailure
+        status={status}
+        forbidden="No tenés permiso para consultar el catálogo."
+        missing="No encontramos el catálogo de este negocio."
+        failed="No pudimos cargar los servicios y recursos."
+      />
     );
   }
 

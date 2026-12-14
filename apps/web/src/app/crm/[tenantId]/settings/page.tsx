@@ -2,6 +2,7 @@ import Link from "next/link";
 import { StorefrontIcon } from "@phosphor-icons/react/dist/ssr/Storefront";
 import { InfoIcon } from "@phosphor-icons/react/dist/ssr/Info";
 import { Suspense } from "react";
+import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import { getIdentityBusinessProfile } from "@/lib/api/identity-business-profile";
@@ -91,25 +92,43 @@ async function BusinessProfileDetails({
   } catch (error) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
     if (status === 404)
-      return <p role="alert">No encontramos el perfil de este negocio.</p>;
+      return (
+        <CrmAlert variant="warning" className="col-span-full">
+          <p>No encontramos el perfil de este negocio.</p>
+        </CrmAlert>
+      );
     if (real && status === 401) {
       return (
-        <p role="alert">
-          Tu sesión terminó.{" "}
-          <Link className="crm-button" href="/login?reason=expired">
-            Volver a iniciar sesión
-          </Link>
-        </p>
+        <CrmAlert
+          variant="warning"
+          className="col-span-full"
+          actions={
+            <Link className="crm-button" href="/login?reason=expired">
+              Volver a iniciar sesión
+            </Link>
+          }
+        >
+          <p>Tu sesión terminó.</p>
+        </CrmAlert>
       );
     }
     if (status === 401 || status === 403)
-      return <p role="alert">No tenés permiso para ver este perfil.</p>;
+      return (
+        <CrmAlert className="col-span-full">
+          <p>No tenés permiso para ver este perfil.</p>
+        </CrmAlert>
+      );
     return (
-      <form method="get" className="space-y-3">
-        <p role="alert">No pudimos cargar el perfil del negocio.</p>
-        <button type="submit" className="crm-button">
-          Reintentar
-        </button>
+      <form method="get" noValidate className="col-span-full">
+        <CrmAlert
+          actions={
+            <button type="submit" className="crm-button">
+              Reintentar
+            </button>
+          }
+        >
+          <p>No pudimos cargar el perfil del negocio.</p>
+        </CrmAlert>
       </form>
     );
   }

@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/ssr/ArrowClockwise";
 import { FunnelIcon } from "@phosphor-icons/react/dist/ssr/Funnel";
+import { CrmAlert } from "@/components/crm-alert";
 import { policyScopes, type PolicyScope } from "@/lib/api/policy-contract.mjs";
 import { CrmSelect } from "../../CrmSelect";
 import { policyScopeLabels } from "./policy-copy";
@@ -71,7 +72,12 @@ export function PolicyFilters({
 
   return (
     <>
-      <form method="get" onSubmit={apply} className="crm-panel min-w-0">
+      <form
+        method="get"
+        noValidate
+        onSubmit={apply}
+        className="crm-panel min-w-0"
+      >
         <fieldset
           disabled={applying || loadingResources}
           className="grid items-end gap-3 sm:grid-cols-3"
@@ -152,19 +158,20 @@ export function PolicyFilters({
       </form>
 
       {resourceError ? (
-        <div className="space-y-2">
-          <p role="alert" className="text-sm">
-            No pudimos cargar los recursos compatibles.
-          </p>
-          <button
-            type="button"
-            onClick={() => changeService(draftService)}
-            className="crm-button"
-          >
-            <ArrowClockwiseIcon aria-hidden="true" size={18} />
-            Reintentar
-          </button>
-        </div>
+        <CrmAlert
+          actions={
+            <button
+              type="button"
+              onClick={() => changeService(draftService)}
+              className="crm-button"
+            >
+              <ArrowClockwiseIcon aria-hidden="true" size={18} />
+              Reintentar
+            </button>
+          }
+        >
+          <p>No pudimos cargar los recursos compatibles.</p>
+        </CrmAlert>
       ) : loadingResources ? (
         <p role="status" className="text-sm text-muted">
           Cargando recursos compatibles…

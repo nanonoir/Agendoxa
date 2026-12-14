@@ -7,6 +7,7 @@ import { CaretRightIcon } from "@phosphor-icons/react/dist/ssr/CaretRight";
 import { CheckIcon } from "@phosphor-icons/react/dist/ssr/Check";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { StatusChip, statusLabel } from "@/components/status-chip";
 import {
@@ -90,22 +91,30 @@ async function BookingsContent({ params, searchParams }: Props) {
   let body: React.ReactNode;
   if (!result) {
     body = (
-      <div role="alert" className={`${panelClass} space-y-3`}>
+      <CrmAlert
+        variant="warning"
+        actions={
+          <Link href={clearHref} className={linkClass}>
+            Limpiar filtros
+          </Link>
+        }
+      >
         <p>La fecha «Antes del» tiene que ser posterior a «Desde».</p>
-        <Link href={clearHref} className={linkClass}>
-          Limpiar filtros
-        </Link>
-      </div>
+      </CrmAlert>
     );
   } else if (!result.ok && result.failure.kind === "validation") {
     // A cursor from other filters or an old page: start these filters over.
     body = (
-      <div role="alert" className={`${panelClass} space-y-3`}>
+      <CrmAlert
+        variant="warning"
+        actions={
+          <Link href={firstPage} className={linkClass}>
+            Ver la primera página
+          </Link>
+        }
+      >
         <p>Esta página de resultados ya no es válida para estos filtros.</p>
-        <Link href={firstPage} className={linkClass}>
-          Ver la primera página
-        </Link>
-      </div>
+      </CrmAlert>
     );
   } else if (!result.ok) {
     body = (
@@ -247,6 +256,7 @@ function FilterForm({
     <form
       method="get"
       action={base}
+      noValidate
       aria-label="Filtros de turnos"
       className={`${panelClass} flex flex-col gap-5`}
     >

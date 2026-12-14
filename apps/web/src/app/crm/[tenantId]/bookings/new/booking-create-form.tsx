@@ -10,6 +10,7 @@ import { StackIcon } from "@phosphor-icons/react/dist/ssr/Stack";
 import { CheckIcon } from "@phosphor-icons/react/dist/ssr/Check";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
+import { CrmAlert, FieldError, fieldProps } from "@/components/crm-alert";
 import { clock, longDate } from "../../agenda/agenda-time";
 import { CrmSelect } from "../../CrmSelect";
 import { DateField } from "../../DateField";
@@ -23,6 +24,7 @@ import {
   attemptAfter,
   attemptFor,
   bookingBody,
+  type BookingFormInput,
   CUSTOMER_SEARCH_HINT,
   createFailureCopy,
   customerSearch,
@@ -54,6 +56,11 @@ const legendClass = "mb-2 text-sm font-medium";
 
 const isBlocked = (customer: CustomerSummary) =>
   customer.currentRestriction === "BLOCKED";
+
+type FieldKey = "service" | "date" | "slot" | "customer" | "fullName" | "phone";
+type Errors = Partial<Record<FieldKey, string>>;
+// Same rule as phoneE164Schema: + then 2 to 15 digits, the first not 0.
+const E164 = /^\+[1-9][0-9]{1,14}$/;
 
 export function BookingCreateForm({
   tenantId,
@@ -99,13 +106,22 @@ export function BookingCreateForm({
   const [attendeeName, setAttendeeName] = useState("");
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [errors, setErrors] = useState<Errors>({});
   const [searching, startSearch] = useTransition();
   const [saving, startSave] = useTransition();
   const slotRequest = useRef(0);
   const slotsRef = useRef<HTMLFieldSetElement>(null);
   const serviceRef = useRef<HTMLInputElement>(null);
   const queryRef = useRef<HTMLInputElement>(null);
+  const dateRef = useRef<HTMLDivElement>(null);
   const resources = services.find(({ id }) => id === serviceId)?.resources;
+  const clearError = (...keys: FieldKey[]) =>
+    setErrors((current) => {
+      if (!keys.some((key) => key in current)) return current;
+      const next = { ...current };
+      for (const key of keys) delete next[key];
+      return next;
+    });
 
   // Always every professional: slotStarts filters by the chosen one, so going
   // back to "Cualquiera" needs no new read.
@@ -150,10 +166,79 @@ export function BookingCreateForm({
   function selectCustomer(item: CustomerSummary) {
     setCustomer(item);
     setNotice(null);
+    clearError("customer");
     setActiveIndex(-1);
   }
 
+  // What is missing or wrong, in the order the form shows it.
+  function fieldErrors(): Errors {
+    const found: Errors = {};
+    if (!serviceId) found.service = "Elegí un servicio.";
+    if (!date) found.date = "Elegí el día del turno.";
+    else if (slots !== null && !startAt)
+      found.slot = starts.length
+        ? "Elegí un horario libre."
+        : "No hay horarios libres ese día. Probá con otro día.";
+    if (isNew) {
+      const name = fullName.trim();
+      if (!name) found.fullName = "Escribí el nombre del cliente nuevo.";
+      else if (Array.from(name).length > 120)
+        found.fullName = "El nombre puede tener hasta 120 caracteres.";
+      const number = phone.trim();
+      if (number && !E164.test(number))
+        found.phone =
+          "Ingresá el teléfono con código de país, sin espacios (por ejemplo, +5491122334455), o dejalo vacío.";
+    } else if (!customer) {
+      found.customer = "Buscá y elegí un cliente, o cargá uno nuevo.";
+    }
+    return found;
+  }
+
+  function focusFirst(found: Errors) {
+    const first = (
+      ["service", "date", "slot", "customer", "fullName", "phone"] as const
+    ).find((key) => found[key]);
+    const target = {
+      service: () => serviceRef.current,
+      date: () =>
+        dateRef.current?.querySelector<HTMLElement>("[role=spinbutton]"),
+      slot: () => slotsRef.current,
+      customer: () =>
+        queryRef.current ?? document.getElementById("booking-customer-change"),
+      fullName: () => document.getElementById("booking-new-name"),
+      phone: () => document.getElementById("booking-new-phone"),
+    };
+    if (first) target[first]()?.focus();
+  }
+
+  async function save(input: BookingFormInput, current: Attempt) {
+    let result: Awaited<ReturnType<typeof createAction>>;
+    try {
+      result = await createAction(input, current.key);
+    } catch {
+      // The outcome is unknown: keep the key so a retry replays, not repeats.
+      setAttempt(current);
+      setNotice(
+        createFailureCopy({ kind: "unavailable", retryWithSameKey: true }),
+      );
+      return;
+    }
+    if (result.ok) {
+      router.push(`${base}/${result.value.bookingId}${listQuery}`);
+      return;
+    }
+    setAttempt(attemptAfter(current, result.failure));
+    setNotice(createFailureCopy(result.failure));
+  }
+
   function submit(acknowledgeBlockedCustomer = false) {
+    const found = fieldErrors();
+    setErrors(found);
+    if (Object.keys(found).length > 0) {
+      setNotice(null);
+      focusFirst(found);
+      return;
+    }
     const input = {
       ...(isNew
         ? { newCustomer: { fullName, phone } }
@@ -177,15 +262,7 @@ export function BookingCreateForm({
     const current = attemptFor(attempt, built.body);
     setAttempt(current);
     setNotice(null);
-    startSave(async () => {
-      const result = await createAction(input, current.key);
-      if (result.ok) {
-        router.push(`${base}/${result.value.bookingId}${listQuery}`);
-        return;
-      }
-      setAttempt(attemptAfter(current, result.failure));
-      setNotice(createFailureCopy(result.failure));
-    });
+    startSave(() => save(input, current));
   }
 
   function act(action: Notice["action"]) {
@@ -232,6 +309,7 @@ export function BookingCreateForm({
       <form
         id="booking-form"
         aria-label="Datos del turno"
+        noValidate
         className="animate-enter flex flex-col gap-5"
         onSubmit={(event) => {
           event.preventDefault();
@@ -249,10 +327,14 @@ export function BookingCreateForm({
               ref={serviceRef}
               label="Servicio"
               searchable
+              required
+              invalid={!!errors.service}
+              describedBy={errors.service ? "booking-service-error" : undefined}
               value={serviceId}
               onValueChange={(next) => {
                 setServiceId(next);
                 setResourceId("");
+                clearError("service", "slot");
                 loadSlots({ serviceId: next, date });
               }}
               options={services.map(({ id, name }) => ({
@@ -260,6 +342,7 @@ export function BookingCreateForm({
                 label: name,
               }))}
             />
+            <FieldError forId="booking-service">{errors.service}</FieldError>
           </div>
           {service ? (
             <p className="flex flex-wrap gap-x-3 text-sm text-muted">
@@ -296,18 +379,22 @@ export function BookingCreateForm({
                 ]}
               />
             </div>
-            <div className={labelClass}>
+            <div ref={dateRef} className={labelClass}>
               <span aria-hidden="true">Día</span>
               <DateField
                 label="Día"
                 value={date}
                 required
+                invalid={!!errors.date}
+                describedBy={errors.date ? "booking-date-error" : undefined}
                 timeZone={timeZone}
                 onValueChange={(next) => {
                   setDate(next);
+                  clearError("date", "slot");
                   loadSlots({ serviceId, date: next });
                 }}
               />
+              <FieldError forId="booking-date">{errors.date}</FieldError>
             </div>
           </div>
 
@@ -320,24 +407,30 @@ export function BookingCreateForm({
                   ? `Horario elegido: ${clock(startAt, timeZone)}`
                   : `${starts.length} horarios disponibles`}
           </p>
-          <fieldset ref={slotsRef} tabIndex={-1} aria-busy={slots === null}>
+          <fieldset
+            ref={slotsRef}
+            tabIndex={-1}
+            aria-busy={slots === null}
+            aria-invalid={errors.slot ? true : undefined}
+            aria-describedby={errors.slot ? "booking-slot-error" : undefined}
+          >
             <legend className={legendClass}>Horario libre</legend>
             {slots === null ? (
               <p className="text-sm text-muted">Buscando horarios…</p>
             ) : slotsFailed ? (
-              <p
-                role="alert"
-                className="flex flex-wrap items-center gap-2 text-sm"
+              <CrmAlert
+                actions={
+                  <button
+                    type="button"
+                    className={buttonClass}
+                    onClick={() => loadSlots({ serviceId, date })}
+                  >
+                    Reintentar
+                  </button>
+                }
               >
-                No pudimos cargar los horarios.
-                <button
-                  type="button"
-                  className={buttonClass}
-                  onClick={() => loadSlots({ serviceId, date })}
-                >
-                  Reintentar
-                </button>
-              </p>
+                <p>No pudimos cargar los horarios.</p>
+              </CrmAlert>
             ) : starts.length === 0 ? (
               <p className="text-sm text-muted">
                 No hay horarios libres ese día.
@@ -351,7 +444,10 @@ export function BookingCreateForm({
                       name="startAt"
                       value={start}
                       checked={startAt === start}
-                      onChange={() => setStartAt(start)}
+                      onChange={() => {
+                        setStartAt(start);
+                        clearError("slot");
+                      }}
                       className="sr-only"
                     />
                     {startAt === start && <CheckIcon size={16} aria-hidden />}
@@ -360,6 +456,7 @@ export function BookingCreateForm({
                 ))}
               </div>
             )}
+            <FieldError forId="booking-slot">{errors.slot}</FieldError>
           </fieldset>
         </section>
       </form>
@@ -387,6 +484,7 @@ export function BookingCreateForm({
                 onChange={() => {
                   setIsNew(value);
                   setNotice(null);
+                  clearError("customer", "fullName", "phone");
                 }}
                 className="sr-only"
               />
@@ -400,26 +498,42 @@ export function BookingCreateForm({
             <label className={labelClass}>
               Nombre
               <input
+                id="booking-new-name"
                 form="booking-form"
                 value={fullName}
-                onChange={(event) => setFullName(event.target.value)}
+                onChange={(event) => {
+                  setFullName(event.target.value);
+                  clearError("fullName");
+                }}
                 required
                 maxLength={120}
                 autoComplete="off"
+                {...fieldProps("booking-new-name", errors.fullName)}
                 className={fieldClass}
               />
+              <FieldError forId="booking-new-name">
+                {errors.fullName}
+              </FieldError>
             </label>
             <label className={labelClass}>
               Teléfono (opcional)
               <input
+                id="booking-new-phone"
                 form="booking-form"
                 type="tel"
                 inputMode="tel"
                 value={phone}
-                onChange={(event) => setPhone(event.target.value)}
+                onChange={(event) => {
+                  setPhone(event.target.value);
+                  clearError("phone");
+                }}
                 placeholder="+5491122334455"
                 autoComplete="off"
-                aria-describedby="booking-new-phone-hint"
+                {...fieldProps(
+                  "booking-new-phone",
+                  errors.phone,
+                  "booking-new-phone-hint",
+                )}
                 className={fieldClass}
               />
               <span
@@ -428,6 +542,7 @@ export function BookingCreateForm({
               >
                 Con código de país, sin espacios.
               </span>
+              <FieldError forId="booking-new-phone">{errors.phone}</FieldError>
             </label>
           </div>
         ) : customer ? (
@@ -448,6 +563,7 @@ export function BookingCreateForm({
               ) : null}
             </p>
             <button
+              id="booking-customer-change"
               type="button"
               className={buttonClass}
               onClick={() => {
@@ -520,10 +636,15 @@ export function BookingCreateForm({
                   setCustomers(null);
                   setSearchNotice(null);
                   setActiveIndex(-1);
+                  clearError("customer");
                   setQuery(event.target.value);
                 }}
                 maxLength={100}
-                aria-describedby="booking-customer-hint"
+                {...fieldProps(
+                  "booking-customer-query",
+                  errors.customer ?? searchNotice ?? undefined,
+                  "booking-customer-hint",
+                )}
                 placeholder="Ej. Lucía o +5493794..."
                 className={fieldClass}
               />
@@ -539,11 +660,9 @@ export function BookingCreateForm({
             <p id="booking-customer-hint" className="text-xs text-muted">
               {CUSTOMER_SEARCH_HINT}
             </p>
-            {searchNotice ? (
-              <p role="alert" className="text-sm text-status-no-show">
-                {searchNotice}
-              </p>
-            ) : null}
+            <FieldError forId="booking-customer-query">
+              {errors.customer ?? searchNotice}
+            </FieldError>
             {customers?.length === 0 ? (
               <p role="status" className="text-sm text-muted">
                 No encontramos clientes con esa búsqueda.
@@ -628,26 +747,32 @@ export function BookingCreateForm({
             </p>
           )}
           {notice ? (
-            <div
-              role="alert"
-              className="max-h-[40vh] space-y-3 overflow-y-auto rounded-xl border border-status-no-show/35 bg-status-no-show/12 p-4 text-sm md:max-h-none"
+            <CrmAlert
+              variant={
+                notice.action === "acknowledge" || notice.action === "sign-in"
+                  ? "warning"
+                  : "error"
+              }
+              className="max-h-[40vh] overflow-y-auto md:max-h-none"
+              actions={
+                notice.action === "sign-in" ? (
+                  <Link href="/login?reason=expired" className={buttonClass}>
+                    {notice.label}
+                  </Link>
+                ) : notice.label ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    className={buttonClass}
+                    onClick={() => act(notice.action)}
+                  >
+                    {notice.label}
+                  </button>
+                ) : undefined
+              }
             >
               <p>{notice.message}</p>
-              {notice.action === "sign-in" ? (
-                <Link href="/login?reason=expired" className={buttonClass}>
-                  {notice.label}
-                </Link>
-              ) : notice.label ? (
-                <button
-                  type="button"
-                  disabled={saving}
-                  className={buttonClass}
-                  onClick={() => act(notice.action)}
-                >
-                  {notice.label}
-                </button>
-              ) : null}
-            </div>
+            </CrmAlert>
           ) : null}
           <div className="grid gap-2">
             <Link href={base + listQuery} className={buttonClass}>

@@ -2,12 +2,19 @@
 
 import { useRouter } from "next/navigation";
 import {
+  createContext,
   startTransition,
   useActionState,
+  useContext,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import { CrmAlert, FieldError, fieldProps } from "@/components/crm-alert";
+import {
+  useFormValidation,
+  type FieldErrors,
+} from "@/components/use-form-validation";
 import {
   roleNameLimit,
   type StaffPermission,
@@ -38,6 +45,9 @@ export interface StaffTarget {
   id: string;
   expectedUserId: string | null;
 }
+
+// The field errors of the StaffForm a field sits in.
+const ErrorsContext = createContext<FieldErrors>({});
 
 async function runStaff(
   target: StaffTarget,
@@ -91,6 +101,7 @@ function StaffForm({
   tone?: "primary" | "danger";
 }) {
   const router = useRouter();
+  const { errors, validate, clear } = useFormValidation();
   const pendingKey = useRef<PendingKey | null>(null);
   const [result, submit, pending] = useActionState<
     StaffResult | null,
@@ -113,13 +124,16 @@ function StaffForm({
       // the select's initial value back over the draft.
       onSubmit={(event) => {
         event.preventDefault();
+        if (!validate(event.currentTarget)) return;
         const data = new FormData(event.currentTarget);
         startTransition(() => submit(data));
       }}
+      onInput={clear}
+      noValidate
       className="space-y-2"
     >
       <fieldset disabled={pending} className="min-w-0 space-y-3">
-        {children}
+        <ErrorsContext value={errors}>{children}</ErrorsContext>
         {tone === "danger" && !pending ? (
           <ConfirmDialog
             danger
@@ -136,9 +150,9 @@ function StaffForm({
         )}
       </fieldset>
       {result && (
-        <p role={result.kind === "ok" ? "status" : "alert"} className="text-sm">
-          {result.message}
-        </p>
+        <CrmAlert variant={result.kind === "ok" ? "success" : "error"}>
+          <p>{result.message}</p>
+        </CrmAlert>
       )}
     </form>
   );
@@ -160,18 +174,44 @@ export function RoleNameForm({
       submitLabel={creating ? "Crear rol" : "Guardar nombre"}
       onSuccess={creating ? () => setName("") : undefined}
     >
-      <label className="grid gap-1 text-sm">
-        {creating ? "Nombre del nuevo rol" : "Nombre del rol"}
-        <input
-          name="name"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          required
-          maxLength={roleNameLimit}
-          className="crm-field"
-        />
-      </label>
+      <RoleNameField
+        label={creating ? "Nombre del nuevo rol" : "Nombre del rol"}
+        id={`role-name-${target.id || "new"}`}
+        value={name}
+        onChange={setName}
+      />
     </StaffForm>
+  );
+}
+
+function RoleNameField({
+  label,
+  id,
+  value,
+  onChange,
+}: {
+  label: string;
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const error = useContext(ErrorsContext).name;
+  return (
+    <div className="grid gap-1 text-sm">
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        name="name"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        required
+        data-required-message={`Ingresá un nombre de hasta ${roleNameLimit} caracteres.`}
+        maxLength={roleNameLimit}
+        className="crm-field"
+        {...fieldProps(id, error)}
+      />
+      <FieldError forId={id}>{error}</FieldError>
+    </div>
   );
 }
 

@@ -2,6 +2,8 @@
 
 import { useActionState, useRef, useState } from "react";
 import { FloppyDiskIcon } from "@phosphor-icons/react/dist/ssr/FloppyDisk";
+import { CrmAlert, FieldError, fieldProps } from "@/components/crm-alert";
+import { useFormValidation } from "@/components/use-form-validation";
 import { CrmSelect } from "../../CrmSelect";
 import {
   assignmentModes,
@@ -16,9 +18,9 @@ import { assignmentLabels, policyNumberLabels } from "./policy-copy";
 function Result({ result }: { result: PolicyResult | null }) {
   return (
     result && (
-      <p role={result.kind === "ok" ? "status" : "alert"} className="text-sm">
-        {result.message}
-      </p>
+      <CrmAlert variant={result.kind === "ok" ? "success" : "error"}>
+        <p>{result.message}</p>
+      </CrmAlert>
     )
   );
 }
@@ -61,9 +63,13 @@ export function PolicyForm({
   >(() =>
     Object.fromEntries(keys.map((key) => [key, fields[key]?.toString() ?? ""])),
   );
+  const { errors, onSubmit, clear } = useFormValidation();
   return (
     <form
       action={submit}
+      noValidate
+      onSubmit={onSubmit}
+      onInput={clear}
       onResetCapture={(event) => event.preventDefault()}
       className="space-y-3"
     >
@@ -72,6 +78,7 @@ export function PolicyForm({
           <label key={key} className="grid min-w-0 content-start gap-1 text-sm">
             {policyNumberLabels[key]}
             <input
+              id={`policy-${key}`}
               type="number"
               name={key}
               className="crm-field"
@@ -83,7 +90,9 @@ export function PolicyForm({
               onChange={(event) =>
                 setDraft({ ...draft, [key]: event.target.value })
               }
+              {...fieldProps(`policy-${key}`, errors[key])}
             />
+            <FieldError forId={`policy-${key}`}>{errors[key]}</FieldError>
           </label>
         ))}
       </fieldset>
@@ -108,6 +117,7 @@ export function AssignmentForm({
   return (
     <form
       action={submit}
+      noValidate
       onResetCapture={(event) => event.preventDefault()}
       className="space-y-3"
     >

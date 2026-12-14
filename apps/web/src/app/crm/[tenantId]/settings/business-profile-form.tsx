@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useActionState, useState } from "react";
 import { FloppyDiskIcon } from "@phosphor-icons/react/dist/ssr/FloppyDisk";
+import { CrmAlert, FieldError, fieldProps } from "@/components/crm-alert";
+import { useFormValidation } from "@/components/use-form-validation";
 import { ConfirmDialog } from "../ConfirmDialog";
 import type { BusinessProfile } from "@/lib/api/mock-business-profile";
 import { buildProfileUpdate } from "@/lib/api/profile-request";
@@ -65,13 +67,18 @@ export function BusinessProfileForm({
     setEdited(false);
     return next;
   }, null);
-  const errors =
+  const { errors: clientErrors, onSubmit, clear } = useFormValidation();
+  const serverErrors =
     !edited && result?.kind === "validation" ? result.errors : undefined;
+  const errors = { ...serverErrors, ...clientErrors };
 
   return (
     <form
       action={save}
+      noValidate
+      onSubmit={onSubmit}
       aria-busy={pending}
+      onInput={clear}
       onChange={() => setEdited(true)}
       className="min-w-0 space-y-5"
     >
@@ -84,18 +91,14 @@ export function BusinessProfileForm({
             id="business-name"
             name="name"
             required
+            data-required-message="Ingresá el nombre del negocio."
             maxLength={120}
             value={name}
             onChange={(event) => setName(event.target.value)}
-            aria-invalid={errors?.name ? true : undefined}
-            aria-describedby={errors?.name ? "business-name-error" : undefined}
+            {...fieldProps("business-name", errors.name)}
             className={`${inputStyle} min-h-11`}
           />
-          {errors?.name ? (
-            <p id="business-name-error" role="alert" className="text-sm">
-              {errors.name}
-            </p>
-          ) : null}
+          <FieldError forId="business-name">{errors.name}</FieldError>
         </div>
         <div className="space-y-1">
           <label
@@ -111,20 +114,17 @@ export function BusinessProfileForm({
             maxLength={2000}
             value={branding}
             onChange={(event) => setBranding(event.target.value)}
-            aria-invalid={errors?.branding ? true : undefined}
-            aria-describedby={
-              errors?.branding ? "business-branding-error" : "branding-hint"
-            }
+            {...fieldProps(
+              "business-branding",
+              errors.branding,
+              "branding-hint",
+            )}
             className={inputStyle}
           />
           <p id="branding-hint" className="text-sm text-muted">
             Dejá este campo vacío para quitar la marca.
           </p>
-          {errors?.branding ? (
-            <p id="business-branding-error" role="alert" className="text-sm">
-              {errors.branding}
-            </p>
-          ) : null}
+          <FieldError forId="business-branding">{errors.branding}</FieldError>
         </div>
       </fieldset>
       <div className="flex flex-wrap items-center gap-3">
@@ -160,17 +160,17 @@ export function BusinessProfileForm({
             Guardando el perfil.
           </p>
         ) : null}
-        {!pending && !edited && result?.kind === "saved" && !dirty ? (
-          <p role="status" className="text-sm">
-            Cambios guardados.
-          </p>
-        ) : null}
-        {!pending && !edited && result?.kind === "error" ? (
-          <p role="alert" className="text-sm">
-            {result.message}
-          </p>
-        ) : null}
       </div>
+      {!pending && !edited && result?.kind === "saved" && !dirty ? (
+        <CrmAlert variant="success">
+          <p>Cambios guardados.</p>
+        </CrmAlert>
+      ) : null}
+      {!pending && !edited && result?.kind === "error" ? (
+        <CrmAlert>
+          <p>{result.message}</p>
+        </CrmAlert>
+      ) : null}
     </form>
   );
 }

@@ -3,7 +3,19 @@
 import Image from "next/image";
 import { QrCodeIcon } from "@phosphor-icons/react/dist/ssr/QrCode";
 import { CheckIcon } from "@phosphor-icons/react/dist/ssr/Check";
-import { useActionState, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useActionState,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
+import { CrmAlert, FieldError, fieldProps } from "@/components/crm-alert";
+import {
+  useFormValidation,
+  type FieldErrors,
+} from "@/components/use-form-validation";
 import {
   connectionLabelLimit,
   type DemoQr,
@@ -16,17 +28,39 @@ const button = "crm-button";
 
 type ResourceOption = { id: string; name: string };
 
+// The field errors of the WhatsAppForm a field sits in.
+const ErrorsContext = createContext<FieldErrors>({});
+
 function Feedback({ result }: { result: WhatsAppResult | null }) {
   return (
     result &&
     result.kind !== "qr" && (
-      <p
-        role={result.kind === "error" ? "alert" : "status"}
-        className={`text-sm font-medium ${result.kind === "error" ? "text-status-no-show" : "text-status-confirmed"}`}
-      >
-        {result.message}
-      </p>
+      <CrmAlert variant={result.kind === "error" ? "error" : "success"}>
+        <p>{result.message}</p>
+      </CrmAlert>
     )
+  );
+}
+
+/** The confirmation that retires a connection; the form refuses without it. */
+export function RetireConfirmation() {
+  const error = useContext(ErrorsContext).confirmed;
+  return (
+    <div className="space-y-1">
+      <label className="crm-choice">
+        <input
+          type="checkbox"
+          name="confirmed"
+          id="retire-confirmed"
+          required
+          data-required-message="Confirmá el retiro de la conexión para continuar."
+          className="size-4 accent-accent"
+          {...fieldProps("retire-confirmed", error)}
+        />
+        Confirmo el retiro de esta conexión
+      </label>
+      <FieldError forId="retire-confirmed">{error}</FieldError>
+    </div>
   );
 }
 
@@ -55,11 +89,19 @@ export function WhatsAppForm({
     if (next.kind === "ok") onSuccess?.();
     return next;
   }, null);
+  const { errors, onSubmit, clear } = useFormValidation();
 
   return (
-    <form action={submit} aria-busy={pending} className="min-w-0 space-y-2">
+    <form
+      action={submit}
+      noValidate
+      onSubmit={onSubmit}
+      onInput={clear}
+      aria-busy={pending}
+      className="min-w-0 space-y-2"
+    >
       <fieldset disabled={pending} className="space-y-3">
-        {children}
+        <ErrorsContext value={errors}>{children}</ErrorsContext>
         {checked === undefined ? (
           <button type="submit" className={`${button} ${variant}`}>
             {icon}
@@ -104,31 +146,42 @@ function ConnectionFields({
   const [selected, setSelected] = useState(
     connection?.scope.kind === "RESOURCES" ? connection.scope.resourceIds : [],
   );
+  const errors = useContext(ErrorsContext);
   return (
     <div className="space-y-3">
       <label className="grid gap-1 text-sm">
         Nombre de la conexión
         <input
+          id="connection-label"
           name="label"
           className={input}
           required
+          data-required-message="Ingresá un nombre para la conexión."
           maxLength={connectionLabelLimit}
           value={label}
           onChange={(event) => setLabel(event.target.value)}
+          {...fieldProps("connection-label", errors.label)}
         />
+        <FieldError forId="connection-label">{errors.label}</FieldError>
       </label>
       {!connection && (
         <label className="grid gap-1 text-sm">
           Número internacional
           <input
+            id="connection-number"
             name="number"
             className={input}
             type="tel"
             placeholder="+12025550103"
             required
+            data-required-message="Ingresá el número internacional con + y código de país, sin espacios."
+            pattern="\+[1-9][0-9]{1,14}"
+            data-pattern-message="Ingresá el número internacional con + y código de país, sin espacios."
             value={number}
             onChange={(event) => setNumber(event.target.value)}
+            {...fieldProps("connection-number", errors.number)}
           />
+          <FieldError forId="connection-number">{errors.number}</FieldError>
         </label>
       )}
       <fieldset className="flex flex-wrap gap-2 text-sm">
@@ -241,6 +294,7 @@ export function PairingForm({ action }: { action: WhatsAppAction }) {
   return (
     <form
       action={submit}
+      noValidate
       aria-busy={pending}
       className="min-w-0 space-y-2 has-[img]:w-full"
     >
@@ -291,9 +345,9 @@ export function PairingForm({ action }: { action: WhatsAppAction }) {
         )}
       </fieldset>
       {expired && (
-        <p role="status" className="text-sm">
-          El QR venció. Podés solicitar uno nuevo.
-        </p>
+        <CrmAlert variant="warning">
+          <p>El QR venció. Podés solicitar uno nuevo.</p>
+        </CrmAlert>
       )}
       <Feedback result={result} />
     </form>
