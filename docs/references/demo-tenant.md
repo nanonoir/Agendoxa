@@ -34,7 +34,7 @@ DEMO_TENANT_SLUG=onflowlabs DEMO_SEED_CONFIRM=onflowlabs \
 | `DEMO_SEED_CONFIRM` | Sí | Debe repetir exactamente el slug; sin eso no se conecta. |
 | `DEMO_SEED_EDITION` | No (`1`) | Lote de reservas; ver [actualización](#actualización). |
 | `DEMO_STAFF_PASSWORD` | No | Contraseña de `staff@onflowlabs.com`. Nunca se imprime. |
-| `DEMO_EVALUATOR_PASSWORD` | No (sí en producción) | Contraseña de `evaluador@devlights.com` (la pública del [README](../../README.md#demo-en-línea) durante la evaluación MVP). La credencial se alinea con este valor ([cuentas](#cuentas)). Nunca se imprime. |
+| `DEMO_EVALUATOR_PASSWORD` | No (sí en producción) | Contraseña de `evaluador@devlights.com` (la pública del [README](../../README.md#mvp-en-producción) durante la evaluación MVP). La credencial se alinea con este valor ([cuentas](#cuentas)). Nunca se imprime. |
 | `DEMO_ADOPT_CONFIG` | No (`false`) | Con `true`, reemplaza horarios base distintos y quita la seña ([adoptar la configuración](#adoptar-la-configuración)). |
 | `DEMO_SEED_DRY_RUN` | No (`false`) | Con `true`, hace todo bajo el mismo bloqueo, informa el resultado y revierte: no escribe nada. |
 
@@ -142,7 +142,7 @@ Durante la evaluación MVP el dataset se aplica sobre el negocio real de Onflowl
 1. Cancelar por la API las reservas ficticias futuras: las de los IDs deterministas del dataset (UUID v5 de `<tenant>:e<edición>:booking:…`) y los clientes del rango +1 202 555 01xx.
 2. Retirar los bloqueos de capacitación (`e<edición>:exception:training`) que sigan vigentes.
 3. No volver a correr el script sobre este negocio: además de sumar reservas, volvería a alinear la contraseña pública del evaluador.
-4. Rotar o dar de baja `evaluador@devlights.com` y `staff@onflowlabs.com` (D-B, en el [README](../../README.md#demo-en-línea)).
+4. Rotar o dar de baja `evaluador@devlights.com` y `staff@onflowlabs.com` (D-B, en el [README](../../README.md#mvp-en-producción)).
 
 El historial ficticio permanece: el esquema prohíbe borrarlo. Para un negocio de demo aparte, usá un negocio dedicado y retirá desde el CRM o la consola las membresías y los servicios o recursos que correspondan.
 
