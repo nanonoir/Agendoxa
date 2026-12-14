@@ -1,0 +1,71 @@
+# Dataset de demo con la temática de Onflowlabs
+
+**Estado:** en ejecución. **Rama:** `feat/onflowlabs-demo-dataset` (desde `origin/develop` `3d24f54`). **Dueño:** Nahuel. Entrega local; publicación a decidir al validar.
+
+## Objetivo
+
+Que los evaluadores de Devlights recorran Agendoxa sobre el negocio real de Onflowlabs con su catálogo real (reuniones comerciales), su equipo y cuentas de acceso, en lugar del dataset de barbería. Completo cuando `pnpm db:demo-tenant` sobre el tenant de Onflowlabs deja el catálogo, horarios, personal, cuentas, clientes y reservas descritos abajo, sigue siendo idempotente y sin efectos externos, y la documentación y el README reflejan las cuentas.
+
+## Contexto
+
+- Dataset: [`packages/database/src/demo-tenant.ts`](../../../packages/database/src/demo-tenant.ts), CLI `scripts/demo-tenant.ts`, prueba `packages/database/test/demo-tenant.integration-spec.ts`, referencia [`docs/references/demo-tenant.md`](../../references/demo-tenant.md).
+- [`evaluation-profile.ts`](../../../packages/database/src/evaluation-profile.ts) reutiliza `CUSTOMERS`, `demoId`, `insertBooking`, `occupied`.
+- Reglas afectadas: PRD [RF-04 y cuentas](../../references/agendoxa-functional-pilot.md) («No ejecutar el seed general de demo sobre el negocio operativo», contraseña fuera del código) y D15 en [functional-pilot-specifications](../../design-docs/functional-pilot-specifications.md).
+- Hash de contraseñas: `BcryptPasswordHasher` (IAM-03, `apps/api/src/modules/identity`).
+
+## Alcance
+
+Incluye:
+- Servicios (sin cargo): Diagnóstico inicial 45 min; Asesoría de solución 30; Reunión de mejora o nuevo alcance 45; Revisión de propuesta 30.
+- Profesionales (`PROFESSIONAL`): Nahuel (todos), Agustín (diagnóstico, asesoría, revisión), Nuria (diagnóstico, asesoría, revisión), Gonzalo (asesoría, mejora, revisión).
+- Horarios base: lunes a viernes 9–18, sábado 9–13. Gonzalo con calendario propio: martes a jueves 9–18.
+- Perfil (`branding` solo si vacío): «Onflowlabs — Mantené tu negocio en corriente.»
+- Cuentas: dueño `nahuel@onflowlabs.com` = Admin creado con la consola (fuera del script). Staff (rol «Staff») y Evaluador (`evaluador@devlights.com`, rol «Evaluador» con todos los permisos delegables, D15/D19) creados por el dataset, con contraseña tomada de entorno y hasheada con bcrypt.
+- Clientes ficticios temáticos (dueños de pymes), mismo rango telefónico reservado; 30–50 reservas en ±6 días.
+- README: credenciales públicas del evaluador `evaluador@devlights.com` / `Devlights123!`; unificar `devlights` en todo el repo.
+- Ajuste de RF-04/D15 con las decisiones de abajo.
+
+Excluye: `scripts/seed.ts` de desarrollo (`demo-barber`/`demo-club`), fixtures del agente, despliegue y push/PR.
+
+## Plan de ejecución
+
+1. Dataset y cuentas en `demo-tenant.ts` (+ CLI y variables de entorno), conservando idempotencia, transacción única, bloqueo del tenant y negativas.
+2. Pruebas de integración actualizadas; verificar `evaluation-profile`.
+3. Documentación: `demo-tenant.md`, README raíz y del paquete, `.env.example`, PRD RF-04 y D15, unificación `devlights`.
+
+## Progreso
+
+- [x] Rama y worktree `..\Agendoxa-onflow`.
+- [x] Paso 1: dataset, cuentas, CLI y ejecutor (`1e4cdf0`); el lanzador de producción reenvía las contraseñas (`6639c1b`).
+- [x] Paso 2: pruebas de integración de demo-tenant y evaluation-profile.
+- [x] Paso 3: documentación y correo `devlights` (`238e2e6`).
+- [ ] Revisión · [ ] Cierre.
+
+Elecciones de implementación:
+
+- Staff: `staff@onflowlabs.com`.
+- Sin `DEMO_STAFF_PASSWORD` o `DEMO_EVALUATOR_PASSWORD`: la cuenta se crea sin credencial y una ejecución posterior la completa.
+- Usuario existente: se reutiliza por correo y su credencial no se pisa.
+- bcrypt costo 12; más de 72 bytes UTF-8 se rechaza sin escribir.
+
+## Decisiones (Nahuel, 2026-12-14)
+
+- D-A: el dataset de demo se aplica sobre el tenant real de Onflowlabs durante la evaluación MVP: aún no hay clientes reales ni WhatsApp abierto a clientes. Salida obligatoria antes de abrir a clientes: cancelar por API las reservas ficticias futuras (IDs deterministas), retirar bloqueos de capacitación, no correr nuevas ediciones; el historial ficticio permanece (el esquema prohíbe borrarlo).
+- D-B: la contraseña del evaluador es pública en el README durante la evaluación MVP; rotación o baja obligatoria antes de abrir a clientes reales. Las contraseñas del dueño y del staff nunca se commitean: se ingresan por entorno/consola.
+- D-C: dominio correcto `devlights`.
+
+## Validación
+
+Ejecutada el 2026-12-14 en el worktree:
+
+- `pnpm install --frozen-lockfile`: correcto.
+- `pnpm --filter @agendoxa/shared build`; database `typecheck`, `lint` y `build`; `pnpm db:check`: correctos.
+- Integración PostgreSQL de `demo-tenant` y `evaluation-profile`: 20/20.
+- `bash -n infra/production/bin/demo-tenant.sh` (Git Bash) y `git diff --check`: correctos.
+- `pnpm format:check`: un aviso en `apps/web/src/components/use-form-validation.ts`, archivo que esta rama no modifica.
+
+No comprobado: build de la imagen de producción, ejecución del lanzador, ingreso real por la API con las cuentas creadas y estado del negocio desplegado (horarios, política, cuenta y rol del evaluador ya existentes).
+
+## Resultado final
+
+Pendiente.
