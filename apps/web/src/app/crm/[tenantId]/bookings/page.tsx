@@ -1,5 +1,10 @@
 import type { BookingStatus, BookingSummary } from "@agendoxa/shared";
 import Link from "next/link";
+import Image from "next/image";
+import { CalendarPlusIcon } from "@phosphor-icons/react/dist/ssr/CalendarPlus";
+import { FunnelIcon } from "@phosphor-icons/react/dist/ssr/Funnel";
+import { CaretRightIcon } from "@phosphor-icons/react/dist/ssr/CaretRight";
+import { CheckIcon } from "@phosphor-icons/react/dist/ssr/Check";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
@@ -27,13 +32,11 @@ import BookingsLoading from "./loading";
 
 type Props = PageProps<"/crm/[tenantId]/bookings">;
 
-const panelClass = "rounded-xl border border-border bg-surface p-4 sm:p-6";
-const fieldClass =
-  "min-h-11 w-full rounded-[10px] border border-input bg-background px-3 text-sm font-normal text-foreground [color-scheme:light_dark]";
-const linkClass =
-  "press inline-flex min-h-11 items-center justify-center rounded-[10px] border border-input bg-surface px-4 text-sm font-medium text-foreground hover:border-accent";
+const panelClass = "crm-panel";
+const fieldClass = "crm-field";
+const linkClass = "crm-button";
 const description =
-  "Todas las reservas del negocio, también las canceladas y vencidas. Horarios en la zona del negocio.";
+  "Incluye turnos cancelados y vencidos. Los horarios corresponden a la zona del negocio.";
 
 export default async function BookingsPage({ params, searchParams }: Props) {
   if (!bookingsEnabled()) notFound();
@@ -51,16 +54,17 @@ async function BookingsContent({ params, searchParams }: Props) {
   const filters = readBookingFilters(await searchParams);
   const base = `/crm/${tenantId}/bookings`;
   const firstPage = bookingsHref(base, filters);
+  const listQuery = bookingsHref("", filters, filters.cursor);
   const clearHref = bookingsHref(base, { limit: filters.limit });
   const zone = await getBookingTimezone(tenantId);
   if (!zone.ok)
     return (
       <>
-        <SectionHeader title="Reservas" description={description} />
+        <SectionHeader title="Turnos" description={description} />
         <BookingFailureNotice
           failure={zone.failure}
-          subject="las reservas de este negocio"
-          notFound="No encontramos las reservas de este negocio."
+          subject="los turnos de este negocio"
+          notFound="No encontramos los turnos de este negocio."
           retryHref={bookingsHref(base, filters, filters.cursor)}
         />
       </>
@@ -105,18 +109,26 @@ async function BookingsContent({ params, searchParams }: Props) {
     body = (
       <BookingFailureNotice
         failure={result.failure}
-        subject="las reservas de este negocio"
-        notFound="No encontramos las reservas de este negocio."
+        subject="los turnos de este negocio"
+        notFound="No encontramos los turnos de este negocio."
         retryHref={bookingsHref(base, filters, filters.cursor)}
       />
     );
   } else if (result.value.items.length === 0) {
     body = (
-      <div className={`${panelClass} space-y-3`}>
+      <div
+        className={`${panelClass} grid justify-items-center gap-3 text-center`}
+      >
+        <Image
+          src="/doxa-agent/states/doxa-searching.webp"
+          width={104}
+          height={104}
+          alt=""
+        />
         <p className="text-muted">
           {hasNarrowingFilters(filters)
-            ? "No hay reservas con estos filtros."
-            : "Todavía no hay reservas en este negocio."}
+            ? "No hay turnos con estos filtros."
+            : "Todavía no hay turnos en este negocio."}
         </p>
         {hasNarrowingFilters(filters) ? (
           <Link href={clearHref} className={linkClass}>
@@ -132,11 +144,21 @@ async function BookingsContent({ params, searchParams }: Props) {
         <h2 id="bookings-results" className="sr-only">
           Resultados
         </h2>
-        <BookingCards items={items} base={base} timeZone={timeZone} />
-        <BookingTable items={items} base={base} timeZone={timeZone} />
+        <BookingCards
+          items={items}
+          base={base}
+          listQuery={listQuery}
+          timeZone={timeZone}
+        />
+        <BookingTable
+          items={items}
+          base={base}
+          listQuery={listQuery}
+          timeZone={timeZone}
+        />
         {filters.cursor || nextCursor ? (
           <nav
-            aria-label="Páginas de reservas"
+            aria-label="Páginas de turnos"
             className="flex flex-wrap justify-between gap-2"
           >
             {filters.cursor ? (
@@ -162,27 +184,16 @@ async function BookingsContent({ params, searchParams }: Props) {
 
   // data-crm-wide: the CRM layout gives the list the full width from lg.
   return (
-    <div data-crm-wide className="flex flex-col gap-6 max-md:pb-16">
+    <div data-crm-wide className="mx-auto flex w-full max-w-7xl flex-col gap-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <SectionHeader title="Reservas" description={description} />
+        <SectionHeader title="Turnos" description={description} />
         {canCreate ? (
           // Floats over the bottom bar below md; inline in the header from md.
           <Link
-            href={`${base}/new`}
-            className="press fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 inline-flex h-13 items-center gap-2 rounded-full bg-accent px-5 font-semibold text-background shadow-lg shadow-black/40 md:static md:h-11 md:rounded-[10px] md:px-4 md:text-sm md:shadow-none"
+            href={`${base}/new${listQuery}`}
+            className="crm-button primary max-sm:w-full"
           >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              width="18"
-              height="18"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            >
-              <path d="M12 5v14M5 12h14" />
-            </svg>
+            <CalendarPlusIcon size={20} aria-hidden />
             Nuevo turno
           </Link>
         ) : null}
@@ -210,23 +221,25 @@ function FilterForm({
     <form
       method="get"
       action={base}
-      aria-label="Filtros de reservas"
+      aria-label="Filtros de turnos"
       className={`${panelClass} flex flex-col gap-5`}
     >
       <fieldset>
         <legend className="mb-2 text-sm font-medium text-muted">Estado</legend>
         <div className="flex flex-wrap gap-2">
           {BOOKING_STATUSES.map((status) => (
-            <label
-              key={status}
-              className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-input bg-background px-4 text-sm text-muted hover:text-foreground has-checked:border-accent has-checked:bg-accent/12 has-checked:font-semibold has-checked:text-foreground"
-            >
+            <label key={status} className="crm-choice relative group">
               <input
                 type="checkbox"
                 name="status"
                 value={status}
                 defaultChecked={filters.status.includes(status)}
-                className="size-4 accent-accent"
+                className="absolute inset-0 size-full cursor-pointer opacity-0"
+              />
+              <CheckIcon
+                aria-hidden
+                size={16}
+                className="invisible group-has-checked:visible"
               />
               {statusLabel(status as BookingStatus)}
             </label>
@@ -273,10 +286,8 @@ function FilterForm({
           </select>
         </label>
         <div className="flex flex-wrap gap-2 sm:mt-[26px]">
-          <button
-            type="submit"
-            className="press min-h-11 rounded-[10px] bg-accent px-5 text-sm font-semibold text-background"
-          >
+          <button type="submit" className="crm-button primary">
+            <FunnelIcon size={20} aria-hidden />
             Aplicar
           </button>
           {hasNarrowingFilters(filters) || filters.sort === "-startAt" ? (
@@ -289,10 +300,10 @@ function FilterForm({
       {filters.customerId ? (
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <input type="hidden" name="customerId" value={filters.customerId} />
-          Solo las reservas de un cliente.
+          Solo los turnos de un cliente.
           <Link
             href={bookingsHref(base, { ...filters, customerId: undefined })}
-            className="font-medium underline underline-offset-4"
+            className={linkClass}
           >
             Ver las de todos
           </Link>
@@ -320,10 +331,12 @@ function Attendee({ booking }: { booking: BookingSummary }) {
 function BookingCards({
   items,
   base,
+  listQuery,
   timeZone,
 }: {
   items: BookingSummary[];
   base: string;
+  listQuery: string;
   timeZone: string;
 }) {
   return (
@@ -332,10 +345,10 @@ function BookingCards({
       {items.map((booking) => (
         <li key={booking.id} className="rounded-xl bg-surface">
           <Link
-            href={`${base}/${booking.id}`}
+            href={`${base}/${booking.id}${listQuery}`}
             className={`press block space-y-1.5 rounded-xl border p-4 hover:border-accent ${bookingTones[booking.status].card}`}
           >
-            <span className="flex items-start justify-between gap-2">
+            <span className="flex flex-wrap items-start justify-between gap-2">
               <span
                 className={`font-mono text-sm font-medium ${bookingTones[booking.status].text}`}
               >
@@ -366,15 +379,17 @@ function BookingCards({
 function BookingTable({
   items,
   base,
+  listQuery,
   timeZone,
 }: {
   items: BookingSummary[];
   base: string;
+  listQuery: string;
   timeZone: string;
 }) {
   const head =
     "px-4 py-3 text-left text-xs font-medium tracking-wide text-muted uppercase";
-  const cell = "px-4 py-3.5 align-middle wrap-break-word";
+  const cell = "px-4 py-3 align-middle wrap-anywhere";
   return (
     <div className="hidden overflow-hidden rounded-xl border border-border bg-surface md:block">
       <table aria-labelledby="bookings-results" className="w-full text-sm">
@@ -405,9 +420,14 @@ function BookingTable({
             >
               <td className={cell}>
                 <Link
-                  href={`${base}/${booking.id}`}
-                  className="font-mono font-medium underline-offset-4 hover:underline"
+                  href={`${base}/${booking.id}${listQuery}`}
+                  className="inline-grid min-h-11 grid-cols-[1fr_auto] items-center gap-x-2 rounded-lg font-mono font-medium hover:text-accent"
                 >
+                  <CaretRightIcon
+                    className="col-start-2 row-span-2 row-start-1 text-accent"
+                    size={16}
+                    aria-hidden
+                  />
                   {bookingDay(booking.startAt, timeZone)}
                   <span
                     className={`block whitespace-nowrap ${bookingTones[booking.status].text}`}

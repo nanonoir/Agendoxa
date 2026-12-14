@@ -62,6 +62,50 @@
   cursor: pointer;
   list-style: none;
 }
+.crm-choice:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.crm-choice.crm-slot:has(:checked) {
+  color: var(--background);
+  background: var(--accent);
+}
+.crm-choice svg {
+  flex-shrink: 0;
+}
+[data-crm-theme] main:has(.crm-create, .crm-turn) {
+  max-width: 74rem;
+}
+.crm-create .crm-choice {
+  padding-inline: 0.5rem;
+}
+.crm-create .crm-button {
+  white-space: normal;
+}
+.crm-create > form {
+  min-width: 0;
+}
+.crm-timeline > li {
+  position: relative;
+  padding-left: 1.25rem;
+  padding-bottom: 1rem;
+  border-inline-start: 2px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.crm-timeline > li::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 0.4rem;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.crm-timeline > li:last-child {
+  border-color: transparent;
+  padding-bottom: 0;
+}
 .crm-button::-webkit-details-marker {
   display: none;
 }

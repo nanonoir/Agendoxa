@@ -2,6 +2,12 @@
 
 import type { CustomerSummary, FreeSlot } from "@agendoxa/shared";
 import Link from "next/link";
+import { CalendarCheckIcon } from "@phosphor-icons/react/dist/ssr/CalendarCheck";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/ssr/MagnifyingGlass";
+import { ClockIcon } from "@phosphor-icons/react/dist/ssr/Clock";
+import { UserIcon } from "@phosphor-icons/react/dist/ssr/User";
+import { StackIcon } from "@phosphor-icons/react/dist/ssr/Stack";
+import { CheckIcon } from "@phosphor-icons/react/dist/ssr/Check";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { clock, longDate } from "../../agenda/agenda-time";
@@ -31,22 +37,17 @@ export type ServiceOption = Option & {
 };
 type Notice = ReturnType<typeof createFailureCopy>;
 
-const panelClass =
-  "flex flex-col gap-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
-const stepClass = "text-sm font-semibold tracking-wide text-muted uppercase";
+const panelClass = "crm-panel flex min-w-0 flex-col gap-4";
+const stepClass = "flex items-center gap-2 text-lg font-semibold";
 const labelClass = "flex flex-col gap-1.5 text-sm font-medium";
-const fieldClass =
-  "min-h-11 w-full rounded-[10px] border border-input bg-background px-3 text-sm font-normal text-foreground [color-scheme:light_dark]";
-const buttonClass =
-  "press inline-flex min-h-11 items-center justify-center rounded-[10px] border border-input bg-surface px-4 text-sm font-medium text-foreground hover:border-accent disabled:opacity-60";
+const fieldClass = "crm-field";
+const buttonClass = "crm-button";
 const resultClass =
   "press flex min-h-11 w-full items-center justify-between gap-2 rounded-[10px] border border-input bg-background px-3 py-2 text-left text-sm font-medium text-foreground hover:border-accent";
 // Segmented control and free-slot grid: real radios, hidden inside the
 // label a person taps; focus shows on the label.
-const segmentClass =
-  "flex min-h-11 cursor-pointer items-center justify-center rounded-lg px-3 text-sm text-muted has-checked:bg-border has-checked:font-semibold has-checked:text-foreground has-focus-visible:ring-2 has-focus-visible:ring-focus";
-const slotClass =
-  "flex min-h-11 cursor-pointer items-center justify-center rounded-[10px] border border-input bg-background font-mono text-sm hover:border-accent has-checked:border-accent has-checked:bg-accent has-checked:font-semibold has-checked:text-background has-focus-visible:ring-2 has-focus-visible:ring-focus";
+const segmentClass = "crm-choice text-center";
+const slotClass = "crm-choice crm-slot font-mono";
 const legendClass = "mb-2 text-sm font-medium";
 
 const isBlocked = (customer: CustomerSummary) =>
@@ -57,7 +58,8 @@ export function BookingCreateForm({
   services,
   initialDate,
   initialSlots,
-  cancelHref,
+  base,
+  listQuery,
   timeZone,
   createAction,
 }: {
@@ -65,7 +67,8 @@ export function BookingCreateForm({
   services: ServiceOption[];
   initialDate: string;
   initialSlots: FreeSlot[] | null;
-  cancelHref: string;
+  base: string;
+  listQuery: string;
   timeZone: string;
   createAction: (
     input: Parameters<typeof createBookingAction>[2],
@@ -158,7 +161,7 @@ export function BookingCreateForm({
     startSave(async () => {
       const result = await createAction(input, current.key);
       if (result.ok) {
-        router.push(`${cancelHref}/${result.value.bookingId}`);
+        router.push(`${base}/${result.value.bookingId}${listQuery}`);
         return;
       }
       setAttempt(attemptAfter(current, result.failure));
@@ -191,16 +194,22 @@ export function BookingCreateForm({
   const service = services.find(({ id }) => id === serviceId);
   const summary = [
     service?.name,
+    resources?.find((resource) => resource.id === resourceId)?.name ??
+      "Cualquier profesional",
     date ? longDate(date) : null,
     startAt ? clock(startAt, timeZone) : "Elegí un horario",
+    isNew
+      ? fullName.trim()
+      : customer
+        ? formatCustomerName(customer.fullName)
+        : null,
   ].filter(Boolean);
 
   // Steps 1-2 belong to the booking form; step 3 holds the customer search,
   // its own form, so it follows it and its fields and the submit button join
-  // the booking form through form="booking-form". The wrapper has no
-  // animate-enter: a transformed ancestor would anchor the fixed bar to it.
+  // the booking form through form="booking-form".
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 max-md:pb-28">
+    <div className="crm-create mx-auto grid w-full min-w-0 max-w-6xl items-start gap-5 lg:grid-cols-[minmax(0,1fr)_21rem]">
       <form
         id="booking-form"
         aria-label="Datos del turno"
@@ -212,7 +221,8 @@ export function BookingCreateForm({
       >
         <section aria-labelledby="booking-step-service" className={panelClass}>
           <h2 id="booking-step-service" className={stepClass}>
-            1 · Servicio
+            <StackIcon size={20} aria-hidden className="text-accent" />1 ·
+            Servicio
           </h2>
           <label className={labelClass}>
             Servicio
@@ -246,7 +256,8 @@ export function BookingCreateForm({
 
         <section aria-labelledby="booking-step-slot" className={panelClass}>
           <h2 id="booking-step-slot" className={stepClass}>
-            2 · Profesional y horario
+            <ClockIcon size={20} aria-hidden className="text-accent" />2 ·
+            Profesional y horario
           </h2>
           <div className="grid gap-4 sm:grid-cols-2">
             <label className={labelClass}>
@@ -283,6 +294,15 @@ export function BookingCreateForm({
             </label>
           </div>
 
+          <p role="status" className="sr-only">
+            {slots === null
+              ? "Buscando horarios"
+              : slotsFailed
+                ? ""
+                : startAt
+                  ? `Horario elegido: ${clock(startAt, timeZone)}`
+                  : `${starts.length} horarios disponibles`}
+          </p>
           <fieldset ref={slotsRef} tabIndex={-1} aria-busy={slots === null}>
             <legend className={legendClass}>Horario libre</legend>
             {slots === null ? (
@@ -306,7 +326,7 @@ export function BookingCreateForm({
                 No hay horarios libres ese día.
               </p>
             ) : (
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))] gap-2">
                 {starts.map((start) => (
                   <label key={start} className={slotClass}>
                     <input
@@ -317,6 +337,7 @@ export function BookingCreateForm({
                       onChange={() => setStartAt(start)}
                       className="sr-only"
                     />
+                    {startAt === start && <CheckIcon size={16} aria-hidden />}
                     {clock(start, timeZone)}
                   </label>
                 ))}
@@ -331,9 +352,9 @@ export function BookingCreateForm({
         className={`animate-enter ${panelClass}`}
       >
         <h2 id="booking-customer" className={stepClass}>
-          3 · Cliente
+          <UserIcon size={20} aria-hidden className="text-accent" />3 · Cliente
         </h2>
-        <fieldset className="grid grid-cols-2 gap-1 rounded-xl border border-input bg-background p-1">
+        <fieldset className="grid grid-cols-2 gap-2">
           <legend className="sr-only">Tipo de cliente</legend>
           {(
             [
@@ -352,6 +373,7 @@ export function BookingCreateForm({
                 }}
                 className="sr-only"
               />
+              {isNew === value && <CheckIcon size={16} aria-hidden />}
               {label}
             </label>
           ))}
@@ -427,9 +449,12 @@ export function BookingCreateForm({
                 event.preventDefault();
                 search(query);
               }}
-              className="flex gap-2"
+              className="grid grid-cols-[minmax(0,1fr)_auto] gap-2"
             >
-              <label className="sr-only" htmlFor="booking-customer-query">
+              <label
+                className="col-span-full text-sm font-medium"
+                htmlFor="booking-customer-query"
+              >
                 Nombre o teléfono
               </label>
               <input
@@ -448,7 +473,8 @@ export function BookingCreateForm({
                 disabled={searching}
                 className={buttonClass}
               >
-                Buscar
+                <MagnifyingGlassIcon size={16} aria-hidden />
+                {searching ? "Buscando…" : "Buscar"}
               </button>
             </form>
             <p id="booking-customer-hint" className="text-xs text-muted">
@@ -511,11 +537,28 @@ export function BookingCreateForm({
         </label>
       </section>
 
-      {/* Fixed over the bottom navigation below md; a closing row from md.
-          The notice lives here so it shows next to the button that caused
-          it, also while the bar is fixed. */}
-      <div className="fixed inset-x-0 bottom-[calc(4.1rem+env(safe-area-inset-bottom))] z-20 border-t border-border bg-bar px-4 py-3 md:static md:border-0 md:bg-transparent md:p-0">
-        <div className="mx-auto flex max-w-2xl flex-col gap-3">
+      <aside
+        className="crm-panel min-w-0 lg:sticky lg:top-6 lg:col-start-2 lg:row-span-2 lg:row-start-1"
+        aria-label="Resumen del turno"
+      >
+        <div className="flex flex-col gap-4">
+          <h2 className={stepClass}>Resumen del turno</h2>
+          <ul className="space-y-1 text-sm text-muted wrap-anywhere">
+            {summary.map((line, index) => (
+              <li
+                key={index}
+                className="first:text-base first:font-semibold first:text-foreground"
+              >
+                {line}
+              </li>
+            ))}
+          </ul>
+          {service && (
+            <p className="flex flex-wrap justify-between gap-2 border-t border-border pt-3 font-mono text-sm">
+              <span>{service.durationMinutes} min</span>
+              <strong>{formatPrice(service.price)}</strong>
+            </p>
+          )}
           {notice ? (
             <div
               role="alert"
@@ -538,24 +581,22 @@ export function BookingCreateForm({
               ) : null}
             </div>
           ) : null}
-          <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between md:gap-4">
-            <p className="truncate text-sm text-muted">{summary.join(" · ")}</p>
-            <div className="flex gap-2">
-              <Link href={cancelHref} className={`${buttonClass} h-13 md:h-11`}>
-                Cancelar
-              </Link>
-              <button
-                type="submit"
-                form="booking-form"
-                disabled={saving}
-                className="press h-13 flex-1 rounded-[10px] bg-accent px-6 font-semibold text-background disabled:opacity-60 md:h-11 md:flex-none md:text-sm"
-              >
-                {saving ? "Guardando…" : "Dar turno"}
-              </button>
-            </div>
+          <div className="grid gap-2">
+            <Link href={base + listQuery} className={buttonClass}>
+              Cancelar
+            </Link>
+            <button
+              type="submit"
+              form="booking-form"
+              disabled={saving}
+              className="crm-button primary"
+            >
+              <CalendarCheckIcon size={20} aria-hidden />
+              {saving ? "Guardando…" : "Confirmar turno"}
+            </button>
           </div>
         </div>
-      </div>
+      </aside>
     </div>
   );
 }

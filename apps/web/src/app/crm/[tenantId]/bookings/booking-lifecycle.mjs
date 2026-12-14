@@ -99,7 +99,7 @@ export function lifecycleSuccess(command, booking) {
   const outcome = booking.status === "NO_SHOW" ? "ausente" : "asistió";
   const message =
     command === "cancel"
-      ? `Reserva cancelada: el horario quedó libre.${
+      ? `Turno cancelado: el horario quedó libre.${
           booking.requiredDeposit ? " Revisá qué hacer con la seña." : ""
         }`
       : command === "record"
@@ -109,7 +109,7 @@ export function lifecycleSuccess(command, booking) {
 }
 
 const denied = {
-  cancel: "cancelar reservas",
+  cancel: "cancelar turnos",
   record: "registrar resultados",
   correct: "corregir resultados",
 };
@@ -117,7 +117,7 @@ const denied = {
 /** @type {Record<string, string>} */
 const refusals = {
   state_changed:
-    "La reserva cambió mientras tanto o su estado ya no lo permite. Recargá la página para ver cómo quedó.",
+    "El turno cambió mientras tanto o su estado ya no lo permite. Recargá la página para ver cómo quedó.",
   too_early_for_outcome: `Todavía no se puede registrar el resultado: la asistencia se registra desde el inicio del turno y la ausencia, ${NO_SHOW_GRACE_MINUTES} minutos después del inicio.`,
   late_change_requires_acceptance:
     "Es una cancelación tardía: faltan menos horas que el aviso mínimo. Para continuar, confirmá que el cliente acepta la consecuencia y volvé a enviar.",
@@ -146,7 +146,7 @@ export function lifecycleFailure(failure, command) {
     case "forbidden":
       return fail(`Tu rol no tiene permiso para ${denied[command]}.`);
     case "not_found":
-      return fail("La reserva ya no existe o no pertenece a este negocio.");
+      return fail("El turno ya no existe o no pertenece a este negocio.");
     case "validation":
       return failure.errors.some(({ path }) => path === "/reason")
         ? fail("Revisá el motivo.", {

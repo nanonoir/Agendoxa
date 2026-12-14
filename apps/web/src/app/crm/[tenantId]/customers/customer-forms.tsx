@@ -5,12 +5,9 @@ import Link from "next/link";
 import { startTransition, useActionState, useRef, useState } from "react";
 import type { CustomerAction, CustomerActionResult } from "./customer-actions";
 
-const fieldClass =
-  "min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-foreground";
-const primaryButtonClass =
-  "press inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-sm font-semibold text-background disabled:cursor-not-allowed disabled:opacity-60";
-const secondaryButtonClass =
-  "press inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground hover:border-accent disabled:cursor-not-allowed disabled:opacity-60";
+const fieldClass = "crm-field";
+const primaryButtonClass = "crm-button primary";
+const secondaryButtonClass = "crm-button";
 
 function makeClientIdempotencyKey(prefix: string): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
@@ -123,6 +120,9 @@ export function CreateCustomerForm({
           </label>
           <input
             id="create-customer-name"
+            aria-describedby={
+              state?.fieldErrors?.fullName ? "create-name-error" : undefined
+            }
             name="fullName"
             type="text"
             required
@@ -133,7 +133,7 @@ export function CreateCustomerForm({
             className={fieldClass}
           />
           {state?.fieldErrors?.fullName ? (
-            <p className="text-xs text-status-no-show">
+            <p id="create-name-error" className="text-sm text-status-no-show">
               {state.fieldErrors.fullName}
             </p>
           ) : null}
@@ -144,10 +144,15 @@ export function CreateCustomerForm({
             htmlFor="create-customer-phone"
             className="block text-sm font-medium text-foreground"
           >
-            Teléfono (opcional, E.164)
+            Teléfono con código de país (opcional)
           </label>
           <input
             id="create-customer-phone"
+            aria-describedby={
+              state?.fieldErrors?.phone
+                ? "create-phone-error"
+                : "create-phone-hint"
+            }
             name="phone"
             type="tel"
             autoComplete="tel"
@@ -155,12 +160,12 @@ export function CreateCustomerForm({
             aria-invalid={state?.fieldErrors?.phone ? "true" : undefined}
             className={`${fieldClass} font-mono`}
           />
-          <p className="text-xs text-muted">
+          <p id="create-phone-hint" className="text-sm text-muted">
             Sin teléfono el cliente queda registrado, pero no recibirá avisos
-            automáticos (BR-CLI-04).
+            automáticos.
           </p>
           {state?.fieldErrors?.phone ? (
-            <p className="text-xs text-status-no-show">
+            <p id="create-phone-error" className="text-sm text-status-no-show">
               {state.fieldErrors.phone}
             </p>
           ) : null}
@@ -211,6 +216,9 @@ export function UpdateCustomerForm({
           </label>
           <input
             id="edit-customer-name"
+            aria-describedby={
+              state?.fieldErrors?.fullName ? "edit-name-error" : undefined
+            }
             name="fullName"
             type="text"
             required
@@ -221,7 +229,7 @@ export function UpdateCustomerForm({
             className={fieldClass}
           />
           {state?.fieldErrors?.fullName ? (
-            <p className="text-xs text-status-no-show">
+            <p id="edit-name-error" className="text-sm text-status-no-show">
               {state.fieldErrors.fullName}
             </p>
           ) : null}
@@ -232,12 +240,17 @@ export function UpdateCustomerForm({
             htmlFor="edit-customer-phone"
             className="block text-sm font-medium text-foreground"
           >
-            {canAddPhone ? "Agregar teléfono (E.164)" : "Teléfono registrado"}
+            {canAddPhone
+              ? "Agregar teléfono con código de país"
+              : "Teléfono registrado"}
           </label>
           {canAddPhone ? (
             <>
               <input
                 key="add-phone"
+                aria-describedby={
+                  state?.fieldErrors?.phone ? "edit-phone-error" : undefined
+                }
                 id="edit-customer-phone"
                 name="phone"
                 type="tel"
@@ -267,7 +280,7 @@ export function UpdateCustomerForm({
             </>
           )}
           {state?.fieldErrors?.phone ? (
-            <p className="text-xs text-status-no-show">
+            <p id="edit-phone-error" className="text-sm text-status-no-show">
               {state.fieldErrors.phone}
             </p>
           ) : null}
@@ -298,40 +311,37 @@ export function ApplyRestrictionForm({
   return (
     <form action={formAction} className="space-y-4">
       <div className="space-y-1">
-        <label
-          htmlFor="restriction-kind"
-          className="block text-sm font-medium text-foreground"
-        >
-          Tipo de restricción
-        </label>
-        <select
-          id="restriction-kind"
-          name="kind"
-          value={selectedKind}
-          onChange={(event) =>
-            setSelectedKind(event.target.value as RestrictionKind)
+        <fieldset
+          aria-describedby={
+            state?.fieldErrors?.kind ? "kind-error" : "restriction-description"
           }
-          className={fieldClass}
         >
-          <option value="BLOCKED">BLOCKED · Bloqueado</option>
-          <option value="FULL_PREPAYMENT">
-            FULL_PREPAYMENT · Exigir pago total (100%)
-          </option>
-        </select>
+          <legend className="mb-2 text-sm font-medium">
+            Tipo de restricción
+          </legend>
+          <div className="flex flex-wrap gap-2">
+            {(["BLOCKED", "FULL_PREPAYMENT"] as const).map((kind) => (
+              <label className="crm-choice" key={kind}>
+                <input
+                  type="radio"
+                  name="kind"
+                  value={kind}
+                  checked={kind === selectedKind}
+                  onChange={() => setSelectedKind(kind)}
+                />
+                {kind === "BLOCKED" ? "Bloquear" : "Exigir pago total (100%)"}
+              </label>
+            ))}
+          </div>
+        </fieldset>
         {state?.fieldErrors?.kind ? (
-          <p className="text-xs text-status-no-show">
+          <p id="kind-error" className="text-sm text-status-no-show">
             {state.fieldErrors.kind}
           </p>
         ) : null}
       </div>
 
-      {/* Rule codes stay in the title, out of the visible text. */}
-      <p
-        title={
-          selectedKind === "BLOCKED" ? "BR-CLI-09" : "BR-SEN-04 · BR-CLI-09"
-        }
-        className="text-xs text-muted"
-      >
+      <p id="restriction-description" className="text-sm text-muted">
         {selectedKind === "BLOCKED"
           ? "Para dar un turno desde el CRM hace falta confirmar una excepción."
           : "Exige el pago total. La versión actual del CRM rechaza el alta de turnos para esta restricción."}
@@ -349,6 +359,9 @@ export function ApplyRestrictionForm({
         </label>
         <textarea
           id="restriction-reason"
+          aria-describedby={
+            state?.fieldErrors?.reason ? "restriction-error" : undefined
+          }
           name="reason"
           required
           rows={2}
@@ -358,7 +371,7 @@ export function ApplyRestrictionForm({
           className={`${fieldClass} min-h-20`}
         />
         {state?.fieldErrors?.reason ? (
-          <p className="text-xs text-status-no-show">
+          <p id="restriction-error" className="text-sm text-status-no-show">
             {state.fieldErrors.reason}
           </p>
         ) : null}
@@ -391,6 +404,9 @@ export function RemoveRestrictionForm({ action }: { action: CustomerAction }) {
         </label>
         <textarea
           id="remove-restriction-reason"
+          aria-describedby={
+            state?.fieldErrors?.reason ? "remove-restriction-error" : undefined
+          }
           name="reason"
           required
           rows={2}
@@ -400,7 +416,10 @@ export function RemoveRestrictionForm({ action }: { action: CustomerAction }) {
           className={`${fieldClass} min-h-20`}
         />
         {state?.fieldErrors?.reason ? (
-          <p className="text-xs text-status-no-show">
+          <p
+            id="remove-restriction-error"
+            className="text-sm text-status-no-show"
+          >
             {state.fieldErrors.reason}
           </p>
         ) : null}

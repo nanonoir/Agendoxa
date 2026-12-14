@@ -3,7 +3,7 @@
 
 /** @type {Record<string, string>} */
 const eventLabels = {
-  CREATED: "Reserva creada",
+  CREATED: "Turno creado",
   EVIDENCE_RECEIVED: "Comprobante recibido",
   DEPOSIT_MET: "Seña cubierta",
   RESCHEDULED: "Reprogramada",
@@ -22,7 +22,7 @@ const eventLabels = {
 export const eventLabel = (eventType) =>
   Object.hasOwn(eventLabels, eventType)
     ? eventLabels[eventType]
-    : "Cambio en la reserva";
+    : "Cambio en el turno";
 
 // A cancellation without a written reason records its cause instead.
 /** @type {Record<string, string>} */

@@ -147,7 +147,7 @@ test("domain refusals read in Spanish", () => {
   );
   assert.match(
     lifecycleFailure(refused("state_changed", 409), "correct").message,
-    /La reserva cambió/,
+    /El turno cambió/,
   );
   assert.match(
     lifecycleFailure(refused("something_new"), "cancel").message,

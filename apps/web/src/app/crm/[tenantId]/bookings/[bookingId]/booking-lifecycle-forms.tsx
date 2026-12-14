@@ -13,16 +13,11 @@ type Action = (
   form: FormData,
 ) => Promise<LifecycleResult>;
 
-const fieldClass =
-  "min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-foreground";
-const primaryClass =
-  "press inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-sm font-semibold text-background disabled:cursor-not-allowed disabled:opacity-60";
-const secondaryClass =
-  "press inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground hover:border-accent disabled:cursor-not-allowed disabled:opacity-60";
-const dangerClass =
-  "press inline-flex min-h-11 items-center justify-center rounded-md bg-status-no-show px-4 text-sm font-semibold text-background disabled:cursor-not-allowed disabled:opacity-60";
-const choiceClass =
-  "flex min-h-11 flex-1 cursor-pointer items-center gap-2 rounded-md border border-border bg-background px-3 text-sm has-[:checked]:border-accent has-[:checked]:font-semibold";
+const fieldClass = "crm-field";
+const primaryClass = "crm-button primary";
+const secondaryClass = "crm-button";
+const dangerClass = "crm-button danger";
+const choiceClass = "crm-choice flex-1";
 const subsectionClass =
   "space-y-3 border-t border-border pt-4 first:border-0 first:pt-0";
 
@@ -125,9 +120,18 @@ function Reason({
         maxLength={500}
         required={required}
         aria-invalid={error ? "true" : undefined}
+        aria-describedby={error ? `${id}-error` : undefined}
         className={`${fieldClass} min-h-20`}
       />
-      {error ? <p className="text-xs text-status-no-show">{error}</p> : null}
+      {error ? (
+        <p
+          id={`${id}-error`}
+          role="alert"
+          className="text-sm text-status-no-show"
+        >
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -289,7 +293,7 @@ function CancelForm({
           onClick={() => setOpen(true)}
           className={secondaryClass}
         >
-          Cancelar reserva…
+          Cancelar turno…
         </button>
       </div>
     );
@@ -360,7 +364,7 @@ function CancelForm({
       <Failure state={state} pending={pending} retry={retry} />
       <div className="flex flex-col gap-2 sm:flex-row">
         <button type="submit" disabled={pending} className={dangerClass}>
-          {pending ? "Cancelando…" : "Sí, cancelar la reserva"}
+          {pending ? "Cancelando…" : "Sí, cancelar el turno"}
         </button>
         <button
           type="button"

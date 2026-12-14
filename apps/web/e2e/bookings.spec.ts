@@ -83,7 +83,7 @@ async function pickSlot(page: Page, attendee?: string) {
 }
 
 async function submit(page: Page) {
-  await page.getByRole("button", { name: "Dar turno" }).click();
+  await page.getByRole("button", { name: "Confirmar turno" }).click();
 }
 
 async function expectDetail(page: Page, customer: string) {
@@ -92,7 +92,7 @@ async function expectDetail(page: Page, customer: string) {
     page.getByRole("heading", { level: 1, name: customer }),
   ).toBeVisible();
   await expect(page.getByRole("heading", { name: "Historial" })).toBeVisible();
-  await expect(page.getByText("Reserva creada")).toBeVisible();
+  await expect(page.getByText("Turno creado")).toBeVisible();
 }
 
 async function openCustomer(page: Page, customer: string, phone?: string) {
@@ -109,7 +109,7 @@ test("the list shows the fixture bookings, filters them and pages", async ({
   page,
 }) => {
   await page.goto(base);
-  await expect(page.getByRole("heading", { name: "Reservas" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Turnos" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Nuevo turno" })).toBeVisible();
   // Bookings created by other tests start later, so the first ones stay.
   for (const name of [
@@ -120,7 +120,7 @@ test("the list shows the fixture bookings, filters them and pages", async ({
   ])
     await expect(shown(page, name)).toBeVisible();
 
-  const filters = page.getByRole("form", { name: "Filtros de reservas" });
+  const filters = page.getByRole("form", { name: "Filtros de turnos" });
   for (const status of ["Cancelado", "Ausente", "Vencido"])
     await filters.getByRole("checkbox", { name: status }).check();
   await filters.getByRole("button", { name: "Aplicar" }).click();
@@ -134,11 +134,16 @@ test("the list shows the fixture bookings, filters them and pages", async ({
   await page.goto(
     `${base}?status=CANCELLED&status=NO_SHOW&status=EXPIRED&limit=2`,
   );
-  const pages = page.getByRole("navigation", { name: "Páginas de reservas" });
+  const pages = page.getByRole("navigation", { name: "Páginas de turnos" });
   await expect(results(page)).toHaveCount(2);
   await pages.getByRole("link", { name: "Ver más" }).click();
   await expect(page).toHaveURL(/cursor=/);
   await expect(results(page)).toHaveCount(1);
+  await expect(shown(page, "Pablo Ríos")).toBeVisible();
+  const filteredPage = page.url();
+  await results(page).click();
+  await page.getByRole("link", { name: "Volver a Turnos" }).click();
+  await expect(page).toHaveURL(filteredPage);
   await expect(shown(page, "Pablo Ríos")).toBeVisible();
   await expect(pages.getByRole("link", { name: "Ver más" })).toHaveCount(0);
   await pages.getByRole("link", { name: "Volver al inicio" }).click();
@@ -160,7 +165,7 @@ test("a booking opens from the list with its history and customer", async ({
     page.getByRole("heading", { level: 1, name: "Lucía Fernández" }),
   ).toBeVisible();
   const history = page.getByRole("region", { name: "Historial" });
-  await expect(history.getByText("Reserva creada")).toBeVisible();
+  await expect(history.getByText("Turno creado")).toBeVisible();
   await expect(history.getByText("Cancelada")).toBeVisible();
   await openCustomer(page, "Lucía Fernández", "+5493794111222");
 });
@@ -340,13 +345,13 @@ test("without bookings.create there is no new booking", async ({ page }) => {
   // Ana is Staff in Club Norte: schedule.view only.
   const clubNorte = `/crm/${clubNorteId}/bookings`;
   await page.goto(clubNorte);
-  await expect(page.getByRole("heading", { name: "Reservas" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Turnos" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Nuevo turno" })).toHaveCount(0);
 
   await page.goto(`${clubNorte}/new`);
   await expect(
     alert(page, "Tu rol no tiene permiso para dar turnos."),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Volver a Reservas" }).click();
+  await page.getByRole("link", { name: "Volver a Turnos" }).click();
   await expect(page).toHaveURL(clubNorte);
 });

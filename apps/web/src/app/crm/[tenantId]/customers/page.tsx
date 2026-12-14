@@ -5,6 +5,10 @@ import {
   type RestrictionKind,
 } from "@agendoxa/shared";
 import Link from "next/link";
+import Image from "next/image";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/ssr/MagnifyingGlass";
+import { UserPlusIcon } from "@phosphor-icons/react/dist/ssr/UserPlus";
+import { CaretRightIcon } from "@phosphor-icons/react/dist/ssr/CaretRight";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { SectionHeader } from "@/components/section-header";
@@ -28,10 +32,8 @@ import CustomersLoading from "./loading";
 
 type Props = PageProps<"/crm/[tenantId]/customers">;
 
-const panelClass =
-  "space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
-const buttonLinkClass =
-  "press inline-flex min-h-11 items-center justify-center rounded-[10px] border border-input bg-surface px-4 text-sm font-medium text-foreground hover:border-accent";
+const panelClass = "crm-panel space-y-4";
+const buttonLinkClass = "crm-button";
 
 const first = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
@@ -123,12 +125,12 @@ async function CustomersContent({ params, searchParams }: Props) {
     return qs ? `${basePath}?${qs}` : basePath;
   };
 
-  // data-crm-wide: the CRM layout gives the directory the full width from lg.
+  const listQuery = buildHref(effectiveCursor).slice(basePath.length);
   return (
-    <div data-crm-wide className="flex flex-col gap-6">
+    <div data-crm-wide className="mx-auto flex w-full max-w-7xl flex-col gap-5">
       <SectionHeader
         title="Clientes"
-        description="Buscá por nombre o prefijo telefónico y consultá indicadores y restricciones."
+        description="Consultá datos de contacto, historial de turnos y restricciones."
       />
       <div className="animate-enter flex flex-col gap-5">
         {!permissions.canManage && !permissions.canRestrict ? (
@@ -138,86 +140,83 @@ async function CustomersContent({ params, searchParams }: Props) {
           </p>
         ) : null}
 
-        <section aria-label="Búsqueda de clientes" className={panelClass}>
-          <form method="get" action={basePath} className="space-y-2">
-            <label
-              htmlFor="customers-search"
-              className="block text-sm font-medium text-muted"
-            >
-              Buscar por nombre o teléfono
-            </label>
-            <div className="flex flex-wrap gap-2">
-              <input
-                id="customers-search"
-                name="query"
-                type="search"
-                defaultValue={rawQuery}
-                maxLength={100}
-                placeholder="Ej. Lucía o +5493794..."
-                className="min-h-13 min-w-52 flex-1 rounded-xl border border-input bg-background px-4 text-base text-foreground [color-scheme:light_dark]"
-              />
-              {rawLimit && effectiveLimit !== 25 ? (
-                <input
-                  type="hidden"
-                  name="limit"
-                  value={String(effectiveLimit)}
-                />
-              ) : null}
-              <button
-                type="submit"
-                className="press inline-flex min-h-13 items-center rounded-xl bg-accent px-6 font-semibold text-background"
+        <div className="crm-panel flex flex-wrap items-start gap-4">
+          <section
+            aria-label="Búsqueda de clientes"
+            className="min-w-0 flex-[1_1_26rem]"
+          >
+            <form method="get" action={basePath} className="space-y-2">
+              <label
+                htmlFor="customers-search"
+                className="block text-sm font-medium text-muted"
               >
-                Buscar
-              </button>
-              {rawQuery ? (
-                <Link
-                  href={basePath}
-                  className={`${buttonLinkClass} min-h-13 rounded-xl`}
-                >
-                  Limpiar
-                </Link>
+                Buscar por nombre o teléfono
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  id="customers-search"
+                  name="query"
+                  type="search"
+                  defaultValue={rawQuery}
+                  maxLength={100}
+                  placeholder="Ej. Lucía o +5493794..."
+                  className="crm-field flex-[1_1_14rem]"
+                  aria-describedby="customer-search-hint"
+                />
+                {rawLimit && effectiveLimit !== 25 ? (
+                  <input
+                    type="hidden"
+                    name="limit"
+                    value={String(effectiveLimit)}
+                  />
+                ) : null}
+                <button type="submit" className="crm-button primary">
+                  <MagnifyingGlassIcon size={20} aria-hidden /> Buscar
+                </button>
+                {rawQuery ? (
+                  <Link href={basePath} className={buttonLinkClass}>
+                    Limpiar
+                  </Link>
+                ) : null}
+              </div>
+              <p id="customer-search-hint" className="text-sm text-muted">
+                Escribí al menos dos letras o el inicio del teléfono con + y
+                código de país.
+              </p>
+              {queryTooShort ? (
+                <p role="status" className="text-xs text-status-no-show">
+                  Ingresá al menos 2 caracteres para aplicar la búsqueda; se
+                  muestra el listado general.
+                </p>
               ) : null}
-            </div>
-            <p className="text-xs text-muted">
-              Ingresá al menos 2 caracteres para buscar por nombre o empezá con{" "}
-              <code className="font-mono">+</code> para buscar por prefijo
-              telefónico E.164. Los clientes nunca se fusionan por nombre
-              (BR-CLI-05).
-            </p>
-            {queryTooShort ? (
-              <p role="status" className="text-xs text-status-no-show">
-                Ingresá al menos 2 caracteres para aplicar la búsqueda; se
-                muestra el listado general.
-              </p>
-            ) : null}
-            {queryTooLong ? (
-              <p role="status" className="text-xs text-status-no-show">
-                La búsqueda no puede superar los 100 caracteres.
-              </p>
-            ) : null}
-          </form>
-        </section>
+              {queryTooLong ? (
+                <p role="status" className="text-xs text-status-no-show">
+                  La búsqueda no puede superar los 100 caracteres.
+                </p>
+              ) : null}
+            </form>
+          </section>
 
-        {permissions.canManage ? (
-          <details className="rounded-xl border border-border bg-surface p-4 sm:p-6">
-            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-foreground">
-              Nuevo cliente
-            </summary>
-            <div className="mt-4">
-              <CreateCustomerForm
-                tenantId={tenantId}
-                action={runCustomerAction.bind(
-                  null,
-                  tenantId,
-                  "createCustomer",
-                  "",
-                  permissions.userId,
-                )}
-              />
-            </div>
-          </details>
-        ) : null}
-
+          {permissions.canManage ? (
+            <details className="min-w-0 open:w-full lg:not-open:mt-7">
+              <summary className="crm-button">
+                <UserPlusIcon size={20} aria-hidden /> Nuevo cliente
+              </summary>
+              <div className="mt-4">
+                <CreateCustomerForm
+                  tenantId={tenantId}
+                  action={runCustomerAction.bind(
+                    null,
+                    tenantId,
+                    "createCustomer",
+                    "",
+                    permissions.userId,
+                  )}
+                />
+              </div>
+            </details>
+          ) : null}
+        </div>
         <section
           aria-labelledby="customers-list-heading"
           className="flex flex-col gap-4"
@@ -236,7 +235,19 @@ async function CustomersContent({ params, searchParams }: Props) {
           </div>
 
           {page.items.length === 0 ? (
-            <div className={`${panelClass} text-sm text-muted`}>
+            <div
+              className={`${panelClass} grid justify-items-center text-center text-sm text-muted wrap-anywhere`}
+            >
+              <Image
+                src={
+                  effectiveQuery
+                    ? "/doxa-agent/states/doxa-searching.webp"
+                    : "/doxa-agent/states/doxa-waving.webp"
+                }
+                alt=""
+                width={104}
+                height={104}
+              />
               <p>
                 {effectiveQuery
                   ? `No encontramos clientes que coincidan con «${effectiveQuery}».`
@@ -255,11 +266,11 @@ async function CustomersContent({ params, searchParams }: Props) {
                 {page.items.map((customer) => (
                   <li key={customer.id}>
                     <Link
-                      href={`${basePath}/${customer.id}`}
+                      href={`${basePath}/${customer.id}${listQuery}`}
                       className="press block space-y-2 rounded-xl border border-border bg-surface p-4 hover:border-accent"
                     >
-                      <span className="flex items-start justify-between gap-2">
-                        <span className="min-w-0 truncate font-semibold text-foreground">
+                      <span className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="min-w-0 font-semibold text-foreground wrap-anywhere">
                           {formatCustomerName(customer.fullName)}
                         </span>
                         <RestrictionChip kind={customer.currentRestriction} />
@@ -300,8 +311,8 @@ async function CustomersContent({ params, searchParams }: Props) {
                       >
                         <td className="px-4 py-3.5 align-middle">
                           <Link
-                            href={`${basePath}/${customer.id}`}
-                            className="inline-flex min-h-11 items-center gap-3 font-semibold text-foreground underline-offset-4 hover:underline"
+                            href={`${basePath}/${customer.id}${listQuery}`}
+                            className="inline-flex min-h-11 items-center gap-3 rounded-lg font-semibold text-foreground wrap-anywhere hover:text-accent"
                           >
                             <span
                               aria-hidden="true"
@@ -310,6 +321,11 @@ async function CustomersContent({ params, searchParams }: Props) {
                               {initials(customer.fullName)}
                             </span>
                             {formatCustomerName(customer.fullName)}
+                            <CaretRightIcon
+                              size={16}
+                              className="shrink-0 text-accent"
+                              aria-hidden
+                            />
                           </Link>
                           <CustomerFlags customer={customer} />
                         </td>

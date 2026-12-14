@@ -29,7 +29,7 @@ async function bookingStarting(request: APIRequestContext, minutes: number) {
 
 const actions = (page: Page) => page.getByRole("region", { name: "Acciones" });
 const data = (page: Page) =>
-  page.getByRole("region", { name: "Datos de la reserva" });
+  page.getByRole("region", { name: "Datos del turno" });
 const history = (page: Page) => page.getByRole("region", { name: "Historial" });
 
 test("cancels a booking after an explicit confirmation", async ({
@@ -39,19 +39,17 @@ test("cancels a booking after an explicit confirmation", async ({
   // Beyond the 600-minute notice of the mock's bookings.
   await page.goto(await bookingStarting(request, 3 * 24 * 60));
   await expect(data(page).getByText("Confirmado")).toBeVisible();
-  await actions(page)
-    .getByRole("button", { name: "Cancelar reserva…" })
-    .click();
+  await actions(page).getByRole("button", { name: "Cancelar turno…" }).click();
   // Opening the form sends nothing: the booking is still confirmed.
   await expect(data(page).getByText("Confirmado")).toBeVisible();
   await expect(actions(page).getByLabel("El cliente")).toBeChecked();
   await actions(page).getByLabel("Motivo (opcional)").fill("Viaja ese día.");
   await actions(page)
-    .getByRole("button", { name: "Sí, cancelar la reserva" })
+    .getByRole("button", { name: "Sí, cancelar el turno" })
     .click();
 
   await expect(actions(page).getByRole("status")).toHaveText(
-    "Reserva cancelada: el horario quedó libre.",
+    "Turno cancelado: el horario quedó libre.",
   );
   await expect(data(page).getByText("Cancelado")).toBeVisible();
   await expect(data(page).getByText("Viaja ese día.")).toBeVisible();
@@ -64,16 +62,14 @@ test("a late cancellation needs the customer's acceptance", async ({
   request,
 }) => {
   await page.goto(await bookingStarting(request, 60));
-  await actions(page)
-    .getByRole("button", { name: "Cancelar reserva…" })
-    .click();
+  await actions(page).getByRole("button", { name: "Cancelar turno…" }).click();
   const accept = actions(page).getByLabel(
     "El cliente acepta la consecuencia de cancelar tarde",
   );
   await expect(accept).toBeVisible();
   await accept.check();
   await actions(page)
-    .getByRole("button", { name: "Sí, cancelar la reserva" })
+    .getByRole("button", { name: "Sí, cancelar el turno" })
     .click();
   await expect(actions(page).getByRole("status")).toBeVisible();
   await expect(
