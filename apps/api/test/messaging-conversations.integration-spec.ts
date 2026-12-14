@@ -10,6 +10,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
+  auditEvents,
   channelConnections,
   channelExternalIdentities,
   conversations,
@@ -616,5 +617,17 @@ describe('MSG-06 conversations inbox, message history, cursor pagination & CRM m
     expect(convRow[0]?.controlMode).toBe('HUMAN');
     expect(convRow[0]?.handoffKind).toBe('TIMED');
     expect(convRow[0]?.handoffExpiresAt).not.toBeNull();
+
+    // The reply took the conversation over: one audit record with its author.
+    const audit = await dbConn.db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.targetId, convA1));
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({
+      action: 'conversation.takeover',
+      actorKind: 'MEMBER',
+      channel: 'CRM',
+    });
   });
 });

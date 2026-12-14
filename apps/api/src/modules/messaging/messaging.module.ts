@@ -63,6 +63,7 @@ import {
   CONVERSATION_ARTIFACT_REPOSITORY,
   type ConversationArtifactRepository,
 } from './application/ports/conversation-artifact.repository.js';
+import { DrizzleMessagingAuditWriter } from './adapters/out/persistence/drizzle-messaging-audit.writer.js';
 import { DrizzleConfirmationEvidence } from './adapters/out/persistence/drizzle-confirmation-evidence.js';
 import { DrizzleConversationConfirmationRepository } from './adapters/out/persistence/drizzle-conversation-confirmation.repository.js';
 import { ConversationConfirmationService } from './application/use-cases/conversation-confirmation.service.js';
@@ -75,7 +76,6 @@ import {
 } from './application/ports/conversations-query.repository.js';
 import {
   MESSAGING_AUDIT_WRITER,
-  NoopMessagingAuditWriter,
   type MessagingAuditWriter,
 } from './application/ports/messaging-audit.port.js';
 import {
@@ -236,7 +236,7 @@ function buildOptionalWahaBundle(
     },
     {
       provide: MESSAGING_AUDIT_WRITER,
-      useFactory: () => new NoopMessagingAuditWriter(),
+      useFactory: () => new DrizzleMessagingAuditWriter(),
     },
     {
       provide: WAHA_WEBHOOK_SECRET_RESOLVER,
@@ -326,6 +326,7 @@ function buildOptionalWahaBundle(
         CUSTOMER_IDENTITY,
         SCHEDULER_PORT,
         MESSAGING_TRANSPORT_PORT,
+        MESSAGING_AUDIT_WRITER,
       ],
       useFactory: (
         transactions: TransactionRunner,
@@ -334,6 +335,7 @@ function buildOptionalWahaBundle(
         customerIdentity: CustomerIdentity,
         scheduler: SchedulerPort,
         transport: MessagingTransportPort | null,
+        audit: MessagingAuditWriter,
       ) =>
         new WebhookIntakeService(
           transactions,
@@ -342,6 +344,7 @@ function buildOptionalWahaBundle(
           customerIdentity,
           scheduler,
           transport,
+          audit,
         ),
     },
     {
@@ -369,6 +372,7 @@ function buildOptionalWahaBundle(
         MESSAGING_INTAKE_REPOSITORY,
         OutboundDispatchService,
         SCHEDULER_PORT,
+        MESSAGING_AUDIT_WRITER,
       ],
       useFactory: (
         transactions: TransactionRunner,
@@ -377,6 +381,7 @@ function buildOptionalWahaBundle(
         intake: MessagingIntakeRepository,
         outbound: OutboundDispatchService,
         scheduler: SchedulerPort,
+        audit: MessagingAuditWriter,
       ) =>
         new ConversationsService(
           transactions,
@@ -385,6 +390,7 @@ function buildOptionalWahaBundle(
           intake,
           outbound,
           scheduler,
+          audit,
         ),
     },
     {
