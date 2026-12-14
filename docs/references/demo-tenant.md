@@ -2,7 +2,7 @@
 
 `pnpm db:demo-tenant` completa un negocio **ya existente** con datos sintéticos persistidos en PostgreSQL, para que un evaluador recorra el CRM (Inicio, Agenda, Reservas, Clientes y Configuración) sin pantallas vacías y pueda crear y modificar reservas reales. No crea el negocio, no crea credenciales y no produce efectos externos.
 
-Código: [`packages/database/scripts/demo-tenant.ts`](../../packages/database/scripts/demo-tenant.ts) (CLI y guardas) y [`demo-tenant-provision.ts`](../../packages/database/scripts/demo-tenant-provision.ts) (dataset y escritura). Prueba: [`test/demo-tenant.integration-spec.ts`](../../packages/database/test/demo-tenant.integration-spec.ts).
+Código: [`packages/database/src/demo-tenant.ts`](../../packages/database/src/demo-tenant.ts) (dataset y escritura) y [`demo-tenant-command.ts`](../../packages/database/src/demo-tenant-command.ts) (guardas y resumen), exportados por `@agendoxa/database`. Los usan el comando local [`scripts/demo-tenant.ts`](../../packages/database/scripts/demo-tenant.ts) y el ejecutor de producción [`ops/demo-tenant.mjs`](../../infra/production/runtime/demo-tenant.mjs) (ver [producción](#producción)). Prueba: [`test/demo-tenant.integration-spec.ts`](../../packages/database/test/demo-tenant.integration-spec.ts).
 
 ## Precondiciones
 
@@ -118,22 +118,37 @@ La verificación local confirmó `0` HOLDs, operaciones, avisos, despachos y con
 5. Con el Admin del otro negocio, `/crm/<id del demo>` no muestra datos y la API responde `404` a reservas, clientes y una reserva del demo, también pedida bajo su propio negocio.
 6. `pnpm --filter @agendoxa/database test:integration` cubre la idempotencia, el aislamiento, las invariantes y las negativas. También cubre ediciones nuevas uno, dos y tres días después de la primera (la de dos días corre mientras el bloqueo de la primera está vigente) y bloqueos agregados por el equipo, y comprueba en los dos sentidos que ninguna reserva vigente queda en un bloqueo vigente ni al revés. Además verifica que no se reserven servicios ni recursos desactivados.
 
-## Producción (propuesta para aprobar)
+## Producción
 
-**No implementado en este cambio.** Requiere la aprobación de Nahuel.
+Se ejecuta **solo con la aprobación de Nahuel** y **nunca sobre La Cortada** ni sobre otro negocio con clientes reales. El procedimiento operativo está en el [runbook de despliegue](deployment-runbook.md#8-negocio-de-demostración).
 
-### Cómo se migra hoy
+### Cómo corre
 
-`infra/production/bin/deploy.sh <sha>` toma un backup protegido con `backup-db.sh pre-<sha>` (`pg_dump` en formato custom más roles, directorio de root con `SHA256SUMS`), detiene la API y ejecuta `node ops/db-migrate.mjs` dentro de la imagen de la API mediante `run_api_tool`. Ese contenedor usa sistema de archivos de solo lectura, `cap-drop ALL` y la red de la base, con la credencial del migrador de `drizzle.env`. Después reaplica los grants. La imagen trae código compilado y no incluye `tsx` ni `packages/database/scripts`.
+La imagen de la API trae solo código compilado, sin `tsx` ni `packages/database/scripts`. Por eso la provisión vive en `packages/database/src` y la imagen incluye [`infra/production/runtime/demo-tenant.mjs`](../../infra/production/runtime/demo-tenant.mjs), copiado a `apps/api/ops/demo-tenant.mjs` con el mismo mecanismo que `ops/db-migrate.mjs`. Aplica las mismas guardas y escribe el mismo resumen que `pnpm db:demo-tenant`.
 
-### Propuesta
+El lanzador [`infra/production/bin/demo-tenant.sh <slug>`](../../infra/production/bin/demo-tenant.sh):
 
-1. **Artefacto.** Compilar la provisión dentro del paquete (`src/demo-tenant.ts`, exportado) y agregar `infra/production/runtime/demo-tenant.mjs`, copiado a `apps/api/ops/` como `db-migrate.mjs`. Así corre en la imagen sin herramientas de desarrollo.
-2. **Credencial.** No usar el migrador, que es dueño del esquema y puede hacer DDL. El script solo necesita `SELECT`, `INSERT` y un `UPDATE` de `tenants`, que ya tiene `agendoxa_runtime`. Alternativa más estricta: un rol `agendoxa_demo_seed` con esos permisos sobre las tablas listadas en [qué crea](#qué-crea).
-3. **Lanzador.** `infra/production/bin/demo-tenant.sh <slug>`, solo para root, que:
-   - exige el slug como argumento y pide escribirlo de nuevo en un TTY, en lugar de leer `DEMO_SEED_CONFIRM` del entorno;
-   - toma `backup-db.sh "pre-demo-<slug>"` y aborta si falla;
-   - ejecuta `run_api_tool --env-file <runtime.env> -e DEMO_TENANT_SLUG -e DEMO_SEED_CONFIRM <imagen actual> node ops/demo-tenant.mjs`, sin detener la API, porque el bloqueo del negocio serializa las escrituras;
-   - registra fecha, release, slug, backup y resultado en `releases.log`, sin credenciales.
-4. **Orden.** Crear el negocio con la consola, correr el lanzador, verificar con `smoke.sh` y una sesión del Admin del demo. Si algo sale mal, la transacción ya revirtió. Si el resultado no sirve, `restore-db.sh` con el backup tomado, aplicando el mismo criterio que para una migración.
-5. **Pendiente de decidir.** Si el demo vive en la misma instancia que negocios reales: el aislamiento lo da `tenant_id`, y los dos usuarios de ejemplo son globales.
+1. Exige root, el slug como único argumento y una terminal interactiva, y pide escribir el slug otra vez. No lee `DEMO_SEED_CONFIRM` del entorno: la confirmación es lo que se escribe en la terminal.
+2. Acepta `DEMO_SEED_EDITION` opcional, un entero positivo (`1` por defecto).
+3. Toma `backup-db.sh pre-demo-<slug>` y aborta, sin escribir nada, si el backup falla.
+4. Ejecuta `node ops/demo-tenant.mjs` en la imagen de la versión actual (`state/current-release`) con `run_api_tool`, igual que las migraciones: solo lectura, `cap-drop ALL`, `no-new-privileges` y la red de la base. **No detiene la API.** La provisión toma el mismo bloqueo del negocio que la API y escribe en una sola transacción.
+5. Usa la credencial de `database-runtime.env` y rechaza el archivo si no es `agendoxa_runtime`. Nunca usa la del migrador.
+6. Agrega a `state/releases.log` una línea `demo-tenant` con fecha, release, slug, edición, directorio del backup y resultado (`ok` o `failed(exit=N)`), sin credenciales ni URLs de base.
+
+### Credencial
+
+`agendoxa_runtime` ya tiene lo que la provisión necesita, sin grants nuevos. [`10-app-grants.sql`](../../infra/production/sql/10-app-grants.sql) le da `SELECT, INSERT, UPDATE, DELETE` sobre todas las tablas de `public` y [`90-verify-privileges.sql`](../../infra/production/sql/90-verify-privileges.sql) lo comprueba. La provisión lee e inserta en las tablas de [qué crea](#qué-crea), lee `permissions` y actualiza `tenants`. Ese `UPDATE` también cubre el `FOR NO KEY UPDATE` del bloqueo. No necesita DDL ni `TRUNCATE`. Los límites del rol (`statement_timeout` de 30 s e `idle_in_transaction_session_timeout` de 60 s) alcanzan: cada sentencia es acotada y la transacción no queda inactiva.
+
+Ese permiso es más amplio de lo necesario ([TD-13](../exec-plans/tech-debt-tracker.md)). Un rol `agendoxa_demo_seed` limitado a esas tablas sería más estricto, pero requiere un grant nuevo y no se agregó.
+
+### Recuperación
+
+Si la ejecución falla, la transacción revierte y no queda nada escrito. Si terminó pero el resultado no sirve, restaurá el backup `pre-demo-<slug>` con `restore-db.sh` y `deploy.sh <sha> --skip-migrations`, como después de una migración. Se pierde lo escrito después del backup en **todos** los negocios de la instancia: registrá la decisión. El esquema no permite borrar reservas, así que no hay otra forma de deshacerlo (ver [limpieza](#limpieza)).
+
+### Decisiones pendientes de Nahuel
+
+Implementado con los valores por defecto de la propuesta:
+
+- el demo vive en la misma instancia que los negocios reales, como un negocio aparte; el aislamiento lo da `tenant_id`, y los dos usuarios de ejemplo son globales;
+- usa la credencial `agendoxa_runtime`, no un rol dedicado;
+- el lanzador es solo para root, no se expone a las cuentas de operador.

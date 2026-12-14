@@ -38,7 +38,7 @@ Todos los artefactos están en [`infra/production/`](../../infra/production/). N
 | `agendoxa_migrator` | Migraciones Drizzle y grants de negocio | Dueño de los objetos de `public` |
 | `agendoxa_jobs_migrator` | `jobs:migrate` | Dueño del esquema `pgboss` |
 | `agendoxa_agent_migrator` | `agent:provision-checkpoints` | Dueño del esquema `agent_checkpoints` |
-| `agendoxa_runtime` | API | DML en tablas de `public` y `pgboss`; sin DDL ni `TRUNCATE` |
+| `agendoxa_runtime` | API y `demo-tenant.sh` | DML en tablas de `public` y `pgboss`; sin DDL ni `TRUNCATE` |
 | `agendoxa_agent_runtime` | Checkpoints de LangGraph | DML en las tres tablas de checkpoints; sin acceso a negocio |
 | `agendoxa_maintenance` | `idempotency:purge` | Columnas acotadas de `http_idempotency_records` |
 | `agendoxa_console` | Consola de operador | Tablas/columnas de identidad y auditoría según el [runbook de la consola](operator-console-runbook.md) |
@@ -93,7 +93,24 @@ La recuperación se ensayó en el host descartable: backup, cambio posterior, re
 
 Esta variante usa una regla sudo de un único comando en lugar de una cuenta sin sudo: el operador no obtiene acceso a Docker ni a la credencial de la base.
 
-## 8. Capacidades y activación
+## 8. Negocio de demostración
+
+Completa un negocio de demo con datos sintéticos ([detalle](demo-tenant.md#producción)). Se ejecuta **solo con la aprobación de Nahuel**, registrada en el issue o PR correspondiente, y **nunca sobre La Cortada** ni sobre otro negocio con clientes reales.
+
+1. **Precondiciones.** La versión actual está desplegada y sana, y el negocio de demo existe. Se crea con la consola de operador (sección 7, **Crear negocio**), con un slug propio, por ejemplo `barberia-demo`, y sin configurar horarios ni una política con seña.
+2. **Ejecutar.** `sudo infra/production/bin/demo-tenant.sh <slug>` desde una terminal interactiva. Para una edición nueva: `sudo DEMO_SEED_EDITION=2 infra/production/bin/demo-tenant.sh <slug>`. Pide escribir el slug otra vez, toma el backup `pre-demo-<slug>`, ejecuta `ops/demo-tenant.mjs` de la versión actual con `agendoxa_runtime` sin detener la API y registra el resultado en `state/releases.log`.
+3. **Verificar.**
+   - La salida informa cuántas reservas creó u omitió y si el bloqueo de capacitación quedó vigente.
+   - `tail -n 1 state/releases.log` muestra `result=ok`.
+   - `infra/production/bin/smoke.sh https://agendoxa.onflowlabs.com` pasa.
+   - Con el Admin del demo, Inicio, Agenda, Reservas y Clientes muestran datos.
+   - Con el Admin de otro negocio, nada del demo es visible.
+   - Una segunda ejecución de la misma edición informa `0 new bookings`.
+4. **Revertir.**
+   - Un fallo revierte la transacción: no queda nada escrito.
+   - Si el resultado no sirve: `sudo infra/production/bin/restore-db.sh <backup pre-demo-<slug>> --confirm` y después `deploy.sh <sha actual> --skip-migrations` (sección 6). Se pierde lo escrito por **todos** los negocios después del backup: registrar la decisión.
+
+## 9. Capacidades y activación
 
 | Capacidad | Estado en esta entrega | Mecanismo |
 |---|---|---|
@@ -106,7 +123,7 @@ Esta variante usa una regla sudo de un único comando en lugar de una cuenta sin
 
 El agente sigue deshabilitado hasta cumplir sus condiciones de activación: el checklist manual de WhatsApp de AGT-04 está abierto y el cambio del grafo de #280 requiere repetir las evaluaciones reales afectadas. Para activarlo hace falta una decisión explícita: clave de OpenAI, `AGENT_OPENAI_PAID_ENABLED=true` y las banderas del negocio y la conexión.
 
-## 9. Comprobaciones de seguridad operativa
+## 10. Comprobaciones de seguridad operativa
 
 - `smoke.sh`: HTTPS y redirección, HSTS, ruteo, respuestas privadas `no-store`, ausencia de caché en el borde, webhook bloqueado, `/health` no público y rechazo de orígenes cruzados.
 - `measure.sh`: sockets que escuchan fuera de loopback (solo SSH y el servidor web preexistente), consumo y salud de todos los contenedores del host.
