@@ -23,9 +23,9 @@ Creamos **Agendoxa** en el bootcamp de **Devlights** para negocios que trabajan 
 
 <br clear="right">
 
-## Demo en línea
+## MVP en producción
 
-**Para evaluadores de Devlights** · Probá las dos caras de un mismo turno en **Onflowlabs**, el negocio de demostración en producción. Usá un alias de prueba: la cuenta es compartida.
+**Para evaluadores de Devlights** · Probá el MVP de Agendoxa con **Onflowlabs**. Pedí un turno por WhatsApp como cliente y seguí la reserva desde el CRM como parte del equipo.
 
 | Acceso para evaluación | |
 |---|---|
@@ -36,7 +36,7 @@ Creamos **Agendoxa** en el bootcamp de **Devlights** para negocios que trabajan 
 | Contraseña | `Devlights123!` |
 
 > [!IMPORTANT]
-> La bandeja de la demo es compartida. Si escribís por WhatsApp, otros evaluadores podrían ver tu número y tus mensajes. Usá un número de prueba o recorré el CRM con las reservas de ejemplo.
+> La bandeja del MVP es compartida. Si escribís por WhatsApp, otros evaluadores podrían ver tu número y tus mensajes. Usá un alias y un número de prueba o recorré el CRM con las reservas de ejemplo.
 
 ### De la consulta al turno
 
@@ -49,7 +49,7 @@ Creamos **Agendoxa** en el bootcamp de **Devlights** para negocios que trabajan 
 También podés empezar por el CRM: recorré **Agenda**, filtrá por profesional y abrí una reserva de ejemplo. El rol **Evaluador** permite explorar la operación y deja la administración de roles y conexiones en manos del Admin.
 
 <details>
-<summary>Datos de la demo y vigencia del acceso</summary>
+<summary>Datos del MVP y vigencia del acceso</summary>
 
 El equipo prepara Onflowlabs con el [procedimiento de carga](docs/references/demo-tenant.md). Consultá el [runbook de despliegue](docs/references/deployment-runbook.md) y el [registro de deuda](docs/exec-plans/tech-debt-tracker.md) para el contexto operativo.
 
