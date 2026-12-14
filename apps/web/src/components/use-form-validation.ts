@@ -62,9 +62,10 @@ export function controlMessage(control: Control): string | null {
 }
 
 /** Focus the field named `key` (a control name or id), or its first control. */
-export function focusField(form: HTMLElement, key: string) {
-  const byId = document.getElementById(key);
-  const named = Array.from(form.querySelectorAll(`[name="${key}"]`)).find(
+export function focusField(form: HTMLFormElement, key: string) {
+  const escapedKey = CSS.escape(key);
+  const byId = form.querySelector<HTMLElement>(`#${escapedKey}`);
+  const named = Array.from(form.querySelectorAll(`[name="${escapedKey}"]`)).find(
     (element): element is HTMLElement =>
       element instanceof HTMLElement &&
       !(element instanceof HTMLInputElement && element.type === "hidden"),

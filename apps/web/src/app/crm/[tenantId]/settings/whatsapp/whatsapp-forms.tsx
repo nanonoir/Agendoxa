@@ -8,6 +8,7 @@ import {
   useActionState,
   useContext,
   useEffect,
+  useId,
   useState,
   type ReactNode,
 } from "react";
@@ -44,6 +45,7 @@ function Feedback({ result }: { result: WhatsAppResult | null }) {
 
 /** The confirmation that retires a connection; the form refuses without it. */
 export function RetireConfirmation() {
+  const id = useId();
   const error = useContext(ErrorsContext).confirmed;
   return (
     <div className="space-y-1">
@@ -51,15 +53,15 @@ export function RetireConfirmation() {
         <input
           type="checkbox"
           name="confirmed"
-          id="retire-confirmed"
+          id={id}
           required
           data-required-message="Confirmá el retiro de la conexión para continuar."
           className="size-4 accent-accent"
-          {...fieldProps("retire-confirmed", error)}
+          {...fieldProps(id, error)}
         />
         Confirmo el retiro de esta conexión
       </label>
-      <FieldError forId="retire-confirmed">{error}</FieldError>
+      <FieldError forId={id}>{error}</FieldError>
     </div>
   );
 }
@@ -138,6 +140,9 @@ function ConnectionFields({
   connection?: WhatsAppConnection;
   resources: ResourceOption[];
 }) {
+  const id = useId();
+  const labelId = `${id}-label`;
+  const numberId = `${id}-number`;
   const [label, setLabel] = useState(connection?.label ?? "");
   const [number, setNumber] = useState("");
   const [scope, setScope] = useState<string>(
@@ -149,10 +154,10 @@ function ConnectionFields({
   const errors = useContext(ErrorsContext);
   return (
     <div className="space-y-3">
-      <label className="grid gap-1 text-sm">
-        Nombre de la conexión
+      <div className="grid gap-1 text-sm">
+        <label htmlFor={labelId}>Nombre de la conexión</label>
         <input
-          id="connection-label"
+          id={labelId}
           name="label"
           className={input}
           required
@@ -160,15 +165,15 @@ function ConnectionFields({
           maxLength={connectionLabelLimit}
           value={label}
           onChange={(event) => setLabel(event.target.value)}
-          {...fieldProps("connection-label", errors.label)}
+          {...fieldProps(labelId, errors.label)}
         />
-        <FieldError forId="connection-label">{errors.label}</FieldError>
-      </label>
+        <FieldError forId={labelId}>{errors.label}</FieldError>
+      </div>
       {!connection && (
-        <label className="grid gap-1 text-sm">
-          Número internacional
+        <div className="grid gap-1 text-sm">
+          <label htmlFor={numberId}>Número internacional</label>
           <input
-            id="connection-number"
+            id={numberId}
             name="number"
             className={input}
             type="tel"
@@ -179,10 +184,10 @@ function ConnectionFields({
             data-pattern-message="Ingresá el número internacional con + y código de país, sin espacios."
             value={number}
             onChange={(event) => setNumber(event.target.value)}
-            {...fieldProps("connection-number", errors.number)}
+            {...fieldProps(numberId, errors.number)}
           />
-          <FieldError forId="connection-number">{errors.number}</FieldError>
-        </label>
+          <FieldError forId={numberId}>{errors.number}</FieldError>
+        </div>
       )}
       <fieldset className="flex flex-wrap gap-2 text-sm">
         <legend className="mb-2">Alcance</legend>
