@@ -13,6 +13,7 @@ import { resolveAgentProfile } from '../runtime/model-profile.js';
 import {
   CONFIRMATION_PROMPT,
   emptyBookingMemory,
+  UNREADABLE,
 } from '../runtime/runtime-state.js';
 import type {
   CustomerBookingStatus,
@@ -781,12 +782,112 @@ describe('turns settled without the model', () => {
     },
   );
 
-  it('does not read a yes to another question as a confirmation', async () => {
+  const again = (
+    action: Record<string, unknown>,
+    notice: 'confirm_again' | 'unreadable',
+  ) => ({
+    kind: 'proposal',
+    proposal: { name: 'prepareCustomerAction', arguments: { action } },
+    notice,
+  });
+  const HOLD_AGAIN = { kind: 'CONFIRM_HOLD', bookingId: BOOKING };
+  const CANCEL_AGAIN = { kind: 'CANCEL', bookingId: BOOKING };
+
+  it.each([
+    ['si', held, HOLD_AGAIN],
+    ['no', held, HOLD_AGAIN],
+    ['Si confirmo', changing('CANCEL'), CANCEL_AGAIN],
+  ])(
+    'asks again, without the model or a command, on "%s" after another message',
+    async (text, booking, action) => {
+      const { ask, seen } = scripted();
+      await expect(
+        ask(
+          context({
+            booking,
+            history: said(text, '¿Querés agendar otro servicio?'),
+          }),
+        ),
+      ).resolves.toEqual(again(action, 'confirm_again'));
+      expect(seen).toHaveLength(0);
+    },
+  );
+
+  const voiceNote = (before = `Resumen.\n${CONFIRMATION_PROMPT}`) => [
+    { author: 'AI' as const, text: before },
+    { author: 'CUSTOMER' as const, text: null },
+  ];
+
+  it.each([
+    [held, HOLD_AGAIN],
+    [changing('CANCEL'), CANCEL_AGAIN],
+  ])(
+    'shows what is pending again after a voice note, with no model call',
+    async (booking, action) => {
+      const { ask, seen } = scripted();
+      await expect(
+        ask(context({ booking, history: voiceNote() })),
+      ).resolves.toEqual(again(action, 'unreadable'));
+      expect(seen).toHaveLength(0);
+    },
+  );
+
+  it('asks for text when there is nothing to read, keeping the open question', async () => {
+    const { ask, seen } = scripted();
+    const choice = {
+      kind: 'professional' as const,
+      ids: [MARTIN],
+      search: {
+        serviceId: CUT,
+        resourceId: null,
+        from: '2026-12-18',
+        to: '2026-12-18',
+        part: null,
+        time: null,
+      },
+    };
+    await expect(
+      ask(
+        context({
+          booking: { ...emptyBookingMemory(), choice },
+          history: voiceNote('¿Te referís a Martín?'),
+        }),
+      ),
+    ).resolves.toEqual({ kind: 'reply', text: UNREADABLE, choice });
+    expect(seen).toHaveLength(0);
+  });
+
+  it('reads the text that came along with a file', async () => {
     const { ask, seen } = scripted('Te cuento.');
     await ask(
-      context({ booking: held, history: said('si', '¿Te cuento más?') }),
+      context({
+        history: [
+          ...voiceNote('¿En qué te ayudo?'),
+          { author: 'CUSTOMER', text: '¿cuánto sale?' },
+        ],
+      }),
     );
     expect(seen).toHaveLength(1);
+  });
+
+  it('says the confirmation is still pending when the provider limits', async () => {
+    const limited = new ModelTransientFailure('rate_limited', {
+      retryAfterMs: 20_000,
+    });
+    const { ask, model } = scripted(limited);
+    const retry = new RunModelRetry(model);
+    const turn = await ask(
+      context({ booking: held, history: said('cuánto sale el corte?') }),
+      retry,
+    );
+    expect(turn).toMatchObject({ kind: 'reply' });
+    expect(JSON.stringify(turn)).toContain('sigue pendiente');
+    expect(turn).not.toHaveProperty('discardPending');
+    expect(retry.takeFailure()).toEqual({
+      code: 'rate_limited',
+      retryAfterMs: 20_000,
+    });
+    expect(retry.takeFailure()).toBeNull();
   });
 
   const thursday = {
@@ -1204,7 +1305,17 @@ describe('which appointment to change', () => {
       input(shown.memory, 'para el martes 22', textOf(shown.turn)),
     );
     expect(textOf(turn)).toContain('¿Cuál querés cambiar');
+    expect(textOf(turn)).toMatch(/^No sé a cuál te referís\./);
     expect(run.seen).toHaveLength(0);
+  });
+
+  it('says it did not get which one before listing again', async () => {
+    const shown = await request(emptyBookingMemory(), 'quiero reagendar');
+    const run = scripted();
+    const turn = await run.ask(
+      input(shown.memory, 'El de martincho para el msrtes a la misma hora'),
+    );
+    expect(textOf(turn)).toMatch(/^No sé a cuál te referís\. Tenés/);
   });
 
   it('drops the pending change on a new request', async () => {

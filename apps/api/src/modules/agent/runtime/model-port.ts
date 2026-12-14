@@ -12,7 +12,12 @@ import type {
 } from './history-budget.js';
 import type { ChangeSelection } from './booking-change-dialogue.js';
 import type { ResolvedProfile } from './model-profile.js';
-import type { BookingMemory, PendingChoice } from './runtime-state.js';
+import type {
+  BookingMemory,
+  PendingChoice,
+  ProviderFailure,
+  ReaskNotice,
+} from './runtime-state.js';
 
 export type HandoffRequest =
   'human_requested' | 'deletion_requested' | 'monetary_consequence';
@@ -46,7 +51,12 @@ export type ModelTurn =
       readonly tool: EnabledToolName;
       readonly reason: UnresolvedReference;
     }
-  | { readonly kind: 'proposal'; readonly proposal: unknown }
+  | {
+      readonly kind: 'proposal';
+      readonly proposal: unknown;
+      /** Said before what the backend writes for this proposal. */
+      readonly notice?: ReaskNotice;
+    }
   | { readonly kind: 'handoff'; readonly cause: HandoffRequest };
 
 /** Backend-owned context for one reasoning step. Carries no authority. */
@@ -68,6 +78,8 @@ export interface ModelPort {
     signal: AbortSignal,
     input?: ModelInput,
   ): Promise<ModelTurn>;
+  /** The last provider failure of this run, once. */
+  takeFailure?(): ProviderFailure | null;
 }
 
 type TransientModelError = 'unavailable' | 'rate_limited' | 'malformed_output';
@@ -107,6 +119,7 @@ const MAX_RETRY_WAIT_MS = 5_000;
  */
 export class RunModelRetry implements ModelPort {
   private used = false;
+  private failure: ProviderFailure | null = null;
 
   constructor(
     private readonly model: ModelPort,
@@ -115,6 +128,16 @@ export class RunModelRetry implements ModelPort {
       readonly onRetry?: () => void;
     } = {},
   ) {}
+
+  takeFailure(): ProviderFailure | null {
+    const { failure } = this;
+    this.failure = null;
+    return failure;
+  }
+
+  private note({ code, options }: ModelTransientFailure): void {
+    this.failure = { code, retryAfterMs: options.retryAfterMs ?? null };
+  }
 
   async interpret(
     profile: ResolvedProfile,
@@ -126,6 +149,7 @@ export class RunModelRetry implements ModelPort {
       return await this.model.interpret(profile, signal, ...input);
     } catch (error) {
       if (!(error instanceof ModelTransientFailure)) throw error;
+      this.note(error);
       const { fallback, retryAfterMs = 0 } = error.options;
       if (
         this.used ||
@@ -142,6 +166,7 @@ export class RunModelRetry implements ModelPort {
       try {
         return await this.model.interpret(profile, signal, ...input);
       } catch (again) {
+        if (again instanceof ModelTransientFailure) this.note(again);
         const safe =
           again instanceof ModelTransientFailure
             ? (again.options.fallback ?? fallback)

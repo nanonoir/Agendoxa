@@ -10,6 +10,7 @@ import { toLocalMoment } from '../../modules/agent/runtime/local-time.js';
 import {
   CONFIRMATION_PROMPT as CONFIRM,
   MAX_OFFERED_SLOTS,
+  UNREADABLE,
   projectSlots,
   slotKey,
 } from '../../modules/agent/runtime/runtime-state.js';
@@ -248,6 +249,21 @@ export function writeCustomerReply(
     return plain(
       'Perdón, es mucho para leer de una vez. ¿Me contás en pocas palabras qué necesitás?',
     );
+  if (draft?.notice) {
+    const { notice, ...rest } = draft;
+    const reply = writeCustomerReply(outcome, rest);
+    // Only a question that was really asked again is announced as such.
+    const asked = outcome?.kind === 'ok';
+    const intro =
+      notice === 'unreadable'
+        ? asked
+          ? 'Por ahora no puedo escuchar audios ni ver archivos. Esto sigue esperando tu respuesta:'
+          : UNREADABLE
+        : asked
+          ? 'Te lo pregunto de nuevo para no equivocarme:'
+          : null;
+    return intro ? { ...reply, text: `${intro}\n${reply.text}` } : reply;
+  }
   const write = new Writer(draft);
   if (outcome?.kind === 'ok' && outcome.tool === 'findFreeSlots') {
     const chosen = new Set(draft?.offer?.map(slotKey));

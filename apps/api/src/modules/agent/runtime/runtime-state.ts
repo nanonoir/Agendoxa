@@ -26,6 +26,19 @@ export const CONVERSATION_STATE_VERSION = 3 as const;
 /** Closes every backend request for confirmation. */
 export const CONFIRMATION_PROMPT = '¿Lo confirmás? Respondeme sí o no.';
 
+/** Audio, images or files: not read in the MVP. */
+export const UNREADABLE =
+  'Por ahora no puedo escuchar audios ni ver archivos, ¿me lo escribís?';
+
+/** Why the backend asks a confirmation again without being asked to. */
+export type ReaskNotice = 'unreadable' | 'confirm_again';
+
+/** What the provider said when a model call failed. No customer data. */
+export interface ProviderFailure {
+  readonly code: string;
+  readonly retryAfterMs: number | null;
+}
+
 /** Sequential tool invocations per execution, replays included. */
 export const MAX_TOOL_CALLS = 8;
 export const MAX_OFFERED_SLOTS = 5;
@@ -464,6 +477,12 @@ export const ConversationState = new StateSchema({
     .default(emptyBookingMemory),
   /** The reply has wording held only in memory; without it, do not answer. */
   authored: z.boolean().default(false),
+  /** Kept with the run to measure provider limits. */
+  providerFailure: z
+    .custom<(ProviderFailure & { readonly at: string }) | null>(
+      (value) => typeof value === 'object',
+    )
+    .default(null),
   /** Id confirmed by the artifact owner; never the draft or summary text. */
   artifactId: z.string().default(''),
 });

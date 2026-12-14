@@ -47,6 +47,7 @@ import {
   type BookingMemory,
   type ConversationUpdate,
 } from './runtime-state.js';
+import type { ReaskNotice } from './runtime-state.js';
 
 export type SummaryCause =
   'invalid_response' | 'context_unusable' | 'tool_failure' | HandoffRequest;
@@ -64,7 +65,7 @@ export type HistoryLoader = (
 export interface ReplyDraft {
   readonly text?: string;
   readonly offer?: readonly SlotSelection[];
-  readonly notice?: 'clarify';
+  readonly notice?: 'clarify' | ReaskNotice;
   readonly context?: Extract<BudgetedHistory, { kind: 'ready' }>;
 }
 
@@ -392,6 +393,23 @@ export function compileConversationGraph(
     return unavailable;
   };
 
+  /** A node that ends the run also records a provider failure it saw. */
+  const closing = async (
+    state: typeof ConversationState.State,
+    context: Record<string, unknown> | undefined,
+  ): Promise<ConversationUpdate> => {
+    const update = await materialize(state, context);
+    const failure = (
+      (context as RunContext | undefined)?.model ?? model
+    ).takeFailure?.();
+    return failure
+      ? {
+          ...update,
+          providerFailure: { ...failure, at: new Date(now()).toISOString() },
+        }
+      : update;
+  };
+
   const verify = (
     state: typeof ConversationState.State,
     context: RunContext,
@@ -553,6 +571,7 @@ export function compileConversationGraph(
           };
         if (turn.kind !== 'proposal') return fallback;
         const parsed = parseToolProposal(turn.proposal);
+        if (turn.notice && scratch) scratch.reply = { notice: turn.notice };
         return parsed.ok
           ? { route: 'tool', pendingTool: parsed.proposal }
           : fallback;
@@ -804,9 +823,9 @@ export function compileConversationGraph(
       return { ...recorded, route: feedsBack ? 'run' : 'reply' };
     })
     .addNode('prepareReply', (state, runtime) =>
-      materialize(state, runtime.context),
+      closing(state, runtime.context),
     )
-    .addNode('handoff', (state, runtime) => materialize(state, runtime.context))
+    .addNode('handoff', (state, runtime) => closing(state, runtime.context))
     .addEdge(START, 'loadContext')
     .addConditionalEdges('loadContext', next({ run: 'checkControl' }))
     .addConditionalEdges('checkControl', next({ run: 'reason' }))
@@ -878,6 +897,7 @@ export function initialConversationState(
     toolCalls: 0,
     handoffCause: 'invalid_response',
     authored: false,
+    providerFailure: null,
     artifactId: '',
   };
 }

@@ -159,3 +159,38 @@ describe('automatic handoff wording', () => {
     expect(HANDOFFS.deletion_requested.summary).toContain('sin ejecutar');
   });
 });
+
+describe('asking a confirmation again', () => {
+  const prepared = {
+    kind: 'ok',
+    tool: 'prepareCustomerAction',
+    value: { confirmationId: ID, summary: 'Voy a cancelar tu turno' },
+  } as DraftToolOutcome;
+  const gone = {
+    kind: 'refused',
+    tool: 'prepareCustomerAction',
+    code: 'conflict',
+    reason: 'state_changed',
+  } as DraftToolOutcome;
+
+  it.each([
+    ['unreadable', /^Por ahora no puedo escuchar audios.+pendiente|respuesta:/],
+    ['confirm_again', /^Te lo pregunto de nuevo/],
+  ] as const)('says why before the question (%s)', (notice, intro) => {
+    const { text } = writeCustomerReply(prepared, draft({ notice }));
+    expect(text).toMatch(intro);
+    expect(text).toContain('Voy a cancelar tu turno.');
+    expect(text.endsWith('¿Lo confirmás? Respondeme sí o no.')).toBe(true);
+  });
+
+  it('does not announce a question that could not be asked', () => {
+    const unreadable = writeCustomerReply(
+      gone,
+      draft({ notice: 'unreadable' }),
+    ).text;
+    expect(unreadable).not.toContain('sigue esperando');
+    expect(
+      writeCustomerReply(gone, draft({ notice: 'confirm_again' })).text,
+    ).toBe(writeCustomerReply(gone, draft()).text);
+  });
+});

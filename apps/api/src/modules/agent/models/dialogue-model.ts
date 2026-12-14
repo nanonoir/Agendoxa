@@ -27,7 +27,9 @@ import {
 import {
   CONFIRMATION_PROMPT,
   slotKey,
+  UNREADABLE,
   type PendingChoice,
+  type ReaskNotice,
 } from '../runtime/runtime-state.js';
 import { toLocalMoment } from '../runtime/local-time.js';
 import type {
@@ -118,6 +120,8 @@ const HAS_TIME = /\d{1,2}[:.]\d{2}/;
 const MAX_OFFER = 5;
 const NEW_BOOKING =
   /\b(?:turno nuevo|nuevo turno|otro turno|reservar|reserva|sacar|agendar)\b/;
+const OFFERS_PERSON = /te paso con (?:una persona|alguien)/i;
+const WHICH_ONE = 'No sé a cuál te referís. Tenés estos turnos:';
 const KEEPS_SERVICE =
   'Por este chat puedo cambiar el día y la hora de tu turno, pero no el servicio. Si querés otro servicio, puedo cancelar ese turno y reservar uno nuevo, o pedirlo a una persona del equipo.';
 /** Longer waits are an exhausted quota, which a person must see. */
@@ -127,6 +131,29 @@ const BUSY: ModelTurn = {
   kind: 'reply',
   text: 'Ahora mismo no pude procesar tu mensaje y no hice ningún cambio. ¿Me lo repetís en un minuto? Si preferís, te paso con una persona del equipo.',
 };
+
+/** A busy provider must not leave doubt about what was waiting. */
+const BUSY_PENDING: ModelTurn = {
+  kind: 'reply',
+  text: 'Ahora mismo no pude procesar tu mensaje y no hice ningún cambio. Lo que te pedí confirmar sigue pendiente, todavía sin hacerse: si querés confirmarlo, respondeme sí y te lo vuelvo a mostrar.',
+};
+
+/** Proposes showing what is pending again, under a fresh confirmation. */
+function reask(input: ModelInput, notice: ReaskNotice): ModelTurn | null {
+  const { change, hold } = input.booking;
+  const action: CustomerAction | null = change?.pending
+    ? change.pending.action
+    : hold?.payment === 'NOT_REQUIRED'
+      ? { kind: 'CONFIRM_HOLD', bookingId: hold.bookingId }
+      : null;
+  return action
+    ? {
+        kind: 'proposal',
+        proposal: { name: 'prepareCustomerAction', arguments: { action } },
+        notice,
+      }
+    : null;
+}
 
 export class DialogueModel implements ModelPort {
   private readonly steps: Step[] = [];
@@ -190,7 +217,7 @@ export class DialogueModel implements ModelPort {
       )
         throw new ModelTransientFailure(error.code, {
           ...error.options,
-          fallback: BUSY,
+          fallback: reask(input, 'confirm_again') ? BUSY_PENDING : BUSY,
         });
       throw error;
     }
@@ -232,6 +259,22 @@ export class DialogueModel implements ModelPort {
   /** A turn that needs no model: the state and the reply settle it. */
   private decided(input: ModelInput): ModelTurn | undefined {
     const { booking, history, business } = input;
+    // Nothing to read: no model call, no quota, and nothing pending is lost.
+    const unanswered = history.slice(
+      history.findLastIndex(({ author }) => author !== 'CUSTOMER') + 1,
+    );
+    if (
+      input.toolCalls === 0 &&
+      unanswered.length > 0 &&
+      unanswered.every(({ text }) => !text?.trim())
+    )
+      return (
+        reask(input, 'unreadable') ?? {
+          kind: 'reply',
+          text: UNREADABLE,
+          ...(booking.choice ? { choice: booking.choice } : {}),
+        }
+      );
     if (!business || booking.unresolved) return undefined;
     if (input.toolCalls === 1)
       return this.afterListing(input) ?? this.afterClarified(input);
@@ -251,10 +294,18 @@ export class DialogueModel implements ModelPort {
         ? 'confirmHoldWithoutDeposit'
         : null;
     if (command) {
-      // Only as an answer to our own question.
-      if (!lastAssistantText(history).includes(CONFIRMATION_PROMPT))
-        return undefined;
       const consent = classifyExplicitConsent(text, command);
+      const asked = lastAssistantText(history);
+      // A yes or no counts only as an answer to our own question. Elsewhere it
+      // asks again: it never reaches the model and never runs anything.
+      if (!asked.includes(CONFIRMATION_PROMPT)) {
+        if (consent === 'unclear') return undefined;
+        const chosen = this.resolveChoice(input, text);
+        if (chosen) return chosen;
+        return consent === 'affirmative' && OFFERS_PERSON.test(asked)
+          ? { kind: 'handoff', cause: 'human_requested' }
+          : reask(input, 'confirm_again')!;
+      }
       if (consent === 'affirmative')
         return this.recorded('confirmar', this.confirm(input));
       if (consent === 'negative')
@@ -323,7 +374,7 @@ export class DialogueModel implements ModelPort {
       return namesDestination(text)
         ? {
             kind: 'reply',
-            text: askWhich(kind, listed, timezone),
+            text: askWhich(kind, listed, timezone, WHICH_ONE),
             changing: state,
           }
         : undefined;
@@ -817,9 +868,7 @@ export class DialogueModel implements ModelPort {
     const text = currentCustomerText(history);
     return (
       asksForPerson(text) ||
-      (/te paso con (?:una persona|alguien)/i.test(
-        lastAssistantText(history),
-      ) &&
+      (OFFERS_PERSON.test(lastAssistantText(history)) &&
         classifyExplicitConsent(text) === 'affirmative')
     );
   }
@@ -956,7 +1005,7 @@ export class DialogueModel implements ModelPort {
       this.selection = { kind, listed, origin: null };
       return {
         kind: 'reply',
-        text: askWhich(kind, listed, input.business!.timezone),
+        text: askWhich(kind, listed, input.business!.timezone, WHICH_ONE),
       };
     }
     this.selection = { kind, listed, origin: bookingId };

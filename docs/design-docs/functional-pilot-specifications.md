@@ -33,7 +33,7 @@ Usar controladores y schemas de MSG-04/07; cambiar solo el camino productivo de 
 
 ## SPEC-03 — Runtime WAHA/GOWS · Etapa 1
 
-Reusar el [adaptador y calificación MSG-03](../references/waha-gows-qualification-report.md), Compose privado, validación de webhook, pg-boss e idempotencia. Configurar el digest aprobado, sin conexión pública de control; respuestas por la conexión original, con scope y sin fallback automático (ADR-0002/0003). El historial de calificación no reemplaza la evidencia de la configuración final.
+Reusar el [adaptador y calificación MSG-03](../references/waha-gows-qualification-report.md), Compose privado, validación de webhook, pg-boss e idempotencia. Configurar el digest aprobado, sin conexión pública de control; respuestas por la conexión original, con scope y sin fallback automático (ADR-0002/0003). Audios y notas de voz quedan fuera del MVP, sin transcripción (decisión de producto, 2026-12-14): a un mensaje sin texto legible se responde con un pedido fijo de escribirlo, sin modelo y sin alterar lo pendiente. El historial de calificación no reemplaza la evidencia de la configuración final.
 
 **Aceptación:** validar firma y atribución de ingreso y reentrega; confirmar una sola admisión/respuesta aplicable, enlaces y recursos correctos, pausa/desconexión y recuperación sin reenvío ante incertidumbre. D17 fija Onflowlabs como conexión WAHA/GOWS y el WhatsApp personal de Nahuel como emisor de prueba. Antes de vincular o cambiar de entorno, coordinar una ventana manual, verificar que el otro entorno no consume mensajes de esa cuenta y registrar el traspaso; no reutilizar simultáneamente sesiones o callbacks. Distinguir respuesta manual desde CRM del mensaje nativo y no generar tráfico como parte de los seeds.
 
