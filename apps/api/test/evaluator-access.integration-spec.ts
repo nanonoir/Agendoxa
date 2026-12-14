@@ -1,7 +1,9 @@
 // Functional pilot SPEC-01 (D15): an evaluator holding a custom role with
-// every delegable permission still cannot raise its privileges, alter the
-// Admin, or pause/retire/relink the WhatsApp connection or switch the agent,
-// over the real HTTP API and PostgreSQL. A second tenant stays invisible.
+// every delegable permission can read connections and switch the business's
+// AI (approved 2026-12-14), but still cannot raise its privileges, alter the
+// Admin, or create/pause/retire/relink a WhatsApp connection or change its
+// per-connection controls, over the real HTTP API and PostgreSQL. A second
+// tenant stays invisible.
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -162,7 +164,7 @@ describe('evaluator access boundaries (functional pilot SPEC-01)', () => {
     vi.unstubAllEnvs();
   });
 
-  it('keeps connection lifecycle and agent switches Admin-only', async () => {
+  it('keeps the connection lifecycle Admin-only', async () => {
     const [manage] = await q<{ is_delegable: boolean }>(
       "SELECT is_delegable FROM permissions WHERE key = 'messaging.connections.manage'",
     );
@@ -195,11 +197,33 @@ describe('evaluator access boundaries (functional pilot SPEC-01)', () => {
       `/${tenantA}/channel-connections/${missing}/controls`,
       { aiEnabled: false },
     ).expect(403);
-    await send(evaluator, 'put', `/${tenantA}/settings/ai`, {
-      enabled: true,
-    }).expect(403);
+
     // Reading is delegable.
     await send(evaluator, 'get', `/${tenantA}/channel-connections`).expect(200);
+  });
+
+  it('switches the business AI off and on', async () => {
+    for (const enabled of [false, true]) {
+      const response = await send(evaluator, 'put', `/${tenantA}/settings/ai`, {
+        enabled,
+      }).expect(200);
+      expect((response.body as { enabled: boolean }).enabled).toBe(enabled);
+      const [tenant] = await q<{ ai_enabled: boolean }>(
+        'SELECT ai_enabled FROM tenants WHERE id = $1',
+        [tenantA],
+      );
+      expect(tenant?.ai_enabled).toBe(enabled);
+    }
+    // Messaging's audit writer is still the Noop in the default wiring: its
+    // persistence is SPEC-07 work, so no audit row is asserted here.
+    // Another business's AI stays out of reach.
+    expect(
+      (
+        await send(evaluator, 'put', `/${tenantB}/settings/ai`, {
+          enabled: false,
+        })
+      ).status,
+    ).toBeGreaterThanOrEqual(403);
   });
 
   it('cannot raise its privileges or alter the Admin', async () => {
