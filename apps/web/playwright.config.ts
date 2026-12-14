@@ -1,8 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { adminState } from "./e2e/support";
 
-// Browser tests of the CRM agenda (OPE-01) and bookings (OPE-02) against the
-// local mock API.
+// Browser tests of the public landing and the CRM against the local mock API.
 // Playwright starts and stops both servers; a test never needs one open.
 //
 // The web only enables its mocks when API_BASE_URL is exactly
@@ -26,6 +25,7 @@ const desktop = {
   storageState: adminState,
 };
 const lifecycleSpec = /booking-lifecycle\.spec\.ts/;
+const landingSpec = /landing-theme\.spec\.ts/;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -43,15 +43,20 @@ export default defineConfig({
   projects: [
     { name: "setup", testMatch: /auth\.setup\.ts/ },
     {
+      name: "landing",
+      testMatch: landingSpec,
+      use: { ...devices["Desktop Chrome"], viewport: desktop.viewport },
+    },
+    {
       name: "mobile",
       dependencies: ["setup"],
-      testIgnore: lifecycleSpec,
+      testIgnore: [lifecycleSpec, landingSpec],
       use: mobile,
     },
     {
       name: "desktop",
       dependencies: ["setup"],
-      testIgnore: lifecycleSpec,
+      testIgnore: [lifecycleSpec, landingSpec],
       use: desktop,
     },
     // RES-04 cancels and records outcomes on the shared booking mock, which
