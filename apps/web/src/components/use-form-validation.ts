@@ -65,7 +65,9 @@ export function controlMessage(control: Control): string | null {
 export function focusField(form: HTMLFormElement, key: string) {
   const escapedKey = CSS.escape(key);
   const byId = form.querySelector<HTMLElement>(`#${escapedKey}`);
-  const named = Array.from(form.querySelectorAll(`[name="${escapedKey}"]`)).find(
+  const named = Array.from(
+    form.querySelectorAll(`[name="${escapedKey}"]`),
+  ).find(
     (element): element is HTMLElement =>
       element instanceof HTMLElement &&
       !(element instanceof HTMLInputElement && element.type === "hidden"),
