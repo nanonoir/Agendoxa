@@ -1,60 +1,103 @@
-# Agendoxa
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/agendoxa-logo-dark.svg">
+    <img src="apps/web/public/brand/agendoxa-logo-light.svg" width="340" alt="Agendoxa">
+  </picture>
+</h1>
 
-**Reservas inteligentes. Gestión más simple.** Agendoxa es una propuesta de plataforma multi-tenant para reservas y atención al cliente, desarrollada en equipo en el contexto del bootcamp Devlights.
+<p align="center"><strong>Tu cliente pide un turno por WhatsApp. Tu equipo lo ve en la agenda.</strong></p>
+<p align="center">
+  <a href="https://agendoxa.onflowlabs.com/#acceso-doxa">Probar con Doxa</a> ·
+  <a href="https://agendoxa.onflowlabs.com/login">Entrar al CRM</a> ·
+  <a href="#arranque-local">Correr en local</a> ·
+  <a href="#arquitectura">Ver arquitectura</a>
+</p>
 
-> **Estado actual:** página web inicial, API de salud, contratos compartidos, primer incremento de persistencia PostgreSQL/Drizzle con 17 entidades, migraciones y pruebas, y un módulo de referencia de punta a punta: la consulta pública de servicios activos de un negocio. Todavía no implementa casos de uso de reservas, CRM, autenticación ni integraciones de WhatsApp, IA o pagos.
+<img align="right" src="apps/web/public/doxa-agent/doxa-hero.webp" width="175" alt="Doxa, asistente de Agendoxa">
 
 ## Propuesta y alcance
 
-La propuesta apunta a negocios de servicios, como barberías y clubes deportivos: sus clientes gestionarían reservas por WhatsApp y el personal operaría desde un CRM mobile-first. Una landing informativa dirigiría a WhatsApp, sin permitir reservas web. Ambos canales operativos usarían un único núcleo de reservas; las transferencias requerirían verificación humana.
+Cuando estás atendiendo, cada «¿tenés lugar mañana?» te obliga a cortar, revisar la agenda y volver al chat. Para cuando respondés, el horario puede estar ocupado.
 
-El alcance y las decisiones están en revisión. La reconciliación del 4 de noviembre de 2026 incorpora acuerdos con el responsable de producto, no aprobación formal de todo el equipo. Consultá las [especificaciones de producto](docs/product-specs/index.md) para las reglas canónicas UC-03, actores, flujos y pendientes, sin asumir funcionalidad disponible.
+Creamos **Agendoxa** en el bootcamp de **Devlights** para negocios que trabajan por turno, desde una barbería hasta un club. **Doxa**, nuestra asistente de IA, conversa por WhatsApp y consulta horarios. En el **CRM**, el equipo organiza turnos, profesionales y clientes desde el celu o la compu.
+
+<br clear="right">
 
 ## Demo en línea
 
-Una primera versión funciona en **https://agendoxa.onflowlabs.com**. Es el negocio de demostración OnflowLabs, desplegado desde `main` según el [runbook de despliegue](docs/references/deployment-runbook.md).
+**Para evaluadores de Devlights** · Probá las dos caras de un mismo turno en **Onflowlabs**, el negocio de demostración en producción. Usá un alias de prueba: la cuenta es compartida.
 
 | Acceso para evaluación | |
 |---|---|
+| Presentación y WhatsApp | [Abrir Agendoxa](https://agendoxa.onflowlabs.com/) → **Probar en WhatsApp** |
+| Servicios y horarios | [Perfil público de Onflowlabs](https://agendoxa.onflowlabs.com/businesses/onflowlabs) |
 | Ingreso al CRM | https://agendoxa.onflowlabs.com/login |
 | Email | `evaluador@devlights.com` |
 | Contraseña | `Devlights123!` |
 
-La cuenta tiene el rol **Evaluador**: acceso amplio al CRM sin las acciones reservadas al Admin (por ejemplo, eliminar el negocio o administrar roles). Los datos de demostración de Onflowlabs se cargan con [este procedimiento](docs/references/demo-tenant.md). El CRM conectado a la API real ofrece por ahora el ingreso, el perfil del negocio y el acceso del equipo. Las demás pantallas todavía dependen de datos de prueba (TD-08 en el [registro de deuda](docs/exec-plans/tech-debt-tracker.md)). El agente conversacional está deshabilitado.
+> [!IMPORTANT]
+> La bandeja de la demo es compartida. Si escribís por WhatsApp, otros evaluadores podrían ver tu número y tus mensajes. Usá un número de prueba o recorré el CRM con las reservas de ejemplo.
+
+### De la consulta al turno
+
+| | Qué probar | Qué mirar |
+|---|---|---|
+| <img src="apps/web/public/doxa-agent/avatar/doxa-waving.webp" width="64" alt="Doxa saluda"> | **1 · Consultá.** Desde [la sección de Doxa](https://agendoxa.onflowlabs.com/#acceso-doxa), tocá **Probar en WhatsApp** y preguntá «¿Qué servicios ofrecen?». | Elegí un servicio de la respuesta y comparalo con el perfil público. |
+| <img src="apps/web/public/doxa-agent/avatar/doxa-searching.webp" width="64" alt="Doxa busca horarios"> | **2 · Elegí.** Pedile un turno para el próximo día hábil a la tarde. Si no hay lugar, pedile otra fecha. | Antes de confirmar, revisá servicio, día, hora y profesional. Si solo querés consultar, frená acá. |
+| <img src="apps/web/public/doxa-agent/avatar/doxa-booking-confirmed.webp" width="64" alt="Doxa confirma un turno"> | **3 · Verificá.** Si confirmaste y recibiste la confirmación de Doxa, entrá al [CRM](https://agendoxa.onflowlabs.com/login) y abrí **Agenda** en esa fecha. | Buscá tu horario y abrí el detalle. Compará los datos con la confirmación. Al terminar, cancelá solo tu turno de prueba para liberar el horario. |
+
+También podés empezar por el CRM: recorré **Agenda**, filtrá por profesional y abrí una reserva de ejemplo. El rol **Evaluador** permite explorar la operación y deja la administración de roles y conexiones en manos del Admin.
+
+<details>
+<summary>Datos de la demo y vigencia del acceso</summary>
+
+El equipo prepara Onflowlabs con el [procedimiento de carga](docs/references/demo-tenant.md). Consultá el [runbook de despliegue](docs/references/deployment-runbook.md) y el [registro de deuda](docs/exec-plans/tech-debt-tracker.md) para el contexto operativo.
 
 > **Credencial pública y temporal.** Este repositorio es público: antes de abrir el negocio a clientes reales o vincular un número real de WhatsApp para ellos, la contraseña se rota o la cuenta se deshabilita desde la consola de operador (decisión D-B de la evaluación MVP, 2026-12-14). Las contraseñas del dueño y del staff no se publican.
+
+</details>
+
+### Del chat automático a la atención personal
+
+<img align="right" src="apps/web/public/doxa-agent/avatar/doxa-support.webp" width="80" alt="Doxa en modo asistencia">
+
+En la bandeja del CRM, abrí **solo tu conversación de prueba**. Elegí **Tomar control** para atenderla personalmente y después **Devolver a Doxa**. Mandá un mensaje nuevo desde WhatsApp para ver cómo retoma la charla.
+
+<br clear="right">
 
 ## Arquitectura
 
 La web y la API consumen `@agendoxa/shared`. NestJS también consume `@agendoxa/database`, con un pool administrado por su ciclo de vida. La web consulta la API por HTTP para listar los servicios activos de un negocio. Ver [arquitectura actual](ARCHITECTURE.md), [alcance de persistencia](docs/design-docs/rep-02-core-persistence.md) y la [guía del módulo de referencia](docs/references/backend-module-reference.md), que explica cómo construir módulos del backend.
 
-**Dirección objetivo propuesta, no implementada:**
+**Cómo se conectan los canales en el piloto**
 
 ```mermaid
 flowchart LR
-    Cliente --> WhatsApp
-    Landing[Landing informativa] --> WhatsApp
-    WhatsApp --> Mensajeria[Mensajería e IA]
-    Personal --> CRM
-    Mensajeria --> Core[Núcleo de reservas en NestJS]
+    Cliente --> Perfil[Perfil público] --> WhatsApp
+    WhatsApp <--> WAHA <--> Doxa[Doxa · LangGraph]
+    Personal[Equipo] --> CRM[CRM · Next.js]
+    Doxa --> Core[Reservas · NestJS]
     CRM --> Core
     Core --> DB[(PostgreSQL)]
 ```
 
-El diseño y sus límites están en la [propuesta de arquitectura](docs/design-docs/target-architecture.md); el diagrama no representa servicios existentes.
+La página pública orienta al cliente a WhatsApp. Doxa y el CRM consultan el mismo núcleo de reservas: las reglas de disponibilidad se resuelven en el backend, por negocio. El diagrama resume el [piloto funcional](docs/design-docs/functional-pilot-specifications.md). Para distinguir las reglas de UC-03 y los acuerdos de producto del alcance del piloto, consultá las [especificaciones de producto](docs/product-specs/index.md) y la [propuesta de arquitectura](docs/design-docs/target-architecture.md).
 
 ## Stack
 
-| Actual | Previsto en la propuesta, no implementado |
+| Capa | Tecnologías |
 |---|---|
-| Node.js 24, pnpm workspaces, Turborepo, TypeScript | Trabajos con pg-boss |
-| Next.js, React y Tailwind CSS | WAHA en red privada y LangGraph para WhatsApp e IA, sin servicio local de WhatsApp |
-| NestJS, Zod, Vitest y Supertest; PostgreSQL 18, Drizzle y Compose local | Despliegue continuo (CD) |
-| Prettier, ESLint (web), oxlint y workflow de CI en GitHub Actions para PRs a `staging` y `main` | |
+| Monorepo | Node.js 24, pnpm workspaces, Turborepo y TypeScript |
+| Web | Next.js, React y Tailwind CSS |
+| API y datos | NestJS, Zod, PostgreSQL 18, Drizzle, pg-boss y Docker Compose |
+| Conversación | WAHA en red privada y LangGraph |
+| Calidad | Vitest, Supertest, Playwright, Prettier, ESLint (web), oxlint y GitHub Actions para PRs a `staging` y `main` |
 
-> **Proveedor de WhatsApp:** **WAHA**, en red privada y sin fallback ([roadmap, G-2](docs/references/roadmap.md#22-ajustes-aprobados-tras-la-auditoría-grill-me-del-6-de-diciembre-de-2026)). [ADR-0002](docs/design-docs/decisions/ADR-0002-whatsapp-provider-strategy.md) y [ADR-0003](docs/design-docs/decisions/ADR-0003-whatsapp-connections-and-handoff.md) están `Accepted`. El acuerdo no certifica WAHA ni entrega el adaptador. Evolution API/Baileys no es el proveedor objetivo.
+**WhatsApp:** WAHA opera en red privada, sin proveedor alternativo automático. Decisiones: [roadmap, G-2](docs/references/roadmap.md#22-ajustes-aprobados-tras-la-auditoría-grill-me-del-6-de-diciembre-de-2026), [ADR-0002](docs/design-docs/decisions/ADR-0002-whatsapp-provider-strategy.md) y [ADR-0003](docs/design-docs/decisions/ADR-0003-whatsapp-connections-and-handoff.md).
 
 ## Arranque local
+
+Para ver el catálogo con datos persistidos, seguí estos pasos. Si querés entrar al CRM con cuentas ficticias y sin Docker, saltá a [Web sin API ni PostgreSQL](#web-sin-api-ni-postgresql) después de instalar las dependencias.
 
 **Requisitos:** Git, Node.js 24 (ver [`.nvmrc`](.nvmrc)), pnpm 12.16.1 (`npm i -g pnpm@12.16.1`) y Docker con Compose.
 
@@ -62,14 +105,31 @@ El diseño y sus límites están en la [propuesta de arquitectura](docs/design-d
 git clone --branch develop https://github.com/nanonoir/Agendoxa.git
 cd Agendoxa
 pnpm install --frozen-lockfile
+```
+
+Con Docker iniciado, ejecutá desde la raíz del clon nuevo:
+
+```bash
 cp .env.example .env
+```
+
+En PowerShell también podés usar `Copy-Item .env.example .env`. Para arrancar sin claves de IA, abrí `.env` y **reemplazá** las líneas activas de `AGENT_PROVIDER` y `AGENT_MODEL` del bloque `AI PROVIDERS` por estas dos. Dejá `NODE_ENV=development` para cargar los datos de ejemplo.
+
+```dotenv
+AGENT_PROVIDER=fake
+AGENT_MODEL=scripted-v1
+```
+
+Ahora levantá PostgreSQL, aplicá las migraciones y cargá los dos negocios de prueba:
+
+```bash
 pnpm db:up
 pnpm db:migrate
 pnpm db:seed
 pnpm dev
 ```
 
-En PowerShell, se puede usar `Copy-Item .env.example .env` en lugar de `cp`. Turbo compila las dependencias compartidas antes de iniciar las aplicaciones.
+Turbo compila las dependencias compartidas antes de iniciar las aplicaciones. Dejá esa terminal abierta.
 
 | Aplicación | Dirección |
 |---|---|
@@ -77,6 +137,11 @@ En PowerShell, se puede usar `Copy-Item .env.example .env` en lugar de `cp`. Tur
 | API | http://localhost:3001; `GET /health` devuelve `{"status":"ok"}`, `GET /api/v1/public/businesses/{slug}`, el perfil público, y `…/{slug}/services`, los servicios activos |
 
 La API carga el `.env` de la raíz si existe, requiere DATABASE_URL y usa PORT o el puerto 3001. La web usa `apps/web/.env.local`; `API_BASE_URL` (solo del servidor) apunta a la API y vale `http://localhost:3001` por defecto. PostgreSQL se publica en loopback, puerto 5432 por defecto; cambiá POSTGRES_PORT y DATABASE_URL juntos si está ocupado. Las credenciales del ejemplo son solo para desarrollo local. El seed no crea contraseñas ni un login funcional. No subas credenciales reales al repositorio.
+
+**Comprobación rápida:** abrí [salud de la API](http://localhost:3001/health) y después [los servicios de la barbería](http://localhost:3001/api/v1/public/businesses/demo-barber/services). La primera respuesta confirma que la API está levantada; la segunda comprueba la lectura de datos. Para probar Doxa por WhatsApp, usá la [demo en línea](#demo-en-línea).
+
+<details>
+<summary><strong>Guía técnica · Web sin base de datos, cuentas locales y escenarios de prueba</strong></summary>
 
 ### Web sin API ni PostgreSQL
 
@@ -159,7 +224,7 @@ Con la API real y una sesión del CRM, la agenda está disponible para miembros 
 - El mock sirve `GET /agenda` y `GET /me` para `2d4c6e8a-1b3d-4f5a-9c7e-0a2b4c6d8e01`, con el fixture compartido [`agenda.json`](packages/shared/fixtures/agenda.json) movido al día de hoy en la zona del negocio: tres profesionales, turnos en todos los estados que muestra la agenda, un bloqueo y una apertura. Mañana no tiene turnos.
 - `/me` concede solo `schedule.view`, sin permisos de acciones. `resourceId` filtra profesionales. Un rango de más de 14 días responde `400 range_too_large`, el tenant `00000000-0000-4000-8000-000000000097` responde `403` y cualquier otro, `404`.
 
-La pantalla llega en un PR posterior de OPE-01. El contrato es una propuesta para [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92), y la integración con el backend depende de ese issue.
+Referencia del contrato de agenda: [RES-03 #92](https://github.com/nanonoir/Agendoxa/issues/92).
 
 ##### Pruebas de navegador de la agenda (Playwright)
 
@@ -229,6 +294,8 @@ Con el mock levantado, agregá `CFG_06_MOCK_WHATSAPP=1` a `apps/web/.env.local` 
 
 Los cambios se guardan en memoria hasta reiniciar el mock. El contrato HTTP de la demo es provisional. La vinculación y los estados reales de WAHA quedan para [MSG-04 #113](https://github.com/nanonoir/Agendoxa/issues/113) y el control real de IA para [MSG-07 #116](https://github.com/nanonoir/Agendoxa/issues/116).
 
+</details>
+
 ### Comandos
 
 Desde la raíz del repositorio:
@@ -248,6 +315,9 @@ Desde la raíz del repositorio:
 | `pnpm test:integration` | Ejecuta las pruebas de PostgreSQL de database y de la API (conexión NestJS y servicios públicos) |
 
 Para validaciones específicas y preparación al ejecutar comandos con `--filter`, consultá [AGENTS.md](AGENTS.md).
+
+<details>
+<summary>Validación histórica de los carriles del CRM</summary>
 
 ### Verificar que los carriles del CRM trabajan por separado (FEF-05)
 
@@ -271,6 +341,8 @@ Partí de una copia de trabajo limpia de `develop` con Node 24: ya incluye [las 
 | Sonda retirada | igual que sin sondas | igual que sin sondas | limpio |
 
 En todos los pasos, las dos páginas conservaron la navegación del layout compartido, que no se modificó. «Corte de prueba» solo puede venir del mock, porque la web no tenía otra fuente. Al terminar se detuvieron la web y el mock, y se eliminó el worktree con sus archivos generados.
+
+</details>
 
 ### Verificación completa
 
@@ -297,12 +369,12 @@ En los PRs hacia `staging` y `main`, el workflow ejecuta los jobs `quality` y `d
 
 ```text
 apps/
-  web/               # Aplicación Next.js inicial y vista pública de servicios
-  api/               # API NestJS: GET /health, módulos catalog y tenants, plataforma HTTP
+  web/               # Next.js: landing, perfiles públicos y CRM
+  api/               # NestJS: identidad, catálogo, reservas y mensajería
 packages/
   shared/            # Contratos HTTP compartidos (Zod)
   database/          # Esquema, cliente, migraciones y pruebas de persistencia
-infra/               # Compose local de PostgreSQL y servicio de integración
+infra/               # Compose local, integración y despliegue en producción
 docs/
   product-specs/     # Alcance, UC-01/02/03 y sus estados
   design-docs/       # Propuestas técnicas
@@ -310,6 +382,9 @@ docs/
   references/        # Material de apoyo
   generated/         # Reservado para contexto generado
 ```
+
+<details>
+<summary>Organización del equipo y dependencias del primer incremento</summary>
 
 ## Arranque del desarrollo funcional
 
@@ -327,6 +402,8 @@ El [roadmap del incremento funcional 01](docs/references/roadmap.md) ordena el t
 - **Avisar no es pedir permiso:** seguí con lo que no está bloqueado y aplicá [Coordinación y conflictos](CONTRIBUTING.md#coordinación-y-conflictos).
 - La validación de los cuatro carriles ([INT-04 #55](https://github.com/nanonoir/Agendoxa/issues/55)) quedó integrada en `develop` con el [PR #72](https://github.com/nanonoir/Agendoxa/pull/72); la matriz y la evidencia están en el [plan completado](docs/exec-plans/completed/int-04-four-lane-validation.md).
 
+</details>
+
 ## Documentación y colaboración
 
 - [Contribuir al proyecto](CONTRIBUTING.md): Issues, Projects, ramas, Pull Requests y Definition of Done.
@@ -336,3 +413,13 @@ El [roadmap del incremento funcional 01](docs/references/roadmap.md) ordena el t
 - [Arquitectura actual](ARCHITECTURE.md): implementación y dependencias observables.
 - [Guía de agentes](AGENTS.md) y [convenciones de planes](docs/PLANS.md): orientación para cambios y validación.
 - [Plantilla de casos de uso](docs/references/use-case-template.md): material de apoyo.
+
+---
+
+<p align="center">
+  <img src="apps/web/public/brand/agendoxa-icon-color.svg" width="50" alt="Agendoxa">
+</p>
+
+**¿Cuánto tiempo pierde tu equipo pasando turnos del chat a la agenda?** Ese es el paso que resolvemos con este MVP. El cliente sigue usando WhatsApp y quien está atendiendo puede terminar su trabajo sin dejar una consulta esperando.
+
+<p align="center"><a href="https://agendoxa.onflowlabs.com/#acceso-doxa"><strong>Probá Doxa</strong></a> · <a href="https://agendoxa.onflowlabs.com/login"><strong>Abrí la agenda en el CRM</strong></a></p>
