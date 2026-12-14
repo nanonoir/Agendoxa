@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import {
   availabilityCalendars,
   availabilityRules,
+  bookingEvents,
+  bookingPolicies,
   bookingOperationResults,
   bookings,
   channelConnections,
@@ -26,6 +28,7 @@ import {
   slotClaims,
   tenants,
 } from '@agendoxa/database';
+import { MemorySaver } from '@langchain/langgraph';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { and, eq } from 'drizzle-orm';
@@ -33,7 +36,16 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
+import {
+  GraphConversationRuntime,
+  type ArtifactProducer,
+} from '../src/modules/agent/runtime/conversation-graph.js';
+import {
+  ScriptedModel,
+  type ModelScript,
+} from '../src/modules/agent/runtime/scripted-model.js';
 import type {
+  AcquiredHold,
   CustomerAction,
   CustomerToolExecutor,
   PrepareCustomerActionOutput,
@@ -49,6 +61,9 @@ import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persiste
 import type { TenantContext } from '../src/platform/context/tenant-context.js';
 import { DrizzleTransactionRunner } from '../src/platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../src/platform/transactions/transaction-runner.js';
+import { migrateJobsSchema } from '../src/platform/jobs/pg-boss-bootstrap.js';
+import { createBookingEvidence } from '../src/workflows/messaging/booking-evidence.js';
+import { writeCustomerReply } from '../src/workflows/messaging/customer-reply.js';
 import { CUSTOMER_TOOL_EXECUTOR } from '../src/workflows/messaging/messaging-agent-workflow.module.js';
 import { OperationNoticeConnector } from '../src/workflows/notifications/operation-notice-connector.js';
 
@@ -131,7 +146,9 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
       { record: () => Promise.resolve() },
     );
     vi.stubEnv('AGENT_BOOKING_CHANGES_ENABLED', 'true');
-    vi.stubEnv('JOBS_ENABLED', 'false');
+    await migrateJobsSchema(databaseUrl(), 'pgboss');
+    vi.stubEnv('DATABASE_URL', databaseUrl());
+    vi.stubEnv('JOBS_ENABLED', 'true');
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(DATABASE_CONNECTION)
       .useValue(database)
@@ -360,11 +377,14 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
   async function deliver(
     ids: Seed,
     asking: Turn,
-    asked: PrepareCustomerActionOutput,
+    asked: PrepareCustomerActionOutput | AcquiredHold,
   ) {
-    const text = [asked.summary, asked.lateConsequence?.notice, '¿Confirmás?']
-      .filter(Boolean)
-      .join(' ');
+    const { text } = writeCustomerReply(
+      'booking' in asked
+        ? { kind: 'ok', tool: 'createHold', value: asked }
+        : { kind: 'ok', tool: 'prepareCustomerAction', value: asked },
+    );
+    expect(text).toContain('¿Lo confirmás? Respondeme sí o no.');
     const { tenantId, conversationId, connectionId } = ids;
     const artifact = await run(tenantId, (scope) =>
       artifacts.insertIfAbsent(scope, {
@@ -498,6 +518,271 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
       },
     }) as const;
 
+  function dialogue(ids: Seed, executor: CustomerToolExecutor = tools) {
+    const checkpointer = new MemorySaver();
+    return async (body: string, script: ModelScript, quoted?: string) => {
+      const asking = await turn(ids, body, quoted);
+      const prepareDraft = vi.fn<ArtifactProducer['prepareDraft']>(
+        (_, outcome) => ({
+          id: randomUUID(),
+          offeredSlots: writeCustomerReply(outcome).offeredSlots,
+        }),
+      );
+      const prepareSummary = vi.fn<ArtifactProducer['prepareSummary']>(() =>
+        randomUUID(),
+      );
+      const runtime = new GraphConversationRuntime({
+        checkpointer,
+        profile: { provider: 'fake', model: 'scripted-v1', profile: 'tools' },
+        tools: executor,
+        bookingEvidence: createBookingEvidence(transactions, confirmations),
+        model: new ScriptedModel(script),
+        artifacts: { prepareDraft, prepareSummary },
+      });
+      const outcome = await runtime.execute({
+        version: 1,
+        batchId: asking.batchId,
+        context: asking.customer,
+        messageIds: asking.customer.sourceMessageIds,
+        deadlineAt: new Date(Date.now() + 30_000).toISOString(),
+      });
+      return {
+        asking,
+        outcome,
+        draft: prepareDraft.mock.lastCall?.[1],
+        cause: prepareSummary.mock.lastCall?.[1],
+      };
+    };
+  }
+
+  const listOwn = {
+    kind: 'proposal',
+    proposal: { name: 'listOwnBookings', arguments: {} },
+  } as const;
+  const proposeChange = (action: CustomerAction) =>
+    ({
+      kind: 'proposal',
+      proposal: { name: 'prepareCustomerAction', arguments: { action } },
+    }) as const;
+
+  async function askMove(
+    ids: Seed,
+    say: ReturnType<typeof dialogue>,
+    action: Extract<CustomerAction, { kind: 'RESCHEDULE' }>,
+  ) {
+    const change = await say('Quiero mover mi turno', proposeChange(action));
+    expect(change.outcome.kind).toBe('reply_prepared');
+    if (
+      change.draft?.kind !== 'ok' ||
+      change.draft.tool !== 'prepareCustomerAction'
+    )
+      throw new Error('No confirmation requested');
+    const asked = change.draft.value;
+    const quoted = await deliver(ids, change.asking, asked);
+    const confirm = () =>
+      say(
+        YES,
+        {
+          kind: 'proposal',
+          proposal: {
+            name: 'rescheduleOwnBooking',
+            arguments: {
+              bookingId: action.bookingId,
+              slot: action.slot,
+              confirmationId: asked.confirmationId,
+            },
+          },
+        },
+        quoted,
+      );
+    return { asked, confirm };
+  }
+
+  async function confirmNewBooking(ids: Seed, startAt: Date) {
+    await database.db.insert(bookingPolicies).values({
+      tenantId: ids.tenantId,
+      scope: 'TENANT',
+      notice: 120,
+      bookingLead: 30,
+      depositMode: 'DISABLED',
+    });
+    const selection = await turn(ids, 'Quiero ese horario');
+    const held = await tools.execute(
+      'createHold',
+      {
+        slot: {
+          serviceId: ids.serviceId,
+          resource: { mode: 'SPECIFIC', resourceId: ids.resourceId },
+          startAt: startAt.toISOString(),
+        },
+      },
+      selection,
+    );
+    if (held.kind !== 'ok') throw new Error(JSON.stringify(held.error));
+    const {
+      booking: { id: bookingId },
+      confirmationId,
+    } = held.value;
+    const quote = await deliver(ids, selection, held.value);
+    expect((await snapshot(bookingId)).booking.status).toBe('HOLD');
+    expect(await noticesOf(ids)).toEqual([]);
+    const confirmation = await turn(ids, YES, quote);
+    await expect(
+      tools.execute(
+        'confirmHoldWithoutDeposit',
+        { bookingId, confirmationId },
+        confirmation,
+      ),
+    ).resolves.toMatchObject({
+      kind: 'ok',
+      value: { bookingId, status: 'CONFIRMED' },
+    });
+    expect(await noticesOf(ids)).toEqual([{ bookingId, operation: 'CREATE' }]);
+    return bookingId;
+  }
+
+  it.each(['CANCEL', 'RESCHEDULE'] as const)(
+    'requires a separate reply to %s a booking acquired and confirmed by WhatsApp',
+    async (kind) => {
+      const ids = await seed();
+      const startAt = slotAt(3);
+      const bookingId = await confirmNewBooking(ids, startAt);
+      const destination = slotAt(4);
+      const before = await snapshot(bookingId);
+      const action =
+        kind === 'RESCHEDULE'
+          ? move(ids, bookingId, destination)
+          : { kind, bookingId };
+      const { asking, result } = await prepare(ids, action);
+      if (result.kind !== 'ok') throw new Error(JSON.stringify(result.error));
+      expect(result.value.summary).toContain(
+        kind === 'CANCEL' ? 'Voy a cancelar' : 'Voy a mover',
+      );
+      const quoted = await deliver(ids, asking, result.value);
+      const input = { bookingId, confirmationId: result.value.confirmationId };
+      const execute = (reply: Turn) =>
+        action.kind === 'CANCEL'
+          ? tools.execute('cancelOwnBooking', input, reply)
+          : tools.execute(
+              'rescheduleOwnBooking',
+              { ...input, slot: action.slot },
+              reply,
+            );
+      await expect(execute(asking)).resolves.toMatchObject({ kind: 'refused' });
+      expect(await snapshot(bookingId)).toEqual(before);
+      expect(await noticesOf(ids)).toEqual([
+        { bookingId, operation: 'CREATE' },
+      ]);
+      await expect(
+        execute(await turn(ids, YES, quoted)),
+      ).resolves.toMatchObject({ kind: 'ok' });
+      const after = await snapshot(bookingId);
+      expect(after.booking.status).toBe(
+        kind === 'CANCEL' ? 'CANCELLED' : 'CONFIRMED',
+      );
+      expect(after.claims).toContainEqual(
+        expect.objectContaining({ startAt, status: 'CLOSED' }),
+      );
+      expect(
+        after.claims
+          .filter(({ status }) => status === 'ACTIVE')
+          .map((claim) => claim.startAt),
+      ).toEqual(kind === 'CANCEL' ? [] : [destination]);
+      const eventType = kind === 'CANCEL' ? 'CANCELLED' : 'RESCHEDULED';
+      const history = await database.db
+        .select()
+        .from(bookingEvents)
+        .where(
+          and(
+            eq(bookingEvents.bookingId, bookingId),
+            eq(bookingEvents.eventType, eventType),
+          ),
+        );
+      expect(history).toHaveLength(1);
+      const projected = await noticesOf(ids);
+      expect(projected).toHaveLength(2);
+      expect(projected).toEqual(
+        expect.arrayContaining([
+          { bookingId, operation: 'CREATE' },
+          { bookingId, operation: kind },
+        ]),
+      );
+    },
+  );
+
+  it('moves after listing appointments and offering free slots in earlier turns', async () => {
+    const ids = await seed();
+    const bookingId = await confirmNewBooking(ids, slotAt(3));
+    const say = dialogue(ids);
+    const listed = await say('¿Qué turnos tengo?', listOwn);
+    expect(listed.draft).toMatchObject({
+      kind: 'ok',
+      tool: 'listOwnBookings',
+      value: { items: [{ id: bookingId }] },
+    });
+    const date = slotAt(4).toISOString().slice(0, 10);
+    const slots = await say('¿Qué horarios tienen?', {
+      kind: 'proposal',
+      proposal: {
+        name: 'findFreeSlots',
+        arguments: {
+          serviceId: ids.serviceId,
+          resource: { mode: 'SPECIFIC', resourceId: ids.resourceId },
+          from: date,
+          to: date,
+        },
+      },
+    });
+    const [slot] = writeCustomerReply(slots.draft ?? null).offeredSlots;
+    if (!slot) throw new Error('No slot offered');
+    const { confirm } = await askMove(ids, say, {
+      kind: 'RESCHEDULE',
+      bookingId,
+      slot,
+    });
+    const moved = await confirm();
+    expect(moved.outcome.kind).toBe('reply_prepared');
+    expect(moved.draft).toMatchObject({
+      kind: 'ok',
+      tool: 'rescheduleOwnBooking',
+    });
+    expect((await activeClaim(bookingId))?.startAt.toISOString()).toBe(
+      slot.startAt,
+    );
+  });
+
+  it('routes disabled changes to the team with a specific inbox reason', async () => {
+    vi.stubEnv('AGENT_BOOKING_CHANGES_ENABLED', 'false');
+    const disabled = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(DATABASE_CONNECTION)
+      .useValue(database)
+      .compile();
+    try {
+      for (const kind of ['CANCEL', 'RESCHEDULE'] as const) {
+        const ids = await seed();
+        const bookingId = await booking(ids);
+        const before = await snapshot(bookingId);
+        const say = dialogue(ids, disabled.get(CUSTOMER_TOOL_EXECUTOR));
+        await say('¿Qué turnos tengo?', listOwn);
+        const action =
+          kind === 'CANCEL'
+            ? { kind, bookingId }
+            : move(ids, bookingId, slotAt(4));
+        const result = await say(
+          'Quiero cambiar mi turno',
+          proposeChange(action),
+        );
+        expect(result.outcome.kind).toBe('handed_off');
+        expect(result.cause).toBe('booking_changes_disabled');
+        expect(await snapshot(bookingId)).toEqual(before);
+        expect(await noticesOf(ids)).toEqual([]);
+      }
+    } finally {
+      vi.stubEnv('AGENT_BOOKING_CHANGES_ENABLED', 'true');
+      await disabled.close();
+    }
+  });
+
   it('cancels once, with one notice, and recovers the result under takeover', async () => {
     const ids = await seed();
     const bookingId = await booking(ids);
@@ -600,7 +885,9 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
     const bookingId = await booking(ids);
     const startAt = slotAt(4);
     const action = move(ids, bookingId, startAt);
-    const { asked, reply } = await ask(ids, action);
+    const say = dialogue(ids);
+    await say('¿Qué turnos tengo?', listOwn);
+    const { confirm } = await askMove(ids, say, action);
     const before = await snapshot(bookingId);
     // Someone else takes the destination between the question and the answer.
     const otherCustomerId = randomUUID();
@@ -612,16 +899,16 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
     });
     await booking(ids, { startAt, customerId: otherCustomerId });
 
-    const result = await tools.execute(
-      'rescheduleOwnBooking',
-      { bookingId, slot: action.slot, confirmationId: asked.confirmationId },
-      reply,
-    );
-
-    expect(result).toMatchObject({
+    const result = await confirm();
+    expect(result.outcome.kind).toBe('reply_prepared');
+    expect(result.draft).toMatchObject({
       kind: 'refused',
-      error: { reason: 'slot_unavailable' },
+      code: 'conflict',
+      reason: 'slot_unavailable',
     });
+    expect(writeCustomerReply(result.draft ?? null).text).toContain(
+      'Ese horario no está disponible. Tu turno original se mantiene.',
+    );
     await expect(snapshot(bookingId)).resolves.toEqual(before);
     expect(await noticesOf(ids)).toEqual([]);
   });
@@ -788,14 +1075,69 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
     expect(await noticesOf(ids)).toEqual([{ bookingId, operation: 'CANCEL' }]);
   });
 
+  it('requires explicit acceptance of a late move before releasing the original slot', async () => {
+    const ids = await seed();
+    const bookingId = await booking(ids, {
+      startAt: new Date(Date.now() + 2 * HOUR),
+      noticeSnapshot: 24 * 60,
+    });
+    const before = await snapshot(bookingId);
+    const action = move(ids, bookingId, slotAt(4));
+    const say = dialogue(ids);
+    await say('¿Qué turnos tengo?', listOwn);
+    const { asked, confirm } = await askMove(ids, say, action);
+    expect(asked.lateConsequence?.notice).toContain('24 horas');
+    const rejected = await confirm();
+    expect(rejected.outcome.kind).toBe('reply_prepared');
+    expect(rejected.draft).toMatchObject({
+      kind: 'refused',
+      code: 'conflict',
+      reason: 'late_change_requires_acceptance',
+    });
+    expect(writeCustomerReply(rejected.draft ?? null).text).toMatch(
+      /fuera de término.*No hice ningún cambio/,
+    );
+    // The owner also refuses a call that bypasses the dialogue guard.
+    const result = await tools.execute(
+      'rescheduleOwnBooking',
+      {
+        bookingId,
+        slot: action.slot,
+        confirmationId: asked.confirmationId,
+      },
+      rejected.asking,
+    );
+    expect(result).toMatchObject({
+      kind: 'refused',
+      error: {
+        code: 'rule_violation',
+        reason: 'late_change_requires_acceptance',
+      },
+    });
+    expect(await snapshot(bookingId)).toEqual(before);
+    expect(await noticesOf(ids)).toEqual([]);
+  });
+
   it('never moves a booking with a deposit, and announces no unchanged one', async () => {
     const ids = await seed();
     const withDeposit = await booking(ids, { requiredDeposit: '5.00' });
-    await expect(
-      prepare(ids, move(ids, withDeposit, slotAt(4))),
-    ).resolves.toMatchObject({
-      result: { kind: 'refused', error: { reason: 'deposit_required' } },
+    const original = await snapshot(withDeposit);
+    const say = dialogue(ids);
+    await say('¿Qué turnos tengo?', listOwn);
+    const result = await say(
+      'Quiero mover mi turno',
+      proposeChange(move(ids, withDeposit, slotAt(4))),
+    );
+    expect(result.outcome.kind).toBe('reply_prepared');
+    expect(result.draft).toMatchObject({
+      kind: 'refused',
+      code: 'rule_violation',
+      reason: 'deposit_required',
     });
+    expect(writeCustomerReply(result.draft ?? null).text).toMatch(
+      /seña.*Tu turno original se mantiene/,
+    );
+    expect(await snapshot(withDeposit)).toEqual(original);
 
     const startAt = slotAt(5);
     const bookingId = await booking(ids, { startAt });
