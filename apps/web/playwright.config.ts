@@ -13,6 +13,20 @@ import { adminState } from "./e2e/support";
 const webPort = 3210;
 const webUrl = `http://127.0.0.1:${webPort}`;
 
+const mobile = {
+  ...devices["Desktop Chrome"],
+  viewport: { width: 390, height: 844 },
+  isMobile: true,
+  hasTouch: true,
+  storageState: adminState,
+};
+const desktop = {
+  ...devices["Desktop Chrome"],
+  viewport: { width: 1280, height: 800 },
+  storageState: adminState,
+};
+const lifecycleSpec = /booking-lifecycle\.spec\.ts/;
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: true,
@@ -31,22 +45,29 @@ export default defineConfig({
     {
       name: "mobile",
       dependencies: ["setup"],
-      use: {
-        ...devices["Desktop Chrome"],
-        viewport: { width: 390, height: 844 },
-        isMobile: true,
-        hasTouch: true,
-        storageState: adminState,
-      },
+      testIgnore: lifecycleSpec,
+      use: mobile,
     },
     {
       name: "desktop",
       dependencies: ["setup"],
-      use: {
-        ...devices["Desktop Chrome"],
-        viewport: { width: 1280, height: 800 },
-        storageState: adminState,
-      },
+      testIgnore: lifecycleSpec,
+      use: desktop,
+    },
+    // RES-04 cancels and records outcomes on the shared booking mock, which
+    // would change the status counts the other specs expect: it runs after
+    // them.
+    {
+      name: "mobile-lifecycle",
+      dependencies: ["mobile", "desktop"],
+      testMatch: lifecycleSpec,
+      use: mobile,
+    },
+    {
+      name: "desktop-lifecycle",
+      dependencies: ["mobile", "desktop"],
+      testMatch: lifecycleSpec,
+      use: desktop,
     },
   ],
   webServer: [

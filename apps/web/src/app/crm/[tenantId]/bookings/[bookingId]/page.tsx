@@ -6,13 +6,16 @@ import { SectionHeader } from "@/components/section-header";
 import { StatusChip } from "@/components/status-chip";
 import {
   bookingsEnabled,
+  bookingsMockEnabled,
   getBooking,
   getBookingEvents,
+  getBookingPermissions,
   getBookingTimezone,
   type BookingFailure,
 } from "@/lib/api/bookings";
 import { customersEnabled } from "@/lib/api/customers";
-import { clock, localDate, longDate } from "../../agenda/agenda-time";
+import { getCurrentSession } from "@/lib/api/session";
+import { clock, localDate, longDate, readNow } from "../../agenda/agenda-time";
 import {
   bookingOriginLabel,
   depositStateLabel,
@@ -24,10 +27,14 @@ import { BookingFailureNotice } from "../booking-failure";
 import {
   actorLabel,
   eventLabel,
+  eventReasonLabel,
   lateChangeLabel,
   noticeLabel,
   readHistory,
 } from "../booking-history.mjs";
+import { bookingActions } from "../booking-lifecycle.mjs";
+import { runBookingLifecycle } from "./booking-lifecycle-actions";
+import { BookingLifecycle } from "./booking-lifecycle-forms";
 
 type Props = PageProps<"/crm/[tenantId]/bookings/[bookingId]">;
 type History =
@@ -63,10 +70,12 @@ export default async function BookingDetailPage({ params }: Props) {
   const { tenantId, bookingId } = await params;
   const listHref = `/crm/${tenantId}/bookings`;
   const selfHref = `${listHref}/${bookingId}`;
-  const [detail, history, zone] = await Promise.all([
+  const [detail, history, zone, permissions, session] = await Promise.all([
     getBooking(tenantId, bookingId),
     loadHistory(tenantId, bookingId),
     getBookingTimezone(tenantId),
+    getBookingPermissions(tenantId),
+    bookingsMockEnabled() ? null : getCurrentSession(),
   ]);
   const back = (
     <Link
@@ -97,6 +106,20 @@ export default async function BookingDetailPage({ params }: Props) {
 
   const { booking } = detail.value;
   const tz = zone.value;
+  // Without the grants, or without the session that signs a command, the
+  // detail stays read-only; the API would refuse the command anyway.
+  const userId =
+    session?.kind === "authenticated" ? session.session.user.id : null;
+  const signed = session === null || userId !== null;
+  const actions = bookingActions(
+    booking,
+    detail.value.noticeMinutes,
+    permissions.ok && signed
+      ? permissions.value
+      : { canCancel: false, canRecordOutcome: false, canCorrectOutcome: false },
+    readNow(),
+  );
+  const command = runBookingLifecycle.bind(null, tenantId, booking.id, userId);
   const day = longDate(localDate(Date.parse(booking.startAt), tz));
   return (
     <>
@@ -117,6 +140,14 @@ export default async function BookingDetailPage({ params }: Props) {
               ? `/crm/${tenantId}/customers/${booking.customer.id}`
               : null
           }
+        />
+        <BookingLifecycle
+          actions={actions}
+          noticeMinutes={detail.value.noticeMinutes}
+          slot={{ startAt: booking.startAt, resourceId: booking.resource.id }}
+          cancelAction={command.bind(null, "cancel")}
+          recordAction={command.bind(null, "record")}
+          correctAction={command.bind(null, "correct")}
         />
         <section aria-labelledby="booking-history" className={panelClass}>
           <h2 id="booking-history" className="text-lg font-semibold">
@@ -269,7 +300,9 @@ function HistoryList({ events, tz }: { events: BookingEvent[]; tz: string }) {
               {late ? ` · ${late}` : null}
             </p>
             {event.reason ? (
-              <p className="text-sm wrap-break-word">Motivo: {event.reason}</p>
+              <p className="text-sm wrap-break-word">
+                Motivo: {eventReasonLabel(event.reason)}
+              </p>
             ) : null}
           </li>
         );

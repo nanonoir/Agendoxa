@@ -6,10 +6,13 @@ import {
   bookingEventListSchema,
   bookingListQuerySchema,
   bookingPageSchema,
+  cancelBookingRequestSchema,
   confirmedCrmBookingWithoutDepositSchema,
+  correctOutcomeRequestSchema,
   createCrmBookingWithoutDepositRequestSchema,
   idempotencyKeySchema,
   problemSchema,
+  recordOutcomeRequestSchema,
 } from "@agendoxa/shared";
 
 // OPE-02 booking mock over the shared proposal fixture, kept on its fixed
@@ -350,6 +353,140 @@ async function postBooking(state, request, tenantId) {
   return result;
 }
 
+// RES-04 commands on one booking, with the API's state and time rules on the
+// real clock (CancelBooking, BookingOutcomes). A demo creates its own booking
+// (POST /bookings) at the time it needs; the fixture's ones stay on their day.
+const commandPath =
+  /^\/api\/v1\/tenants\/([^/]+)\/bookings\/([^/]+)\/(cancel|outcome|outcome-correction)$/;
+const commandSchemas = {
+  cancel: cancelBookingRequestSchema,
+  outcome: recordOutcomeRequestSchema,
+  "outcome-correction": correctOutcomeRequestSchema,
+};
+const outcomeProblems = read("booking-outcomes.examples.json").problems;
+const changeExamples = read("booking-changes.examples.json").valid;
+const refusal = ({ value }) => ({ status: value.status, body: value });
+const noShowGraceMs = 15 * 60_000;
+
+function applyCommand(record, command, input) {
+  const { booking } = record.detail;
+  const now = Date.now();
+  const start = Date.parse(booking.startAt);
+  const event = (eventType, toStatus, extra) => ({
+    id: randomUUID(),
+    eventType,
+    fromStatus: booking.status,
+    toStatus,
+    actorKind: "MEMBER",
+    actorMembershipId: membershipId,
+    reason: null,
+    lateChangeKind: null,
+    occurredAt: instant(now),
+    ...extra,
+  });
+  let status, cancelReason, change;
+  if (command === "cancel") {
+    const hold = booking.status === "HOLD";
+    const customer = input.cause === "CUSTOMER_REQUEST";
+    const slot = input.expectedSourceSlot;
+    if (
+      !["CONFIRMED", "PENDING_PAYMENT_REVIEW", "HOLD"].includes(
+        booking.status,
+      ) ||
+      (hold &&
+        (!booking.holdExpiresAt ||
+          now >= Date.parse(booking.holdExpiresAt) ||
+          now >= start)) ||
+      (customer && now >= start) ||
+      (slot &&
+        (slot.resourceId.toLowerCase() !== booking.resource.id ||
+          Date.parse(slot.startAt) !== start))
+    )
+      return refusal(changeExamples.staleSource);
+    const { noticeMinutes, depositRefundPolicy } = record.detail;
+    const late = customer && !hold && now > start - noticeMinutes * 60_000;
+    if (late && !input.acceptLateConsequence && !input.adminException)
+      return {
+        status: 422,
+        body: problemSchema.parse({
+          ...changeExamples.lateChange.value,
+          lateChange: {
+            noticeMinutes,
+            startAt: booking.startAt,
+            depositRefundPolicy,
+          },
+        }),
+      };
+    status = "CANCELLED";
+    cancelReason = input.reason?.trim() || null;
+    change = event("CANCELLED", status, {
+      reason: cancelReason ?? input.cause,
+      lateChangeKind: late ? "LATE_CANCELLATION" : null,
+    });
+  } else {
+    const correction = command === "outcome-correction";
+    const from = !correction
+      ? "CONFIRMED"
+      : input.outcome === "COMPLETED"
+        ? "NO_SHOW"
+        : "COMPLETED";
+    if (booking.status !== from)
+      return refusal(outcomeProblems.outcomeAlreadyRecorded);
+    if (now < start + (input.outcome === "NO_SHOW" ? noShowGraceMs : 0))
+      return refusal(outcomeProblems.tooEarly);
+    status = input.outcome;
+    cancelReason = record.detail.cancelReason;
+    change = event(
+      correction ? "OUTCOME_CORRECTED" : "OUTCOME_RECORDED",
+      status,
+      { reason: correction ? input.reason : null },
+    );
+  }
+  record.detail = bookingDetailSchema.parse({
+    ...record.detail,
+    booking: {
+      ...booking,
+      status,
+      pendingOperationalClose: false,
+      holdExpiresAt: status === "CANCELLED" ? null : booking.holdExpiresAt,
+    },
+    cancelReason,
+    updatedAt: instant(now),
+  });
+  record.events.push(change);
+  return { status: 200, body: record.detail };
+}
+
+// Only an applied command is stored for its key: a refusal rolls back, so the
+// same key may try again (PLT-01).
+async function postCommand(state, request, bookingId, command) {
+  const key = idempotencyKeySchema.safeParse(
+    request.headers["idempotency-key"],
+  );
+  const body = await readJson(request);
+  if (!key.success)
+    return validation([
+      {
+        path: ["Idempotency-Key"],
+        message: "Missing or invalid Idempotency-Key",
+      },
+    ]);
+  if (!body.ok) return validation([{ path: [], message: "Invalid JSON body" }]);
+  const sent = { bookingId, command, body: body.value };
+  const stored = state.keys.get(key.data);
+  if (stored)
+    return isDeepStrictEqual(stored.input, sent)
+      ? stored.result
+      : { status: 409, body: problems.idempotencyKeyReused.value };
+  const parsed = commandSchemas[command].safeParse(body.value);
+  if (!parsed.success) return validation(parsed.error.issues);
+  const record = state.records.get(bookingId);
+  if (!record) return { status: 404, body: problems.notFound.value };
+  const result = applyCommand(record, command, parsed.data);
+  if (result.status === 200) state.keys.set(key.data, { input: sent, result });
+  return result;
+}
+
 export function createMockBookings(directory) {
   const state = {
     directory,
@@ -360,6 +497,18 @@ export function createMockBookings(directory) {
   };
   return async function handleMockBookings(request, response) {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    const commandMatch = commandPath.exec(url.pathname);
+    if (commandMatch && request.method === "POST") {
+      const [, tenantId, bookingId, command] = commandMatch;
+      if (tenantId !== bookingsTenantId) return problem(response, "notFound");
+      const { status, body } = await postCommand(
+        state,
+        request,
+        bookingId,
+        command,
+      );
+      return send(response, status, body);
+    }
     const match = bookingsPath.exec(url.pathname);
     if (!match) return false;
 
