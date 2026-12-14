@@ -83,6 +83,13 @@ function shownChallenge(
   };
 }
 
+/**
+ * WAHA quotes a message by its bare id, while the id of what we sent is
+ * `true_<chat>_<id>`. Both sides always come from this same conversation.
+ */
+const bareId = (id: string) =>
+  /^(?:true|false)_/.test(id) ? id.slice(id.lastIndexOf('_') + 1) : id;
+
 export class ConfirmationReplyService {
   constructor(
     private readonly intake: Pick<
@@ -176,10 +183,12 @@ export class ConfirmationReplyService {
       return refused('invalid_batch');
     }
     const members = new Set(batch.messageIds);
+    const asked = bareId(shown.providerMessageId);
     const quoting = messages.filter(
       (message) =>
         members.has(message.id) &&
-        message.quotedProviderMessageId === shown.providerMessageId,
+        message.quotedProviderMessageId !== null &&
+        bareId(message.quotedProviderMessageId) === asked,
     );
     // Without a quote only a lone message that quotes nothing can answer, and
     // only if nothing else was said since the challenge (checked below).

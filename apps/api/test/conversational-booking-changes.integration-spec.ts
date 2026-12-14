@@ -372,7 +372,9 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
       }),
     );
     const dispatchId = randomUUID();
-    const providerMessageId = `out-${dispatchId}`;
+    // WAHA GOWS: what we send is serialized, a quote carries the bare id.
+    const quotedId = `3EB0${dispatchId.replaceAll('-', '').toUpperCase()}`;
+    const providerMessageId = `true_100000000000001@lid_${quotedId}`;
     await run(tenantId, async (scope) => {
       expect(
         await confirmations.bindPresentationInScope(scope, {
@@ -427,7 +429,7 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
       .update(conversationBatches)
       .set({ status: 'COMPLETED' })
       .where(eq(conversationBatches.id, asking.batchId));
-    return providerMessageId;
+    return quotedId;
   }
 
   /** Prepared, delivered and answered: the turn that may execute the change. */

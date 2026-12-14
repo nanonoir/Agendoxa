@@ -139,6 +139,44 @@ describe('confirmation reply attribution', () => {
     },
   );
 
+  // As WAHA GOWS stores them: what we send is serialized, a quote is bare.
+  const SENT = 'true_100000000000001@lid_3EB0A1B364805D14BC1CE3';
+  const RECEIVED = 'false_100000000000001@lid_3A333F75A70D54000000';
+  const waha = (quoted: string | null) => {
+    const state = world();
+    dispatch(state, { providerMessageId: SENT });
+    state.delivery = {
+      ...state.delivery!,
+      message: { ...state.delivery!.message, providerMessageId: SENT },
+    };
+    reply(state, {
+      providerMessageId: RECEIVED,
+      quotedProviderMessageId: quoted,
+    });
+    // Only the quote can attribute it: something else was said since.
+    state.intervening = true;
+    return service(state).attributeInScope(scope, request);
+  };
+
+  it.each(['3EB0A1B364805D14BC1CE3', SENT])(
+    'attributes a WAHA reply that quotes %s',
+    async (quoted) => {
+      await expect(waha(quoted)).resolves.toMatchObject({
+        kind: 'attributed',
+      });
+    },
+  );
+
+  it.each(['3EB053B89BC02F19FF8D84', 'BC1CE3', null])(
+    'does not attribute a WAHA reply that quotes %s',
+    async (quoted) => {
+      await expect(waha(quoted)).resolves.toMatchObject({
+        kind: 'refused',
+        reason: 'reply_not_quoted',
+      });
+    },
+  );
+
   const refusals: [string, ConfirmationReplyRefusal, (state: World) => void][] =
     [
       [
