@@ -25,9 +25,12 @@ export default async function SettingsLayout({
     calendars: calendarMockEnabled() || schedule,
     policies: policyMockEnabled() || schedule,
     staff: staffMockEnabled() || !demo,
+    // Mock demo tenant, or the real API for roles that can read connections.
     whatsapp:
-      whatsappMockEnabled() &&
-      Object.values(whatsappDemoTenants).some((id) => id === tenantId),
+      (whatsappMockEnabled() &&
+        Object.values(whatsappDemoTenants).some((id) => id === tenantId)) ||
+      (access?.kind === "ok" &&
+        access.context.permissions.includes("messaging.connections.read")),
   };
   const base = `/crm/${tenantId}/settings`;
   return (

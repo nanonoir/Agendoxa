@@ -17,10 +17,39 @@ export type PreparedChange = {
   readonly lateAcceptanceId: Uuid | null;
 };
 
+export type ListedBooking = {
+  readonly id: Uuid;
+  readonly serviceName: string;
+  readonly resourceName: string;
+  readonly startAt: string;
+};
+
+/** The appointments the customer was shown and which one they meant. */
+export interface ChangeSelection {
+  readonly kind: 'CANCEL' | 'RESCHEDULE' | null;
+  /** Same items and order as shown, so a number means what the customer saw. */
+  readonly listed: readonly ListedBooking[];
+  /** Settled by the backend from the customer's answer, never by the model. */
+  readonly origin: Uuid | null;
+}
+
 /** Discovery and preparation are not authorization or proof of consent. */
-export interface ChangeDialogue {
+export interface ChangeDialogue extends Partial<ChangeSelection> {
   readonly manageable: readonly Uuid[];
   readonly pending: PreparedChange | null;
+}
+
+export function listedBookings(
+  items: readonly ListedBooking[],
+): ListedBooking[] {
+  return items
+    .slice(0, MAX_MANAGEABLE_BOOKING_CHOICES)
+    .map(({ id, serviceName, resourceName, startAt }) => ({
+      id,
+      serviceName,
+      resourceName,
+      startAt,
+    }));
 }
 
 const slotKey = (slot: SlotSelection) =>
@@ -80,39 +109,42 @@ export function recordChangeDialogue(
     outcome.kind === 'ok' &&
     outcome.tool === 'listOwnBookings'
   ) {
-    const manageable = outcome.value.items
-      .slice(0, MAX_MANAGEABLE_BOOKING_CHOICES)
-      .map(({ id }) => id);
+    // A new listing replaces the earlier one and whatever hung from it.
+    const listed = listedBookings(outcome.value.items);
     return {
-      manageable,
-      pending:
-        change.pending && manageable.includes(change.pending.action.bookingId)
-          ? change.pending
-          : null,
+      manageable: listed.map(({ id }) => id),
+      listed,
+      origin: null,
+      kind: null,
+      pending: null,
     };
   }
   if (
     proposal.name === 'prepareCustomerAction' &&
     proposal.arguments.action.kind !== 'CONFIRM_HOLD'
   ) {
+    const { action } = proposal.arguments;
+    if (outcome.kind !== 'ok' || outcome.tool !== 'prepareCustomerAction')
+      return { ...change, pending: null };
     return {
       ...change,
-      pending:
-        outcome.kind === 'ok' && outcome.tool === 'prepareCustomerAction'
-          ? {
-              batchId,
-              action: proposal.arguments.action,
-              confirmationId: outcome.value.confirmationId,
-              lateAcceptanceId:
-                outcome.value.lateConsequence?.acceptanceId ?? null,
-            }
-          : null,
+      kind: action.kind,
+      origin: action.bookingId,
+      pending: {
+        batchId,
+        action,
+        confirmationId: outcome.value.confirmationId,
+        lateAcceptanceId: outcome.value.lateConsequence?.acceptanceId ?? null,
+      },
     };
   }
   if (
     proposal.name === 'cancelOwnBooking' ||
     proposal.name === 'rescheduleOwnBooking'
   )
-    return { ...change, pending: null };
+    // Once a change happened, no earlier list describes the appointments.
+    return outcome.kind === 'ok'
+      ? { manageable: [], pending: null }
+      : { ...change, pending: null };
   return change;
 }

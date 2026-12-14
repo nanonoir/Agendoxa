@@ -187,13 +187,11 @@ describe('MSG-04 channel connections, credentials, identity & public links (Post
       },
     ]);
 
-    const permReadId = randomUUID();
-    await dbConn.db.insert(permissions).values({
-      id: permReadId,
-      key: 'messaging.connections.read',
-      description: 'Read WhatsApp connections',
-      isDelegable: true,
-    });
+    // Catalog row from migration 0028.
+    const [{ id: permReadId }] = await dbConn.db
+      .select({ id: permissions.id })
+      .from(permissions)
+      .where(eq(permissions.key, 'messaging.connections.read'));
     await dbConn.db.insert(rolePermissions).values({
       tenantId: tenantA,
       roleId: roleStaffA,

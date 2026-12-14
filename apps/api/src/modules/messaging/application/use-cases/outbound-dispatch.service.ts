@@ -130,13 +130,31 @@ export class OutboundDispatchService {
     const startNow = this.now();
 
     // TX1: Linearization point — recheck controls, suppress permanently or claim SUBMITTING.
-    const claim = await this.transactions.runInTenant(tenantId, (scope) =>
-      this.intake.claimDispatchForSubmission(
-        scope,
-        tenantId,
-        dispatchId,
-        startNow,
-      ),
+    const claim = await this.transactions.runInTenant(
+      tenantId,
+      async (scope) => {
+        const result = await this.intake.claimDispatchForSubmission(
+          scope,
+          tenantId,
+          dispatchId,
+          startNow,
+        );
+        // The sender is told it failed, so it must not go out later from a
+        // recovery job once the connection is back.
+        if (result.kind === 'blocked_manual') {
+          await this.intake.recordSubmissionOutcome(scope, {
+            tenantId,
+            dispatchId,
+            outcome: {
+              kind: 'failed_definitive',
+              rejectionCode: result.reason,
+              occurredAt: startNow,
+            },
+            now: startNow,
+          });
+        }
+        return result;
+      },
     );
 
     if (claim.kind === 'not_found') {

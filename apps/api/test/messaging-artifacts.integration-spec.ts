@@ -12,6 +12,7 @@ import {
   conversationArtifacts,
   conversationBatches,
   conversations,
+  messages,
   createDatabase,
   customers,
   type DatabaseConnection,
@@ -259,6 +260,72 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
     });
     return { promise, resolve };
   }
+
+  it('lists read receipts up to the batch, including unbatched messages', async () => {
+    const batch = await seedBatch();
+    const { tenantId, connectionId, conversationId } = batch.context;
+    const base = Date.now() - 100_000;
+    const message = (
+      providerMessageId: string | null,
+      second: number,
+      direction: 'INBOUND' | 'OUTBOUND' = 'INBOUND',
+      id: string = randomUUID(),
+    ) => {
+      const at = new Date(base + second * 1_000);
+      return {
+        id,
+        tenantId,
+        connectionId,
+        conversationId,
+        direction,
+        authorKind: direction === 'INBOUND' ? 'CUSTOMER' : 'AI',
+        technicalOrigin: 'test',
+        authorshipEvidence: 'test',
+        providerMessageId,
+        contentKind: 'TEXT',
+        receivedAt: at,
+        timelinessInstant: at,
+        timelinessBasis: 'RECEIVED_AT',
+        occurredAt: at,
+      } as const;
+    };
+    await database.db
+      .insert(messages)
+      .values([
+        message(`${tenantId}-unclaimed`, 1),
+        message(`${tenantId}-outbound`, 2, 'OUTBOUND'),
+        message(null, 3),
+        message(`${tenantId}-batch`, 4, 'INBOUND', batch.messageIds[0]),
+        message(`${tenantId}-later`, 5),
+      ]);
+    const list = () =>
+      transactions.runInTenant(tenantId, (scope) =>
+        new DrizzleMessagingIntakeRepository(
+          database.db,
+        ).listInboundProviderMessageIds(
+          scope,
+          tenantId,
+          conversationId,
+          batch.messageIds,
+        ),
+      );
+
+    await expect(list()).resolves.toEqual([
+      `${tenantId}-batch`,
+      `${tenantId}-unclaimed`,
+    ]);
+
+    await database.db
+      .insert(messages)
+      .values(
+        Array.from({ length: 50 }, (_, index) =>
+          message(`${tenantId}-old-${index}`, -index),
+        ),
+      );
+    const bounded = await list();
+    expect(bounded).toHaveLength(50);
+    expect(bounded[0]).toBe(`${tenantId}-batch`);
+  });
 
   it('fences an old finalizer while a recovered claim of the same batch is running', async () => {
     const batch = await seedBatch();

@@ -35,3 +35,5 @@ scripts/messaging-validation/.runtime/
 test-results/
 playwright-report/
 apps/web/playwright/.auth/
+apps/web/playwright/.real-stack.json
+apps/web/playwright/.real-sends.json

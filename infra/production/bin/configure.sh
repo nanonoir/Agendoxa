@@ -88,6 +88,23 @@ declare -A values=(
   [WAHA_API_KEY]="$waha_key"
   [AGENT_CHECKPOINT_DATABASE_URL]="$(pg_url agendoxa_agent_runtime "$(role_pw AGENT_RUNTIME_PASSWORD)")"
 )
+# Conversational agent (functional pilot D9/D16). The operator writes
+# agent.env (root:root 0600) with GROQ_API_KEY and AGENT_PRODUCTION_TENANT_IDS;
+# without it every model stays off (fake resolves to `disabled` in production).
+agent_env="$config/agent.env"
+if [[ -s "$agent_env" ]]; then
+  [[ "$(stat -c '%a %U' "$agent_env")" == "600 root" ]] || die "agent.env must be root:root 0600"
+  values[GROQ_API_KEY]="$(env_value "$agent_env" GROQ_API_KEY)"
+  values[AGENT_PRODUCTION_TENANT_IDS]="$(env_value "$agent_env" AGENT_PRODUCTION_TENANT_IDS)"
+  [[ -n "${values[GROQ_API_KEY]}" && -n "${values[AGENT_PRODUCTION_TENANT_IDS]}" ]] \
+    || die "agent.env lacks GROQ_API_KEY or AGENT_PRODUCTION_TENANT_IDS"
+else
+  values[AGENT_PROVIDER]=fake
+  values[AGENT_MODEL]=scripted-v1
+  values[AGENT_PROFILE]=direct
+  values[GROQ_API_KEY]=""
+  values[AGENT_PRODUCTION_TENANT_IDS]=""
+fi
 if [[ -n "${AGENDOXA_PUBLIC_ORIGIN:-}" ]]; then
   values[IDENTITY_PUBLIC_ORIGIN]="$AGENDOXA_PUBLIC_ORIGIN"
   values[CRM_ALLOWED_ORIGIN]="$AGENDOXA_PUBLIC_ORIGIN"

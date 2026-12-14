@@ -2,6 +2,8 @@
 // a transaction the caller owns: no commit, no pool, no savepoint of its own.
 import {
   auditEvents,
+  channelConnections,
+  conversations,
   instanceAuditEvents,
   roles,
   services,
@@ -142,6 +144,23 @@ export class DrizzleTenantAuditTrail implements TenantAuditTrail {
           .select({ id: services.id })
           .from(services)
           .where(and(eq(services.tenantId, tenantId), eq(services.id, id)));
+      case 'CHANNEL_CONNECTION':
+        return transaction
+          .select({ id: channelConnections.id })
+          .from(channelConnections)
+          .where(
+            and(
+              eq(channelConnections.tenantId, tenantId),
+              eq(channelConnections.id, id),
+            ),
+          );
+      case 'CONVERSATION':
+        return transaction
+          .select({ id: conversations.id })
+          .from(conversations)
+          .where(
+            and(eq(conversations.tenantId, tenantId), eq(conversations.id, id)),
+          );
       default:
         throw new AuditRejectedError('target');
     }

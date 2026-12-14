@@ -306,7 +306,7 @@ export class CancelBooking {
         bookingId,
         status: 'CANCELLED',
         financialHandling:
-          target.requiredDeposit !== null ||
+          Number(target.requiredDeposit) > 0 ||
           target.status === 'PENDING_PAYMENT_REVIEW'
             ? 'PERSONNEL_REQUIRED'
             : 'NONE',

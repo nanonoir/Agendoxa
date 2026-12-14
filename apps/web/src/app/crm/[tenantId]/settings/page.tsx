@@ -28,11 +28,13 @@ export default async function SettingsPage({
     ? undefined
     : "Datos del negocio, servicios, recursos, horarios y personal. Sección en preparación.";
   const { tenantId } = await params;
-  const showWhatsApp =
+  // Navigation to the sections lives in SettingsNav (settings/layout.tsx),
+  // which applies the same WhatsApp visibility rule.
+  const whatsappDemo =
     whatsappMockEnabled() &&
     Object.values(whatsappDemoTenants).some((tenant) => tenant === tenantId);
 
-  if (!profileEnabled || showWhatsApp) {
+  if (!profileEnabled || whatsappDemo) {
     return (
       <>
         <SectionHeader title="Configuración" description={description} />

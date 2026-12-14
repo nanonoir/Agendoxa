@@ -7,6 +7,8 @@ import { useEffect, useRef } from "react";
 import { HouseIcon } from "@phosphor-icons/react/dist/ssr/House";
 import { CalendarDotsIcon } from "@phosphor-icons/react/dist/ssr/CalendarDots";
 import { CalendarCheckIcon } from "@phosphor-icons/react/dist/ssr/CalendarCheck";
+import { ChatCircleIcon } from "@phosphor-icons/react/dist/ssr/ChatCircle";
+import { BellIcon } from "@phosphor-icons/react/dist/ssr/Bell";
 import { UsersIcon } from "@phosphor-icons/react/dist/ssr/Users";
 import { GearIcon } from "@phosphor-icons/react/dist/ssr/Gear";
 import { SunIcon } from "@phosphor-icons/react/dist/ssr/Sun";
@@ -28,6 +30,8 @@ export function CrmNav({
   showAgenda,
   showBookings,
   showCustomers,
+  showNotices,
+  showInbox,
   showSettings = true,
   session,
 }: {
@@ -35,12 +39,20 @@ export function CrmNav({
   showAgenda?: boolean;
   showBookings?: boolean;
   showCustomers?: boolean;
+  showNotices?: boolean;
+  showInbox?: boolean;
   showSettings?: boolean;
   session?: CrmNavSession;
 }) {
   const segment = useSelectedLayoutSegment();
   const sections = [
     { path: null, label: "Operación", Icon: HouseIcon, visible: true },
+    {
+      path: "inbox",
+      label: "Mensajes",
+      Icon: ChatCircleIcon,
+      visible: showInbox,
+    },
     {
       path: "agenda",
       label: "Agenda",
@@ -58,6 +70,12 @@ export function CrmNav({
       label: "Clientes",
       Icon: UsersIcon,
       visible: showCustomers,
+    },
+    {
+      path: "notices",
+      label: "Avisos",
+      Icon: BellIcon,
+      visible: showNotices,
     },
     {
       path: "settings",

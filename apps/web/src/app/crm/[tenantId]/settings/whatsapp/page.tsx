@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Image from "next/image";
+import { ArrowsClockwiseIcon } from "@phosphor-icons/react/dist/ssr/ArrowsClockwise";
 import { PlusIcon } from "@phosphor-icons/react/dist/ssr/Plus";
 import { PhoneIcon } from "@phosphor-icons/react/dist/ssr/Phone";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/ssr/PencilSimple";
@@ -11,9 +12,12 @@ import { CrmAlert, LoadFailure } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import {
+  getWhatsAppAccess,
   getWhatsAppSettings,
+  whatsappEnabled,
   whatsappMockEnabled,
-} from "@/lib/api/mock-whatsapp-settings";
+  type WhatsAppAccess,
+} from "@/lib/api/whatsapp-settings";
 import type { WhatsAppConnection } from "@/lib/api/whatsapp-contract.mjs";
 import { updateWhatsAppSettings } from "./whatsapp-actions";
 import {
@@ -38,12 +42,16 @@ const statusLabels = {
 };
 
 export default function WhatsAppSettingsPage({ params }: Props) {
-  if (!whatsappMockEnabled()) notFound();
+  if (!whatsappEnabled()) notFound();
   return (
     <>
       <SectionHeader
         title="WhatsApp y Doxa"
-        description="Demostración con datos de prueba. No se envían mensajes reales."
+        description={
+          whatsappMockEnabled()
+            ? "Demostración con datos de prueba. No se envían mensajes reales."
+            : "Números de WhatsApp del negocio, su vinculación y la IA."
+        }
       />
       <Suspense
         fallback={
@@ -61,14 +69,16 @@ export default function WhatsAppSettingsPage({ params }: Props) {
 async function WhatsAppDetails({ params }: Pick<Props, "params">) {
   const { tenantId } = await params;
   let data;
+  let access: WhatsAppAccess;
   try {
+    access = await getWhatsAppAccess(tenantId);
     data = await getWhatsAppSettings(tenantId);
   } catch (error) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
     return (
       <LoadFailure
         status={status}
-        forbidden="Solo un Admin puede gestionar estas conexiones."
+        forbidden="Tu rol no permite ver las conexiones de WhatsApp."
         missing="No encontramos las conexiones de este negocio."
         failed="No pudimos cargar las conexiones de WhatsApp."
       />
@@ -97,43 +107,59 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
             los teléfonos.
           </p>
         </div>
-        <WhatsAppForm
-          action={updateWhatsAppSettings.bind(null, tenantId, "ai", "")}
-          label="Atención automática de Doxa para todo el negocio"
-          checked={aiEnabled}
-        >
-          <input name="enabled" type="hidden" value={String(!aiEnabled)} />
-        </WhatsAppForm>
+        {access.canManageAi ? (
+          <WhatsAppForm
+            action={updateWhatsAppSettings.bind(null, tenantId, "ai", "")}
+            label="Atención automática de Doxa para todo el negocio"
+            checked={aiEnabled}
+          >
+            <input name="enabled" type="hidden" value={String(!aiEnabled)} />
+          </WhatsAppForm>
+        ) : (
+          <p className="text-sm font-semibold">
+            {aiEnabled ? "Activada" : "Desactivada"}
+          </p>
+        )}
       </section>
       <section
         aria-labelledby="whatsapp-connections"
         className="grid items-start gap-4 lg:grid-cols-2"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 lg:col-span-2 has-open:block">
+        <div className="flex flex-wrap items-center justify-between gap-3 lg:col-span-2">
           <h2 id="whatsapp-connections" className="text-lg font-semibold">
             Conexiones
           </h2>
-          <details className="group open:mt-3 open:w-full">
-            <summary className="crm-button primary">
-              <PlusIcon
-                size={20}
-                aria-hidden
-                className="group-open:rotate-45"
-              />
-              Nueva conexión
-            </summary>
-            <div className="crm-panel mt-3">
-              <ConnectionForm
-                action={updateWhatsAppSettings.bind(
-                  null,
-                  tenantId,
-                  "create",
-                  "",
-                )}
-                resources={resources}
-              />
-            </div>
-          </details>
+          <div className="flex flex-wrap items-start gap-2 has-open:w-full">
+            <form method="get">
+              <button type="submit" className="crm-button">
+                <ArrowsClockwiseIcon size={20} aria-hidden />
+                Actualizar estados
+              </button>
+            </form>
+            {access.canManage && (
+              <details className="group open:mt-1 open:w-full">
+                <summary className="crm-button primary">
+                  <PlusIcon
+                    size={20}
+                    aria-hidden
+                    className="group-open:rotate-45"
+                  />
+                  Nueva conexión
+                </summary>
+                <div className="crm-panel mt-3">
+                  <ConnectionForm
+                    action={updateWhatsAppSettings.bind(
+                      null,
+                      tenantId,
+                      "create",
+                      "",
+                    )}
+                    resources={resources}
+                  />
+                </div>
+              </details>
+            )}
+          </div>
         </div>
         {connections.length === 0 && (
           <p className="text-sm text-muted">Sin conexiones.</p>
@@ -144,6 +170,7 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
             connection={connection}
             tenantId={tenantId}
             resources={resources}
+            canManage={access.canManage}
           />
         ))}
       </section>
@@ -155,10 +182,12 @@ function ConnectionCard({
   connection,
   tenantId,
   resources,
+  canManage,
 }: {
   connection: WhatsAppConnection;
   tenantId: string;
   resources: { id: string; name: string }[];
+  canManage: boolean;
 }) {
   const { id, label, number, scope, lifecycle, status, error } = connection;
   const selectedResources =
@@ -212,10 +241,14 @@ function ConnectionCard({
       </dl>
       {error === "PROVIDER_UNAVAILABLE" && (
         <CrmAlert>
-          <p>WhatsApp no respondió en este escenario de prueba.</p>
+          <p>
+            {whatsappMockEnabled()
+              ? "WhatsApp no respondió en este escenario de prueba."
+              : "WhatsApp (WAHA) no respondió. Reintentá en unos minutos."}
+          </p>
         </CrmAlert>
       )}
-      {lifecycle !== "RETIRED" && (
+      {canManage && lifecycle !== "RETIRED" && (
         <div className="flex flex-wrap items-start gap-2">
           <details className="open:w-full">
             <summary className="crm-button">
@@ -233,6 +266,7 @@ function ConnectionCard({
           {lifecycle === "ACTIVE" && status !== "CONNECTED" && (
             <PairingForm
               action={updateWhatsAppSettings.bind(null, tenantId, "pair", id)}
+              demo={whatsappMockEnabled()}
             />
           )}
           <WhatsAppForm
@@ -258,7 +292,9 @@ function ConnectionCard({
             </summary>
             <div className="mt-3 space-y-2">
               <p className="text-sm text-muted">
-                Se conserva el historial y se libera el número.
+                Se conserva el historial y se libera el número. Agendoxa deja de
+                usar esta conexión, pero no cierra la sesión de WhatsApp en el
+                teléfono: cerrala desde Dispositivos vinculados.
               </p>
               <WhatsAppForm
                 variant="danger"

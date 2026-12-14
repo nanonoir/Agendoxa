@@ -265,7 +265,13 @@ export function ConnectionForm({
   );
 }
 
-export function PairingForm({ action }: { action: WhatsAppAction }) {
+export function PairingForm({
+  action,
+  demo,
+}: {
+  action: WhatsAppAction;
+  demo: boolean;
+}) {
   const [qr, setQr] = useState<DemoQr | null>(null);
   const [expired, setExpired] = useState(false);
   const [result, submit, pending] = useActionState<
@@ -304,35 +310,44 @@ export function PairingForm({ action }: { action: WhatsAppAction }) {
           {pending
             ? "Cargando…"
             : qr
-              ? "Renovar QR de prueba"
-              : "Obtener QR de prueba"}
+              ? demo
+                ? "Renovar QR de prueba"
+                : "Renovar QR"
+              : demo
+                ? "Obtener QR de prueba"
+                : "Obtener QR para vincular"}
         </button>
         {qr && (
           <div
             className="grid justify-items-center gap-3 rounded-xl bg-background p-4 text-center"
             role="status"
           >
-            <p className="text-sm font-medium">Vinculación simulada</p>
+            <p className="text-sm font-medium">
+              {demo ? "Vinculación simulada" : "Escaneá con WhatsApp"}
+            </p>
             <Image
               src={`data:image/png;base64,${qr.imageBase64}`}
               width={168}
               height={168}
-              alt="QR de prueba de WAHA"
+              alt={demo ? "QR de prueba de WAHA" : "QR para vincular WhatsApp"}
               unoptimized
             />
             <p className="text-sm text-muted">
-              El QR de prueba vence en un minuto y contiene texto de
-              demostración.
+              {demo
+                ? "El QR de prueba vence en un minuto y contiene texto de demostración."
+                : "En el teléfono: WhatsApp › Dispositivos vinculados › Vincular un dispositivo. El QR vence pronto; después de escanearlo, actualizá los estados."}
             </p>
             <div className="flex flex-wrap gap-2">
-              <button
-                type="submit"
-                name="intent"
-                value="demo-link"
-                className={button}
-              >
-                Simular vinculación
-              </button>
+              {demo && (
+                <button
+                  type="submit"
+                  name="intent"
+                  value="demo-link"
+                  className={button}
+                >
+                  Simular vinculación
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setQr(null)}

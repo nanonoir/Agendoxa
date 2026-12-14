@@ -212,6 +212,25 @@ export interface MessagingIntakeRepository {
     providerMessageId: string,
   ): Promise<string | null>;
 
+  /**
+   * Provider IDs of the conversation's inbound messages received up to the
+   * latest of `messageIds`, including earlier ones that were never batched.
+   * Newest first, at most 50.
+   */
+  listInboundProviderMessageIds(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+    messageIds: readonly string[],
+  ): Promise<string[]>;
+
+  /** Same as above, up to now: the conversation's latest inbound messages. */
+  listLatestInboundProviderMessageIds(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+  ): Promise<string[]>;
+
   insertMessage(
     scope: TransactionScope,
     input: {

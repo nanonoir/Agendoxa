@@ -10,6 +10,7 @@ import {
 import { agendaEnabled } from "@/lib/api/agenda";
 import { bookingsEnabled } from "@/lib/api/bookings";
 import { customersEnabled } from "@/lib/api/customers";
+import { inboxEnabled } from "@/lib/api/inbox";
 import {
   getCurrentSession,
   getTenantAccess,
@@ -42,6 +43,11 @@ function canShowAgendaNav(context: TenantContextView | null): boolean {
 function canShowBookingsNav(context: TenantContextView | null): boolean {
   if (!bookingsEnabled()) return false;
   return context === null || context.permissions.includes("schedule.view");
+}
+
+// The demo without login has no notices: they need a real session.
+function canShowNoticesNav(context: TenantContextView): boolean {
+  return bookingsEnabled() && context.permissions.includes("schedule.view");
 }
 
 function canShowCustomersNav(context: TenantContextView | null): boolean {
@@ -128,6 +134,11 @@ export default async function CrmLayout({
           showAgenda={canShowAgendaNav(context)}
           showBookings={canShowBookingsNav(context)}
           showCustomers={canShowCustomersNav(context)}
+          showNotices={canShowNoticesNav(context)}
+          showInbox={
+            inboxEnabled() &&
+            context.permissions.includes("messaging.conversations.read")
+          }
           showSettings={canShowSettingsNav(context)}
           session={{
             userFullName: session.user.fullName,

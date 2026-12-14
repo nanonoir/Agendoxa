@@ -20,7 +20,7 @@ const variants = {
     idle: "font-medium text-muted hover:bg-surface hover:text-foreground",
   },
   tab: {
-    base: "flex min-h-14 min-w-11 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] leading-none focus-visible:-outline-offset-2",
+    base: "flex min-h-14 min-w-11 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[10px] leading-none min-[400px]:text-[11px] focus-visible:-outline-offset-2",
     active: "bg-accent/10 font-semibold text-accent",
     idle: "font-medium text-muted hover:text-foreground",
   },
