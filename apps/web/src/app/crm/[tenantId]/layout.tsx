@@ -1,3 +1,5 @@
+import "./crm.css";
+import { cookies } from "next/headers";
 import type { TenantContextView } from "@agendoxa/shared";
 import { redirect } from "next/navigation";
 import {
@@ -59,11 +61,17 @@ export default async function CrmLayout({
   // The segment arrives as it appears in the URL (still percent-encoded), so
   // it is reused as is; encoding it again would change the link.
   const { tenantId } = await params;
+  const preference = (await cookies()).get("crm-theme")?.value;
+  const theme =
+    preference === "light" || preference === "dark" ? preference : "system";
   const base = `/crm/${tenantId}`;
 
   if (isLegacyUnauthenticatedDemo()) {
     return (
-      <div className="flex flex-1 flex-col">
+      <div
+        data-crm-theme={theme}
+        className="flex flex-1 flex-col bg-background text-foreground"
+      >
         <CrmNav
           base={base}
           showAgenda={canShowAgendaNav(null)}
@@ -107,7 +115,10 @@ export default async function CrmLayout({
   );
 
   return (
-    <div className="flex flex-1 flex-col">
+    <div
+      data-crm-theme={theme}
+      className="flex flex-1 flex-col bg-background text-foreground"
+    >
       <CrmNav
         base={base}
         showAgenda={canShowAgendaNav(context)}

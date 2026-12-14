@@ -15,13 +15,13 @@ const variants = {
     idle: "border-transparent font-medium text-muted hover:text-foreground",
   },
   pill: {
-    base: "inline-flex min-h-11 items-center rounded-full px-4 text-sm",
-    active: "bg-border font-semibold text-foreground",
+    base: "inline-flex min-h-11 items-center gap-2 rounded-[10px] px-3 text-sm",
+    active: "bg-accent/10 font-semibold text-accent",
     idle: "font-medium text-muted hover:bg-surface hover:text-foreground",
   },
   tab: {
     base: "flex min-h-14 min-w-11 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] leading-none focus-visible:-outline-offset-2",
-    active: "font-semibold text-accent",
+    active: "bg-accent/10 font-semibold text-accent",
     idle: "font-medium text-muted hover:text-foreground",
   },
 } as const;

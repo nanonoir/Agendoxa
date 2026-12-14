@@ -1,0 +1,158 @@
+[data-crm-theme] {
+  --control: light-dark(#857e70, #737f92);
+  --selected: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  --positive: var(--status-confirmed);
+  --danger: light-dark(#a23120, #ffaaa5);
+  --radius-control: 10px;
+  --gap-control: 0.5rem;
+  --panel-space: clamp(1rem, 2vw, 1.5rem);
+  --raised: 0 2px 5px #00000009;
+  --layer-nav: 30;
+  --layer-menu: 40;
+  accent-color: var(--accent);
+}
+[data-crm-theme="light"] {
+  color-scheme: light;
+}
+[data-crm-theme="dark"] {
+  color-scheme: dark;
+}
+[data-crm-theme] :is(input, select, textarea) {
+  color-scheme: inherit;
+}
+[data-crm-theme] > nav {
+  z-index: var(--layer-nav);
+}
+[data-crm-theme] header details > div {
+  z-index: var(--layer-menu);
+}
+[data-crm-theme] h1 {
+  font-size: clamp(1.5rem, 2.5vw, 1.875rem);
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}
+[data-crm-theme] :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (width < 64rem) {
+  html:has([data-crm-theme]) {
+    scroll-padding-block: 1rem calc(9rem + env(safe-area-inset-bottom));
+  }
+  [data-crm-theme] main {
+    padding-bottom: calc(10rem + env(safe-area-inset-bottom));
+  }
+}
+.crm-button,
+.crm-choice,
+.crm-field {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--gap-control);
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  background: var(--surface);
+  color: var(--foreground);
+  cursor: pointer;
+  list-style: none;
+}
+.crm-button::-webkit-details-marker {
+  display: none;
+}
+.crm-button svg {
+  flex-shrink: 0;
+}
+.crm-field {
+  width: 100%;
+  min-width: 0;
+  font-size: 1rem;
+  cursor: auto;
+}
+.crm-button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--background);
+  font-weight: 600;
+}
+.crm-button.danger {
+  color: var(--danger);
+  border-color: currentColor;
+}
+.crm-button[aria-current],
+.crm-choice:has(:checked),
+details[open] > .crm-button:not(.primary) {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  border-color: var(--accent);
+  background: var(--selected);
+  font-weight: 600;
+}
+@media (hover: hover) {
+  .crm-button:enabled:hover,
+  a.crm-button:hover,
+  summary.crm-button:hover,
+  .crm-choice:hover {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+}
+.crm-button:active {
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+.crm-button:disabled {
+  background: var(--background);
+  color: var(--muted);
+  border-color: var(--control);
+  cursor: wait;
+}
+.crm-panel {
+  padding: var(--panel-space);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--raised);
+}
+[data-crm-theme] main:has(.crm-operation, .crm-messaging) {
+  max-width: 72rem;
+}
+.crm-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 44px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.crm-switch:disabled {
+  cursor: wait;
+}
+.crm-switch-track {
+  display: flex;
+  padding: 4px;
+  width: 52px;
+  border-radius: 20px;
+  background: var(--muted);
+}
+.crm-switch-track::after {
+  content: "";
+  width: 20px;
+  height: 20px;
+  background: var(--background);
+  border-radius: 50%;
+}
+.crm-switch[aria-checked="true"] .crm-switch-track {
+  background: var(--positive);
+}
+.crm-switch[aria-checked="true"] .crm-switch-track::after {
+  transform: translateX(24px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .crm-switch-track::after {
+    transition: transform 160ms ease-out;
+  }
+}

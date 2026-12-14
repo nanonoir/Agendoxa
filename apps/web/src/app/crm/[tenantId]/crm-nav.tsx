@@ -1,8 +1,17 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useSelectedLayoutSegment } from "next/navigation";
 import { useEffect, useRef } from "react";
+import { HouseIcon } from "@phosphor-icons/react/dist/ssr/House";
+import { CalendarDotsIcon } from "@phosphor-icons/react/dist/ssr/CalendarDots";
+import { CalendarCheckIcon } from "@phosphor-icons/react/dist/ssr/CalendarCheck";
+import { UsersIcon } from "@phosphor-icons/react/dist/ssr/Users";
+import { GearIcon } from "@phosphor-icons/react/dist/ssr/Gear";
+import { SunIcon } from "@phosphor-icons/react/dist/ssr/Sun";
+import { MoonIcon } from "@phosphor-icons/react/dist/ssr/Moon";
+import { CaretDownIcon } from "@phosphor-icons/react/dist/ssr/CaretDown";
 import { NavLink } from "@/components/nav-link";
 import { SessionControls } from "@/features/access/session-controls";
 
@@ -14,28 +23,11 @@ export type CrmNavSession = {
   csrfToken: string;
 };
 
-type Section = {
-  href: string;
-  active: boolean;
-  label: string;
-  // Shorter label for the mobile bottom bar, when it differs.
-  shortLabel?: string;
-  icon: React.ReactNode;
-};
-
-// Navigation of the shared CRM layout: marks the active section by child
-// segment and renders the active tenant context and session controls when
-// protected by ACC-01. Hiding Configuración when the role lacks configuration
-// permissions is usability only; the API still checks every request (API-DM-08).
-//
-// Desktop (lg and up) shows the sections as pills in the top bar; smaller
-// screens show them in a bottom bar. Only one of the two navigations is
-// displayed at a time, so assistive technology finds a single one.
 export function CrmNav({
   base,
-  showAgenda = false,
-  showBookings = false,
-  showCustomers = false,
+  showAgenda,
+  showBookings,
+  showCustomers,
   showSettings = true,
   session,
 }: {
@@ -47,122 +39,123 @@ export function CrmNav({
   session?: CrmNavSession;
 }) {
   const segment = useSelectedLayoutSegment();
-
-  const sections: Section[] = [
+  const sections = [
+    { path: null, label: "Operación", Icon: HouseIcon, visible: true },
     {
-      href: base,
-      active: segment === null,
-      label: "Operación",
-      icon: <Icon d="M4 10.5 12 4l8 6.5V20h-5v-6H9v6H4z" />,
-    },
-  ];
-  if (showAgenda)
-    sections.push({
-      href: `${base}/agenda`,
-      active: segment === "agenda",
+      path: "agenda",
       label: "Agenda",
-      icon: <Icon d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4" />,
-    });
-  if (showBookings)
-    sections.push({
-      href: `${base}/bookings`,
-      active: segment === "bookings",
-      label: "Reservas",
-      icon: <Icon d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" />,
-    });
-  if (showCustomers)
-    sections.push({
-      href: `${base}/customers`,
-      active: segment === "customers",
+      Icon: CalendarDotsIcon,
+      visible: showAgenda,
+    },
+    {
+      path: "bookings",
+      label: "Turnos",
+      Icon: CalendarCheckIcon,
+      visible: showBookings,
+    },
+    {
+      path: "customers",
       label: "Clientes",
-      icon: (
-        <Icon d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.5a4 4 0 0 1 0 7M22 21v-1a6 6 0 0 0-4-5.6" />
-      ),
-    });
-  if (showSettings)
-    sections.push({
-      href: `${base}/settings`,
-      active: segment === "settings",
+      Icon: UsersIcon,
+      visible: showCustomers,
+    },
+    {
+      path: "settings",
       label: "Configuración",
-      shortLabel: "Ajustes",
-      icon: (
-        <Icon d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
-      ),
-    });
+      Icon: GearIcon,
+      visible: showSettings,
+    },
+  ].filter((section) => section.visible);
 
-  const brandName = session?.tenantName ?? "Agendoxa";
+  function links(mobile: boolean) {
+    return sections.map(({ path, label, Icon }) => {
+      const active = segment === path;
+      return (
+        <li key={label} className="min-w-0">
+          <NavLink
+            href={path ? `${base}/${path}` : base}
+            active={active}
+            variant={mobile ? "tab" : "pill"}
+            icon={
+              <Icon
+                aria-hidden
+                size={mobile ? 24 : 20}
+                weight={active ? "fill" : "regular"}
+              />
+            }
+          >
+            {mobile && path === "settings" ? "Ajustes" : label}
+          </NavLink>
+        </li>
+      );
+    });
+  }
 
   return (
     <>
       <header className="border-b border-border bg-bar">
-        <div className="mx-auto flex h-[60px] w-full max-w-7xl items-center gap-6 px-4 lg:h-16 lg:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <span
-              aria-hidden="true"
-              className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-accent text-base font-semibold text-background"
-            >
-              A
-            </span>
-            <span className="truncate font-semibold text-foreground">
-              {brandName}
+        <div className="mx-auto flex h-[60px] max-w-[96rem] items-center gap-2 px-4 lg:h-16 lg:gap-5 lg:px-8">
+          <div className="flex min-w-0 items-center gap-2">
+            <Image
+              src="/brand/agendoxa-icon-color.svg"
+              alt=""
+              width={32}
+              height={32}
+            />
+            <span className="truncate font-semibold">
+              {session?.tenantName ?? "Agendoxa"}
             </span>
           </div>
-
           <nav aria-label="Secciones del CRM" className="hidden lg:block">
-            <ul className="flex items-center gap-1">
-              {sections.map((section) => (
-                <li key={section.href}>
-                  <NavLink
-                    href={section.href}
-                    active={section.active}
-                    variant="pill"
-                  >
-                    {section.label}
-                  </NavLink>
-                </li>
-              ))}
-            </ul>
+            <ul className="flex items-center gap-1">{links(false)}</ul>
           </nav>
-
-          {session ? <AccountMenu session={session} /> : null}
+          <ThemeToggle />
+          {session && <AccountMenu session={session} />}
         </div>
       </header>
-
       <nav
         aria-label="Secciones del CRM"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-bar pb-[env(safe-area-inset-bottom)] lg:hidden"
       >
-        <ul
-          className="mx-auto grid max-w-lg gap-1 px-2 py-1"
-          style={{
-            gridTemplateColumns: `repeat(${sections.length}, minmax(0, 1fr))`,
-          }}
-        >
-          {sections.map((section) => (
-            <li key={section.href}>
-              <NavLink
-                href={section.href}
-                active={section.active}
-                variant="tab"
-                icon={section.icon}
-              >
-                {section.shortLabel ?? section.label}
-              </NavLink>
-            </li>
-          ))}
+        <ul className="mx-auto grid max-w-lg auto-cols-fr grid-flow-col px-1 py-1">
+          {links(true)}
         </ul>
       </nav>
     </>
   );
 }
 
-// Role, name and an avatar that opens the account menu (business switch and
-// session controls). A native <details> keeps it usable without JavaScript;
-// the effect only closes it on an outside click or Escape. SessionControls
-// stays mounted while closed, so its session recheck keeps running.
+function ThemeToggle() {
+  return (
+    <button
+      type="button"
+      className="crm-button ml-auto shrink-0"
+      onClick={(event) => {
+        const root =
+          event.currentTarget.closest<HTMLElement>("[data-crm-theme]");
+        if (!root) return;
+        const dark =
+          root.dataset.crmTheme === "dark" ||
+          (root.dataset.crmTheme === "system" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+        root.dataset.crmTheme = dark ? "light" : "dark";
+        document.cookie = `crm-theme=${root.dataset.crmTheme}; Path=/crm; Max-Age=31536000; SameSite=Lax`;
+      }}
+    >
+      <span className="dark:hidden">
+        <MoonIcon size={20} aria-hidden />
+        <span className="sr-only">Cambiar a tema oscuro</span>
+      </span>
+      <span className="hidden dark:block">
+        <SunIcon size={20} aria-hidden />
+        <span className="sr-only">Cambiar a tema claro</span>
+      </span>
+    </button>
+  );
+}
+
 function AccountMenu({ session }: { session: CrmNavSession }) {
   const menu = useRef<HTMLDetailsElement>(null);
-
   useEffect(() => {
     function close(event: Event) {
       const details = menu.current;
@@ -171,90 +164,59 @@ function AccountMenu({ session }: { session: CrmNavSession }) {
         if (event.key !== "Escape") return;
         details.open = false;
         details.querySelector("summary")?.focus();
-        return;
-      }
-      if (!details.contains(event.target as Node)) details.open = false;
+      } else if (!details.contains(event.target as Node)) details.open = false;
     }
     document.addEventListener("pointerdown", close);
+    document.addEventListener("focusin", close);
     document.addEventListener("keydown", close);
     return () => {
       document.removeEventListener("pointerdown", close);
+      document.removeEventListener("focusin", close);
       document.removeEventListener("keydown", close);
     };
   }, []);
-
+  const initials =
+    session.userFullName
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((word) => word.charAt(0).toUpperCase())
+      .join("") || "?";
   return (
-    <div className="ml-auto flex shrink-0 items-center gap-3">
-      <span className="hidden rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-medium text-muted lg:inline">
-        {session.roleName}
-      </span>
-      <span className="hidden max-w-48 truncate text-sm text-foreground lg:inline">
-        {session.userFullName}
-      </span>
-      <details ref={menu} className="relative">
-        <summary className="press grid min-h-11 min-w-11 cursor-pointer list-none place-items-center rounded-full [&::-webkit-details-marker]:hidden">
-          <span
-            aria-hidden="true"
-            className="grid size-9 place-items-center rounded-full border border-border bg-surface text-sm font-semibold text-foreground"
-          >
-            {initials(session.userFullName)}
-          </span>
-          <span className="sr-only">Cuenta de {session.userFullName}</span>
-        </summary>
-        <div className="animate-enter absolute top-full right-0 z-40 mt-2 w-[min(22rem,calc(100vw-2rem))] space-y-4 rounded-xl border border-border bg-surface p-4 text-sm shadow-xl shadow-black/30">
-          <div className="space-y-1">
-            <p className="truncate font-semibold text-foreground">
-              {session.userFullName}
-            </p>
-            <p className="flex min-w-0 items-center gap-2 text-muted">
-              <span className="rounded-full border border-border bg-background px-2 py-0.5 text-xs font-medium">
-                {session.roleName}
-              </span>
-              {session.tenantName ? (
-                <span className="truncate">{session.tenantName}</span>
-              ) : null}
-            </p>
-          </div>
-          {session.canSwitchBusiness ? (
-            <Link
-              href="/select-business"
-              className="press flex min-h-11 w-full items-center rounded-[10px] border border-border bg-background px-3 font-medium text-foreground hover:border-accent"
-            >
-              Cambiar negocio
-            </Link>
-          ) : null}
-          <div className="border-t border-border pt-4">
-            <SessionControls csrfToken={session.csrfToken} />
-          </div>
+    <details ref={menu} className="relative shrink-0">
+      <summary className="flex min-h-11 min-w-11 cursor-pointer list-none items-center gap-1 rounded-xl [&::-webkit-details-marker]:hidden">
+        <span
+          aria-hidden
+          className="grid size-9 place-items-center rounded-full bg-foreground text-sm font-semibold text-background"
+        >
+          {initials}
+        </span>
+        <span className="sr-only">Cuenta de {session.userFullName}</span>
+        <span
+          aria-hidden
+          className="hidden max-w-40 truncate px-1 text-sm xl:block"
+        >
+          {session.userFullName}
+          <span className="block text-xs text-muted">{session.roleName}</span>
+        </span>
+        <CaretDownIcon size={16} aria-hidden />
+      </summary>
+      <div className="animate-enter absolute top-full right-0 z-40 mt-2 w-[min(22rem,calc(100vw-2rem))] space-y-4 rounded-xl border border-border bg-surface p-4 text-sm shadow-xl">
+        <div className="wrap-anywhere">
+          <p className="font-semibold">{session.userFullName}</p>
+          <p className="text-muted">
+            {session.roleName} {session.tenantName && `· ${session.tenantName}`}
+          </p>
         </div>
-      </details>
-    </div>
-  );
-}
-
-function initials(fullName: string): string {
-  const letters = fullName
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((word) => word.charAt(0).toUpperCase());
-  return letters.join("") || "?";
-}
-
-function Icon({ d }: { d: string }) {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      width="22"
-      height="22"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d={d} />
-    </svg>
+        {session.canSwitchBusiness && (
+          <Link href="/select-business" className="crm-button w-full">
+            Cambiar negocio
+          </Link>
+        )}
+        <div className="border-t border-border pt-4">
+          <SessionControls csrfToken={session.csrfToken} />
+        </div>
+      </div>
+    </details>
   );
 }
