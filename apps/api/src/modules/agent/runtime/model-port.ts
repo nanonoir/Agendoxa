@@ -10,6 +10,7 @@ import type {
   AgentDirectory,
   ModelHistoryMessage,
 } from './history-budget.js';
+import type { ChangeSelection } from './booking-change-dialogue.js';
 import type { ResolvedProfile } from './model-profile.js';
 import type { BookingMemory, PendingChoice } from './runtime-state.js';
 
@@ -36,6 +37,8 @@ export type ModelTurn =
       readonly offer?: readonly SlotSelection[];
       /** Asked in this reply, so the answer can be resolved by the backend. */
       readonly choice?: PendingChoice;
+      /** The appointments this reply is about; drops any older pending one. */
+      readonly changing?: ChangeSelection;
     }
   /** Spends one tool call without executing anything, and feeds back. */
   | {

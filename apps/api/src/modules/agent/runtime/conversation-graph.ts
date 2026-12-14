@@ -507,6 +507,8 @@ export function compileConversationGraph(
               ...(turn.text ? { text: turn.text } : {}),
               ...(offer?.length ? { offer } : {}),
             };
+          const { changing } = turn;
+          const prepared = state.booking.change?.pending;
           return {
             route: 'reply',
             authored,
@@ -516,9 +518,24 @@ export function compileConversationGraph(
                   candidates: [],
                 }
               : // A question stays open only until the next answer of ours.
-                turn.choice || state.booking.choice
+                changing || turn.choice || state.booking.choice
                 ? {
-                    booking: { ...state.booking, choice: turn.choice ?? null },
+                    booking: {
+                      ...state.booking,
+                      choice: turn.choice ?? null,
+                      ...(changing
+                        ? {
+                            change: {
+                              ...changing,
+                              manageable: changing.listed.map(({ id }) => id),
+                              pending:
+                                prepared && prepared.batchId === batch?.batchId
+                                  ? prepared
+                                  : null,
+                            },
+                          }
+                        : {}),
+                    },
                   }
                 : {}),
           };

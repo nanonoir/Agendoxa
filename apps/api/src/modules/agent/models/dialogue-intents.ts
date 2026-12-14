@@ -4,7 +4,7 @@
 // and the graph still verifies evidence before any command.
 
 import type { ModelHistoryMessage } from '../runtime/history-budget.js';
-import { addDays, toLocalMoment } from '../runtime/local-time.js';
+import { toLocalMoment } from '../runtime/local-time.js';
 import type { SlotSelection } from '../tools/contracts.js';
 
 export const plain = (text: string) =>
@@ -172,34 +172,25 @@ export function asksForPerson(text: string): boolean {
 
 export interface ChangeRequest {
   readonly kind: 'CANCEL' | 'RESCHEDULE';
-  /** Which appointment: a weekday, `hoy` or `manana`. */
-  readonly day: string | null;
+  /** The whole request: it may name the appointment and its new time. */
+  readonly text: string;
 }
 
-// A new date or time makes the message longer than this and goes to the model.
-const CHANGE = new RegExp(
-  `^(?:hola )?(?:che )?(?:(?:quiero|quisiera|necesito|me gustaria|puedo|podes|podria) )?(cancelar|cancelame|anular|anulame|reprogramar|reprogramame|cambiar|cambiame|mover|moveme) (?:mi|el) turno(?: (?:del|de el|de) (?:${WEEKDAY}|(hoy|manana)))?(?: (?:por favor|porfavor|porfa|gracias))*$`,
-);
+const CHANGE =
+  /^(?:(?:no|nono|nonono|hola|che|si|bueno|dale|perdon|mejor|entonces|pero) )*(?:(?:quiero|quisiera|necesito|me gustaria|puedo|podes|podria) )?(cancelar|cancelame|anular|anulame|reagendar|reagendame|reprogramar|reprogramame|cambiar|cambiame|mover|moveme)\b(.*)$/;
+const ASKS_ABOUT_CHANGES =
+  /\b(?:cuanto|cuando|como|costo|cargo|cobran|politica)\b/;
 
 export function changeRequest(text: string): ChangeRequest | null {
   const match = CHANGE.exec(plain(text));
   if (!match) return null;
-  const [, verb, weekday, relative] = match;
+  const [, verb, rest] = match;
+  // Other verbs also speak of things that are not an appointment.
+  if (!/^re(?:agend|program)/.test(verb!) && !/\bturno\b/.test(rest!))
+    return null;
+  if (ASKS_ABOUT_CHANGES.test(rest!)) return null;
   return {
     kind: /^(cancel|anul)/.test(verb!) ? 'CANCEL' : 'RESCHEDULE',
-    day: weekday ?? relative ?? null,
+    text,
   };
-}
-
-export function isOnRequestedDay(
-  startAt: string,
-  day: string | null,
-  today: string,
-  timezone: string,
-): boolean {
-  if (!day) return true;
-  const moment = toLocalMoment(startAt, timezone);
-  if (day === 'hoy') return moment.date === today;
-  if (day === 'manana') return moment.date === addDays(today, 1);
-  return plain(moment.day).startsWith(day);
 }

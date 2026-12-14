@@ -3,10 +3,12 @@ import type { BaseMessage } from '@langchain/core/messages';
 import {
   type ModelInput,
   type ModelPort,
+  type ModelTurn,
   ModelNotCalled,
   ModelTransientFailure,
   RunModelRetry,
 } from '../runtime/model-port.js';
+import { recordChangeDialogue } from '../runtime/booking-change-dialogue.js';
 import { resolveAgentProfile } from '../runtime/model-profile.js';
 import {
   CONFIRMATION_PROMPT,
@@ -27,6 +29,12 @@ const BOOKING = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
 const CONFIRMATION = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
 const ACCEPTANCE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
 const BATCH = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
+const LISTED = {
+  id: BOOKING,
+  serviceName: 'Corte',
+  resourceName: 'Martín',
+  startAt: '2026-12-11T13:00:00.000Z',
+};
 const TZ = 'America/Argentina/Buenos_Aires';
 const profile = resolveAgentProfile({
   provider: 'groq',
@@ -302,7 +310,11 @@ describe('dialogue model', () => {
   it('lists bookings before preparing a change of one', async () => {
     const booking = {
       ...emptyBookingMemory(),
-      change: { manageable: [BOOKING], pending: null },
+      change: {
+        manageable: [BOOKING],
+        listed: [LISTED],
+        pending: null,
+      },
     };
     const { ask } = scripted(['cancelar_turno'], ['cancelar_turno']);
     await expect(ask()).resolves.toMatchObject({
@@ -540,7 +552,7 @@ describe('dialogue model', () => {
     const withManageable = context({
       booking: {
         ...emptyBookingMemory(),
-        change: { manageable: [BOOKING], pending: null },
+        change: { manageable: [BOOKING], listed: [LISTED], pending: null },
       },
     });
     await ask(withManageable);
@@ -586,7 +598,7 @@ describe('dialogue model', () => {
       slots,
       error,
       status,
-      request = 'Quiero mover mi turno a las 10.',
+      request = 'Quiero mover el horario a las 10.',
     }) => {
       const malformed = new ModelTransientFailure('malformed_output');
       const { ask, model, seen } = scripted(
@@ -601,7 +613,7 @@ describe('dialogue model', () => {
       const retry = new RunModelRetry(model);
       const booking = {
         ...emptyBookingMemory(),
-        change: { manageable: [BOOKING], pending: null },
+        change: { manageable: [BOOKING], listed: [LISTED], pending: null },
       };
       const history = [{ author: 'CUSTOMER' as const, text: request }];
       await expect(ask(context({ history }), retry)).resolves.toMatchObject({
@@ -813,7 +825,7 @@ describe('turns settled without the model', () => {
     await expect(ask(start(request))).resolves.toMatchObject({
       proposal: { name: 'listOwnBookings' },
     });
-    await expect(ask(listed(request))).resolves.toEqual({
+    await expect(ask(listed(request))).resolves.toMatchObject({
       kind: 'reply',
       text: '¿Para qué día y a qué hora querés mover tu turno de Corte y barba con Lucía, jueves 17/12 a las 09:00?',
     });
@@ -1074,6 +1086,267 @@ describe('service, professional and takeover of the second manual run', () => {
       kind: 'reply',
       text: '¿A qué servicio te referís? Decime.',
     });
+  });
+});
+
+// The third manual run: the filtered list showed two Mondays, the numbers were
+// read against all three, and a later yes moved the wrong appointment.
+describe('which appointment to change', () => {
+  const booking = (id: string, serviceName: string, startAt: string) => ({
+    id,
+    serviceName,
+    resourceName: 'Martín',
+    startAt,
+    endAt: startAt,
+    status: 'CONFIRMED' as const,
+  });
+  // Mondays 14/12 11:15 and 21/12 11:00, Thursday 17/12 09:00.
+  const FIRST = booking(BOOKING, 'Corte', '2026-12-14T14:15:00.000Z');
+  const OTHER = booking(
+    ACCEPTANCE,
+    'Color con seña',
+    '2026-12-17T12:00:00.000Z',
+  );
+  const LAST = booking(CONFIRMATION, 'Corte', '2026-12-21T14:00:00.000Z');
+  const NEW_TIME = slot('2026-12-22T14:00:00.000Z');
+  const business = {
+    name: 'Peluqueria Ficticia',
+    timezone: TZ,
+    localDate: '2026-12-14',
+    localTime: '08:00',
+  };
+  const listing = {
+    kind: 'ok' as const,
+    tool: 'listOwnBookings' as const,
+    value: { items: [FIRST, OTHER, LAST] },
+  };
+  type Memory = ModelInput['booking'];
+
+  /** What the graph keeps of a listing and of a reply about it. */
+  const afterRead = (memory: Memory): Memory => ({
+    ...memory,
+    change: recordChangeDialogue(
+      memory.change!,
+      { name: 'listOwnBookings', arguments: {} },
+      listing,
+      BATCH,
+    ),
+  });
+  const afterReply = (memory: Memory, turn: ModelTurn): Memory => {
+    if (turn.kind !== 'reply' || !turn.changing) return memory;
+    return {
+      ...memory,
+      change: {
+        ...turn.changing,
+        manageable: turn.changing.listed.map(({ id }) => id),
+        pending: null,
+      },
+    };
+  };
+  const input = (
+    memory: Memory,
+    text: string,
+    asked = '¡Listo!',
+    patch: Partial<ModelInput> = {},
+  ) =>
+    context({
+      business,
+      booking: memory,
+      history: [
+        { author: 'AI', text: asked },
+        { author: 'CUSTOMER', text },
+      ],
+      ...patch,
+    });
+  /** A change request: list, then the backend's own answer. */
+  async function request(memory: Memory, text: string) {
+    const run = scripted();
+    await expect(run.ask(input(memory, text))).resolves.toMatchObject({
+      proposal: { name: 'listOwnBookings' },
+    });
+    const read = afterRead(memory);
+    const turn = await run.ask(
+      input(read, text, '¡Listo!', { toolCalls: 1, toolOutcome: listing }),
+    );
+    expect(run.seen).toHaveLength(0);
+    return { turn, memory: afterReply(read, turn) };
+  }
+  const textOf = (turn: ModelTurn) =>
+    turn.kind === 'reply' ? (turn.text ?? '') : '';
+  const withPending = (memory: Memory, bookingId: string): Memory => ({
+    ...memory,
+    change: {
+      ...memory.change!,
+      origin: bookingId,
+      pending: {
+        batchId: BATCH,
+        action: { kind: 'RESCHEDULE', bookingId, slot: NEW_TIME },
+        confirmationId: CONFIRMATION,
+        lateAcceptanceId: null,
+      },
+    },
+  });
+
+  it('keeps exactly what it showed and asks which before any new time', async () => {
+    const shown = await request(
+      emptyBookingMemory(),
+      'Quiero cambiar mi turno del lunes',
+    );
+    expect(textOf(shown.turn)).toContain('1. Corte con Martín, lunes 14/12');
+    expect(textOf(shown.turn)).toContain('2. Corte con Martín, lunes 21/12');
+    expect(shown.memory.change).toMatchObject({
+      manageable: [BOOKING, CONFIRMATION],
+      origin: null,
+    });
+
+    const run = scripted();
+    const turn = await run.ask(
+      input(shown.memory, 'para el martes 22', textOf(shown.turn)),
+    );
+    expect(textOf(turn)).toContain('¿Cuál querés cambiar');
+    expect(run.seen).toHaveLength(0);
+  });
+
+  it('drops the pending change on a new request', async () => {
+    const shown = await request(emptyBookingMemory(), 'quiero reagendar');
+    const again = await request(
+      withPending(shown.memory, ACCEPTANCE),
+      'Nono, quiero reagendar mi turno del lunes',
+    );
+    expect(again.memory.change).toMatchObject({
+      manageable: [BOOKING, CONFIRMATION],
+      origin: null,
+      pending: null,
+    });
+
+    // A late yes has nothing old left to run.
+    const run = scripted('¿Cuál es?');
+    await expect(
+      run.ask(input(again.memory, 'sí', `Resumen.\n${CONFIRMATION_PROMPT}`)),
+    ).resolves.toMatchObject({ kind: 'reply' });
+    expect(run.seen).toHaveLength(1);
+  });
+
+  it('moves the appointment the customer said yes to, at its own time', async () => {
+    const shown = await request(
+      emptyBookingMemory(),
+      'Quiero reagendar mi turno del lunes',
+    );
+    const text = 'Si ese al martes 22 mismo horario';
+    const asked =
+      '¿Querés mover tu turno de Corte del lunes 21/12 a las 11:00?';
+    const run = scripted(
+      [
+        'buscar_horarios',
+        { servicio: 'Color', desde: '2026-12-22', hora: '09:00' },
+      ],
+      ['reprogramar_turno', { turno: 1, opcion: 101 }],
+    );
+    await expect(
+      run.ask(input(shown.memory, text, asked)),
+    ).resolves.toMatchObject({
+      proposal: { name: 'findFreeSlots', arguments: { serviceId: CUT } },
+    });
+    expect(JSON.stringify(run.seen[0]!.messages)).toContain(
+      'TURNO ELEGIDO para cambiar: Corte con Martín, lunes 21/12 a las 11:00',
+    );
+    await expect(
+      run.ask(
+        input(shown.memory, text, asked, {
+          toolCalls: 1,
+          toolOutcome: found(slot('2026-12-22T12:00:00.000Z'), NEW_TIME),
+        }),
+      ),
+    ).resolves.toEqual({
+      kind: 'proposal',
+      proposal: {
+        name: 'prepareCustomerAction',
+        arguments: {
+          action: {
+            kind: 'RESCHEDULE',
+            bookingId: CONFIRMATION,
+            slot: NEW_TIME,
+          },
+        },
+      },
+    });
+    // "Mismo horario" searched 11:00, not the 09:00 the model wrote.
+    expect(run.seen[1]!.messages.at(-1)!.text).toContain('11:00');
+    expect(run.seen[1]!.messages.at(-1)!.text).not.toContain('09:00');
+  });
+
+  it('asks which when "ese" could be either', async () => {
+    const shown = await request(
+      emptyBookingMemory(),
+      'Quiero reagendar mi turno del lunes',
+    );
+    const run = scripted();
+    const turn = await run.ask(
+      input(shown.memory, 'si ese al martes 22', textOf(shown.turn)),
+    );
+    expect(textOf(turn)).toContain('¿Cuál querés cambiar');
+  });
+
+  it.each(['el 2', 'el segundo', 'el del 21', 'el de las 11:00'])(
+    'cancels the appointment "%s" names on the filtered list',
+    async (text) => {
+      const shown = await request(
+        emptyBookingMemory(),
+        'quiero cancelar mi turno del lunes',
+      );
+      const run = scripted();
+      await expect(
+        run.ask(input(shown.memory, text, textOf(shown.turn))),
+      ).resolves.toMatchObject({
+        proposal: {
+          arguments: {
+            action: { kind: 'CANCEL', bookingId: CONFIRMATION },
+          },
+        },
+      });
+      expect(run.seen).toHaveLength(0);
+    },
+  );
+
+  it('never takes the number the model picked', async () => {
+    const shown = await request(
+      emptyBookingMemory(),
+      'quiero cancelar mi turno del lunes',
+    );
+    const run = scripted(['cancelar_turno', { turno: 2 }]);
+    const turn = await run.ask(
+      input(shown.memory, 'cancelame el que te dije', textOf(shown.turn)),
+    );
+    expect(textOf(turn)).toContain('¿Cuál querés cancelar?');
+  });
+
+  it('does not search another service for a reschedule', async () => {
+    const shown = await request(
+      emptyBookingMemory(),
+      'quiero reagendar mi turno del 21',
+    );
+    const run = scripted([
+      'buscar_horarios',
+      { servicio: 'Color con seña', desde: '2026-12-22' },
+    ]);
+    const turn = await run.ask(
+      input(shown.memory, 'mejor que sea color con seña', textOf(shown.turn)),
+    );
+    expect(textOf(turn)).toContain('pero no el servicio');
+  });
+
+  it('does not confirm when the answer names another time', async () => {
+    const shown = await request(emptyBookingMemory(), 'quiero reagendar');
+    const run = scripted(['confirmar']);
+    await expect(
+      run.ask(
+        input(
+          withPending(shown.memory, BOOKING),
+          'si pero para el miércoles',
+          `Resumen.\n${CONFIRMATION_PROMPT}`,
+        ),
+      ),
+    ).resolves.toMatchObject({ kind: 'unresolved' });
   });
 });
 
