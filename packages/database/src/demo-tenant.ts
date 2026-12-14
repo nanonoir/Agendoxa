@@ -854,7 +854,7 @@ async function insertPolicy(
  * Any claim that still means a real visit or occupancy, on the resource or,
  * without one, on any resource of the tenant.
  */
-async function occupied(
+export async function occupied(
   tx: DatabaseTransaction,
   tenantId: string,
   resourceId: string | null,
@@ -922,7 +922,13 @@ async function blocked(
   return row!.total > 0;
 }
 
-async function insertBooking(
+/** What `insertBooking` needs from a planned booking (demo or evaluation). */
+export type BookingToInsert = Pick<
+  PlannedBooking,
+  'startAt' | 'endAt' | 'status' | 'createdAt' | 'changedAt'
+> & { service: { price: string } };
+
+export async function insertBooking(
   tx: DatabaseTransaction,
   input: {
     tenantId: string;
@@ -931,7 +937,7 @@ async function insertBooking(
     serviceId: string;
     resourceId: string;
     actor: string;
-    booking: PlannedBooking;
+    booking: BookingToInsert;
     noticeSnapshot: number;
     collectionModeSnapshot: (typeof tenants.$inferSelect)['collectionMode'];
     claimId: string;

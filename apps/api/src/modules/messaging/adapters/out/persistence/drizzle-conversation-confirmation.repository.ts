@@ -79,6 +79,7 @@ export class DrizzleConversationConfirmationRepository
       connectionId: record.connectionId,
       conversationId: record.conversationId,
       requesterId: record.requesterId,
+      batchId: record.batchId,
       action: record.action,
       termsFingerprint: record.termsFingerprint,
       presentedText: record.presentedText,

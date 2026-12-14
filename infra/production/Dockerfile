@@ -73,6 +73,7 @@ COPY --from=build --chown=root:root /repo/packages/shared/package.json ./package
 COPY --from=build --chown=root:root /repo/packages/shared/dist ./packages/shared/dist
 COPY --chown=root:root infra/production/runtime/db-migrate.mjs ./apps/api/ops/db-migrate.mjs
 COPY --chown=root:root infra/production/runtime/demo-tenant.mjs ./apps/api/ops/demo-tenant.mjs
+COPY --chown=root:root infra/production/runtime/evaluation-profile.mjs ./apps/api/ops/evaluation-profile.mjs
 WORKDIR /repo/apps/api
 USER node
 EXPOSE 3001

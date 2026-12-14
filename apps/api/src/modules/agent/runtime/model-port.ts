@@ -10,8 +10,14 @@ import type {
   AgentDirectory,
   ModelHistoryMessage,
 } from './history-budget.js';
+import type { ChangeSelection } from './booking-change-dialogue.js';
 import type { ResolvedProfile } from './model-profile.js';
-import type { BookingMemory } from './runtime-state.js';
+import type {
+  BookingMemory,
+  PendingChoice,
+  ProviderFailure,
+  ReaskNotice,
+} from './runtime-state.js';
 
 export type HandoffRequest =
   'human_requested' | 'deletion_requested' | 'monetary_consequence';
@@ -19,7 +25,6 @@ export type HandoffRequest =
 /** What the customer named and the backend could not match to a reference. */
 export type UnresolvedReference =
   | 'service_not_found'
-  | 'professional_not_found'
   | 'option_not_offered'
   | 'booking_not_selected'
   | 'nothing_to_confirm';
@@ -35,6 +40,10 @@ export type ModelTurn =
       readonly discardPending?: boolean;
       readonly text?: string;
       readonly offer?: readonly SlotSelection[];
+      /** Asked in this reply, so the answer can be resolved by the backend. */
+      readonly choice?: PendingChoice;
+      /** The appointments this reply is about; drops any older pending one. */
+      readonly changing?: ChangeSelection;
     }
   /** Spends one tool call without executing anything, and feeds back. */
   | {
@@ -42,7 +51,12 @@ export type ModelTurn =
       readonly tool: EnabledToolName;
       readonly reason: UnresolvedReference;
     }
-  | { readonly kind: 'proposal'; readonly proposal: unknown }
+  | {
+      readonly kind: 'proposal';
+      readonly proposal: unknown;
+      /** Said before what the backend writes for this proposal. */
+      readonly notice?: ReaskNotice;
+    }
   | { readonly kind: 'handoff'; readonly cause: HandoffRequest };
 
 /** Backend-owned context for one reasoning step. Carries no authority. */
@@ -64,6 +78,8 @@ export interface ModelPort {
     signal: AbortSignal,
     input?: ModelInput,
   ): Promise<ModelTurn>;
+  /** The last provider failure of this run, once. */
+  takeFailure?(): ProviderFailure | null;
 }
 
 type TransientModelError = 'unavailable' | 'rate_limited' | 'malformed_output';
@@ -103,6 +119,7 @@ const MAX_RETRY_WAIT_MS = 5_000;
  */
 export class RunModelRetry implements ModelPort {
   private used = false;
+  private failure: ProviderFailure | null = null;
 
   constructor(
     private readonly model: ModelPort,
@@ -111,6 +128,16 @@ export class RunModelRetry implements ModelPort {
       readonly onRetry?: () => void;
     } = {},
   ) {}
+
+  takeFailure(): ProviderFailure | null {
+    const { failure } = this;
+    this.failure = null;
+    return failure;
+  }
+
+  private note({ code, options }: ModelTransientFailure): void {
+    this.failure = { code, retryAfterMs: options.retryAfterMs ?? null };
+  }
 
   async interpret(
     profile: ResolvedProfile,
@@ -122,6 +149,7 @@ export class RunModelRetry implements ModelPort {
       return await this.model.interpret(profile, signal, ...input);
     } catch (error) {
       if (!(error instanceof ModelTransientFailure)) throw error;
+      this.note(error);
       const { fallback, retryAfterMs = 0 } = error.options;
       if (
         this.used ||
@@ -138,6 +166,7 @@ export class RunModelRetry implements ModelPort {
       try {
         return await this.model.interpret(profile, signal, ...input);
       } catch (again) {
+        if (again instanceof ModelTransientFailure) this.note(again);
         const safe =
           again instanceof ModelTransientFailure
             ? (again.options.fallback ?? fallback)

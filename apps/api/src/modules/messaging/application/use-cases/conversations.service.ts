@@ -3,6 +3,7 @@
 // two-phase transport submission, correlation, or uncertain-outcome recovery.
 
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import type {
   ConversationListQuery,
   ConversationPage,
@@ -22,6 +23,8 @@ import {
   type SchedulerPort,
 } from '../../../../platform/jobs/index.js';
 import type { TransactionRunner } from '../../../../platform/transactions/transaction-runner.js';
+import type { MessagingPresencePort } from '../ports/messaging-presence.port.js';
+import type { MessagingAuditWriter } from '../ports/messaging-audit.port.js';
 import type { ConversationsQueryRepository } from '../ports/conversations-query.repository.js';
 import type {
   MessagingIntakeRepository,
@@ -34,6 +37,10 @@ import {
 } from '../../domain/messaging-errors.js';
 import { MESSAGING_PERMISSIONS } from './channel-connections.service.js';
 import type { OutboundDispatchService } from './outbound-dispatch.service.js';
+
+// The request sends at once; this job only finishes a send the process died
+// with. `executeDispatch` claims the dispatch, so it cannot send twice.
+const MANUAL_SEND_RECOVERY_DELAY_MS = 15_000;
 
 function isJobsDisabledError(error: unknown): boolean {
   return error instanceof Error && error.message.includes('JOBS_ENABLED=false');
@@ -59,6 +66,8 @@ function toDeliveryProjection(
 }
 
 export class ConversationsService {
+  private readonly logger = new Logger(ConversationsService.name);
+
   constructor(
     private readonly transactions: TransactionRunner,
     private readonly permissions: PermissionChecker,
@@ -66,6 +75,8 @@ export class ConversationsService {
     private readonly intake: MessagingIntakeRepository,
     private readonly outbound: OutboundDispatchService,
     private readonly scheduler: SchedulerPort,
+    private readonly audit: MessagingAuditWriter,
+    private readonly presence: MessagingPresencePort | null = null,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -244,6 +255,25 @@ export class ConversationsService {
           now: timestamp,
         });
 
+        try {
+          await this.scheduler.enqueue(
+            scope,
+            createScheduledAction({
+              tenantId: context.tenantId,
+              kind: 'conversation.reply-dispatch.v1',
+              targetId: dispatch.id,
+              generation: dispatch.attemptId,
+              dueAt: new Date(
+                timestamp.getTime() + MANUAL_SEND_RECOVERY_DELAY_MS,
+              ).toISOString(),
+            }),
+          );
+        } catch (error) {
+          if (!isJobsDisabledError(error)) {
+            throw error;
+          }
+        }
+
         // Confirmed human reply from CRM: suppress any unbatched AI-eligible
         // customer messages so they are never swept after handback (ADR-0003).
         await this.intake.suppressUnbatchedEligibleMessages(scope, {
@@ -315,6 +345,19 @@ export class ConversationsService {
               now: timestamp,
             },
           );
+
+          if (conversation.controlMode !== 'HUMAN') {
+            await this.audit.record(scope, {
+              tenantId: context.tenantId,
+              action: 'conversation.takeover',
+              targetType: 'conversation',
+              targetId: conversation.id,
+              actorKind: 'MEMBER',
+              actorMembershipId: context.actor.membershipId,
+              metadata: { mode: 'TIMED', cause: 'manual_reply' },
+              occurredAt: timestamp,
+            });
+          }
         }
 
         return {
@@ -329,11 +372,18 @@ export class ConversationsService {
       if (!prepared.message) {
         throw new ConversationNotFoundError();
       }
-      return {
-        message: prepared.message,
-        dispatch: toDeliveryProjection(prepared.dispatch),
-      };
+      // Any status past PENDING_SEND is returned as recorded and never sent
+      // again. PENDING_SEND was admitted but never submitted: finish it now.
+      if (prepared.dispatch.dispatchStatus !== 'PENDING_SEND') {
+        return {
+          message: prepared.message,
+          dispatch: toDeliveryProjection(prepared.dispatch),
+        };
+      }
     }
+
+    const messageId =
+      prepared.kind === 'replayed' ? prepared.message!.id : prepared.messageId;
 
     // Delegate actual two-phase provider submission to MSG-05 OutboundDispatchService
     // strictly OUTSIDE any database transaction.
@@ -350,19 +400,79 @@ export class ConversationsService {
     const hydratedMessage = await this.transactions.runInTenant(
       context.tenantId,
       (scope) =>
-        this.queries.getMessageItemById(
-          scope,
-          context.tenantId,
-          prepared.messageId,
-        ),
+        this.queries.getMessageItemById(scope, context.tenantId, messageId),
     );
     if (!hydratedMessage) {
       throw new ConversationNotFoundError();
+    }
+
+    // Only once WhatsApp has the reply: nothing is marked read for a send
+    // that failed, was suppressed or is still uncertain.
+    if (
+      ['ACCEPTED', 'DELIVERED', 'READ'].includes(finalDispatch.dispatchStatus)
+    ) {
+      this.markCustomerMessagesRead(context.tenantId, finalDispatch);
     }
 
     return {
       message: hydratedMessage,
       dispatch: toDeliveryProjection(finalDispatch),
     };
+  }
+
+  /**
+   * Best-effort read receipt after a manual reply. Detached: it never delays,
+   * retries or changes the send, and it logs no chat, message or error detail.
+   */
+  private markCustomerMessagesRead(
+    tenantId: string,
+    dispatch: OutboundDispatchRecord,
+  ): void {
+    const presence = this.presence;
+    if (!presence) return;
+    void (async () => {
+      try {
+        const target = await this.transactions.runInTenant(
+          tenantId,
+          async (scope) => {
+            const connection = await this.intake.readConnectionRuntimeControl(
+              scope,
+              tenantId,
+              dispatch.connectionId,
+            );
+            const providerMessageIds =
+              await this.intake.listLatestInboundProviderMessageIds(
+                scope,
+                tenantId,
+                dispatch.conversationId,
+              );
+            return connection && providerMessageIds.length > 0
+              ? { connection, providerMessageIds }
+              : null;
+          },
+        );
+        if (!target) return;
+        const result = await presence.markRead({
+          tenantId,
+          connectionId: dispatch.connectionId,
+          providerInstanceKey: target.connection.providerInstanceKey,
+          chatExternalId: dispatch.recipientExternalId,
+          providerMessageIds: target.providerMessageIds,
+        });
+        if (result.kind !== 'failed') return;
+        this.logPresenceFailure(tenantId, result.failure.code);
+      } catch {
+        this.logPresenceFailure(tenantId, 'unavailable');
+      }
+    })();
+  }
+
+  private logPresenceFailure(tenantId: string, failureCode: string): void {
+    this.logger.warn({
+      event: 'manual_reply_presence_failed',
+      tenantId,
+      signal: 'mark_read',
+      failureCode,
+    });
   }
 }

@@ -256,6 +256,10 @@ export class CentralizedCustomerToolExecutor implements CustomerToolExecutor {
     }
     const authorized: AuthorizedToolContext = Object.freeze({
       customer: opContext.customer,
+      // Preparation records what was asked against the batch that asked.
+      ...(opContext.batchId !== undefined
+        ? { batchId: opContext.batchId }
+        : {}),
       scope,
       requestId,
       ...(opContext.operationId !== undefined

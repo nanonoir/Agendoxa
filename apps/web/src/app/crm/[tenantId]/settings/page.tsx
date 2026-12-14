@@ -37,9 +37,14 @@ export default async function SettingsPage({
   const canViewSchedule =
     access?.kind === "ok" &&
     access.context.permissions.includes("schedule.view");
-  const showWhatsApp =
+  const whatsappDemo =
     whatsappMockEnabled() &&
     Object.values(whatsappDemoTenants).some((tenant) => tenant === tenantId);
+  // Real API: offered to roles that can read the connections (SPEC-02).
+  const showWhatsApp =
+    whatsappDemo ||
+    (access?.kind === "ok" &&
+      access.context.permissions.includes("messaging.connections.read"));
   const links = [
     (catalogMockEnabled() || canViewSchedule) && {
       href: `/crm/${tenantId}/settings/catalog`,
@@ -68,7 +73,7 @@ export default async function SettingsPage({
     </Link>
   ));
 
-  if (!profileEnabled || showWhatsApp) {
+  if (!profileEnabled || whatsappDemo) {
     return (
       <>
         <SectionHeader title="Configuración" description={description} />

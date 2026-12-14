@@ -27,6 +27,7 @@ import type {
   HoldRefusal,
   HoldResult,
 } from '../../contracts/conversational-hold.js';
+import { lookupAdmittedOperation } from './admitted-operation-recovery.js';
 
 type ConfirmationResult = HoldResult<ConfirmedConversationalHold>;
 type LockedHold = NonNullable<
@@ -298,35 +299,20 @@ export class HoldLifecycle {
     signal?: AbortSignal,
     inputFingerprint?: string,
   ): Promise<HoldOperationLookup> {
-    const { customer } = context;
-    const key: BookingOperationKey = {
-      tenantId: customer.tenantId,
-      requesterId: customer.requesterId,
+    const observed = await lookupAdmittedOperation(
+      {
+        transactions: this.transactions,
+        admissions: this.admissions,
+        operations: this.operations,
+        now: this.now,
+      },
+      context,
       command,
       operationId,
-    };
-    return this.transactions.runInTenant(key.tenantId, async (scope) => {
-      signal?.throwIfAborted();
-      const admission = await this.admissions.findAdmissionInScope(scope, {
-        ...customer,
-        ...key,
-        inputFingerprint,
-      });
-      if (admission.kind !== 'admitted') return admission;
-      const result = await this.operations.lookupAdmitted(
-        scope,
-        key,
-        admission,
-        this.now(),
-      );
-      if (result.kind === 'recorded') return result as HoldOperationLookup;
-      if (result.kind === 'none')
-        return {
-          kind: 'uncertain',
-          inputFingerprint: admission.inputFingerprint,
-        };
-      return result;
-    });
+      signal,
+      inputFingerprint,
+    );
+    return observed as HoldOperationLookup;
   }
 
   async reconcile(

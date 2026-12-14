@@ -36,6 +36,8 @@ export function CrmNav({
   showAgenda = false,
   showBookings = false,
   showCustomers = false,
+  showNotices = false,
+  showInbox = false,
   showSettings = true,
   session,
 }: {
@@ -43,6 +45,8 @@ export function CrmNav({
   showAgenda?: boolean;
   showBookings?: boolean;
   showCustomers?: boolean;
+  showNotices?: boolean;
+  showInbox?: boolean;
   showSettings?: boolean;
   session?: CrmNavSession;
 }) {
@@ -56,6 +60,13 @@ export function CrmNav({
       icon: <Icon d="M4 10.5 12 4l8 6.5V20h-5v-6H9v6H4z" />,
     },
   ];
+  if (showInbox)
+    sections.push({
+      href: `${base}/inbox`,
+      active: segment === "inbox",
+      label: "Mensajes",
+      icon: <Icon d="M4 5h16v11H9l-5 4z" />,
+    });
   if (showAgenda)
     sections.push({
       href: `${base}/agenda`,
@@ -77,6 +88,15 @@ export function CrmNav({
       label: "Clientes",
       icon: (
         <Icon d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.5a4 4 0 0 1 0 7M22 21v-1a6 6 0 0 0-4-5.6" />
+      ),
+    });
+  if (showNotices)
+    sections.push({
+      href: `${base}/notices`,
+      active: segment === "notices",
+      label: "Avisos",
+      icon: (
+        <Icon d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0" />
       ),
     });
   if (showSettings)
@@ -133,7 +153,7 @@ export function CrmNav({
         className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-bar pb-[env(safe-area-inset-bottom)] lg:hidden"
       >
         <ul
-          className="mx-auto grid max-w-lg gap-1 px-2 py-1"
+          className="mx-auto grid max-w-lg px-1 py-1"
           style={{
             gridTemplateColumns: `repeat(${sections.length}, minmax(0, 1fr))`,
           }}

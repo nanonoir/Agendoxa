@@ -33,11 +33,18 @@ export type AuditAction = string;
 
 /** Targets a tenant event may name. An owner adds its own with its writer. */
 export type TenantAuditTargetType =
-  'TENANT' | 'TENANT_MEMBERSHIP' | 'ROLE' | 'SERVICE';
+  | 'TENANT'
+  | 'TENANT_MEMBERSHIP'
+  | 'ROLE'
+  | 'SERVICE'
+  | 'CHANNEL_CONNECTION'
+  | 'CONVERSATION';
 
 export type TenantAuditActor =
   | { readonly kind: 'MEMBER'; readonly membershipId: string }
-  | { readonly kind: 'OPERATOR'; readonly operator: OperatorIdentity };
+  | { readonly kind: 'OPERATOR'; readonly operator: OperatorIdentity }
+  /** A durable job or the agent acting without a person. */
+  | { readonly kind: 'SYSTEM' };
 
 /** The authorized command supplies structured fields only, never request data. */
 export interface TenantAuditEvent {

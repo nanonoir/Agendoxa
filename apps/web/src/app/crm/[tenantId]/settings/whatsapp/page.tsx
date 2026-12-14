@@ -3,9 +3,12 @@ import { notFound } from "next/navigation";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import {
+  getWhatsAppAccess,
   getWhatsAppSettings,
+  whatsappEnabled,
   whatsappMockEnabled,
-} from "@/lib/api/mock-whatsapp-settings";
+  type WhatsAppAccess,
+} from "@/lib/api/whatsapp-settings";
 import type { WhatsAppConnection } from "@/lib/api/whatsapp-contract.mjs";
 import { updateWhatsAppSettings } from "./whatsapp-actions";
 import { ConnectionForm, PairingForm, WhatsAppForm } from "./whatsapp-forms";
@@ -25,12 +28,16 @@ const statusLabels = {
 };
 
 export default function WhatsAppSettingsPage({ params }: Props) {
-  if (!whatsappMockEnabled()) notFound();
+  if (!whatsappEnabled()) notFound();
   return (
     <>
       <SectionHeader
         title="Conexiones WhatsApp e IA"
-        description="Datos de prueba de WAHA."
+        description={
+          whatsappMockEnabled()
+            ? "Datos de prueba de WAHA."
+            : "Números de WhatsApp del negocio, su vinculación y la IA."
+        }
       />
       <Suspense
         fallback={
@@ -48,13 +55,15 @@ export default function WhatsAppSettingsPage({ params }: Props) {
 async function WhatsAppDetails({ params }: Pick<Props, "params">) {
   const { tenantId } = await params;
   let data;
+  let access: WhatsAppAccess;
   try {
+    access = await getWhatsAppAccess(tenantId);
     data = await getWhatsAppSettings(tenantId);
   } catch (error) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
     if (status === 401 || status === 403)
       return (
-        <p role="alert">Solo un Admin puede gestionar estas conexiones.</p>
+        <p role="alert">Tu rol no permite ver las conexiones de WhatsApp.</p>
       );
     if (status === 404)
       return <p role="alert">No encontramos las conexiones de este negocio.</p>;
@@ -80,28 +89,45 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
         <p className="text-sm">
           {aiEnabled ? "IA global encendida" : "IA global apagada"}
         </p>
-        <WhatsAppForm
-          action={updateWhatsAppSettings.bind(null, tenantId, "ai", "")}
-          label={aiEnabled ? "Apagar IA global" : "Encender IA global"}
-        >
-          <input name="enabled" type="hidden" value={String(!aiEnabled)} />
-        </WhatsAppForm>
+        {access.canManageAi && (
+          <WhatsAppForm
+            action={updateWhatsAppSettings.bind(null, tenantId, "ai", "")}
+            label={aiEnabled ? "Apagar IA global" : "Encender IA global"}
+          >
+            <input name="enabled" type="hidden" value={String(!aiEnabled)} />
+          </WhatsAppForm>
+        )}
       </section>
       <section aria-labelledby="whatsapp-connections" className={panel}>
         <h2 id="whatsapp-connections" className="text-lg font-semibold">
           Conexiones
         </h2>
-        <details className="rounded-md border border-border bg-background p-3">
-          <summary className="cursor-pointer text-sm font-medium">
-            Nueva conexión
-          </summary>
-          <div className="mt-3">
-            <ConnectionForm
-              action={updateWhatsAppSettings.bind(null, tenantId, "create", "")}
-              resources={resources}
-            />
-          </div>
-        </details>
+        {access.canManage && (
+          <details className="rounded-md border border-border bg-background p-3">
+            <summary className="cursor-pointer text-sm font-medium">
+              Nueva conexión
+            </summary>
+            <div className="mt-3">
+              <ConnectionForm
+                action={updateWhatsAppSettings.bind(
+                  null,
+                  tenantId,
+                  "create",
+                  "",
+                )}
+                resources={resources}
+              />
+            </div>
+          </details>
+        )}
+        <form method="get">
+          <button
+            type="submit"
+            className="min-h-11 rounded-md border border-border px-3 text-sm font-medium"
+          >
+            Actualizar estados
+          </button>
+        </form>
         {connections.length === 0 && (
           <p className="text-sm text-muted">Sin conexiones.</p>
         )}
@@ -111,6 +137,7 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
             connection={connection}
             tenantId={tenantId}
             resources={resources}
+            canManage={access.canManage}
           />
         ))}
       </section>
@@ -122,10 +149,12 @@ function ConnectionCard({
   connection,
   tenantId,
   resources,
+  canManage,
 }: {
   connection: WhatsAppConnection;
   tenantId: string;
   resources: { id: string; name: string }[];
+  canManage: boolean;
 }) {
   const { id, label, number, scope, lifecycle, status, error } = connection;
   const selectedResources =
@@ -167,10 +196,10 @@ function ConnectionCard({
       </dl>
       {error === "PROVIDER_UNAVAILABLE" && (
         <p className="text-sm">
-          WAHA no respondió en este escenario de prueba.
+          WhatsApp (WAHA) no respondió. Reintentá en unos minutos.
         </p>
       )}
-      {lifecycle !== "RETIRED" && (
+      {canManage && lifecycle !== "RETIRED" && (
         <>
           <details className="border-t border-border pt-2">
             <summary className="cursor-pointer text-sm font-medium">
@@ -187,6 +216,7 @@ function ConnectionCard({
           {lifecycle === "ACTIVE" && status !== "CONNECTED" && (
             <PairingForm
               action={updateWhatsAppSettings.bind(null, tenantId, "pair", id)}
+              demo={whatsappMockEnabled()}
             />
           )}
           <WhatsAppForm
@@ -206,7 +236,9 @@ function ConnectionCard({
             </summary>
             <div className="mt-3 space-y-2">
               <p className="text-sm text-muted">
-                Se conserva el historial y se libera el número.
+                Se conserva el historial y se libera el número. Agendoxa deja de
+                usar esta conexión, pero no cierra la sesión de WhatsApp en el
+                teléfono: cerrala desde Dispositivos vinculados.
               </p>
               <WhatsAppForm
                 action={updateWhatsAppSettings.bind(

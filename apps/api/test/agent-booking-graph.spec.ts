@@ -1,4 +1,5 @@
-﻿import { MemorySaver } from '@langchain/langgraph';
+import { MemorySaver } from '@langchain/langgraph';
+import { DialogueModel } from '../src/modules/agent/models/dialogue-model.js';
 import {
   GraphConversationRuntime,
   deriveBatchOperationId,
@@ -6,7 +7,12 @@ import {
   type GraphRuntimeOptions,
 } from '../src/modules/agent/runtime/conversation-graph.js';
 import { DurableConversationRuntime } from '../src/modules/agent/runtime/durable-conversation-runtime.js';
-import type { ModelInput } from '../src/modules/agent/runtime/model-port.js';
+import {
+  ModelTransientFailure,
+  RunModelRetry,
+  type ModelInput,
+  type ModelPort,
+} from '../src/modules/agent/runtime/model-port.js';
 import { conversationThreadKey } from '../src/modules/agent/runtime/runtime-state.js';
 import {
   ScriptedModel,
@@ -227,6 +233,27 @@ it('feeds reads back and books only across separate customer batches', async () 
   });
 });
 
+it('forgets what was offered and asked once a person took part', async () => {
+  const { env, make, turn } = harness();
+  await turn(search);
+  const held = await turn(hold, 'selection');
+  expect(held.values.booking).toMatchObject({
+    hold: { confirmationId: CONFIRMATION },
+  });
+  // Takeover and handback: the next batch carries a newer control revision.
+  const runtime = make(confirm);
+  const batch = batchNumber(3);
+  await runtime.execute({
+    ...batch,
+    context: { ...batch.context, controlRevision: 'after-handback' },
+  });
+  const { values } = await runtime.readThread(tenantId, conversationId);
+  expect(values.booking).toMatchObject({ hold: null, offered: [] });
+  expect(env.calls.map(({ name }) => name)).toEqual([
+    'findFreeSlots',
+    'createHold',
+  ]);
+});
 it('does not equate candidates, a stored offer, or a proposal with customer selection', async () => {
   const { env, turn } = harness();
   const sameBatch = await turn([search, hold], 'selection');
@@ -624,3 +651,69 @@ it.each([
       ).resolves.toMatchObject({ values: { version: 3 } });
   },
 );
+
+it('keeps a pending confirmation through a voice note and a provider limit', async () => {
+  const env = world();
+  const said: { text: string | null } = { text: null };
+  const complete = vi.fn(() =>
+    Promise.reject(
+      new ModelTransientFailure('rate_limited', { retryAfterMs: 30_000 }),
+    ),
+  );
+  let port: ModelPort = new ScriptedModel([search]);
+  const { turn, prepareDraft } = harness(env, {
+    model: {
+      interpret: (...args) => port.interpret(...args),
+      takeFailure: () => port.takeFailure?.() ?? null,
+    },
+    history: () =>
+      Promise.resolve({
+        kind: 'ready',
+        messages: [
+          { author: 'AI', text: '¿Lo confirmás? Respondeme sí o no.' },
+          { author: 'CUSTOMER', text: said.text },
+        ],
+        business: {
+          name: 'Demo',
+          timezone: 'America/Argentina/Buenos_Aires',
+          localDate: '2026-12-10',
+          localTime: '07:00',
+        },
+      }),
+  });
+  await turn([]);
+  port = new ScriptedModel([hold]);
+  await turn([], 'selection');
+  env.overrides.prepareCustomerAction = {
+    kind: 'ok',
+    value: { confirmationId: CONFIRMATION, summary: 'Confirmo tu turno' },
+  } as ToolResult<never>;
+
+  port = new RunModelRetry(new DialogueModel({ complete }));
+  const audio = await turn([]);
+  expect(complete).not.toHaveBeenCalled();
+  expect(env.calls.at(-1)?.name).toBe('prepareCustomerAction');
+  expect(prepareDraft.mock.lastCall).toMatchObject([
+    {},
+    { tool: 'prepareCustomerAction' },
+    { notice: 'unreadable' },
+  ]);
+  expect(audio.values.booking).toMatchObject({
+    hold: { bookingId: BOOKING },
+  });
+  expect(audio.values.providerFailure).toBeNull();
+
+  said.text = '¿cuánto sale?';
+  port = new RunModelRetry(new DialogueModel({ complete }));
+  const limited = await turn([]);
+  expect(limited.values.providerFailure).toMatchObject({
+    code: 'rate_limited',
+    retryAfterMs: 30_000,
+  });
+  expect(limited.values.booking).toMatchObject({
+    hold: { bookingId: BOOKING },
+  });
+  expect(env.calls.map(({ name }) => name)).not.toContain(
+    'confirmHoldWithoutDeposit',
+  );
+});
