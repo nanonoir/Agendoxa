@@ -5,6 +5,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { demoId } from '../src/demo-tenant.js';
 import {
   EvaluationProfileError,
   provisionDemoTenant,
@@ -118,8 +119,14 @@ beforeAll(async () => {
     migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)),
   });
   for (const tenant of [operating, other, empty]) await bootstrap(tenant);
-  for (const tenant of [operating, other])
-    await provisionDemoTenant(pool, { slug: tenant.slug, now });
+  await provisionDemoTenant(pool, { slug: other.slug, now });
+  // Keep the unrelated tenant's occupancy fixture, but give its team distinct
+  // identities. The demo emails are global and cannot belong to both tenants.
+  await pool.query(
+    `UPDATE users SET email = 'fixture-' || email WHERE id IN ($1, $2)`,
+    [demoId(other.id, 'user:staff'), demoId(other.id, 'user:evaluador')],
+  );
+  await provisionDemoTenant(pool, { slug: operating.slug, now });
 });
 
 afterAll(async () => {

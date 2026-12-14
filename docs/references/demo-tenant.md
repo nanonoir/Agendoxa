@@ -72,10 +72,10 @@ PostgreSQL vuelve a comprobar en la misma transacción la exclusión de ocupaci�
 
 ## Idempotencia y seguridad
 
-- Identificadores UUID v5 derivados de un namespace fijo, del id del negocio y de una clave estable. Las inserciones usan `ON CONFLICT DO NOTHING`. Ninguna fila de otro negocio puede compartir esos IDs.
-- Una sola transacción, con el mismo bloqueo del negocio que usa la API (`FOR NO KEY UPDATE`). Si algo falla, no queda nada escrito.
+- Identificadores UUID v5 derivados de un namespace fijo, del id del negocio y de una clave estable. La repetición omite filas existentes por sus IDs o valida que la cuenta y el rol sean compatibles antes de reutilizarlos.
+- Una sola transacción, con el mismo bloqueo del negocio que usa la API (`FOR NO KEY UPDATE`). También bloquea los usuarios globales existentes mientras verifica sus membresías. Si algo falla, no queda nada escrito.
 - No usa `TRUNCATE`, `DELETE` ni DDL. Las únicas actualizaciones completan la descripción vacía del negocio y la credencial vacía de un usuario de las cuentas.
-- Rechaza sin escribir si falta el negocio, el catálogo de permisos o el calendario base; si el calendario base ya tiene horarios ajenos; si la política exige seña, si un rol de las cuentas choca con un rol de sistema, o si una contraseña supera los 72 bytes.
+- Rechaza sin escribir si falta el negocio, el catálogo de permisos o el calendario base; si el calendario base ya tiene horarios ajenos; si la política exige seña; si hay un conflicto de cuentas o roles (ver [cuentas](#cuentas)); o si una contraseña supera los 72 bytes.
 
 ## Cuentas
 
@@ -87,8 +87,9 @@ PostgreSQL vuelve a comprobar en la misma transacción la exclusión de ocupaci�
 
 - **Hash.** bcrypt con costo 12, el de la API (`BcryptPasswordHasher` y `identity-runtime-config`), guardado en `users.credential_ref`. Se calcula antes de abrir la transacción. La contraseña no se escribe en ningún archivo, no se registra ni aparece en el resumen o en los errores.
 - **Sin variable.** La cuenta se crea igual, sin credencial: no puede iniciar sesión. Los datos y la autoría de las reservas (membresía Staff) no cambian. Una ejecución posterior con la variable completa esa credencial vacía.
-- **Usuario existente.** Se reconoce por correo, sin distinguir mayúsculas, y se reutiliza. Si ya tiene credencial, **no se pisa** aunque haya contraseña en el entorno: la salida informa `kept`; para rotarla se usa la consola de operador. Su membresía existente tampoco se reasigna. Si el rol `Staff` o `Evaluador` ya existe en el negocio, se reutiliza y solo se le agregan los permisos que falten; nunca se le quitan.
-- **Permisos del Evaluador.** Se leen del catálogo (`is_delegable`), no de una lista fija, como el rol de la evaluación. Quedan fuera los permisos solo Admin (roles, eliminación del negocio, ciclo de vida de conexiones de WhatsApp; ver D15 en [functional-pilot-specifications](../design-docs/functional-pilot-specifications.md)).
+- **Usuario existente.** Se reconoce por correo, sin distinguir mayúsculas. Antes de completar una credencial vacía o reutilizar una membresía, el script aborta si el usuario está deshabilitado, si tiene cualquier membresía en otro negocio o si su membresía local está inactiva o apunta a un rol distinto del esperado (por ejemplo, Admin). No reasigna membresías ni sobrescribe credenciales: si ya hay una, la salida informa `kept`; para rotarla se usa la consola de operador.
+- **Rol existente.** Se rechaza un rol inactivo, de sistema o protegido, un ID reservado para el seed que ya tenga otro nombre, o permisos que el seed no espera. Un rol homónimo con otro ID solo se reutiliza si su conjunto de permisos coincide exactamente y no tiene otros miembros. Al rol con ID determinista se le pueden agregar permisos faltantes solo si no tiene otros miembros. Nunca se quitan permisos; si hay un conflicto, se revierte toda la ejecución.
+- **Permisos del Evaluador.** Se leen del catálogo (`is_delegable`), no de una lista fija, como el rol de la evaluación. Si el rol ya tiene un permiso no delegable, se rechaza la ejecución. Quedan fuera los permisos solo Admin (roles, eliminación del negocio, ciclo de vida de conexiones de WhatsApp; ver D15 en [functional-pilot-specifications](../design-docs/functional-pilot-specifications.md)).
 - **Producción.** El lanzador [`demo-tenant.sh`](../../infra/production/bin/demo-tenant.sh) reenvía ambas variables al contenedor. `sudo` descarta el entorno, así que se leen sin eco (no quedan en el historial ni en la línea de comando) y se conservan explícitamente. Requiere una release que incluya este cambio.
 
   ```bash

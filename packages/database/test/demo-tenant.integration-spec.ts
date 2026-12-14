@@ -14,7 +14,12 @@ import {
   expect,
   it,
 } from 'vitest';
-import { ACCOUNTS, BCRYPT_COST, CUSTOMERS } from '../src/demo-tenant.js';
+import {
+  ACCOUNTS,
+  BCRYPT_COST,
+  CUSTOMERS,
+  demoId,
+} from '../src/demo-tenant.js';
 import {
   DemoTenantError,
   formatDemoTenantSummary,
@@ -74,14 +79,18 @@ async function bootstrap(tenant: { id: string; slug: string }) {
   );
 }
 
-async function tableCounts() {
-  const { rows: tables } = await pool.query<{ name: string }>(
+async function publicTables() {
+  const { rows } = await pool.query<{ name: string }>(
     `SELECT table_name AS name FROM information_schema.tables
      WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
        AND table_name <> '__drizzle_migrations' ORDER BY 1`,
   );
+  return rows.map(({ name }) => name);
+}
+
+async function tableCounts() {
   const counts: Record<string, number> = {};
-  for (const { name } of tables) {
+  for (const name of await publicTables()) {
     const { rows } = await pool.query<{ total: string }>(
       `SELECT count(*) AS total FROM "${name}"`,
     );
@@ -373,6 +382,29 @@ describe('demo tenant provisioning', () => {
     expect(overlaps).toEqual([]);
     expect(await blockConflicts(demo.id)).toEqual(NO_CONFLICTS);
   });
+});
+
+// The two demo emails are instance-global and can only belong to one tenant.
+// Scenarios provisioning another tenant each run in their own database.
+describe('demo provisioning with isolated accounts', () => {
+  let accountsDatabase = '';
+  let mainPool: pg.Pool;
+  beforeEach(async () => {
+    accountsDatabase = `agendoxa_demo_acc_${randomUUID().replaceAll('-', '')}`;
+    await admin.query(`CREATE DATABASE "${accountsDatabase}"`);
+    const url = new URL(testUrl);
+    url.pathname = `/${accountsDatabase}`;
+    mainPool = pool;
+    pool = new pg.Pool({ connectionString: url.toString(), max: 2 });
+    await migrate(drizzle(pool), {
+      migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)),
+    });
+  });
+  afterEach(async () => {
+    await pool.end();
+    pool = mainPool;
+    await admin.query(`DROP DATABASE IF EXISTS "${accountsDatabase}"`);
+  });
 
   // Edition 1 runs on day D and blocks D+2 in the afternoon (local).
   // Its own block lands on edition 1 bookings one or three days later, so it
@@ -491,39 +523,17 @@ describe('demo tenant provisioning', () => {
   });
 
   it('refuses a tenant whose policy requires a deposit', async () => {
+    const tenant = await freshTenant('con-sena');
     await pool.query(
       `INSERT INTO booking_policies (tenant_id, scope, deposit_mode, deposit_value)
        VALUES ($1, 'TENANT', 'FIXED', 1000)`,
-      [other.id],
+      [tenant.id],
     );
     const before = await tableCounts();
     await expect(
-      provisionDemoTenant(pool, { slug: other.slug, now }),
+      provisionDemoTenant(pool, { slug: tenant.slug, now }),
     ).rejects.toThrow(/without deposit/);
     expect(await tableCounts()).toEqual(before);
-  });
-});
-
-// Users are global (emails are unique across the instance), so these cases
-// run in their own database instead of seeing the accounts created above.
-describe('demo accounts', () => {
-  let accountsDatabase = '';
-  let mainPool: pg.Pool;
-  beforeEach(async () => {
-    accountsDatabase = `agendoxa_demo_acc_${randomUUID().replaceAll('-', '')}`;
-    await admin.query(`CREATE DATABASE "${accountsDatabase}"`);
-    const url = new URL(testUrl);
-    url.pathname = `/${accountsDatabase}`;
-    mainPool = pool;
-    pool = new pg.Pool({ connectionString: url.toString(), max: 2 });
-    await migrate(drizzle(pool), {
-      migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)),
-    });
-  });
-  afterEach(async () => {
-    await pool.end();
-    pool = mainPool;
-    await admin.query(`DROP DATABASE IF EXISTS "${accountsDatabase}"`);
   });
 
   const credentialOf = async (email: string) =>
@@ -574,10 +584,27 @@ describe('demo accounts', () => {
     const tenant = await freshTenant('cuentas-previas');
     // The evaluator was created earlier (operator console) with a verifier.
     const verifier = 'existing-verifier';
+    const userId = randomUUID();
+    const roleId = randomUUID();
+    const membershipId = randomUUID();
     await pool.query(
-      `INSERT INTO users (email, full_name, credential_ref)
-       VALUES ('Evaluador@Devlights.com', 'Evaluador previo', $1)`,
-      [verifier],
+      `INSERT INTO users (email, full_name, credential_ref, id)
+       VALUES ('Evaluador@Devlights.com', 'Evaluador previo', $1, $2)`,
+      [verifier, userId],
+    );
+    await pool.query(
+      `INSERT INTO roles (tenant_id, id, name) VALUES ($1, $2, 'Evaluador')`,
+      [tenant.id, roleId],
+    );
+    await pool.query(
+      `INSERT INTO role_permissions (tenant_id, role_id, permission_id)
+       SELECT $1, $2, id FROM permissions WHERE is_delegable`,
+      [tenant.id, roleId],
+    );
+    await pool.query(
+      `INSERT INTO tenant_memberships (tenant_id, role_id, user_id, id)
+       VALUES ($1, $2, $3, $4)`,
+      [tenant.id, roleId, userId, membershipId],
     );
     const result = await provisionDemoTenant(pool, {
       slug: tenant.slug,
@@ -590,14 +617,141 @@ describe('demo accounts', () => {
         'evaluador@devlights.com',
       ]),
     ).toEqual([{ credential_ref: verifier }]);
-    const members = await one<{ role: string }>(
-      `SELECT r.name AS role FROM tenant_memberships m
-       JOIN users u ON u.id = m.user_id JOIN roles r ON r.id = m.role_id
-       WHERE m.tenant_id = $1 AND lower(u.email) = 'evaluador@devlights.com'`,
-      [tenant.id],
+    const members = await one(
+      `SELECT id, role_id FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2`,
+      [tenant.id, userId],
     );
-    expect(members).toEqual([{ role: 'Evaluador' }]);
+    expect(members).toEqual([{ id: membershipId, role_id: roleId }]);
   });
+
+  async function snapshotTables() {
+    const snapshot: Record<string, { digest: string | null }[]> = {};
+    for (const table of await publicTables())
+      snapshot[table] = await one<{ digest: string | null }>(
+        `SELECT md5(string_agg(row_data::text, E'\\n' ORDER BY row_data::text)) AS digest
+         FROM "${table}" AS row_data`,
+      );
+    return snapshot;
+  }
+
+  it.each([
+    ['Admin membership', /different role/],
+    ['inactive membership', /inactive membership/],
+    ['different role', /different role/],
+    ['cross-tenant membership', /membership in another tenant/],
+    ['protected role', /protected/],
+    ['disabled account', /account .* is disabled/],
+    ['role with other members', /already has other members/],
+    [
+      'seeded role with other members and missing permissions',
+      /already has other members/,
+    ],
+    ['non-delegable permission', /non-delegable permission/],
+    ['incomplete non-seeded role', /expected permission set/],
+  ] as const)(
+    'refuses %s and leaves every row unchanged',
+    async (scenario, error) => {
+      const tenant = await freshTenant('conflicto');
+      const userId = randomUUID();
+      const roleId = [
+        'role with other members',
+        'incomplete non-seeded role',
+      ].includes(scenario)
+        ? randomUUID()
+        : demoId(tenant.id, 'role:evaluador');
+      await pool.query(
+        `INSERT INTO users (id, email, full_name, status)
+       VALUES ($1, $2, 'Evaluador previo', $3)`,
+        [
+          userId,
+          ACCOUNTS[1].email,
+          scenario === 'disabled account' ? 'DISABLED' : 'ACTIVE',
+        ],
+      );
+      await pool.query(
+        `INSERT INTO roles (tenant_id, id, name, is_protected)
+       VALUES ($1, $2, 'Evaluador', $3)`,
+        [tenant.id, roleId, scenario === 'protected role'],
+      );
+      switch (scenario) {
+        case 'Admin membership':
+        case 'cross-tenant membership': {
+          const target =
+            scenario === 'Admin membership'
+              ? tenant
+              : await freshTenant('ajeno');
+          await pool.query(
+            `INSERT INTO tenant_memberships (tenant_id, role_id, user_id)
+             SELECT tenant_id, id, $2 FROM roles WHERE tenant_id = $1 AND system_key = 'ADMIN'`,
+            [target.id, userId],
+          );
+          if (scenario === 'cross-tenant membership')
+            await pool.query(
+              `INSERT INTO tenant_memberships (tenant_id, role_id, user_id) VALUES ($1, $2, $3)`,
+              [tenant.id, roleId, userId],
+            );
+          break;
+        }
+        case 'protected role': {
+          await pool.query(
+            `INSERT INTO tenant_memberships (tenant_id, role_id, user_id) VALUES ($1, $2, $3)`,
+            [tenant.id, roleId, userId],
+          );
+          break;
+        }
+        case 'inactive membership':
+          await pool.query(
+            `INSERT INTO tenant_memberships (tenant_id, role_id, user_id, status, deactivated_at)
+           VALUES ($1, $2, $3, 'DEACTIVATED', now())`,
+            [tenant.id, roleId, userId],
+          );
+          break;
+        case 'different role':
+          await pool.query(
+            `WITH custom AS (
+             INSERT INTO roles (tenant_id, name) VALUES ($1, 'Otro rol') RETURNING id
+           )
+           INSERT INTO tenant_memberships (tenant_id, role_id, user_id)
+           SELECT $1, id, $2 FROM custom`,
+            [tenant.id, userId],
+          );
+          break;
+        case 'role with other members':
+        case 'seeded role with other members and missing permissions':
+          if (scenario === 'role with other members')
+            await pool.query(
+              `INSERT INTO role_permissions (tenant_id, role_id, permission_id)
+             SELECT $1, $2, id FROM permissions WHERE is_delegable`,
+              [tenant.id, roleId],
+            );
+          await pool.query(
+            `WITH teammate AS (
+             INSERT INTO users (email, full_name) VALUES ('team@example.com', 'Team') RETURNING id
+           )
+           INSERT INTO tenant_memberships (tenant_id, role_id, user_id)
+           SELECT $1, $2, id FROM teammate`,
+            [tenant.id, roleId],
+          );
+          break;
+        case 'non-delegable permission':
+          await pool.query(
+            `INSERT INTO role_permissions (tenant_id, role_id, permission_id)
+           SELECT $1, $2, id FROM permissions WHERE NOT is_delegable ORDER BY key LIMIT 1`,
+            [tenant.id, roleId],
+          );
+          break;
+      }
+      const before = await snapshotTables();
+      await expect(
+        provisionDemoTenant(pool, {
+          slug: tenant.slug,
+          now,
+          passwords: PASSWORDS,
+        }),
+      ).rejects.toThrow(error);
+      expect(await snapshotTables()).toEqual(before);
+    },
+  );
 
   it('refuses a password the API could not verify and writes nothing', async () => {
     const tenant = await freshTenant('clave-larga');

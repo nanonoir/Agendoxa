@@ -39,13 +39,14 @@ Excluye: `scripts/seed.ts` de desarrollo (`demo-barber`/`demo-club`), fixtures d
 - [x] Paso 1: dataset, cuentas, CLI y ejecutor (`1e4cdf0`); el lanzador de producción reenvía las contraseñas (`6639c1b`).
 - [x] Paso 2: pruebas de integración de demo-tenant y evaluation-profile.
 - [x] Paso 3: documentación y correo `devlights` (`238e2e6`).
+- [x] Correcciones de revisión: validar usuarios globales, membresías y roles antes de establecer credenciales; no ampliar permisos de terceros; precisar la excepción D-A en SPEC-01 sin cambiar el perfil de evaluación.
 - [ ] Revisión · [ ] Cierre.
 
 Elecciones de implementación:
 
 - Staff: `staff@onflowlabs.com`.
 - Sin `DEMO_STAFF_PASSWORD` o `DEMO_EVALUATOR_PASSWORD`: la cuenta se crea sin credencial y una ejecución posterior la completa.
-- Usuario existente: se reutiliza por correo y su credencial no se pisa.
+- Usuario existente: se reutiliza por correo solo si pasa las [guardas de cuentas y roles](../../references/demo-tenant.md#cuentas) y su credencial no se pisa.
 - bcrypt costo 12; más de 72 bytes UTF-8 se rechaza sin escribir.
 
 ## Decisiones (Nahuel, 2026-12-14)
@@ -63,6 +64,12 @@ Ejecutada el 2026-12-14 en el worktree:
 - Integración PostgreSQL de `demo-tenant` y `evaluation-profile`: 20/20.
 - `bash -n infra/production/bin/demo-tenant.sh` (Git Bash) y `git diff --check`: correctos.
 - `pnpm format:check`: un aviso en `apps/web/src/components/use-form-validation.ts`, archivo que esta rama no modifica.
+
+Revalidación de las correcciones de revisión (2026-12-14):
+
+- `pnpm --filter @agendoxa/database lint`, `typecheck` y `build`: correctos.
+- `pnpm --filter @agendoxa/database test:integration test/demo-tenant.integration-spec.ts test/evaluation-profile.integration-spec.ts`: 30/30 en PostgreSQL de prueba (Docker). Los casos nuevos comparan el contenido de todas las tablas públicas después de cada rechazo.
+- Prettier focalizado en los tres archivos TypeScript modificados y `git diff --check`: correctos.
 
 No comprobado: build de la imagen de producción, ejecución del lanzador, ingreso real por la API con las cuentas creadas y estado del negocio desplegado (horarios, política, cuenta y rol del evaluador ya existentes).
 

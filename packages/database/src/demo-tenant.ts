@@ -38,7 +38,7 @@ import {
 // docs/references/demo-tenant.md). It writes rows the way the API's CRM
 // commands would: CRM bookings without deposit, one BOOKING claim each, and
 // the events of every status change. It never writes HOLDs, conversations,
-// notices, payments, jobs or credentials, so nothing it inserts can be picked
+// notices, payments or jobs, so nothing it inserts can be picked
 // up later by a job with an external effect.
 
 const NAMESPACE = 'b9f2d0c4-5a7e-4c1b-9e8d-3f6a2c1d7e90';
@@ -693,11 +693,9 @@ export async function provisionDemoTenant(
 }
 
 /**
- * Staff and Evaluador. A user, role or membership that already exists is
- * reused, never rewritten: the credential of an existing user is only filled
- * when it is empty, and a role keeps the permissions it has (the dataset only
- * adds the ones it lists). Without a password the account is created without
- * credential, so it cannot sign in.
+ * Staff and Evaluador. Validate the global user, membership and role before
+ * setting a credential or using a membership. Only roles owned by the seed
+ * can get missing permissions, and only when no other user has that role.
  */
 async function insertAccounts(
   tx: DatabaseTransaction,
@@ -729,67 +727,166 @@ async function insertAccounts(
       throw new DemoTenantError('Apply every migration before the demo data.');
 
     const passwordHash = hashes[account.key] ?? null;
-    let [user] = await tx
-      .select({ id: users.id, credentialRef: users.credentialRef })
+    const [user] = await tx
+      .select({
+        id: users.id,
+        credentialRef: users.credentialRef,
+        status: users.status,
+      })
       .from(users)
-      .where(sql`lower(${users.email}) = ${account.email.toLowerCase()}`);
+      .where(sql`lower(${users.email}) = ${account.email.toLowerCase()}`)
+      // A membership insert in another tenant needs a FK lock on this user.
+      .for('update');
+    if (user && user.status !== 'ACTIVE')
+      throw new DemoTenantError(
+        `The demo account "${account.email}" is disabled.`,
+      );
+    const userId = user?.id ?? id(`user:${account.key}`);
+    const memberships = user
+      ? await tx
+          .select({
+            id: tenantMemberships.id,
+            tenantId: tenantMemberships.tenantId,
+            roleId: tenantMemberships.roleId,
+            status: tenantMemberships.status,
+          })
+          .from(tenantMemberships)
+          .where(eq(tenantMemberships.userId, userId))
+      : [];
+    if (memberships.some((row) => row.tenantId !== tenantId))
+      throw new DemoTenantError(
+        `The demo account "${account.email}" has a membership in another tenant.`,
+      );
+    const [membership] = memberships;
+    if (membership && membership.status !== 'ACTIVE')
+      throw new DemoTenantError(
+        `The demo account "${account.email}" has an inactive membership.`,
+      );
+
+    const seededRoleId = id(`role:${account.key}`);
+    const matchingRoles = await tx
+      .select({
+        id: roles.id,
+        name: roles.name,
+        systemKey: roles.systemKey,
+        isProtected: roles.isProtected,
+        isActive: roles.isActive,
+      })
+      .from(roles)
+      .where(
+        and(
+          eq(roles.tenantId, tenantId),
+          or(eq(roles.name, account.role), eq(roles.id, seededRoleId)),
+        ),
+      );
+    const [existingRole] = matchingRoles;
+    if (
+      matchingRoles.length > 1 ||
+      (existingRole && existingRole.name !== account.role)
+    )
+      throw new DemoTenantError(
+        `The seeded role ID for "${account.role}" belongs to a differently named role.`,
+      );
+    if (
+      existingRole &&
+      (existingRole.systemKey ||
+        existingRole.isProtected ||
+        !existingRole.isActive)
+    )
+      throw new DemoTenantError(
+        `The role "${account.role}" is a system, protected or inactive role.`,
+      );
+    const roleId = existingRole?.id ?? seededRoleId;
+    if (membership && membership.roleId !== roleId)
+      throw new DemoTenantError(
+        `The demo account "${account.email}" has a membership with a different role; expected "${account.role}".`,
+      );
+
+    const assigned = new Set(
+      existingRole
+        ? (
+            await tx
+              .select({ id: rolePermissions.permissionId })
+              .from(rolePermissions)
+              .where(
+                and(
+                  eq(rolePermissions.tenantId, tenantId),
+                  eq(rolePermissions.roleId, roleId),
+                ),
+              )
+          ).map(({ id: permissionId }) => permissionId)
+        : [],
+    );
+    if (
+      account.permissions === 'DELEGABLE' &&
+      catalog.some(({ id, isDelegable }) => !isDelegable && assigned.has(id))
+    )
+      throw new DemoTenantError(
+        `The role "${account.role}" has a non-delegable permission.`,
+      );
+    const wantedIds = new Set(wanted.map(({ id }) => id));
+    const missing = wanted.filter(({ id }) => !assigned.has(id));
+    if (existingRole && (roleId !== seededRoleId || missing.length > 0)) {
+      const members = await tx
+        .select({ userId: tenantMemberships.userId })
+        .from(tenantMemberships)
+        .where(
+          and(
+            eq(tenantMemberships.tenantId, tenantId),
+            eq(tenantMemberships.roleId, roleId),
+          ),
+        );
+      if (members.some((member) => member.userId !== userId))
+        throw new DemoTenantError(
+          `The role "${account.role}" already has other members.`,
+        );
+    }
+    if (
+      [...assigned].some((permissionId) => !wantedIds.has(permissionId)) ||
+      (roleId !== seededRoleId && missing.length > 0)
+    )
+      throw new DemoTenantError(
+        `The role "${account.role}" does not have the expected permission set.`,
+      );
+
     if (!user) {
       await tx.insert(users).values({
-        id: id(`user:${account.key}`),
+        id: userId,
         email: account.email,
         fullName: account.fullName,
         credentialRef: passwordHash,
       });
-      user = { id: id(`user:${account.key}`), credentialRef: passwordHash };
-      credentials[account.key] = passwordHash ? 'SET' : 'NONE';
-    } else if (user.credentialRef) {
-      credentials[account.key] = 'EXISTING';
-    } else if (passwordHash) {
+    } else if (user.credentialRef === null && passwordHash) {
       await tx
         .update(users)
         .set({ credentialRef: passwordHash })
-        .where(and(eq(users.id, user.id), isNull(users.credentialRef)));
-      credentials[account.key] = 'SET';
-    } else credentials[account.key] = 'NONE';
+        .where(eq(users.id, userId));
+    }
+    credentials[account.key] =
+      user && user.credentialRef !== null
+        ? 'EXISTING'
+        : passwordHash
+          ? 'SET'
+          : 'NONE';
 
-    const [existingRole] = await tx
-      .select({ id: roles.id, systemKey: roles.systemKey })
-      .from(roles)
-      .where(and(eq(roles.tenantId, tenantId), eq(roles.name, account.role)));
-    if (existingRole?.systemKey)
-      throw new DemoTenantError(
-        `The role name "${account.role}" belongs to a system role.`,
-      );
-    const roleId = existingRole?.id ?? id(`role:${account.key}`);
     if (!existingRole)
       await tx
         .insert(roles)
         .values({ id: roleId, tenantId, name: account.role });
-    await tx
-      .insert(rolePermissions)
-      .values(
-        wanted.map(({ id: permissionId }) => ({
+    if (missing.length > 0)
+      await tx.insert(rolePermissions).values(
+        missing.map(({ id: permissionId }) => ({
           tenantId,
           roleId,
           permissionId,
         })),
-      )
-      .onConflictDoNothing();
-
-    const [membership] = await tx
-      .select({ id: tenantMemberships.id })
-      .from(tenantMemberships)
-      .where(
-        and(
-          eq(tenantMemberships.tenantId, tenantId),
-          eq(tenantMemberships.userId, user.id),
-        ),
       );
+
     const membershipId = membership?.id ?? id(`membership:${account.key}`);
     if (!membership)
       await tx
         .insert(tenantMemberships)
-        .values({ id: membershipId, tenantId, userId: user.id, roleId });
+        .values({ id: membershipId, tenantId, userId, roleId });
     membershipIds[account.key] = membershipId;
   }
   return { membershipIds, credentials };
