@@ -4,6 +4,27 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/");
 });
 
+test("la entrada del hero no depende de un script inline", async ({ page }) => {
+  await expect(page.locator("[data-landing] > script:not([type])")).toHaveCount(
+    0,
+  );
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const cta = page.locator("main a[data-enter]").first();
+  const initialState = await cta.evaluate((element) => {
+    // Use a fresh element and keep it in the entrance delay independent of
+    // how long navigation and hydration took.
+    const copy = element.cloneNode(true) as HTMLElement;
+    copy.style.animationDelay = "60s";
+    element.after(copy);
+    const beforeFocus = getComputedStyle(copy).opacity;
+    copy.focus();
+    const focused = getComputedStyle(copy).opacity;
+    copy.remove();
+    return { beforeFocus, focused };
+  });
+  expect(initialState).toEqual({ beforeFocus: "0", focused: "1" });
+});
+
 test("la conversación de ejemplo confirma un turno y permite reiniciar", async ({
   page,
 }) => {
@@ -59,4 +80,53 @@ test("los caminos alternativos siguen siendo ejemplos y permiten reiniciar", asy
   await expect(
     replies.getByRole("button", { name: "Empezar de nuevo" }),
   ).toBeVisible();
+});
+
+test("el menú móvil se cierra, navega y mueve el foco", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const open = page.getByRole("button", { name: "Abrir menú" });
+  const menu = page.getByRole("dialog", { name: "Menú" });
+  await open.click();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).not.toBeVisible();
+  await expect(open).toBeFocused();
+  await open.click();
+  await menu.getByRole("link", { name: "Producto" }).click();
+  await expect(menu).not.toBeVisible();
+  await expect(page.locator("#producto")).toBeFocused();
+  await expect(page).toHaveURL("http://localhost:3310/");
+  await open.click();
+  await menu.getByRole("button", { name: "Cerrar menú" }).click();
+  await expect(menu).not.toBeVisible();
+});
+
+test("los accesos apagados y el pie usan el fallback interno", async ({
+  page,
+}) => {
+  const doxa = page.locator("#acceso-doxa");
+  const crm = page.locator("#acceso-crm");
+  await expect(doxa).toContainText("Demo no disponible por ahora");
+  await expect(crm).toContainText("Demo no disponible por ahora");
+  await expect(
+    page.locator('a[href^="https://api.whatsapp.com/"]'),
+  ).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Probar CRM" })).toHaveAttribute(
+    "href",
+    "#acceso-crm",
+  );
+  const footer = page.locator("footer");
+  await expect(footer).not.toContainText(/onflow\s*labs/i);
+  await expect(
+    footer.getByRole("navigation", { name: "Producto" }),
+  ).toBeVisible();
+  const whatsapp = footer.getByRole("link", { name: "Ver acceso a WhatsApp" });
+  await expect(whatsapp).toHaveAttribute("href", "#acceso-doxa");
+  await expect(
+    footer.getByRole("link", { name: /Hablar con Doxa/ }),
+  ).toHaveAttribute("href", "#acceso-doxa");
+  await whatsapp.click();
+  await expect(doxa).toBeFocused();
+  await footer.getByRole("link", { name: "Volver arriba" }).click();
+  await expect(page.locator("#contenido")).toBeFocused();
 });
