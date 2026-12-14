@@ -21,6 +21,7 @@
     "db:check": "pnpm --filter @agendoxa/database db:check",
     "db:migrate": "pnpm --filter @agendoxa/database db:migrate",
     "db:seed": "pnpm --filter @agendoxa/database db:seed",
+    "db:demo-tenant": "pnpm --filter @agendoxa/database db:demo-tenant",
     "test:db": "pnpm --filter @agendoxa/database test:integration"
   },
   "devDependencies": {
