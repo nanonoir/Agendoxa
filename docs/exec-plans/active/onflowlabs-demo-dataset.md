@@ -24,6 +24,7 @@ Incluye:
 - Clientes ficticios temáticos (dueños de pymes), mismo rango telefónico reservado; 30–50 reservas en ±6 días.
 - README: credenciales públicas del evaluador `evaluador@devlights.com` / `Devlights123!`; unificar `devlights` en todo el repo.
 - Ajuste de RF-04/D15 con las decisiones de abajo.
+- Sin pasos manuales en producción (D-E): retiro de la membresía del evaluador anterior, alineación de su contraseña, adopción opcional de horarios y seña, ensayo, y lanzador con backup, ensayo, ejecución y verificación del ingreso.
 
 Excluye: `scripts/seed.ts` de desarrollo (`demo-barber`/`demo-club`), fixtures del agente, despliegue y push/PR.
 
@@ -40,7 +41,8 @@ Excluye: `scripts/seed.ts` de desarrollo (`demo-barber`/`demo-club`), fixtures d
 - [x] Paso 2: pruebas de integración de demo-tenant y evaluation-profile.
 - [x] Paso 3: documentación y correo `devlights` (`238e2e6`).
 - [x] Correcciones de revisión: validar usuarios globales, membresías y roles antes de establecer credenciales; no ampliar permisos de terceros; precisar la excepción D-A en SPEC-01 sin cambiar el perfil de evaluación.
-- [ ] Revisión · [ ] Cierre.
+- [x] D-E: dataset, comando, verificación, lanzador, pruebas y documentación.
+- [ ] Revisión de D-E · [ ] Cierre.
 
 Elecciones de implementación:
 
@@ -54,6 +56,8 @@ Elecciones de implementación:
 - D-A: el dataset de demo se aplica sobre el tenant real de Onflowlabs durante la evaluación MVP: aún no hay clientes reales ni WhatsApp abierto a clientes. Salida obligatoria antes de abrir a clientes: cancelar por API las reservas ficticias futuras (IDs deterministas), retirar bloqueos de capacitación, no correr nuevas ediciones; el historial ficticio permanece (el esquema prohíbe borrarlo).
 - D-B: la contraseña del evaluador es pública en el README durante la evaluación MVP; rotación o baja obligatoria antes de abrir a clientes reales. Las contraseñas del dueño y del staff nunca se commitean: se ingresan por entorno/consola.
 - D-C: dominio correcto `devlights`.
+- D-E: sin pasos manuales. El script desactiva en el negocio provisionado solo la membresía de `evaluador@onflowlabs.com` (nunca Admin o protegida, ni otros negocios, sin borrar); alinea siempre la credencial del evaluador con `DEMO_EVALUATOR_PASSWORD` tras pasar las guardas (reemplaza la regla de no pisarla solo para el evaluador); con `DEMO_ADOPT_CONFIG=true` reemplaza horarios base y quita la seña; `DEMO_SEED_DRY_RUN=true` no escribe; el lanzador verifica el ingreso.
+  - Ajuste derivado: la guarda «el rol no tiene otros miembros» no cuenta las membresías de evaluadores anteriores que quedan desactivadas. Las demás guardas no cambian.
 
 ## Validación
 
@@ -70,6 +74,13 @@ Revalidación de las correcciones de revisión (2026-12-14):
 - `pnpm --filter @agendoxa/database lint`, `typecheck` y `build`: correctos.
 - `pnpm --filter @agendoxa/database test:integration test/demo-tenant.integration-spec.ts test/evaluation-profile.integration-spec.ts`: 30/30 en PostgreSQL de prueba (Docker). Los casos nuevos comparan el contenido de todas las tablas públicas después de cada rechazo.
 - Prettier focalizado en los tres archivos TypeScript modificados y `git diff --check`: correctos.
+
+Validación de D-E (2026-12-14):
+
+- `pnpm --filter @agendoxa/database lint`, `typecheck` y `build`; `pnpm db:check`: correctos.
+- Integración PostgreSQL de `demo-tenant` y `evaluation-profile`: 39/39. La verificación del ingreso se prueba con un `fetch` simulado.
+- `bash -n` de `demo-tenant.sh` y `git diff --check`: correctos. Una copia del lanzador con `docker`, `id`, `install` y el backup simulados recorrió éxito, ensayo rechazado, verificación fallida, release anterior y solo ensayo.
+- Riesgo abierto: un rol «Evaluador» ya creado se reutiliza solo con exactamente los permisos delegables; si el de producción tiene menos, el ensayo lo rechazará.
 
 No comprobado: build de la imagen de producción, ejecución del lanzador, ingreso real por la API con las cuentas creadas y estado del negocio desplegado (horarios, política, cuenta y rol del evaluador ya existentes).
 
