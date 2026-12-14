@@ -155,6 +155,16 @@ export class ConfirmationReplyService {
     }
     if (challenge.consumed) return refused('challenge_consumed');
     if (challenge.superseded) return refused('challenge_superseded');
+    // A takeover, a manual reply, a phone intervention or a handback since the
+    // question ends it, even when the customer quotes it (ADR-0003).
+    const askingBatch = await this.intake.findBatchById(
+      scope,
+      tenantId,
+      challenge.batchId,
+    );
+    if (askingBatch?.controlRevision !== batch.controlRevision) {
+      return refused('challenge_superseded');
+    }
     if (
       request.currentTermsFingerprint !== undefined &&
       request.currentTermsFingerprint !== challenge.termsFingerprint

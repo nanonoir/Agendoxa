@@ -31,6 +31,7 @@ function world() {
     ...owner,
     requesterId: id(4),
     challengeId: id(6),
+    batchId: id(11),
     action: { command: 'cancelOwnBooking', bookingId: id(7) },
     termsFingerprint: 'terms-v1',
     presentedText: '¿Cancelamos tu turno?',

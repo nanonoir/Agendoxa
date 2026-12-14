@@ -46,6 +46,7 @@ import { DrizzleMessagingIntakeRepository } from '../src/modules/messaging/adapt
 import { ConversationConfirmationService } from '../src/modules/messaging/application/use-cases/conversation-confirmation.service.js';
 import { HandoffControlsService } from '../src/modules/messaging/application/use-cases/handoff-controls.service.js';
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
+import type { TenantContext } from '../src/platform/context/tenant-context.js';
 import { DrizzleTransactionRunner } from '../src/platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../src/platform/transactions/transaction-runner.js';
 import { CUSTOMER_TOOL_EXECUTOR } from '../src/workflows/messaging/messaging-agent-workflow.module.js';
@@ -288,7 +289,12 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
   }
 
   /** One customer message, in a batch that is being processed. */
-  async function turn(ids: Seed, body: string, quoted?: string) {
+  async function turn(
+    ids: Seed,
+    body: string,
+    quoted?: string,
+    controlRevision = 'rev-1',
+  ) {
     const batchId = randomUUID();
     const messageId = randomUUID();
     ids.generation += 1;
@@ -299,7 +305,7 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
       connectionId: ids.connectionId,
       conversationId: ids.conversationId,
       inboundGeneration: ids.generation,
-      controlRevision: 'rev-1',
+      controlRevision,
       messageIds: [messageId],
       status: 'RUNNING',
       deadlineAt: new Date(at.getTime() + 60_000),
@@ -330,7 +336,7 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
         requesterId: ids.requesterId,
         connectionId: ids.connectionId,
         conversationId: ids.conversationId,
-        controlRevision: 'rev-1',
+        controlRevision,
         sourceMessageIds: [messageId],
       },
       requestId: randomUUID(),
@@ -709,6 +715,41 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
     expect(await noticesOf(ids)).toEqual([]);
   });
 
+  it('never runs a change asked before a takeover, even after the handback', async () => {
+    const ids = await seed();
+    const bookingId = await booking(ids);
+    const { asking, result } = await prepare(ids, {
+      kind: 'CANCEL',
+      bookingId,
+    });
+    if (result.kind !== 'ok') throw new Error('Preparation refused');
+    const quoted = await deliver(ids, asking, result.value);
+    const context = {
+      tenantId: ids.tenantId,
+      actor: { membershipId: randomUUID() },
+    } as unknown as TenantContext;
+    await controls.escalateToHuman({
+      ...ids,
+      reason: 'REQUESTED',
+      summary: 'Prueba',
+    });
+    await controls.handbackConversation(context, ids.conversationId, {
+      clearAmbiguity: false,
+    });
+    const reply = await turn(ids, YES, quoted, 'rev-3');
+
+    await expect(
+      tools.execute(
+        'cancelOwnBooking',
+        { bookingId, confirmationId: result.value.confirmationId },
+        reply,
+      ),
+    ).resolves.toMatchObject({ kind: 'refused' });
+    await expect(snapshot(bookingId)).resolves.toMatchObject({
+      booking: { status: 'CONFIRMED' },
+    });
+    expect(await noticesOf(ids)).toEqual([]);
+  });
   it('requires accepting a late cancellation and leaves the deposit to personnel', async () => {
     const ids = await seed();
     const bookingId = await booking(ids, {

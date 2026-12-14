@@ -1,4 +1,4 @@
-﻿import { MemorySaver } from '@langchain/langgraph';
+import { MemorySaver } from '@langchain/langgraph';
 import { DialogueModel } from '../src/modules/agent/models/dialogue-model.js';
 import {
   GraphConversationRuntime,
@@ -233,6 +233,27 @@ it('feeds reads back and books only across separate customer batches', async () 
   });
 });
 
+it('forgets what was offered and asked once a person took part', async () => {
+  const { env, make, turn } = harness();
+  await turn(search);
+  const held = await turn(hold, 'selection');
+  expect(held.values.booking).toMatchObject({
+    hold: { confirmationId: CONFIRMATION },
+  });
+  // Takeover and handback: the next batch carries a newer control revision.
+  const runtime = make(confirm);
+  const batch = batchNumber(3);
+  await runtime.execute({
+    ...batch,
+    context: { ...batch.context, controlRevision: 'after-handback' },
+  });
+  const { values } = await runtime.readThread(tenantId, conversationId);
+  expect(values.booking).toMatchObject({ hold: null, offered: [] });
+  expect(env.calls.map(({ name }) => name)).toEqual([
+    'findFreeSlots',
+    'createHold',
+  ]);
+});
 it('does not equate candidates, a stored offer, or a proposal with customer selection', async () => {
   const { env, turn } = harness();
   const sameBatch = await turn([search, hold], 'selection');

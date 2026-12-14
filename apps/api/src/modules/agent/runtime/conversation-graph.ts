@@ -1077,8 +1077,18 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
       const remaining = deadlineMs - this.now();
       if (remaining <= 0) return failed('timeout');
       timer = setTimeout(() => controller.abort(), Math.ceil(remaining));
+      // A person took part since the last run: nothing offered or asked before
+      // it survives. An operation still unreconciled does.
+      const { booking, controlRevision: previousRevision } = thread.values;
+      const interrupted = booking &&
+        previousRevision &&
+        previousRevision !== controlRevision && {
+          booking: discardBookingChoices(booking),
+        };
       const state = await this.graph.invoke(
-        mode === 'new' ? initialConversationState(batch, deadlineMs) : null,
+        mode === 'new'
+          ? { ...initialConversationState(batch, deadlineMs), ...interrupted }
+          : null,
         {
           ...threadRunConfig(threadId, cancel, {
             deadlineMs,
