@@ -16,6 +16,11 @@ export const defaultRange = Object.freeze({ start: "09:00", end: "18:00" });
 const startPattern = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 const endPattern = /^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/;
 
+/** @param {Weekday} [exclude] */
+export function mondayToFriday(exclude) {
+  return weekdays.slice(0, 5).filter((day) => day !== exclude);
+}
+
 /** @returns {DaySchedule} */
 function closedDay() {
   return { open: false, ranges: [] };

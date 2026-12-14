@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { weeklyRulesError } from "../src/lib/api/calendar-contract.mjs";
 import {
   applyToDays,
+  mondayToFriday,
   rulesFromSchedule,
   scheduleFromRules,
   validateDay,
@@ -14,6 +15,28 @@ const split = [
   { weekday: "MONDAY", startTime: "09:00", endTime: "13:00" },
   { weekday: "WEDNESDAY", startTime: "10:00", endTime: "12:00" },
 ];
+
+test("Monday–Friday preset excludes a weekday source without adding Saturday", () => {
+  assert.deepEqual(mondayToFriday("MONDAY"), [
+    "TUESDAY",
+    "WEDNESDAY",
+    "THURSDAY",
+    "FRIDAY",
+  ]);
+  assert.deepEqual(mondayToFriday("WEDNESDAY"), [
+    "MONDAY",
+    "TUESDAY",
+    "THURSDAY",
+    "FRIDAY",
+  ]);
+});
+
+test("Monday–Friday preset keeps all five weekdays for bulk apply or a weekend source", () => {
+  const expected = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"];
+  assert.deepEqual(mondayToFriday(), expected);
+  assert.deepEqual(mondayToFriday("SATURDAY"), expected);
+  assert.deepEqual(mondayToFriday("SUNDAY"), expected);
+});
 
 test("a saved rule list round-trips through the per-day model", () => {
   const week = scheduleFromRules(split);

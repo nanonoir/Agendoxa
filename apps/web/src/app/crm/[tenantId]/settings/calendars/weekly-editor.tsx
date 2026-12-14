@@ -12,6 +12,7 @@ import {
   cloneDay,
   defaultRange,
   maxRangesPerDay,
+  mondayToFriday,
   rulesFromSchedule,
   scheduleFromRules,
   validateDay,
@@ -84,11 +85,7 @@ function DayChips({
         <button
           type="button"
           className="crm-button"
-          onClick={() =>
-            onChange(
-              new Set(weekdays.filter((day) => day !== exclude).slice(0, 5)),
-            )
-          }
+          onClick={() => onChange(new Set(mondayToFriday(exclude)))}
         >
           Lu a Vi
         </button>
