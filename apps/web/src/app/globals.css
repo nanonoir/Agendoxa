@@ -22,23 +22,38 @@
  * --background and --surface in both modes (light 3.11 and 3.45, dark 3.45
  * and 3.13).
  */
+@custom-variant dark {
+  &:where([data-crm-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:not(:where([data-crm-theme="light"] *)) {
+      @slot;
+    }
+  }
+}
+
 :root {
   color-scheme: light dark;
-  --background: #f6f3ec;
-  --foreground: #15171a;
-  --surface: #ffffff;
-  --bar: #ffffff;
-  --muted: #5a5f69;
-  --border: #e2ddd0;
-  --input: #d6cfc0;
-  --accent: #8a5a00;
-  --focus: #1f4a87;
-  --status-confirmed: #1f7a47;
-  --status-hold: #8a5a00;
-  --status-review: #1f4a87;
-  --status-completed: #5a5f69;
-  --status-no-show: #b3402a;
-  --skeleton: #8c8a84;
+}
+
+:root,
+[data-crm-theme] {
+  --background: light-dark(#f6f3ec, #0e1014);
+  --foreground: light-dark(#15171a, #eceef2);
+  --surface: light-dark(#ffffff, #161a21);
+  --bar: light-dark(#ffffff, #12151b);
+  --muted: light-dark(#5a5f69, #9aa3b2);
+  --border: light-dark(#e2ddd0, #232833);
+  --input: light-dark(#d6cfc0, #2a303b);
+  --accent: light-dark(#8a5a00, #e8b04a);
+  --focus: light-dark(#1f4a87, #7fb2ff);
+  --status-confirmed: light-dark(#1f7a47, #86efac);
+  --status-hold: light-dark(#8a5a00, #f2c879);
+  --status-review: light-dark(#1f4a87, #93c5fd);
+  --status-completed: light-dark(#5a5f69, #cbd5e1);
+  --status-no-show: light-dark(#b3402a, #fca5a5);
+  --skeleton: light-dark(#8c8a84, #646972);
 }
 
 @theme inline {
@@ -62,26 +77,6 @@
   /* Motion: "none" unless the reduced-motion block below sets a value. */
   --animate-enter: var(--motion-enter, none);
   --animate-shimmer: var(--motion-shimmer, none);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0e1014;
-    --foreground: #eceef2;
-    --surface: #161a21;
-    --bar: #12151b;
-    --muted: #9aa3b2;
-    --border: #232833;
-    --input: #2a303b;
-    --accent: #e8b04a;
-    --focus: #7fb2ff;
-    --status-confirmed: #86efac;
-    --status-hold: #f2c879;
-    --status-review: #93c5fd;
-    --status-completed: #cbd5e1;
-    --status-no-show: #fca5a5;
-    --skeleton: #646972;
-  }
 }
 
 /*

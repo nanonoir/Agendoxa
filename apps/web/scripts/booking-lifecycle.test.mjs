@@ -147,12 +147,12 @@ test("domain refusals read in Spanish", () => {
   );
   assert.match(
     lifecycleFailure(refused("state_changed", 409), "correct").message,
-    /La reserva cambió/,
+    /El turno cambió/,
   );
-  assert.match(
-    lifecycleFailure(refused("something_new"), "cancel").message,
-    /\(something_new\)/,
-  );
+  // An unplanned refusal is generic Spanish: it never shows its code.
+  const unplanned = lifecycleFailure(refused("something_new"), "cancel");
+  assert.doesNotMatch(unplanned.message, /something_new/);
+  assert.match(unplanned.message, /No pudimos/);
 });
 
 test("access, validation and transport failures", () => {

@@ -4,7 +4,7 @@ import { Skeleton } from "@/components/skeleton";
 export default function BookingDetailLoading() {
   return (
     <div role="status" className="flex flex-col gap-4">
-      <span className="sr-only">Cargando la reserva…</span>
+      <span className="sr-only">Cargando el turno…</span>
       <Skeleton className="h-5 w-24" />
       <div className="flex flex-col gap-2">
         <Skeleton className="h-8 w-48" />

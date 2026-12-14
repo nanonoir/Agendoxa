@@ -49,8 +49,23 @@
   color: var(--wa-text);
   font-family: var(--landing-body), sans-serif;
 }
+/* Follows the landing theme: explicit "dark", or "system" on a dark OS. */
+[data-landing-theme="dark"] .window {
+  --wa-bar: #202c33;
+  --wa-bar-text: #e9edef;
+  --wa-bg: #0b141a;
+  --wa-dots: #17232b;
+  --wa-in: #202c33;
+  --wa-out: #005c4b;
+  --wa-text: #e9edef;
+  --wa-meta: #8696a0;
+  --wa-chip: #202c33;
+  --wa-accent: #00a884;
+  --wa-notice: #182229;
+  --wa-edge: #ffffff1f;
+}
 @media (prefers-color-scheme: dark) {
-  .window {
+  [data-landing-theme="system"] .window {
     --wa-bar: #202c33;
     --wa-bar-text: #e9edef;
     --wa-bg: #0b141a;
@@ -324,8 +339,11 @@
   background: radial-gradient(closest-side, #0e101438, transparent);
   filter: blur(5px);
 }
+[data-landing-theme="dark"] .figureShadow {
+  background: radial-gradient(closest-side, #e8b04a38, transparent);
+}
 @media (prefers-color-scheme: dark) {
-  .figureShadow {
+  [data-landing-theme="system"] .figureShadow {
     background: radial-gradient(closest-side, #e8b04a38, transparent);
   }
 }

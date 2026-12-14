@@ -19,6 +19,7 @@ import {
   signInRequestSchema,
   tenantContextViewSchema,
 } from "@agendoxa/shared";
+import { whatsappDemoTenants } from "../src/lib/api/whatsapp-contract.mjs";
 
 const sessionPath = "/api/v1/session";
 const revokeOthersPath = "/api/v1/session/revoke-others";
@@ -189,6 +190,32 @@ function createInitialAccounts() {
             id: "00000000-0000-4000-8000-000000000610",
             email: "agenda@example.com",
             fullName: "Andrea Agenda",
+          },
+          password: DEFAULT_DEMO_PASSWORD,
+          memberships,
+          contexts: buildTenantContexts(memberships),
+        },
+      ];
+    })(),
+    // CFG-06: keep the WhatsApp demo separate from Ana's business picker.
+    (() => {
+      const email = "whatsapp@example.com";
+      const memberships = [
+        {
+          membershipId: "00000000-0000-4000-8000-000000000621",
+          tenantId: whatsappDemoTenants.admin,
+          tenantName: "WhatsApp Demo",
+          tenantSlug: "whatsapp-demo",
+          roleName: "Admin",
+        },
+      ];
+      return [
+        email,
+        {
+          user: {
+            id: "00000000-0000-4000-8000-000000000620",
+            email,
+            fullName: "Admin WhatsApp",
           },
           password: DEFAULT_DEMO_PASSWORD,
           memberships,

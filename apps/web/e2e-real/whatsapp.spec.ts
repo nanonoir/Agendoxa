@@ -14,7 +14,7 @@ test("Admin creates, pauses, resumes and requests a QR", async ({ page }) => {
   const { tenantId } = readStack();
   await logIn(page, "admin@e2e.test");
   await page.goto(`/crm/${tenantId}/settings`);
-  await page.getByRole("link", { name: "Conexiones WhatsApp e IA" }).click();
+  await page.getByRole("link", { name: "WhatsApp e IA" }).click();
   await expect(page).toHaveURL(whatsapp(tenantId));
   await expect(page.getByText("Datos de prueba de WAHA.")).toHaveCount(0);
 
@@ -32,9 +32,9 @@ test("Admin creates, pauses, resumes and requests a QR", async ({ page }) => {
   const card = page.getByRole("region", { name: label });
   await expect(card).toBeVisible();
 
-  await card.getByRole("button", { name: "Pausar conexión" }).click();
+  await card.getByRole("button", { name: "Pausar", exact: true }).click();
   await expect(card.getByText("Pausada", { exact: true })).toBeVisible();
-  await card.getByRole("button", { name: "Reanudar conexión" }).click();
+  await card.getByRole("button", { name: "Reanudar", exact: true }).click();
   await expect(card.getByText("Habilitada", { exact: true })).toBeVisible();
 
   // The state survives a reload: it comes from PostgreSQL, not the form.
@@ -82,25 +82,24 @@ test("evaluator reads connections and switches the AI, nothing else", async ({
   await expect(card).toBeVisible();
   await expect(page.getByText("Nueva conexión")).toHaveCount(0);
   for (const name of [
-    "Pausar conexión",
-    "Reanudar conexión",
+    "Pausar",
+    "Reanudar",
     "Retirar conexión",
     "Obtener QR para vincular",
   ])
-    await expect(page.getByRole("button", { name })).toHaveCount(0);
+    await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+      0,
+    );
 
   // The business AI starts off by default; the evaluator turns it on and off.
-  await expect(
-    page.getByText("IA global apagada", { exact: true }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Encender IA global" }).click();
-  await expect(
-    page.getByText("IA global encendida", { exact: true }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Apagar IA global" }).click();
-  await expect(
-    page.getByText("IA global apagada", { exact: true }),
-  ).toBeVisible();
+  const ai = page.getByRole("switch", {
+    name: "Atención automática de Doxa para todo el negocio",
+  });
+  await expect(ai).toHaveAttribute("aria-checked", "false");
+  await ai.click();
+  await expect(ai).toHaveAttribute("aria-checked", "true");
+  await ai.click();
+  await expect(ai).toHaveAttribute("aria-checked", "false");
 
   // Another business stays out of reach by URL.
   await page.goto(whatsapp(otherTenantId));
@@ -116,9 +115,9 @@ test("a role without WhatsApp access gets neither link nor screen", async ({
   const { tenantId } = readStack();
   await logIn(page, "agenda@e2e.test");
   await page.goto(`/crm/${tenantId}/settings`);
-  await expect(
-    page.getByRole("link", { name: "Conexiones WhatsApp e IA" }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "WhatsApp e IA" })).toHaveCount(
+    0,
+  );
   await page.goto(whatsapp(tenantId));
   await expect(
     page.getByText("Tu rol no permite ver las conexiones de WhatsApp."),
@@ -130,12 +129,12 @@ test("Admin retires the connection after confirming", async ({ page }) => {
   await logIn(page, "admin@e2e.test");
   await page.goto(whatsapp(tenantId));
   const card = page.getByRole("region", { name: label });
-  await card.getByText("Retiro de conexión").click();
+  await card.getByText("Retirar conexión", { exact: true }).click();
   await expect(card.getByText(/no cierra la sesión de WhatsApp/)).toBeVisible();
   await card.getByLabel("Confirmo el retiro de esta conexión").check();
-  await card.getByRole("button", { name: "Retirar conexión" }).click();
+  await card.getByRole("button", { name: "Confirmar retiro" }).click();
   await expect(card.getByText("Retirada", { exact: true })).toBeVisible();
   await expect(
-    card.getByRole("button", { name: "Reanudar conexión" }),
+    card.getByRole("button", { name: "Reanudar", exact: true }),
   ).toHaveCount(0);
 });

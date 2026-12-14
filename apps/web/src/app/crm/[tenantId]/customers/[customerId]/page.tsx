@@ -4,8 +4,14 @@ import type {
   RestrictionList,
 } from "@agendoxa/shared";
 import Link from "next/link";
+import { customerListQuerySchema } from "@agendoxa/shared";
+import { ArrowLeftIcon } from "@phosphor-icons/react/dist/ssr/ArrowLeft";
+import { CaretDownIcon } from "@phosphor-icons/react/dist/ssr/CaretDown";
+import { ClockCounterClockwiseIcon } from "@phosphor-icons/react/dist/ssr/ClockCounterClockwise";
+import { ShieldIcon } from "@phosphor-icons/react/dist/ssr/Shield";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { StatusChip } from "@/components/status-chip";
 import {
@@ -41,14 +47,21 @@ import CustomerDetailLoading from "./loading";
 
 type Props = PageProps<"/crm/[tenantId]/customers/[customerId]">;
 
-const panelClass =
-  "space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
+const panelClass = "crm-panel min-w-0 space-y-4 wrap-anywhere";
 // Collapsible blocks (forms, history) separated by dividers inside a panel.
-const detailsClass = "group";
-const summaryClass =
-  "flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold text-foreground [&::-webkit-details-marker]:hidden";
-const buttonLinkClass =
-  "press inline-flex min-h-11 items-center justify-center gap-1.5 rounded-[10px] border border-input bg-surface px-4 text-sm font-medium text-foreground hover:border-accent";
+const detailsClass = "group py-2";
+const summaryClass = "crm-button w-full mb-2";
+const buttonLinkClass = "crm-button";
+
+function DisclosureIcon() {
+  return (
+    <CaretDownIcon
+      aria-hidden
+      size={16}
+      className="ml-auto group-open:rotate-180"
+    />
+  );
+}
 
 const first = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
@@ -73,8 +86,25 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
   const { tenantId, customerId } = await params;
   const rawParams = await searchParams;
   const bookingCursor = first(rawParams.bookingCursor)?.trim() || undefined;
-  const listPath = `/crm/${tenantId}/customers`;
-  const detailPath = `${listPath}/${customerId}`;
+  const base = `/crm/${tenantId}/customers`;
+  const parsed = customerListQuerySchema.safeParse({
+    query: first(rawParams.query),
+    cursor: first(rawParams.cursor),
+    limit: first(rawParams.limit),
+  });
+  const listState = new URLSearchParams();
+  if (parsed.success) {
+    if (parsed.data.query) listState.set("query", parsed.data.query);
+    if (parsed.data.limit !== 25)
+      listState.set("limit", String(parsed.data.limit));
+    if (parsed.data.cursor) listState.set("cursor", parsed.data.cursor);
+  }
+  const listQuery = listState.size ? `?${listState}` : "";
+  const listPath = base + listQuery;
+  const detailPath = `${base}/${customerId}${listQuery}`;
+  const contextFields = Array.from(listState, ([name, value]) => (
+    <input key={name} type="hidden" name={name} value={value} />
+  ));
 
   let permissions: CustomerPermissions;
   let customer: CustomerDetail;
@@ -90,25 +120,32 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
     return (
       <>
         <SectionHeader title="Ficha de cliente" />
-        <div role="alert" className={panelClass}>
-          {status === 401 || status === 403 ? (
-            <p>No tenés permiso para ver este cliente.</p>
-          ) : status === 404 ? (
-            <p>No encontramos este cliente en el negocio activo.</p>
-          ) : (
-            <form method="get" className="space-y-3">
-              <p>No pudimos cargar la ficha del cliente.</p>
-              <button type="submit" className={buttonLinkClass}>
-                Reintentar
-              </button>
-            </form>
-          )}
-          <div>
-            <Link href={listPath} className={buttonLinkClass}>
-              Volver a clientes
-            </Link>
-          </div>
-        </div>
+        <form method="get" noValidate className="space-y-3">
+          {contextFields}
+          <CrmAlert
+            variant={status === 404 ? "warning" : "error"}
+            actions={
+              <>
+                {status === 401 || status === 403 || status === 404 ? null : (
+                  <button type="submit" className={buttonLinkClass}>
+                    Reintentar
+                  </button>
+                )}
+                <Link href={listPath} className={buttonLinkClass}>
+                  Volver a clientes
+                </Link>
+              </>
+            }
+          >
+            <p>
+              {status === 401 || status === 403
+                ? "No tenés permiso para ver este cliente."
+                : status === 404
+                  ? "No encontramos este cliente en el negocio activo."
+                  : "No pudimos cargar la ficha del cliente."}
+            </p>
+          </CrmAlert>
+        </form>
       </>
     );
   }
@@ -131,32 +168,20 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
   // title attributes; lists inside a panel use dividers, not nested cards.
   const restriction = customer.currentRestriction;
   return (
-    <div data-crm-wide className="flex flex-col gap-6">
+    <div data-crm-wide className="mx-auto flex w-full max-w-6xl flex-col gap-5">
       <Link href={listPath} className={`${buttonLinkClass} self-start`}>
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 24 24"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M15 6l-6 6 6 6" />
-        </svg>
+        <ArrowLeftIcon size={20} aria-hidden />
         Volver a clientes
       </Link>
 
       <div className="flex flex-wrap items-center gap-4">
         <span
           aria-hidden="true"
-          className="grid size-14 shrink-0 place-items-center rounded-full border border-border bg-surface text-lg font-semibold text-foreground"
+          className="grid size-14 shrink-0 place-items-center rounded-full bg-foreground text-lg font-semibold text-background"
         >
           {initials(customer.fullName)}
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 wrap-anywhere">
           <SectionHeader
             title={formatCustomerName(customer.fullName)}
             description={
@@ -177,36 +202,28 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
       <div className="animate-enter grid gap-5 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start">
         <div className="flex flex-col gap-5 lg:col-start-2 lg:row-start-1">
           {restriction === "BLOCKED" ? (
-            <aside
+            <CrmAlert
+              variant="error"
               role="status"
-              aria-label="Advertencia de cliente bloqueado"
-              title="BLOCKED · BR-CLI-09"
-              className="space-y-2 rounded-xl border border-status-no-show/35 bg-status-no-show/12 p-4 sm:p-5"
+              title="Cliente con bloqueo activo"
             >
-              <h2 className="font-semibold text-foreground">
-                Cliente con bloqueo activo
-              </h2>
-              <p className="text-sm text-muted">
+              <p>
                 {permissions.canCreateBooking
                   ? "Podés darle un turno excepcional desde el CRM confirmando la advertencia. El bloqueo sigue vigente."
                   : "Solo quien puede crear turnos puede darle uno excepcional desde el CRM. El bloqueo sigue vigente."}
               </p>
-            </aside>
+            </CrmAlert>
           ) : restriction === "FULL_PREPAYMENT" ? (
-            <aside
+            <CrmAlert
+              variant="warning"
               role="status"
-              aria-label="Restricción de pago total requerido"
-              title="FULL_PREPAYMENT · BR-SEN-04 · BR-CLI-09"
-              className="space-y-2 rounded-xl border border-status-hold/35 bg-status-hold/12 p-4 sm:p-5"
+              title="Pago total requerido (100%)"
             >
-              <h2 className="font-semibold text-foreground">
-                Pago total requerido (100%)
-              </h2>
-              <p className="text-sm text-muted">
+              <p>
                 Esta restricción exige el pago total. La versión actual del CRM
                 rechaza el alta de turnos mientras esté activa.
               </p>
-            </aside>
+            </CrmAlert>
           ) : (
             <div className="rounded-xl border border-status-confirmed/35 bg-status-confirmed/12 p-4 text-sm font-semibold text-foreground sm:p-5">
               Sin restricción activa
@@ -324,13 +341,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
             {permissions.canManage ? (
               <details className={detailsClass}>
                 <summary className={summaryClass}>
-                  Editar datos{" "}
-                  <span
-                    aria-hidden="true"
-                    className="text-lg leading-none font-normal text-muted transition-transform group-open:rotate-45"
-                  >
-                    +
-                  </span>
+                  Editar datos <DisclosureIcon />
                 </summary>
                 <div className="pt-3">
                   <UpdateCustomerForm
@@ -348,9 +359,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
               </details>
             ) : (
               <p className="text-xs text-muted">
-                Tu rol no tiene permiso{" "}
-                <code className="font-mono">customers.manage</code> para editar
-                datos de clientes.
+                Tu rol no permite editar datos de clientes.
               </p>
             )}
           </section>
@@ -366,46 +375,52 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                 id="customer-bookings-heading"
                 className="text-lg font-semibold"
               >
-                Historial de reservas
+                <ClockCounterClockwiseIcon
+                  size={20}
+                  className="mr-2 inline text-accent"
+                  aria-hidden
+                />
+                Historial de turnos
               </h2>
-              <p className="text-sm text-muted">Desde la más reciente.</p>
+              <p className="text-sm text-muted">Desde el más reciente.</p>
             </div>
 
             {bookingsError ? (
-              <div role="alert" className="space-y-3 text-sm">
-                <p className="text-foreground">
-                  {bookingsError === "forbidden"
-                    ? "No tenés permiso para ver el historial de reservas."
-                    : "No pudimos cargar el historial de reservas en este momento."}
-                </p>
-                {bookingsError === "unavailable" ? (
-                  <form method="get">
-                    {bookingCursor ? (
-                      <input
-                        type="hidden"
-                        name="bookingCursor"
-                        value={bookingCursor}
-                      />
-                    ) : null}
-                    <button type="submit" className={buttonLinkClass}>
-                      Reintentar
-                    </button>
-                  </form>
+              <form method="get" noValidate>
+                {contextFields}
+                {bookingCursor ? (
+                  <input
+                    type="hidden"
+                    name="bookingCursor"
+                    value={bookingCursor}
+                  />
                 ) : null}
-              </div>
+                <CrmAlert
+                  actions={
+                    bookingsError === "unavailable" ? (
+                      <button type="submit" className={buttonLinkClass}>
+                        Reintentar
+                      </button>
+                    ) : undefined
+                  }
+                >
+                  <p>
+                    {bookingsError === "forbidden"
+                      ? "No tenés permiso para ver el historial de turnos."
+                      : "No pudimos cargar el historial de turnos en este momento."}
+                  </p>
+                </CrmAlert>
+              </form>
             ) : !bookingsPage || bookingsPage.items.length === 0 ? (
               <p className="text-sm text-muted">
-                Este cliente todavía no tiene reservas registradas en este
+                Este cliente todavía no tiene turnos registrados en este
                 negocio.
               </p>
             ) : (
               <>
-                <ol className="divide-y divide-border">
+                <ol className="crm-timeline ml-1">
                   {bookingsPage.items.map((booking) => (
-                    <li
-                      key={booking.id}
-                      className="space-y-1.5 py-3 first:pt-0 last:pb-0"
-                    >
+                    <li key={booking.id} className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <StatusChip status={booking.status} />
@@ -419,7 +434,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                           {formatDateTime(booking.startAt)}
                         </span>
                       </div>
-                      <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
+                      <p className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted">
                         <span>{booking.resource.name}</span>
                         <span>{bookingOriginLabel(booking.origin)}</span>
                         <span>{formatPrice(booking.agreedPrice)}</span>
@@ -441,7 +456,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
 
                 {bookingCursor || bookingsPage.nextCursor ? (
                   <nav
-                    aria-label="Paginación del historial de reservas"
+                    aria-label="Paginación del historial de turnos"
                     className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3"
                   >
                     {bookingCursor ? (
@@ -453,10 +468,10 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                     )}
                     {bookingsPage.nextCursor ? (
                       <Link
-                        href={`${detailPath}?bookingCursor=${encodeURIComponent(bookingsPage.nextCursor)}`}
+                        href={`${detailPath}${listQuery ? "&" : "?"}bookingCursor=${encodeURIComponent(bookingsPage.nextCursor)}`}
                         className={buttonLinkClass}
                       >
-                        Ver más reservas
+                        Ver más turnos
                       </Link>
                     ) : null}
                   </nav>
@@ -474,6 +489,11 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                 id="customer-restrictions-heading"
                 className="text-lg font-semibold"
               >
+                <ShieldIcon
+                  size={20}
+                  className="mr-2 inline text-accent"
+                  aria-hidden
+                />
                 Restricciones
               </h2>
               <p className="text-xs text-muted">
@@ -494,12 +514,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                       {restriction
                         ? "Reemplazar restricción activa"
                         : "Aplicar restricción"}
-                      <span
-                        aria-hidden="true"
-                        className="text-lg leading-none font-normal text-muted transition-transform group-open:rotate-45"
-                      >
-                        +
-                      </span>
+                      <DisclosureIcon />
                     </summary>
                     <div className="pb-4">
                       <ApplyRestrictionForm
@@ -519,12 +534,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                     <details className={detailsClass}>
                       <summary className={summaryClass}>
                         Quitar restricción activa
-                        <span
-                          aria-hidden="true"
-                          className="text-lg leading-none font-normal text-muted transition-transform group-open:rotate-45"
-                        >
-                          +
-                        </span>
+                        <DisclosureIcon />
                       </summary>
                       <div className="pb-4">
                         <RemoveRestrictionForm
@@ -545,12 +555,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
               <details className={detailsClass}>
                 <summary className={summaryClass}>
                   Historial de restricciones ({restrictions.items.length})
-                  <span
-                    aria-hidden="true"
-                    className="text-lg leading-none font-normal text-muted transition-transform group-open:rotate-45"
-                  >
-                    +
-                  </span>
+                  <DisclosureIcon />
                 </summary>
                 {restrictions.items.length === 0 ? (
                   <p className="pb-4 text-sm text-muted">
@@ -612,9 +617,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
             </div>
             {!permissions.canRestrict ? (
               <p className="text-xs text-muted">
-                Tu rol no tiene permiso{" "}
-                <code className="font-mono">customers.restrict</code> para
-                aplicar o quitar restricciones.
+                Tu rol no permite aplicar ni quitar restricciones.
               </p>
             ) : null}
           </section>

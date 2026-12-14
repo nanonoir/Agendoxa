@@ -1,6 +1,10 @@
 "use client";
 
 import { useActionState, useRef, useState } from "react";
+import { FloppyDiskIcon } from "@phosphor-icons/react/dist/ssr/FloppyDisk";
+import { CrmAlert, FieldError, fieldProps } from "@/components/crm-alert";
+import { useFormValidation } from "@/components/use-form-validation";
+import { CrmSelect } from "../../CrmSelect";
 import {
   assignmentModes,
   maxPolicyNumber,
@@ -11,17 +15,12 @@ import {
 import type { PolicyAction, PolicyResult } from "./policy-actions";
 import { assignmentLabels, policyNumberLabels } from "./policy-copy";
 
-const input =
-  "min-h-11 w-full rounded-md border border-border bg-background px-3 text-sm";
-const button =
-  "min-h-11 rounded-md bg-accent px-4 text-sm font-medium text-background disabled:opacity-60";
-
 function Result({ result }: { result: PolicyResult | null }) {
   return (
     result && (
-      <p role={result.kind === "ok" ? "status" : "alert"} className="text-sm">
-        {result.message}
-      </p>
+      <CrmAlert variant={result.kind === "ok" ? "success" : "error"}>
+        <p>{result.message}</p>
+      </CrmAlert>
     )
   );
 }
@@ -51,10 +50,12 @@ export function PolicyForm({
   action,
   fields,
   keys,
+  emptyLabel,
 }: {
   action: PolicyAction;
   fields: PolicyFields;
   keys: readonly NumericPolicyField[];
+  emptyLabel: string;
 }) {
   const [result, submit, pending] = usePolicyAction(action);
   const [draft, setDraft] = useState<
@@ -62,10 +63,14 @@ export function PolicyForm({
   >(() =>
     Object.fromEntries(keys.map((key) => [key, fields[key]?.toString() ?? ""])),
   );
+  const { errors, onSubmit, clear } = useFormValidation();
   return (
     <form
       action={submit}
-      onReset={(event) => event.preventDefault()}
+      noValidate
+      onSubmit={onSubmit}
+      onInput={clear}
+      onResetCapture={(event) => event.preventDefault()}
       className="space-y-3"
     >
       <fieldset disabled={pending} className="grid gap-3 sm:grid-cols-2">
@@ -73,9 +78,11 @@ export function PolicyForm({
           <label key={key} className="grid min-w-0 content-start gap-1 text-sm">
             {policyNumberLabels[key]}
             <input
+              id={`policy-${key}`}
               type="number"
               name={key}
-              className={input}
+              className="crm-field"
+              placeholder={emptyLabel}
               step={1}
               min={key === "futureBookingLimit" ? 1 : 0}
               max={maxPolicyNumber}
@@ -83,11 +90,14 @@ export function PolicyForm({
               onChange={(event) =>
                 setDraft({ ...draft, [key]: event.target.value })
               }
+              {...fieldProps(`policy-${key}`, errors[key])}
             />
+            <FieldError forId={`policy-${key}`}>{errors[key]}</FieldError>
           </label>
         ))}
       </fieldset>
-      <button type="submit" className={button} disabled={pending}>
+      <button type="submit" className="crm-button primary" disabled={pending}>
+        <FloppyDiskIcon aria-hidden="true" size={18} />
         {pending ? "Guardando…" : "Guardar política"}
       </button>
       <Result result={result} />
@@ -107,26 +117,26 @@ export function AssignmentForm({
   return (
     <form
       action={submit}
-      onReset={(event) => event.preventDefault()}
+      noValidate
+      onResetCapture={(event) => event.preventDefault()}
       className="space-y-3"
     >
-      <label className="grid gap-1 text-sm">
-        Modo de asignación de recurso
-        <select
+      <div className="grid gap-1 text-sm">
+        <span aria-hidden="true">Modo de asignación de recurso</span>
+        <CrmSelect
+          label="Modo de asignación de recurso"
           name="mode"
-          className={input}
           disabled={pending}
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-        >
-          {assignmentModes.map((item) => (
-            <option key={item} value={item}>
-              {assignmentLabels[item]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <button type="submit" className={button} disabled={pending}>
+          options={assignmentModes.map((item) => ({
+            value: item,
+            label: assignmentLabels[item],
+          }))}
+          onValueChange={setDraft}
+        />
+      </div>
+      <button type="submit" className="crm-button primary" disabled={pending}>
+        <FloppyDiskIcon aria-hidden="true" size={18} />
         {pending ? "Guardando…" : "Guardar asignación"}
       </button>
       <Result result={result} />

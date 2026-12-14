@@ -1,7 +1,22 @@
 "use client";
 
 import Image from "next/image";
-import { useActionState, useEffect, useState, type ReactNode } from "react";
+import { QrCodeIcon } from "@phosphor-icons/react/dist/ssr/QrCode";
+import { CheckIcon } from "@phosphor-icons/react/dist/ssr/Check";
+import {
+  createContext,
+  useActionState,
+  useContext,
+  useEffect,
+  useId,
+  useState,
+  type ReactNode,
+} from "react";
+import { CrmAlert, FieldError, fieldProps } from "@/components/crm-alert";
+import {
+  useFormValidation,
+  type FieldErrors,
+} from "@/components/use-form-validation";
 import {
   connectionLabelLimit,
   type DemoQr,
@@ -9,24 +24,45 @@ import {
 } from "@/lib/api/whatsapp-contract.mjs";
 import type { WhatsAppAction, WhatsAppResult } from "./whatsapp-actions";
 
-const input =
-  "min-h-11 w-full min-w-0 rounded-md border border-border bg-background px-3 text-sm";
-const button =
-  "min-h-11 rounded-md border border-border bg-background px-3 text-sm font-medium disabled:opacity-60";
+const input = "crm-field";
+const button = "crm-button";
 
 type ResourceOption = { id: string; name: string };
+
+// The field errors of the WhatsAppForm a field sits in.
+const ErrorsContext = createContext<FieldErrors>({});
 
 function Feedback({ result }: { result: WhatsAppResult | null }) {
   return (
     result &&
     result.kind !== "qr" && (
-      <p
-        role={result.kind === "error" ? "alert" : "status"}
-        className="text-sm"
-      >
-        {result.message}
-      </p>
+      <CrmAlert variant={result.kind === "error" ? "error" : "success"}>
+        <p>{result.message}</p>
+      </CrmAlert>
     )
+  );
+}
+
+/** The confirmation that retires a connection; the form refuses without it. */
+export function RetireConfirmation() {
+  const id = useId();
+  const error = useContext(ErrorsContext).confirmed;
+  return (
+    <div className="space-y-1">
+      <label className="crm-choice">
+        <input
+          type="checkbox"
+          name="confirmed"
+          id={id}
+          required
+          data-required-message="Confirmá el retiro de la conexión para continuar."
+          className="size-4 accent-accent"
+          {...fieldProps(id, error)}
+        />
+        Confirmo el retiro de esta conexión
+      </label>
+      <FieldError forId={id}>{error}</FieldError>
+    </div>
   );
 }
 
@@ -35,11 +71,17 @@ export function WhatsAppForm({
   label,
   children,
   onSuccess,
+  checked,
+  icon,
+  variant = "",
 }: {
   action: WhatsAppAction;
   label: string;
   children?: ReactNode;
   onSuccess?: () => void;
+  checked?: boolean;
+  icon?: ReactNode;
+  variant?: "" | "primary" | "danger";
 }) {
   const [result, submit, pending] = useActionState<
     WhatsAppResult | null,
@@ -49,16 +91,44 @@ export function WhatsAppForm({
     if (next.kind === "ok") onSuccess?.();
     return next;
   }, null);
+  const { errors, onSubmit, clear } = useFormValidation();
 
   return (
-    <form action={submit} className="space-y-2">
+    <form
+      action={submit}
+      noValidate
+      onSubmit={onSubmit}
+      onInput={clear}
+      aria-busy={pending}
+      className="min-w-0 space-y-2"
+    >
       <fieldset disabled={pending} className="space-y-3">
-        {children}
-        <button type="submit" className={button}>
-          {pending ? "Guardando…" : label}
-        </button>
+        <ErrorsContext value={errors}>{children}</ErrorsContext>
+        {checked === undefined ? (
+          <button type="submit" className={`${button} ${variant}`}>
+            {icon}
+            {pending ? "Guardando…" : label}
+          </button>
+        ) : (
+          <button
+            type="submit"
+            role="switch"
+            aria-label={label}
+            aria-checked={checked}
+            className="crm-switch"
+          >
+            {pending ? "Guardando…" : checked ? "Activada" : "Desactivada"}
+            <span className="crm-switch-track" aria-hidden />
+          </button>
+        )}
       </fieldset>
-      <Feedback result={result} />
+      {pending ? (
+        <span role="status" className="sr-only">
+          Guardando cambios
+        </span>
+      ) : (
+        <Feedback result={result} />
+      )}
     </form>
   );
 }
@@ -70,6 +140,9 @@ function ConnectionFields({
   connection?: WhatsAppConnection;
   resources: ResourceOption[];
 }) {
+  const id = useId();
+  const labelId = `${id}-label`;
+  const numberId = `${id}-number`;
   const [label, setLabel] = useState(connection?.label ?? "");
   const [number, setNumber] = useState("");
   const [scope, setScope] = useState<string>(
@@ -78,45 +151,59 @@ function ConnectionFields({
   const [selected, setSelected] = useState(
     connection?.scope.kind === "RESOURCES" ? connection.scope.resourceIds : [],
   );
+  const errors = useContext(ErrorsContext);
   return (
     <div className="space-y-3">
-      <label className="grid gap-1 text-sm">
-        Nombre de la conexión
+      <div className="grid gap-1 text-sm">
+        <label htmlFor={labelId}>Nombre de la conexión</label>
         <input
+          id={labelId}
           name="label"
           className={input}
           required
+          data-required-message="Ingresá un nombre para la conexión."
           maxLength={connectionLabelLimit}
           value={label}
           onChange={(event) => setLabel(event.target.value)}
+          {...fieldProps(labelId, errors.label)}
         />
-      </label>
+        <FieldError forId={labelId}>{errors.label}</FieldError>
+      </div>
       {!connection && (
-        <label className="grid gap-1 text-sm">
-          Número internacional
+        <div className="grid gap-1 text-sm">
+          <label htmlFor={numberId}>Número internacional</label>
           <input
+            id={numberId}
             name="number"
             className={input}
             type="tel"
             placeholder="+12025550103"
             required
+            data-required-message="Ingresá el número internacional con + y código de país, sin espacios."
+            pattern="\+[1-9][0-9]{1,14}"
+            data-pattern-message="Ingresá el número internacional con + y código de país, sin espacios."
             value={number}
             onChange={(event) => setNumber(event.target.value)}
+            {...fieldProps(numberId, errors.number)}
           />
-        </label>
+          <FieldError forId={numberId}>{errors.number}</FieldError>
+        </div>
       )}
-      <label className="grid gap-1 text-sm">
-        Alcance
-        <select
-          name="scope"
-          className={input}
-          value={scope}
-          onChange={(event) => setScope(event.target.value)}
-        >
-          <option value="GENERAL">General</option>
-          <option value="RESOURCES">Restringida a recursos</option>
-        </select>
-      </label>
+      <fieldset className="flex flex-wrap gap-2 text-sm">
+        <legend className="mb-2">Alcance</legend>
+        {["GENERAL", "RESOURCES"].map((value) => (
+          <label key={value} className="crm-choice">
+            <input
+              type="radio"
+              name="scope"
+              value={value}
+              checked={scope === value}
+              onChange={() => setScope(value)}
+            />
+            {value === "GENERAL" ? "Todo el negocio" : "Elegir recursos"}
+          </label>
+        ))}
+      </fieldset>
       {scope === "RESOURCES" && (
         <fieldset className="grid gap-2">
           <legend className="mb-2 text-sm">Recursos de la conexión</legend>
@@ -126,7 +213,7 @@ function ConnectionFields({
             </p>
           )}
           {resources.map(({ id, name }) => (
-            <label key={id} className="flex min-h-8 items-center gap-2 text-sm">
+            <label key={id} className="crm-choice wrap-anywhere">
               <input
                 type="checkbox"
                 name="resourceIds"
@@ -164,6 +251,8 @@ export function ConnectionForm({
     <WhatsAppForm
       action={action}
       label={connection ? "Guardar conexión" : "Crear conexión"}
+      variant="primary"
+      icon={<CheckIcon size={20} aria-hidden />}
       onSuccess={
         connection ? undefined : () => setRevision((value) => value + 1)
       }
@@ -214,9 +303,15 @@ export function PairingForm({
   }, [qr]);
 
   return (
-    <form action={submit} className="space-y-2">
+    <form
+      action={submit}
+      noValidate
+      aria-busy={pending}
+      className="min-w-0 space-y-2 has-[img]:w-full"
+    >
       <fieldset disabled={pending} className="space-y-3">
         <button type="submit" name="intent" value="qr" className={button}>
+          <QrCodeIcon size={20} aria-hidden />
           {pending
             ? "Cargando…"
             : qr
@@ -228,7 +323,10 @@ export function PairingForm({
                 : "Obtener QR para vincular"}
         </button>
         {qr && (
-          <div className="grid justify-items-start gap-2 rounded-md border border-border p-3">
+          <div
+            className="grid justify-items-center gap-3 rounded-xl bg-background p-4 text-center"
+            role="status"
+          >
             <p className="text-sm font-medium">
               {demo ? "Vinculación simulada" : "Escaneá con WhatsApp"}
             </p>
@@ -267,9 +365,9 @@ export function PairingForm({
         )}
       </fieldset>
       {expired && (
-        <p role="status" className="text-sm">
-          El QR venció. Podés solicitar uno nuevo.
-        </p>
+        <CrmAlert variant="warning">
+          <p>El QR venció. Podés solicitar uno nuevo.</p>
+        </CrmAlert>
       )}
       <Feedback result={result} />
     </form>

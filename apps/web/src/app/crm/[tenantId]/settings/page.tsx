@@ -1,17 +1,14 @@
 import Link from "next/link";
+import { StorefrontIcon } from "@phosphor-icons/react/dist/ssr/Storefront";
+import { InfoIcon } from "@phosphor-icons/react/dist/ssr/Info";
 import { Suspense } from "react";
+import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import { getIdentityBusinessProfile } from "@/lib/api/identity-business-profile";
-import { policyMockEnabled } from "@/lib/api/mock-booking-policies";
-import { catalogMockEnabled } from "@/lib/api/mock-catalog";
-import { staffMockEnabled } from "@/lib/api/mock-staff-access";
 import { whatsappMockEnabled } from "@/lib/api/mock-whatsapp-settings";
 import { whatsappDemoTenants } from "@/lib/api/whatsapp-contract.mjs";
-import {
-  getTenantAccess,
-  isLegacyUnauthenticatedDemo,
-} from "@/lib/api/session";
+import { isLegacyUnauthenticatedDemo } from "@/lib/api/session";
 import {
   getBusinessProfile,
   getBusinessProfilePermissions,
@@ -31,66 +28,35 @@ export default async function SettingsPage({
     ? undefined
     : "Datos del negocio, servicios, recursos, horarios y personal. Sección en preparación.";
   const { tenantId } = await params;
-  const access = isLegacyUnauthenticatedDemo()
-    ? null
-    : await getTenantAccess(tenantId);
-  const canViewSchedule =
-    access?.kind === "ok" &&
-    access.context.permissions.includes("schedule.view");
+  // Navigation to the sections lives in SettingsNav (settings/layout.tsx),
+  // which applies the same WhatsApp visibility rule.
   const whatsappDemo =
     whatsappMockEnabled() &&
     Object.values(whatsappDemoTenants).some((tenant) => tenant === tenantId);
-  // Real API: offered to roles that can read the connections (SPEC-02).
-  const showWhatsApp =
-    whatsappDemo ||
-    (access?.kind === "ok" &&
-      access.context.permissions.includes("messaging.connections.read"));
-  const links = [
-    (catalogMockEnabled() || canViewSchedule) && {
-      href: `/crm/${tenantId}/settings/catalog`,
-      label: "Servicios y recursos",
-    },
-    (policyMockEnabled() || canViewSchedule) && {
-      href: `/crm/${tenantId}/settings/policies`,
-      label: "Políticas de reserva y asignación",
-    },
-    (staffMockEnabled() || !isLegacyUnauthenticatedDemo()) && {
-      href: `/crm/${tenantId}/settings/staff`,
-      label: "Roles, permisos y membresías",
-    },
-    showWhatsApp && {
-      href: `/crm/${tenantId}/settings/whatsapp`,
-      label: "Conexiones WhatsApp e IA",
-    },
-  ].filter((link) => link !== false);
-  const settingsLinks = links.map(({ href, label }) => (
-    <Link
-      key={href}
-      className="self-start text-sm underline underline-offset-4"
-      href={href}
-    >
-      {label}
-    </Link>
-  ));
 
   if (!profileEnabled || whatsappDemo) {
     return (
       <>
         <SectionHeader title="Configuración" description={description} />
-        {settingsLinks}
       </>
     );
   }
 
   return (
     <>
-      <SectionHeader title="Configuración" />
-      {settingsLinks}
+      <SectionHeader
+        title="General"
+        description="Identidad y datos de referencia del negocio."
+      />
       <section
         aria-labelledby="business-profile-title"
-        className="space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6"
+        className="crm-panel grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(15rem,30%)]"
       >
-        <h2 id="business-profile-title" className="text-lg font-semibold">
+        <h2
+          id="business-profile-title"
+          className="col-span-full flex items-center gap-2 text-lg font-semibold"
+        >
+          <StorefrontIcon className="text-accent" size={20} aria-hidden />
           Perfil del negocio
         </h2>
         <Suspense
@@ -128,31 +94,43 @@ async function BusinessProfileDetails({
   } catch (error) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
     if (status === 404)
-      return <p role="alert">No encontramos el perfil de este negocio.</p>;
+      return (
+        <CrmAlert variant="warning" className="col-span-full">
+          <p>No encontramos el perfil de este negocio.</p>
+        </CrmAlert>
+      );
     if (real && status === 401) {
       return (
-        <p role="alert">
-          Tu sesión terminó.{" "}
-          <Link
-            className="underline underline-offset-4"
-            href="/login?reason=expired"
-          >
-            Volver a iniciar sesión
-          </Link>
-        </p>
+        <CrmAlert
+          variant="warning"
+          className="col-span-full"
+          actions={
+            <Link className="crm-button" href="/login?reason=expired">
+              Volver a iniciar sesión
+            </Link>
+          }
+        >
+          <p>Tu sesión terminó.</p>
+        </CrmAlert>
       );
     }
     if (status === 401 || status === 403)
-      return <p role="alert">No tenés permiso para ver este perfil.</p>;
+      return (
+        <CrmAlert className="col-span-full">
+          <p>No tenés permiso para ver este perfil.</p>
+        </CrmAlert>
+      );
     return (
-      <form method="get" className="space-y-3">
-        <p role="alert">No pudimos cargar el perfil del negocio.</p>
-        <button
-          type="submit"
-          className="min-h-11 rounded-md border border-border px-3 font-medium outline-focus"
+      <form method="get" noValidate className="col-span-full">
+        <CrmAlert
+          actions={
+            <button type="submit" className="crm-button">
+              Reintentar
+            </button>
+          }
         >
-          Reintentar
-        </button>
+          <p>No pudimos cargar el perfil del negocio.</p>
+        </CrmAlert>
       </form>
     );
   }
@@ -168,7 +146,7 @@ async function BusinessProfileDetails({
           saveProfileAction={saveBusinessProfile.bind(null, tenantId)}
         />
       ) : (
-        <>
+        <div className="min-w-0 space-y-3">
           <p className="text-sm text-muted">Solo lectura</p>
           <dl className="grid gap-4 sm:grid-cols-2">
             <div className="min-w-0">
@@ -182,22 +160,28 @@ async function BusinessProfileDetails({
               </dd>
             </div>
           </dl>
-        </>
+        </div>
       )}
-      <dl className="grid gap-4 border-t border-border pt-4 sm:grid-cols-2">
-        <div className="min-w-0">
-          <dt className="text-sm text-muted">Identificador público</dt>
-          <dd className="wrap-break-word">{profile.slug}</dd>
-        </div>
-        <div className="min-w-0">
-          <dt className="text-sm text-muted">Zona horaria</dt>
-          <dd className="wrap-break-word">{profile.timezone}</dd>
-        </div>
-        <div>
-          <dt className="text-sm text-muted">Moneda</dt>
-          <dd>{profile.currency}</dd>
-        </div>
-      </dl>
+      <aside className="min-w-0 space-y-4 border-border max-lg:border-t max-lg:pt-4 lg:border-l lg:pl-6">
+        <h3 className="flex items-center gap-2 font-semibold">
+          <InfoIcon size={20} aria-hidden className="text-accent" />
+          Datos del negocio
+        </h3>
+        <dl className="grid gap-4 sm:grid-cols-3 lg:grid-cols-1">
+          <div className="min-w-0">
+            <dt className="text-sm text-muted">Identificador público</dt>
+            <dd className="wrap-break-word">{profile.slug}</dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-sm text-muted">Zona horaria</dt>
+            <dd className="wrap-break-word">{profile.timezone}</dd>
+          </div>
+          <div>
+            <dt className="text-sm text-muted">Moneda</dt>
+            <dd>{profile.currency}</dd>
+          </div>
+        </dl>
+      </aside>
     </>
   );
 }

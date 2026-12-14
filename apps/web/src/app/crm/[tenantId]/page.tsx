@@ -1,6 +1,14 @@
 import type { BookingSummary } from "@agendoxa/shared";
 import Link from "next/link";
+import Image from "next/image";
+import { WarningCircleIcon } from "@phosphor-icons/react/dist/ssr/WarningCircle";
+import { CalendarPlusIcon } from "@phosphor-icons/react/dist/ssr/CalendarPlus";
+import { CalendarDotsIcon } from "@phosphor-icons/react/dist/ssr/CalendarDots";
+import { ListChecksIcon } from "@phosphor-icons/react/dist/ssr/ListChecks";
+import { UsersIcon } from "@phosphor-icons/react/dist/ssr/Users";
+import { ClockIcon } from "@phosphor-icons/react/dist/ssr/Clock";
 import { Suspense } from "react";
+import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { Skeleton } from "@/components/skeleton";
 import { StatusChip } from "@/components/status-chip";
@@ -26,8 +34,6 @@ import {
 } from "./operation-home.mjs";
 
 const panelClass = "rounded-xl border border-border bg-surface p-4 sm:p-6";
-const linkClass =
-  "press inline-flex min-h-11 items-center rounded-[10px] border border-input bg-background px-4 text-sm font-medium text-foreground hover:border-accent";
 const subject = "los turnos de hoy";
 const missing = "La operación de este negocio todavía no está disponible.";
 
@@ -47,7 +53,7 @@ export default async function OperationPage({
       <>
         <SectionHeader title="Operación" />
         {access.failure.kind === "forbidden" ? (
-          <div className={`${panelClass} space-y-2`}>
+          <CrmAlert variant="info">
             <p>
               Tu rol no tiene permiso para ver turnos, reservas ni clientes de
               este negocio.
@@ -56,7 +62,7 @@ export default async function OperationPage({
               Las secciones que podés usar están en el menú. Si necesitás ver la
               operación, pedile acceso a quien administra el negocio.
             </p>
-          </div>
+          </CrmAlert>
         ) : (
           <BookingFailureNotice
             failure={access.failure}
@@ -79,26 +85,30 @@ export default async function OperationPage({
         title="Operación"
         description={today ? longDate(today.date) : undefined}
       />
-      {!zone.ok ? (
-        <BookingFailureNotice
-          failure={zone.failure}
-          subject={subject}
-          notFound={missing}
-          retryHref={base}
-        />
-      ) : today && agendaEnabled() ? (
-        <Suspense fallback={<TodayLoading />}>
-          <Today
-            tenantId={tenantId}
-            base={base}
-            timeZone={zone.value}
-            today={today}
-            now={now}
-            canCreate={canCreate}
-          />
-        </Suspense>
-      ) : null}
-      <QuickLinks base={base} canCreate={canCreate} />
+      <div className="crm-operation grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <div className="min-w-0">
+          {!zone.ok ? (
+            <BookingFailureNotice
+              failure={zone.failure}
+              subject={subject}
+              notFound={missing}
+              retryHref={base}
+            />
+          ) : today && agendaEnabled() ? (
+            <Suspense fallback={<TodayLoading />}>
+              <Today
+                tenantId={tenantId}
+                base={base}
+                timeZone={zone.value}
+                today={today}
+                now={now}
+                canCreate={canCreate}
+              />
+            </Suspense>
+          ) : null}
+        </div>
+        <QuickLinks base={base} canCreate={canCreate} />
+      </div>
     </>
   );
 }
@@ -145,14 +155,21 @@ async function Today({
     return (
       <section
         aria-labelledby="today-title"
-        className={`${panelClass} space-y-3`}
+        className="crm-panel grid justify-items-center gap-3 text-center"
       >
+        <Image
+          src="/doxa-agent/states/doxa-booking.webp"
+          width={112}
+          height={112}
+          alt=""
+        />
         <h2 id="today-title" className="font-semibold">
           No hay turnos para hoy
         </h2>
         {canCreate ? (
-          <Link href={`${base}/bookings/new`} className={linkClass}>
-            Dar un nuevo turno
+          <Link href={`${base}/bookings/new`} className="crm-button primary">
+            <CalendarPlusIcon size={20} aria-hidden />
+            Nuevo turno
           </Link>
         ) : null}
       </section>
@@ -162,10 +179,7 @@ async function Today({
   const next = upcomingBookings(bookings, now);
   return (
     <div className="animate-enter flex flex-col gap-6">
-      <section
-        aria-labelledby="summary-title"
-        className={`${panelClass} space-y-4`}
-      >
+      <section aria-labelledby="summary-title" className="crm-panel space-y-4">
         <h2 id="summary-title" className="text-sm font-medium text-muted">
           Resumen del día
         </h2>
@@ -187,19 +201,20 @@ async function Today({
           ))}
         </ul>
         {pendingClose > 0 ? (
-          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-4 text-sm">
+          <p className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-sm">
             <span>
               <span aria-hidden="true" className="mr-1.5 text-status-hold">
-                ⚠
+                <WarningCircleIcon
+                  size={20}
+                  weight="duotone"
+                  className="inline"
+                />
               </span>
               {pendingClose === 1
                 ? "1 turno terminó sin resultado registrado."
                 : `${pendingClose} turnos terminaron sin resultado registrado.`}
             </span>
-            <Link
-              href={`${base}/agenda`}
-              className="font-medium underline underline-offset-4"
-            >
+            <Link href={`${base}/agenda`} className="crm-button">
               Revisar en la agenda
             </Link>
           </p>
@@ -207,7 +222,11 @@ async function Today({
       </section>
 
       <section aria-labelledby="upcoming-title" className="space-y-3">
-        <h2 id="upcoming-title" className="text-lg font-semibold">
+        <h2
+          id="upcoming-title"
+          className="flex items-center gap-2 text-lg font-semibold"
+        >
+          <ClockIcon size={20} aria-hidden />
           Próximos turnos
         </h2>
         {next.length === 0 ? (
@@ -215,7 +234,7 @@ async function Today({
             No quedan turnos por delante hoy.
           </p>
         ) : (
-          <ol className="space-y-2">
+          <ol className="space-y-2 [&>li:first-child]:border-l-4 [&>li:first-child]:border-accent">
             {next.map((booking) => (
               <li key={booking.id} className="rounded-xl bg-surface">
                 <UpcomingCard
@@ -245,7 +264,7 @@ function UpcomingCard({
   return (
     <Link
       href={`${base}/bookings/${booking.id}`}
-      className={`press flex items-start gap-4 rounded-xl border p-4 hover:border-accent ${tone.card}`}
+      className={`press grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-xl border p-3 hover:border-accent sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:p-4 ${tone.card}`}
     >
       <span className={`w-12 shrink-0 font-mono font-medium ${tone.text}`}>
         {clock(booking.startAt, timeZone)}
@@ -261,11 +280,14 @@ function UpcomingCard({
         </span>
         {booking.pendingOperationalClose ? (
           <span className="block text-sm font-medium">
-            <span aria-hidden="true">⚠ </span>Falta registrar el resultado
+            <WarningCircleIcon size={16} className="mr-1 inline" aria-hidden />
+            Falta registrar el resultado
           </span>
         ) : null}
       </span>
-      <StatusChip status={booking.status} />
+      <span className="col-start-2 sm:col-start-3">
+        <StatusChip status={booking.status} />
+      </span>
     </Link>
   );
 }
@@ -290,9 +312,24 @@ function TodayLoading() {
 }
 
 const shortcuts = [
-  { path: "/agenda", label: "Agenda", hint: "El día por profesional" },
-  { path: "/bookings", label: "Reservas", hint: "Buscar y filtrar" },
-  { path: "/customers", label: "Clientes", hint: "Fichas e historial" },
+  {
+    path: "/agenda",
+    label: "Agenda",
+    hint: "El día por profesional",
+    Icon: CalendarDotsIcon,
+  },
+  {
+    path: "/bookings",
+    label: "Turnos",
+    hint: "Buscar y filtrar",
+    Icon: ListChecksIcon,
+  },
+  {
+    path: "/customers",
+    label: "Clientes",
+    hint: "Fichas e historial",
+    Icon: UsersIcon,
+  },
 ] as const;
 
 // Each section needs schedule.view, already checked; Nuevo turno also needs
@@ -304,16 +341,17 @@ function QuickLinks({ base, canCreate }: { base: string; canCreate: boolean }) {
     "/customers": customersEnabled(),
   };
   const links = [
-    ...shortcuts.filter(({ path }) => enabled[path]),
     ...(canCreate
       ? [
           {
             path: "/bookings/new",
             label: "Nuevo turno",
-            hint: "Cargar una reserva",
+            hint: "",
+            Icon: CalendarPlusIcon,
           },
         ]
       : []),
+    ...shortcuts.filter(({ path }) => enabled[path]),
   ];
   if (links.length === 0) return null;
   return (
@@ -321,15 +359,22 @@ function QuickLinks({ base, canCreate }: { base: string; canCreate: boolean }) {
       <h2 id="shortcuts-title" className="text-lg font-semibold">
         Accesos rápidos
       </h2>
-      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {links.map(({ path, label, hint }) => (
+      <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
+        {links.map(({ path, label, hint, Icon }) => (
           <li key={path}>
             <Link
               href={`${base}${path}`}
-              className="press flex h-full min-h-11 flex-col gap-0.5 rounded-xl border border-border bg-surface p-4 hover:border-accent"
+              className={`crm-button w-full ${hint ? "" : "primary"}`}
             >
-              <span className="font-semibold">{label}</span>
-              <span className="text-xs text-muted">{hint}</span>
+              <Icon size={20} aria-hidden />
+              <span className={hint ? "flex-1" : ""}>
+                <span className="font-semibold">{label}</span>
+                {hint && (
+                  <span className="block text-sm font-normal text-muted">
+                    {hint}
+                  </span>
+                )}
+              </span>
             </Link>
           </li>
         ))}

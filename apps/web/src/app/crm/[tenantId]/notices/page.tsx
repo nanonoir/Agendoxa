@@ -1,5 +1,9 @@
+import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ArrowsLeftRightIcon } from "@phosphor-icons/react/dist/ssr/ArrowsLeftRight";
+import { CalendarCheckIcon } from "@phosphor-icons/react/dist/ssr/CalendarCheck";
+import { CalendarXIcon } from "@phosphor-icons/react/dist/ssr/CalendarX";
 import { SectionHeader } from "@/components/section-header";
 import { bookingsEnabled, getBookingTimezone } from "@/lib/api/bookings";
 import { listInternalNotices } from "@/lib/api/internal-notices";
@@ -14,8 +18,12 @@ const OPERATION_LABEL = {
   CANCEL: "Turno cancelado por WhatsApp",
   RESCHEDULE: "Turno movido por WhatsApp",
 } as const;
-const linkClass =
-  "press inline-flex min-h-11 items-center justify-center rounded-[10px] border border-input bg-surface px-4 text-sm font-medium text-foreground hover:border-accent";
+const OPERATION_ICON = {
+  CREATE: CalendarCheckIcon,
+  CANCEL: CalendarXIcon,
+  RESCHEDULE: ArrowsLeftRightIcon,
+} as const;
+const linkClass = "crm-button";
 
 function formatMoment(instant: string, timeZone: string): string {
   return new Intl.DateTimeFormat("es-AR", {
@@ -54,11 +62,24 @@ export default async function NoticesPage({ params, searchParams }: Props) {
     return null;
   } else if (result.value.items.length === 0) {
     body = (
-      <p className="rounded-xl border border-border bg-surface p-4 text-muted sm:p-6">
-        {after
-          ? "No hay más avisos."
-          : "Todavía no hay avisos de turnos hechos por WhatsApp."}
-      </p>
+      <div className="crm-panel grid justify-items-center text-center text-sm text-muted">
+        <Image
+          src="/doxa-agent/states/doxa-waving.webp"
+          alt=""
+          width={104}
+          height={104}
+        />
+        <p>
+          {after
+            ? "No hay más avisos."
+            : "Todavía no hay avisos de turnos hechos por WhatsApp."}
+        </p>
+        {after ? (
+          <Link href={base} className={linkClass}>
+            Volver al inicio
+          </Link>
+        ) : null}
+      </div>
     );
   } else {
     const { items, nextCursor } = result.value;
@@ -68,29 +89,40 @@ export default async function NoticesPage({ params, searchParams }: Props) {
           Avisos
         </h2>
         <ul className="space-y-2">
-          {items.map((notice) => (
-            <li
-              key={notice.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4"
-            >
-              <div className="space-y-1">
-                <p className="font-semibold">
-                  {OPERATION_LABEL[notice.operation]}
-                </p>
-                <p className="text-sm text-muted">
-                  <time dateTime={notice.confirmedAt}>
-                    {formatMoment(notice.confirmedAt, zone.value)}
-                  </time>
-                </p>
-              </div>
-              <Link
-                href={`/crm/${tenantId}/bookings/${notice.bookingId}`}
-                className={linkClass}
+          {items.map((notice) => {
+            const Icon = OPERATION_ICON[notice.operation];
+            return (
+              <li
+                key={notice.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4"
               >
-                Ver el turno
-              </Link>
-            </li>
-          ))}
+                <div className="flex min-w-0 items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="grid size-10 shrink-0 place-items-center rounded-full bg-(--selected) text-accent"
+                  >
+                    <Icon size={22} />
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-semibold wrap-anywhere">
+                      {OPERATION_LABEL[notice.operation]}
+                    </p>
+                    <p className="text-sm text-muted">
+                      <time dateTime={notice.confirmedAt}>
+                        {formatMoment(notice.confirmedAt, zone.value)}
+                      </time>
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  href={`/crm/${tenantId}/bookings/${notice.bookingId}`}
+                  className={linkClass}
+                >
+                  Ver el turno
+                </Link>
+              </li>
+            );
+          })}
         </ul>
         {after || nextCursor ? (
           <nav

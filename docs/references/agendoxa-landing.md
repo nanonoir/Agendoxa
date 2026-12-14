@@ -14,7 +14,7 @@
 La [landing institucional](../../apps/web/src/app/page.tsx) presenta a **Doxa, el agente de IA de Agendoxa**, y al CRM. Es independiente de la landing pública de cada negocio. La página funciona con ambas demos apagadas.
 
 - **Conocé a Doxa:** el visitante elige respuestas, servicio, día y horario en un [guion interactivo](../../apps/web/src/app/landing/doxa-chat-script.ts) que puede reiniciar. La conversación es ilustrativa: no consulta una IA ni disponibilidad real, no envía mensajes y no reserva.
-- **Recursos:** `apps/web/public/doxa-agent/` contiene `doxa-hero.webp`, las poses en `states/` y el avatar del chat en `avatar/doxa-default.webp`. La sección del CRM usa `apps/web/public/landing/crm-agenda.webp`.
+- **Recursos:** `apps/web/public/doxa-agent/` contiene `doxa-hero.webp`, las poses en `states/` y el avatar del chat en `avatar/doxa-default.webp`. La sección del CRM usa `apps/web/public/landing/crm-agenda-light.webp` y `crm-agenda-dark.webp`, capturas de la Agenda del CRM con datos ficticios; se muestra la que corresponde al tema de la landing.
 - **Contacto:** la variante A del encabezado y del pie usa WhatsApp como único canal. Los enlaces de contacto apuntan a `#acceso-doxa` mientras la demo esté apagada o el número sea inválido. El hero lleva a los avisos de cada experiencia. Consultá la [guía de activación](landing/activacion.md) para el destino, el mensaje y las condiciones de acceso.
 
 ## PRD original · referencia histórica

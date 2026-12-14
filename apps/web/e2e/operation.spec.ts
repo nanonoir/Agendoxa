@@ -7,6 +7,49 @@ const timeZone = "America/Argentina/Buenos_Aires";
 const shortcuts = (page: Page) =>
   page.getByRole("navigation", { name: "Accesos rápidos" });
 
+test("manual theme survives reload without overriding the public site", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto(`/crm/${tenantId}`);
+  const textColor = () =>
+    page.locator("main").evaluate((main) => getComputedStyle(main).color);
+  const original = await textColor();
+  await page.getByRole("button", { name: "Cambiar a tema oscuro" }).click();
+  await expect.poll(textColor).not.toBe(original);
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Cambiar a tema claro" }),
+  ).toBeVisible();
+  await expect.poll(textColor).not.toBe(original);
+  await page.goto("/");
+  await expect(page.locator("[data-crm-theme]")).toHaveCount(0);
+});
+
+test("keyboard focus stays above mobile navigation", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "Mobile navigation only");
+  await page.goto(`/crm/${tenantId}`);
+  await expect(
+    page.getByRole("region", { name: "Próximos turnos" }),
+  ).toBeVisible();
+  const nav = page.getByRole("navigation", { name: "Secciones del CRM" });
+  const last = shortcuts(page).getByRole("link").last();
+  for (let step = 0; step < 30; step++) {
+    await page.keyboard.press("Tab");
+    const focused = page.locator("main :focus");
+    if (await focused.count()) {
+      const box = await focused.boundingBox();
+      const bar = await nav.boundingBox();
+      expect(box && bar && box.y + box.height <= bar.y).toBe(true);
+    }
+    if (await last.evaluate((el) => el === document.activeElement)) break;
+  }
+  await expect(last).toBeFocused();
+});
+
 test("today's summary, upcoming bookings and shortcuts", async ({ page }) => {
   await page.goto(`/crm/${tenantId}`);
   await expect(page.getByRole("heading", { name: "Operación" })).toBeVisible();
@@ -52,7 +95,7 @@ test("today's summary, upcoming bookings and shortcuts", async ({ page }) => {
     await page.goBack();
   }
 
-  for (const name of ["Agenda", "Reservas", "Clientes", "Nuevo turno"])
+  for (const name of ["Agenda", "Turnos", "Clientes", "Nuevo turno"])
     await expect(
       shortcuts(page).getByRole("link", { name: new RegExp(`^${name}`) }),
     ).toBeVisible();

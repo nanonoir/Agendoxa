@@ -160,8 +160,10 @@ test("each create problem has Spanish copy and an action", () => {
   const unknown = createFailureCopy(
     bookingFailure(422, { ...problems.depositRequired.value, reason: "nuevo" }),
   );
-  assert.equal(unknown.action, "none");
-  assert.match(unknown.message, /nuevo/);
+  // An unplanned refusal is generic Spanish: it never shows its code.
+  assert.equal(unknown.action, "reload");
+  assert.doesNotMatch(unknown.message, /deposit_required|422/);
+  assert.match(unknown.message, /No pudimos/);
   assert.equal(createFailureCopy({ kind: "forbidden" }).action, "none");
   assert.equal(createFailureCopy({ kind: "not_found" }).action, "reload");
 });

@@ -1,0 +1,85 @@
+/*
+ * CrmAlert and field errors. Colors come from the semantic tokens of
+ * globals.css (--status-*, --surface, --border, --foreground), so both themes
+ * follow and the tinted surface keeps 4.5:1 for the text (--foreground).
+ */
+.crm-alert {
+  --crm-alert-tone: var(--status-no-show);
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--crm-alert-tone) 50%, var(--border));
+  border-inline-start-width: 4px;
+  border-inline-start-color: var(--crm-alert-tone);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--crm-alert-tone) 9%, var(--surface));
+  color: var(--foreground);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.crm-alert[data-variant="warning"] {
+  --crm-alert-tone: var(--status-hold);
+}
+.crm-alert[data-variant="success"] {
+  --crm-alert-tone: var(--status-confirmed);
+}
+.crm-alert[data-variant="info"] {
+  --crm-alert-tone: var(--status-review);
+}
+.crm-alert-icon {
+  flex: none;
+  margin-top: 0.0625rem;
+  color: var(--crm-alert-tone);
+}
+.crm-alert-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  min-width: 0;
+  flex: 1;
+}
+.crm-alert-title {
+  font-weight: 600;
+}
+.crm-alert-body > p {
+  margin: 0;
+}
+.crm-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.crm-field-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--status-no-show);
+}
+.crm-field-error svg {
+  flex: none;
+  margin-top: 0.125rem;
+}
+
+/* An invalid control is marked by its edge and by the message under it. */
+input[aria-invalid="true"],
+textarea[aria-invalid="true"],
+select[aria-invalid="true"],
+.crm-select[aria-invalid="true"],
+[data-invalid] > .crm-select,
+[data-invalid] .crm-combo input {
+  border-color: var(--status-no-show);
+}
+fieldset[aria-invalid="true"] {
+  outline: 1px solid var(--status-no-show);
+  outline-offset: 4px;
+  border-radius: 8px;
+}

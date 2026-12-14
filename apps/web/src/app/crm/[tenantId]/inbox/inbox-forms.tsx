@@ -1,23 +1,30 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useId, useRef, useState } from "react";
+import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/ssr/ArrowClockwise";
+import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/ssr/PaperPlaneRight";
+import { CrmAlert, FieldError, fieldProps } from "@/components/crm-alert";
+import { useFormValidation } from "@/components/use-form-validation";
+import { CrmSelect } from "../CrmSelect";
 import type { InboxAction, InboxResult } from "./inbox-actions";
+import {
+  serializeTakeoverMinutes,
+  takeoverDurationOptions,
+} from "./takeover-duration.mjs";
 
 const REFRESH_MS = 10_000;
 
-const button =
-  "press inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium disabled:opacity-60";
+const button = "crm-button";
+
+const TEXT_REQUIRED = "Escribí el mensaje antes de enviarlo.";
 
 function Feedback({ result }: { result: InboxResult | null }) {
   return (
     result && (
-      <p
-        role={result.kind === "error" ? "alert" : "status"}
-        className="text-sm"
-      >
-        {result.message}
-      </p>
+      <CrmAlert variant={result.kind === "error" ? "error" : "success"}>
+        <p>{result.message}</p>
+      </CrmAlert>
     )
   );
 }
@@ -33,7 +40,7 @@ export function InboxRefresh() {
   }, [router]);
   return (
     <button type="button" onClick={() => router.refresh()} className={button}>
-      Actualizar
+      <ArrowClockwiseIcon size={20} aria-hidden /> Actualizar
     </button>
   );
 }
@@ -66,30 +73,68 @@ export function ReplyForm({ action }: { action: InboxAction }) {
     return next;
   }, null);
 
+  const { errors, onSubmit, clear } = useFormValidation();
+  const fieldId = `${useId()}-reply-text`;
+
   return (
-    <form action={submit} className="space-y-2">
-      <label className="grid gap-1 text-sm">
-        Respuesta manual
+    <form
+      action={submit}
+      noValidate
+      onSubmit={onSubmit}
+      onInput={clear}
+      className="space-y-3"
+    >
+      <div className="space-y-1">
+        <label
+          htmlFor={fieldId}
+          className="block text-sm font-medium text-foreground"
+        >
+          Respuesta manual
+        </label>
         <textarea
+          id={fieldId}
+          {...fieldProps(fieldId, errors.text)}
           name="text"
           required
+          data-required-message={TEXT_REQUIRED}
           rows={3}
           maxLength={4096}
           value={text}
           readOnly={pending}
           onChange={(event) => setText(event.target.value)}
-          className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+          className="crm-field min-h-24 resize-y"
         />
-      </label>
-      <button
-        type="submit"
-        disabled={pending}
-        className="press inline-flex min-h-11 items-center rounded-md bg-accent px-4 text-sm font-semibold text-background disabled:opacity-60"
-      >
+        <FieldError forId={fieldId}>{errors.text}</FieldError>
+      </div>
+      <button type="submit" disabled={pending} className="crm-button primary">
+        <PaperPlaneRightIcon size={20} aria-hidden />
         {pending ? "Enviando…" : "Enviar"}
       </button>
       <Feedback result={result} />
     </form>
+  );
+}
+
+export function TakeoverDuration() {
+  const defaultValue = takeoverDurationOptions[0].value;
+  const [duration, setDuration] = useState(defaultValue);
+  return (
+    <div className="grid min-w-48 gap-1 text-sm">
+      <span aria-hidden="true" className="font-medium">
+        Duración
+      </span>
+      <CrmSelect
+        label="Duración"
+        defaultValue={defaultValue}
+        onValueChange={setDuration}
+        options={takeoverDurationOptions}
+      />
+      <input
+        type="hidden"
+        name="minutes"
+        value={serializeTakeoverMinutes(duration)}
+      />
+    </div>
   );
 }
 
