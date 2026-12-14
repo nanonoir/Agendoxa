@@ -3,7 +3,6 @@ import localFont from "next/font/local";
 import Image from "next/image";
 import Link from "next/link";
 import { connection } from "next/server";
-import { DoxaChat } from "./landing/doxa-chat";
 import { LandingMenu } from "./landing/landing-menu";
 import styles from "./landing/landing.module.css";
 import { Words } from "./landing/words";
@@ -297,7 +296,7 @@ export default async function Home() {
           </div>
         </section>
         <section className={`${styles.shell} ${styles.section}`} id="doxa">
-          <DoxaChat whatsapp={whatsapp}>
+          <div id="como-funciona">
             <p className={styles.eyebrow}>01 / CONOCÉ A DOXA</p>
             <h2>
               <Words text="De un mensaje" />{" "}
@@ -309,7 +308,7 @@ export default async function Home() {
               Probá una conversación de ejemplo: elegí qué responder y mirá cómo
               Doxa ofrece horarios, confirma y agenda tu turno.
             </p>
-          </DoxaChat>
+          </div>
         </section>
         <section className={styles.product} id="producto">
           <div className={`${styles.shell} ${styles.section}`}>
