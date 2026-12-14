@@ -78,7 +78,11 @@ export interface AdmittedBookingOperationStore {
     admission: BookingOperationRecovery,
     now: Date,
   ): Promise<BookingOperationObservation>;
-  /** Confirmation, cancellation and reschedule successes require a notice fact. */
+  /**
+   * A confirmation success requires a notice fact. A cancellation or reschedule
+   * success carries one unless it has none to announce (a withdrawn HOLD or a
+   * move to the same slot). Holds and refusals never carry one.
+   */
   recordAdmitted(
     scope: TransactionScope,
     key: BookingOperationKey,

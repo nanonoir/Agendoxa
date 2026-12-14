@@ -3,14 +3,21 @@
 import type { RestrictionKind } from "@agendoxa/shared";
 import Link from "next/link";
 import { startTransition, useActionState, useRef, useState } from "react";
+import { CrmAlert, FieldError, fieldProps } from "@/components/crm-alert";
+import { useFormValidation } from "@/components/use-form-validation";
+import { UNCERTAIN_ERROR } from "@/lib/api/crm-errors.mjs";
 import type { CustomerAction, CustomerActionResult } from "./customer-actions";
 
-const fieldClass =
-  "min-h-11 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-foreground";
-const primaryButtonClass =
-  "press inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 text-sm font-semibold text-background disabled:cursor-not-allowed disabled:opacity-60";
-const secondaryButtonClass =
-  "press inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground hover:border-accent disabled:cursor-not-allowed disabled:opacity-60";
+const fieldClass = "crm-field";
+const primaryButtonClass = "crm-button primary";
+const secondaryButtonClass = "crm-button";
+
+const NAME_REQUIRED = "Ingresá el nombre y apellido del cliente.";
+const REASON_REQUIRED = "Ingresá un motivo de entre 1 y 500 caracteres.";
+const PHONE_FORMAT =
+  "Ingresá el teléfono con código de país, sin espacios (por ejemplo, +5491122334455).";
+// phoneE164Schema: + then 2 to 15 digits, the first not 0.
+const PHONE_PATTERN = "\\+[1-9][0-9]{1,14}";
 
 function makeClientIdempotencyKey(prefix: string): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
@@ -42,8 +49,7 @@ function useCustomerForm(action: CustomerAction) {
     } catch {
       return {
         kind: "error",
-        message:
-          "No pudimos confirmar el resultado. Reintentá el mismo envío para recuperarlo.",
+        message: UNCERTAIN_ERROR,
         retrySameRequest: true,
       };
     }
@@ -69,36 +75,33 @@ function ActionFeedback({
   if (!state) return null;
   const isError = state.kind === "error";
   return (
-    <div
-      role={isError ? "alert" : "status"}
-      className={`rounded-md border px-3 py-2 text-sm ${
-        isError
-          ? "border-status-no-show/50 bg-status-no-show/10 text-foreground"
-          : "border-status-confirmed/50 bg-status-confirmed/10 text-foreground"
-      }`}
+    <CrmAlert
+      variant={isError ? "error" : "success"}
+      actions={
+        <>
+          {state.retrySameRequest ? (
+            <button
+              type="button"
+              onClick={retry}
+              disabled={pending}
+              className={secondaryButtonClass}
+            >
+              Reintentar el mismo envío
+            </button>
+          ) : null}
+          {state.createdCustomerId && tenantId ? (
+            <Link
+              href={`/crm/${tenantId}/customers/${state.createdCustomerId}`}
+              className="crm-button"
+            >
+              Abrir ficha del cliente
+            </Link>
+          ) : null}
+        </>
+      }
     >
       <p>{state.message}</p>
-      {state.retrySameRequest ? (
-        <button
-          type="button"
-          onClick={retry}
-          disabled={pending}
-          className={secondaryButtonClass}
-        >
-          Reintentar el mismo envío
-        </button>
-      ) : null}
-      {state.createdCustomerId && tenantId ? (
-        <p className="mt-1">
-          <Link
-            href={`/crm/${tenantId}/customers/${state.createdCustomerId}`}
-            className="font-semibold text-accent underline underline-offset-4"
-          >
-            Abrir ficha del cliente
-          </Link>
-        </p>
-      ) : null}
-    </div>
+    </CrmAlert>
   );
 }
 
@@ -110,9 +113,18 @@ export function CreateCustomerForm({
   action: CustomerAction;
 }) {
   const { state, formAction, pending, retry } = useCustomerForm(action);
+  const { errors, onSubmit, clear } = useFormValidation();
+  const nameError = errors.fullName ?? state?.fieldErrors?.fullName;
+  const phoneError = errors.phone ?? state?.fieldErrors?.phone;
 
   return (
-    <form action={formAction} className="space-y-4">
+    <form
+      action={formAction}
+      noValidate
+      onSubmit={onSubmit}
+      onInput={clear}
+      className="space-y-4"
+    >
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1">
           <label
@@ -123,20 +135,17 @@ export function CreateCustomerForm({
           </label>
           <input
             id="create-customer-name"
+            {...fieldProps("create-customer-name", nameError)}
             name="fullName"
             type="text"
             required
+            data-required-message={NAME_REQUIRED}
             maxLength={120}
             autoComplete="name"
             placeholder="Ej. María Pérez"
-            aria-invalid={state?.fieldErrors?.fullName ? "true" : undefined}
             className={fieldClass}
           />
-          {state?.fieldErrors?.fullName ? (
-            <p className="text-xs text-status-no-show">
-              {state.fieldErrors.fullName}
-            </p>
-          ) : null}
+          <FieldError forId="create-customer-name">{nameError}</FieldError>
         </div>
 
         <div className="space-y-1">
@@ -144,26 +153,28 @@ export function CreateCustomerForm({
             htmlFor="create-customer-phone"
             className="block text-sm font-medium text-foreground"
           >
-            Teléfono (opcional, E.164)
+            Teléfono con código de país (opcional)
           </label>
           <input
             id="create-customer-phone"
+            {...fieldProps(
+              "create-customer-phone",
+              phoneError,
+              "create-phone-hint",
+            )}
             name="phone"
             type="tel"
+            pattern={PHONE_PATTERN}
+            data-pattern-message={PHONE_FORMAT}
             autoComplete="tel"
             placeholder="+5491122334455"
-            aria-invalid={state?.fieldErrors?.phone ? "true" : undefined}
             className={`${fieldClass} font-mono`}
           />
-          <p className="text-xs text-muted">
+          <p id="create-phone-hint" className="text-sm text-muted">
             Sin teléfono el cliente queda registrado, pero no recibirá avisos
-            automáticos (BR-CLI-04).
+            automáticos.
           </p>
-          {state?.fieldErrors?.phone ? (
-            <p className="text-xs text-status-no-show">
-              {state.fieldErrors.phone}
-            </p>
-          ) : null}
+          <FieldError forId="create-customer-phone">{phoneError}</FieldError>
         </div>
       </div>
 
@@ -191,10 +202,19 @@ export function UpdateCustomerForm({
   action: CustomerAction;
 }) {
   const { state, formAction, pending, retry } = useCustomerForm(action);
+  const { errors, onSubmit, clear } = useFormValidation();
   const canAddPhone = initialPhone === null;
+  const nameError = errors.fullName ?? state?.fieldErrors?.fullName;
+  const phoneError = errors.phone ?? state?.fieldErrors?.phone;
 
   return (
-    <form action={formAction} className="space-y-4">
+    <form
+      action={formAction}
+      noValidate
+      onSubmit={onSubmit}
+      onInput={clear}
+      className="space-y-4"
+    >
       <input
         type="hidden"
         name="canAddPhone"
@@ -211,20 +231,17 @@ export function UpdateCustomerForm({
           </label>
           <input
             id="edit-customer-name"
+            {...fieldProps("edit-customer-name", nameError)}
             name="fullName"
             type="text"
             required
+            data-required-message={NAME_REQUIRED}
             maxLength={120}
             defaultValue={initialFullName ?? ""}
             placeholder="Ingresá nombre y apellido"
-            aria-invalid={state?.fieldErrors?.fullName ? "true" : undefined}
             className={fieldClass}
           />
-          {state?.fieldErrors?.fullName ? (
-            <p className="text-xs text-status-no-show">
-              {state.fieldErrors.fullName}
-            </p>
-          ) : null}
+          <FieldError forId="edit-customer-name">{nameError}</FieldError>
         </div>
 
         <div className="space-y-1">
@@ -232,17 +249,21 @@ export function UpdateCustomerForm({
             htmlFor="edit-customer-phone"
             className="block text-sm font-medium text-foreground"
           >
-            {canAddPhone ? "Agregar teléfono (E.164)" : "Teléfono registrado"}
+            {canAddPhone
+              ? "Agregar teléfono con código de país"
+              : "Teléfono registrado"}
           </label>
           {canAddPhone ? (
             <>
               <input
                 key="add-phone"
+                {...fieldProps("edit-customer-phone", phoneError)}
                 id="edit-customer-phone"
                 name="phone"
                 type="tel"
+                pattern={PHONE_PATTERN}
+                data-pattern-message={PHONE_FORMAT}
                 placeholder="+5491122334455"
-                aria-invalid={state?.fieldErrors?.phone ? "true" : undefined}
                 className={`${fieldClass} font-mono`}
               />
               <p className="text-xs text-muted">
@@ -266,11 +287,7 @@ export function UpdateCustomerForm({
               </p>
             </>
           )}
-          {state?.fieldErrors?.phone ? (
-            <p className="text-xs text-status-no-show">
-              {state.fieldErrors.phone}
-            </p>
-          ) : null}
+          <FieldError forId="edit-customer-phone">{phoneError}</FieldError>
         </div>
       </div>
 
@@ -294,44 +311,46 @@ export function ApplyRestrictionForm({
     currentRestriction === "BLOCKED" ? "FULL_PREPAYMENT" : "BLOCKED",
   );
   const { state, formAction, pending, retry } = useCustomerForm(action);
+  const { errors, onSubmit, clear } = useFormValidation();
+  const kindError = errors.kind ?? state?.fieldErrors?.kind;
+  const reasonError = errors.reason ?? state?.fieldErrors?.reason;
 
   return (
-    <form action={formAction} className="space-y-4">
+    <form
+      action={formAction}
+      noValidate
+      onSubmit={onSubmit}
+      onInput={clear}
+      className="space-y-4"
+    >
       <div className="space-y-1">
-        <label
-          htmlFor="restriction-kind"
-          className="block text-sm font-medium text-foreground"
-        >
-          Tipo de restricción
-        </label>
-        <select
-          id="restriction-kind"
-          name="kind"
-          value={selectedKind}
-          onChange={(event) =>
-            setSelectedKind(event.target.value as RestrictionKind)
+        <fieldset
+          aria-describedby={
+            kindError ? "restriction-kind-error" : "restriction-description"
           }
-          className={fieldClass}
         >
-          <option value="BLOCKED">BLOCKED · Bloqueado</option>
-          <option value="FULL_PREPAYMENT">
-            FULL_PREPAYMENT · Exigir pago total (100%)
-          </option>
-        </select>
-        {state?.fieldErrors?.kind ? (
-          <p className="text-xs text-status-no-show">
-            {state.fieldErrors.kind}
-          </p>
-        ) : null}
+          <legend className="mb-2 text-sm font-medium">
+            Tipo de restricción
+          </legend>
+          <div className="flex flex-wrap gap-2">
+            {(["BLOCKED", "FULL_PREPAYMENT"] as const).map((kind) => (
+              <label className="crm-choice" key={kind}>
+                <input
+                  type="radio"
+                  name="kind"
+                  value={kind}
+                  checked={kind === selectedKind}
+                  onChange={() => setSelectedKind(kind)}
+                />
+                {kind === "BLOCKED" ? "Bloquear" : "Exigir pago total (100%)"}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <FieldError forId="restriction-kind">{kindError}</FieldError>
       </div>
 
-      {/* Rule codes stay in the title, out of the visible text. */}
-      <p
-        title={
-          selectedKind === "BLOCKED" ? "BR-CLI-09" : "BR-SEN-04 · BR-CLI-09"
-        }
-        className="text-xs text-muted"
-      >
+      <p id="restriction-description" className="text-sm text-muted">
         {selectedKind === "BLOCKED"
           ? "Para dar un turno desde el CRM hace falta confirmar una excepción."
           : "Exige el pago total. La versión actual del CRM rechaza el alta de turnos para esta restricción."}
@@ -349,19 +368,16 @@ export function ApplyRestrictionForm({
         </label>
         <textarea
           id="restriction-reason"
+          {...fieldProps("restriction-reason", reasonError)}
           name="reason"
           required
+          data-required-message={REASON_REQUIRED}
           rows={2}
           maxLength={500}
           placeholder="Describí el motivo operativo para el registro histórico"
-          aria-invalid={state?.fieldErrors?.reason ? "true" : undefined}
           className={`${fieldClass} min-h-20`}
         />
-        {state?.fieldErrors?.reason ? (
-          <p className="text-xs text-status-no-show">
-            {state.fieldErrors.reason}
-          </p>
-        ) : null}
+        <FieldError forId="restriction-reason">{reasonError}</FieldError>
       </div>
 
       <ActionFeedback state={state} retry={retry} pending={pending} />
@@ -379,9 +395,17 @@ export function ApplyRestrictionForm({
 
 export function RemoveRestrictionForm({ action }: { action: CustomerAction }) {
   const { state, formAction, pending, retry } = useCustomerForm(action);
+  const { errors, onSubmit, clear } = useFormValidation();
+  const reasonError = errors.reason ?? state?.fieldErrors?.reason;
 
   return (
-    <form action={formAction} className="space-y-4">
+    <form
+      action={formAction}
+      noValidate
+      onSubmit={onSubmit}
+      onInput={clear}
+      className="space-y-4"
+    >
       <div className="space-y-1">
         <label
           htmlFor="remove-restriction-reason"
@@ -391,19 +415,16 @@ export function RemoveRestrictionForm({ action }: { action: CustomerAction }) {
         </label>
         <textarea
           id="remove-restriction-reason"
+          {...fieldProps("remove-restriction-reason", reasonError)}
           name="reason"
           required
+          data-required-message={REASON_REQUIRED}
           rows={2}
           maxLength={500}
           placeholder="Ej. Revisión completada con el cliente"
-          aria-invalid={state?.fieldErrors?.reason ? "true" : undefined}
           className={`${fieldClass} min-h-20`}
         />
-        {state?.fieldErrors?.reason ? (
-          <p className="text-xs text-status-no-show">
-            {state.fieldErrors.reason}
-          </p>
-        ) : null}
+        <FieldError forId="remove-restriction-reason">{reasonError}</FieldError>
       </div>
 
       <ActionFeedback state={state} retry={retry} pending={pending} />

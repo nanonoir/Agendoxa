@@ -156,7 +156,7 @@ export const DIALOGUE_TOOLS = [
   }),
   define(
     'derivar',
-    'Pasa la conversación a una persona del equipo.',
+    'Pasa la conversación a una persona del equipo. Motivo persona solo si la pidió expresamente, nunca por una queja o un insulto.',
     { motivo: { type: 'string', enum: ['persona', 'borrar_datos', 'pagos'] } },
     ['motivo'],
   ),

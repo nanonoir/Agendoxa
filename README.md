@@ -17,12 +17,12 @@ Una primera versión funciona en **https://agendoxa.onflowlabs.com**. Es el nego
 | Acceso para evaluación | |
 |---|---|
 | Ingreso al CRM | https://agendoxa.onflowlabs.com/login |
-| Email | `evaluador@onflowlabs.com` |
-| Contraseña | `Devligths123!` |
+| Email | `evaluador@devlights.com` |
+| Contraseña | `Devlights123!` |
 
-La cuenta tiene un rol **Evaluador** limitado, sin permisos de administración. El CRM conectado a la API real ofrece por ahora el ingreso, el perfil del negocio y el acceso del equipo. Las demás pantallas todavía dependen de datos de prueba (TD-08 en el [registro de deuda](docs/exec-plans/tech-debt-tracker.md)). El agente conversacional está deshabilitado.
+La cuenta tiene el rol **Evaluador**: acceso amplio al CRM sin las acciones reservadas al Admin (por ejemplo, eliminar el negocio o administrar roles). Los datos de demostración de Onflowlabs se cargan con [este procedimiento](docs/references/demo-tenant.md). El CRM conectado a la API real ofrece por ahora el ingreso, el perfil del negocio y el acceso del equipo. Las demás pantallas todavía dependen de datos de prueba (TD-08 en el [registro de deuda](docs/exec-plans/tech-debt-tracker.md)). El agente conversacional está deshabilitado.
 
-> **Credencial pública y temporal.** Este repositorio es público: antes de vincular un número real de WhatsApp, la contraseña se rota o la cuenta se deshabilita desde la consola de operador.
+> **Credencial pública y temporal.** Este repositorio es público: antes de abrir el negocio a clientes reales o vincular un número real de WhatsApp para ellos, la contraseña se rota o la cuenta se deshabilita desde la consola de operador (decisión D-B de la evaluación MVP, 2026-12-14). Las contraseñas del dueño y del staff no se publican.
 
 ## Arquitectura
 

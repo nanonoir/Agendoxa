@@ -1,9 +1,10 @@
 # Product specifications
 
-This catalog points to the behavioral references and their declared status. No requirements are inferred from the starter implementation.
+This catalog points to the behavioral references and their declared status.
 
 | Reference | Functional responsibility | Declared status |
 |---|---|---|
+| [Institutional landing](institutional-landing.md) | Agendoxa presentation, scripted Doxa conversation and evaluation access | Approved institutional landing behavior; separate from business landings |
 | [MVP definition](mvp.md) | Product scope, exclusions, delivery stages, acceptance criteria, risks, and open questions | Proposed consolidated MVP definition for team review, v0.3 |
 | [UC-01 actors and catalog](uc-01/actors.md) | Actors, channels, permissions, and CU-01 through CU-16 catalog | In Review; reconciled product-owner decisions, not collective approval |
 | [UC-01 functional flows](uc-01/flows.md) | Main scenarios, exceptions, shared rules, diagrams, and deferred decisions | In review; not final persistence/API/UI contracts |

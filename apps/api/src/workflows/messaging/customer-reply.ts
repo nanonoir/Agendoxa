@@ -8,7 +8,9 @@ import type {
 } from '../../modules/agent/runtime/conversation-graph.js';
 import { toLocalMoment } from '../../modules/agent/runtime/local-time.js';
 import {
+  CONFIRMATION_PROMPT as CONFIRM,
   MAX_OFFERED_SLOTS,
+  UNREADABLE,
   projectSlots,
   slotKey,
 } from '../../modules/agent/runtime/runtime-state.js';
@@ -27,7 +29,6 @@ export interface CustomerReply {
 }
 
 const PERSON = 'Si querés, te paso con una persona del equipo.';
-const CONFIRM = '¿Lo confirmás? Respondeme sí o no.';
 
 const REFUSALS: Record<string, string> = {
   deposit_required:
@@ -45,12 +46,12 @@ const REFUSALS: Record<string, string> = {
     'Algo cambió en ese turno y no hice la modificación. ¿Querés que lo revise de nuevo?',
   late_change_requires_acceptance:
     'Ese cambio está fuera de término y necesito que aceptes la condición que te mostré. No hice ningún cambio.',
+  service_change_not_allowed:
+    'Por este chat puedo cambiar el día y la hora, pero no el servicio, así que no hice ningún cambio. Si querés otro servicio, puedo cancelar ese turno y reservar uno nuevo, o pedirlo a una persona del equipo.',
   option_not_offered:
     'Esa opción no está entre las que te mostré. ¿Busco horarios de nuevo?',
   booking_not_selected: '¿Cuál de tus turnos es? Si querés, te los muestro.',
   service_not_found: '¿Qué servicio querés? Si te sirve, te paso la lista.',
-  professional_not_found:
-    'No encontré a esa persona entre quienes atienden por acá. ¿Busco con cualquiera del equipo?',
   nothing_to_confirm: 'No tengo nada pendiente de confirmar. ¿Qué necesitás?',
 };
 
@@ -248,6 +249,21 @@ export function writeCustomerReply(
     return plain(
       'Perdón, es mucho para leer de una vez. ¿Me contás en pocas palabras qué necesitás?',
     );
+  if (draft?.notice) {
+    const { notice, ...rest } = draft;
+    const reply = writeCustomerReply(outcome, rest);
+    // Only a question that was really asked again is announced as such.
+    const asked = outcome?.kind === 'ok';
+    const intro =
+      notice === 'unreadable'
+        ? asked
+          ? 'Por ahora no puedo escuchar audios ni ver archivos. Esto sigue esperando tu respuesta:'
+          : UNREADABLE
+        : asked
+          ? 'Te lo pregunto de nuevo para no equivocarme:'
+          : null;
+    return intro ? { ...reply, text: `${intro}\n${reply.text}` } : reply;
+  }
   const write = new Writer(draft);
   if (outcome?.kind === 'ok' && outcome.tool === 'findFreeSlots') {
     const chosen = new Set(draft?.offer?.map(slotKey));

@@ -1,5 +1,7 @@
 import { Fragment, Suspense } from "react";
 import { notFound } from "next/navigation";
+import { PencilSimpleIcon } from "@phosphor-icons/react/dist/ssr/PencilSimple";
+import { LoadFailure } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
 import { getIdentityStaffAccess } from "@/lib/api/identity-staff-access";
@@ -12,10 +14,12 @@ import {
   RolePermissionsForm,
   type StaffTarget,
 } from "./staff-forms";
+import { groupPermissions } from "./permission-groups";
 
 type Props = PageProps<"/crm/[tenantId]/settings/staff">;
-const panel = "space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6";
-const item = "space-y-2 rounded-md border border-border bg-background p-3";
+const panel = "crm-panel space-y-4";
+const item =
+  "min-w-0 space-y-3 rounded-xl border border-border bg-background p-4";
 
 export default function StaffPage({ params }: Props) {
   // The explicit CFG-05 mock, or the real API behind the ACC-01 session. The
@@ -46,27 +50,13 @@ async function StaffDetails({ params }: Pick<Props, "params">) {
       : await getIdentityStaffAccess(tenantId);
   } catch (error) {
     const status = error instanceof ApiHttpError ? error.status : undefined;
-    if (status === 401 || status === 403) {
-      return (
-        <p role="alert">Solo un Admin puede administrar roles y membresías.</p>
-      );
-    }
-    if (status === 404)
-      return (
-        <p role="alert">
-          No encontramos los datos de personal de este negocio.
-        </p>
-      );
     return (
-      <form method="get" className="space-y-3">
-        <p role="alert">No pudimos cargar los roles y membresías.</p>
-        <button
-          type="submit"
-          className="min-h-11 rounded-md border border-border px-3 text-sm font-medium"
-        >
-          Reintentar
-        </button>
-      </form>
+      <LoadFailure
+        status={status}
+        forbidden="Solo un Admin puede administrar roles y membresías."
+        missing="No encontramos los datos de personal de este negocio."
+        failed="No pudimos cargar los roles y membresías."
+      />
     );
   }
 
@@ -92,7 +82,7 @@ async function StaffDetails({ params }: Pick<Props, "params">) {
           Roles
         </h2>
         <RoleNameForm target={target("createRole")} />
-        <div className="grid gap-3">
+        <div className="grid items-start gap-3 lg:grid-cols-2">
           {roles.map((role) => {
             const protectedRole =
               role.systemKey === "ADMIN" || role.isProtected;
@@ -117,28 +107,35 @@ async function StaffDetails({ params }: Pick<Props, "params">) {
                   </p>
                 )}
                 {assigned.length ? (
-                  <ul
-                    aria-label="Permisos asignados"
-                    className="flex flex-wrap gap-2"
-                  >
-                    {assigned.map((permission) => (
-                      <li
-                        key={permission.key}
-                        className="rounded-md border border-border px-2 py-1 text-xs"
-                      >
-                        {permission.label}
-                      </li>
+                  <dl aria-label="Permisos asignados" className="space-y-2">
+                    {groupPermissions(assigned).map(([group, entries]) => (
+                      <div key={group} className="space-y-1">
+                        <dt className="text-xs font-semibold text-muted">
+                          {group}
+                        </dt>
+                        <dd className="flex flex-wrap gap-2">
+                          {entries.map((permission) => (
+                            <span
+                              key={permission.key}
+                              className="wrap-anywhere rounded-md border border-border bg-surface px-2 py-1 text-xs"
+                            >
+                              {permission.label}
+                            </span>
+                          ))}
+                        </dd>
+                      </div>
                     ))}
-                  </ul>
+                  </dl>
                 ) : (
                   <p className="text-sm text-muted">Sin permisos asignados.</p>
                 )}
                 {!protectedRole && (
-                  <details className="border-t border-border pt-2">
-                    <summary className="cursor-pointer py-1 text-sm font-medium">
+                  <details className="border-t border-border pt-3">
+                    <summary className="crm-button">
+                      <PencilSimpleIcon size={18} aria-hidden />
                       Editar rol
                     </summary>
-                    <div className="mt-2 grid gap-4">
+                    <div className="mt-3 space-y-4">
                       <RoleNameForm
                         initialName={role.name}
                         target={target("renameRole", role.id)}
@@ -164,7 +161,7 @@ async function StaffDetails({ params }: Pick<Props, "params">) {
         {memberships.length === 0 && (
           <p className="text-sm text-muted">No hay membresías para mostrar.</p>
         )}
-        <div className="grid gap-3">
+        <div className="grid items-start gap-3 lg:grid-cols-2">
           {memberships.map((member) => {
             const active = member.status === "ACTIVE";
             const protectedMember = member.id === lastAdmin;
@@ -188,11 +185,12 @@ async function StaffDetails({ params }: Pick<Props, "params">) {
                   <p className="text-sm font-medium">Último Admin activo</p>
                 )}
                 {active && !protectedMember && (
-                  <details className="border-t border-border pt-2">
-                    <summary className="cursor-pointer py-1 text-sm font-medium">
+                  <details className="border-t border-border pt-3">
+                    <summary className="crm-button">
+                      <PencilSimpleIcon size={18} aria-hidden />
                       Editar membresía
                     </summary>
-                    <div className="mt-2 grid gap-4 sm:grid-cols-2">
+                    <div className="mt-3 space-y-4">
                       <MembershipRoleForm
                         roleId={member.roleId}
                         roles={roles}

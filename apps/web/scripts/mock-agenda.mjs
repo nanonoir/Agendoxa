@@ -25,6 +25,9 @@ const context = tenantContextViewSchema.parse(
 // A member of this tenant lacks schedule.view: /me answers, /agenda is 403.
 export const noAgendaTenantId = "00000000-0000-4000-8000-000000000097";
 export const agendaTenantId = fixture.tenantId;
+// Club Norte has no bookings; the agenda of Barbería Sin Servicio answers 503.
+const emptyAgendaTenantId = "7e5d3c1b-9a8f-4e6d-8c4b-2a0f1e3d5c7b";
+const unavailableAgendaTenantId = "00000000-0000-4000-8000-000000000504";
 
 const agendaPath = /^\/api\/v1\/tenants\/([^/]+)\/(me|agenda)$/;
 const day = 86_400_000;
@@ -160,6 +163,28 @@ export async function handleMockAgenda(request, response) {
   if (!match) return false;
 
   const [, tenantId, endpoint] = match;
+  if (endpoint === "agenda" && tenantId === unavailableAgendaTenantId)
+    return send(response, 503, {
+      type: "urn:agendoxa:problem:unavailable",
+      title: "The service is temporarily unavailable",
+      status: 503,
+      code: "unavailable",
+      requestId: "ope-01-mock-unavailable",
+    });
+  if (endpoint === "agenda" && tenantId === emptyAgendaTenantId) {
+    const parsed = agendaQuerySchema.safeParse(
+      Object.fromEntries(url.searchParams),
+    );
+    if (!parsed.success) return invalidQuery(response, parsed.error.issues);
+    const { from, to } = parsed.data;
+    const empty = { resources: [], bookings: [], exceptions: [] };
+    return send(response, 200, {
+      from,
+      to,
+      timezone: fixture.timezone,
+      ...empty,
+    });
+  }
   const known = tenantId === agendaTenantId || tenantId === noAgendaTenantId;
   if (endpoint === "me" && (!known || hasSessionCookie(request))) return false;
   if (request.method !== "GET" || !known) return problem(response, "notFound");

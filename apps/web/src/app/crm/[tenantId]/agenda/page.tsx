@@ -5,8 +5,16 @@ import {
   type AgendaView,
 } from "@agendoxa/shared";
 import Link from "next/link";
+import { ListBulletsIcon } from "@phosphor-icons/react/dist/ssr/ListBullets";
+import { StatusChip } from "@/components/status-chip";
+import { CaretLeftIcon } from "@phosphor-icons/react/dist/ssr/CaretLeft";
+import { CaretRightIcon } from "@phosphor-icons/react/dist/ssr/CaretRight";
+import { CalendarPlusIcon } from "@phosphor-icons/react/dist/ssr/CalendarPlus";
+import { CheckIcon } from "@phosphor-icons/react/dist/ssr/Check";
+import { ArrowRightIcon } from "@phosphor-icons/react/dist/ssr/ArrowRight";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import {
   agendaEnabled,
@@ -24,15 +32,15 @@ import {
   readNow,
   shiftDate,
 } from "./agenda-time";
-import { BookingBlock } from "./booking-block";
+import { BookingBlock, bookingNote } from "./booking-block";
+import { DateField } from "../DateField";
 import AgendaLoading from "./loading";
 
 type Props = PageProps<"/crm/[tenantId]/agenda">;
 
 const PX_PER_MINUTE = 2;
 const panelClass = "rounded-xl border border-border bg-surface p-4 sm:p-6";
-const linkClass =
-  "press inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[10px] border bg-surface px-3 text-sm hover:border-accent";
+const linkClass = "crm-button";
 const first = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
 
@@ -100,29 +108,33 @@ async function AgendaContent({ params, searchParams }: Props) {
     return (
       <>
         <SectionHeader title="Agenda" />
-        <div role="alert" className={panelClass}>
-          {status === 401 || status === 403 ? (
+        {status === 401 || status === 403 ? (
+          <CrmAlert>
             <p>No tenés permiso para ver la agenda de este negocio.</p>
-          ) : status === 404 ? (
+          </CrmAlert>
+        ) : status === 404 ? (
+          <CrmAlert variant="warning">
             <p>No encontramos la agenda de este negocio.</p>
-          ) : (
-            <form method="get" className="space-y-3">
+          </CrmAlert>
+        ) : (
+          <form method="get" noValidate>
+            {requested ? (
+              <input type="hidden" name="date" value={requested} />
+            ) : null}
+            {resourceId ? (
+              <input type="hidden" name="resourceId" value={resourceId} />
+            ) : null}
+            <CrmAlert
+              actions={
+                <button type="submit" className="crm-button">
+                  Reintentar
+                </button>
+              }
+            >
               <p>No pudimos cargar la agenda.</p>
-              {requested ? (
-                <input type="hidden" name="date" value={requested} />
-              ) : null}
-              {resourceId ? (
-                <input type="hidden" name="resourceId" value={resourceId} />
-              ) : null}
-              <button
-                type="submit"
-                className={`${linkClass} border-border font-medium`}
-              >
-                Reintentar
-              </button>
-            </form>
-          )}
-        </div>
+            </CrmAlert>
+          </form>
+        )}
       </>
     );
   }
@@ -200,8 +212,11 @@ async function AgendaContent({ params, searchParams }: Props) {
   // No animate-enter on this wrapper: a transformed ancestor would anchor
   // the floating "Nuevo turno" to it instead of the viewport.
   return (
-    <div data-crm-wide className="flex flex-col gap-6 max-lg:pb-16">
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+    <div
+      data-crm-wide
+      className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center"
+    >
+      <div className="col-span-full flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-wrap items-end gap-x-8 gap-y-4">
           <SectionHeader
             title="Agenda"
@@ -212,8 +227,8 @@ async function AgendaContent({ params, searchParams }: Props) {
               href={href(shiftDate(date, -1), resourceId)}
               className={`${linkClass} border-border`}
             >
-              <Chevron d="M15 6l-6 6 6 6" />
-              <span className="max-sm:sr-only">Día anterior</span>
+              <CaretLeftIcon size={20} aria-hidden />
+              <span className="sr-only">Día anterior</span>
             </Link>
             <Link
               href={href(null, resourceId)}
@@ -226,26 +241,47 @@ async function AgendaContent({ params, searchParams }: Props) {
               href={href(shiftDate(date, 1), resourceId)}
               className={`${linkClass} border-border`}
             >
-              <span className="max-sm:sr-only">Día siguiente</span>
-              <Chevron d="M9 6l6 6-6 6" />
+              <span className="sr-only">Día siguiente</span>
+              <CaretRightIcon size={20} aria-hidden />
             </Link>
           </nav>
+          <form
+            action={base}
+            noValidate
+            className="flex min-w-0 items-center gap-2"
+          >
+            {resourceId && (
+              <input type="hidden" name="resourceId" value={resourceId} />
+            )}
+            <DateField
+              key={date}
+              required
+              label="Elegir fecha"
+              name="date"
+              defaultValue={date}
+              timeZone={timezone}
+            />
+            <button
+              type="submit"
+              className="crm-button"
+              aria-label="Ir a la fecha"
+            >
+              <ArrowRightIcon size={20} aria-hidden />
+            </button>
+          </form>
         </div>
         <div className="flex flex-wrap items-center gap-6">
-          <dl className="grid flex-1 grid-cols-3 gap-2 lg:flex lg:flex-none lg:gap-6">
+          <dl className="flex flex-wrap items-center gap-x-5 gap-y-2">
             {counters.map((counter) => (
-              <div
-                key={counter.status}
-                className="flex flex-col-reverse gap-1 rounded-xl border border-border bg-surface p-3 lg:border-0 lg:bg-transparent lg:p-0"
-              >
-                <dt className="flex items-center gap-1.5 text-xs text-muted">
+              <div key={counter.status} className="flex items-center gap-2">
+                <dt className="flex items-center gap-1.5 text-sm text-muted">
                   <span
                     aria-hidden="true"
                     className={`size-2 rounded-full ${counter.dot}`}
                   />
                   {counter.label}
                 </dt>
-                <dd className="font-mono text-2xl leading-none font-medium text-foreground">
+                <dd className="font-mono text-lg font-medium text-foreground">
                   {
                     visible.filter(({ status }) => status === counter.status)
                       .length
@@ -260,7 +296,7 @@ async function AgendaContent({ params, searchParams }: Props) {
               href={`/crm/${tenantId}/bookings/new`}
               className="press fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 inline-flex h-13 items-center gap-2 rounded-full bg-accent px-5 font-semibold text-background shadow-lg shadow-black/40 lg:static lg:h-11 lg:rounded-[10px] lg:px-4 lg:text-sm lg:shadow-none"
             >
-              <Chevron d="M12 5v14M5 12h14" />
+              <CalendarPlusIcon size={20} aria-hidden />
               Nuevo turno
             </Link>
           ) : null}
@@ -268,18 +304,19 @@ async function AgendaContent({ params, searchParams }: Props) {
       </div>
 
       {agenda.resources.length > 1 ? (
-        <nav aria-label="Profesionales">
+        <nav aria-label="Profesionales" className="min-w-0">
           <ul className="inline-flex max-w-full flex-wrap gap-1 rounded-xl border border-border bg-surface p-1">
             {[{ id: undefined, name: "Todos" }, ...agenda.resources].map(
               (resource) => {
                 const active = resource.id === resourceId;
                 return (
-                  <li key={resource.id ?? "all"}>
+                  <li key={resource.id ?? "all"} className="min-w-0">
                     <Link
                       href={href(requested ?? null, resource.id)}
                       aria-current={active ? "page" : undefined}
-                      className={`press inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg px-4 text-sm ${active ? "bg-border font-semibold text-foreground" : "text-muted hover:text-foreground"}`}
+                      className={`press inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg px-2 text-sm wrap-anywhere sm:px-3 ${active ? "bg-foreground font-semibold text-background" : "text-muted hover:bg-background hover:text-foreground"}`}
                     >
+                      {active && <CheckIcon size={16} aria-hidden />}
                       {resource.name}
                     </Link>
                   </li>
@@ -297,7 +334,57 @@ async function AgendaContent({ params, searchParams }: Props) {
       ) : (
         <>
           {visible.length > 0 ? null : (
-            <p className="text-sm text-muted">No hay turnos para este día.</p>
+            <p className="col-span-full text-sm text-muted">
+              No hay turnos para este día.
+            </p>
+          )}
+          {spans.length > 0 && (
+            <details className="hidden justify-self-end open:col-span-full open:w-full lg:block">
+              <summary className="crm-button">
+                <ListBulletsIcon size={20} aria-hidden />
+                Ver el día en lista
+              </summary>
+              <ul className="crm-panel mt-2 divide-y divide-border">
+                {spans
+                  .toSorted((a, b) => a.startAt.localeCompare(b.startAt))
+                  .map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex flex-wrap items-center gap-3 py-3 text-sm wrap-anywhere"
+                    >
+                      <span className="font-mono">
+                        {clock(item.startAt, timezone)} –{" "}
+                        {clock(item.endAt, timezone)}
+                      </span>
+                      {"kind" in item ? (
+                        <>
+                          <strong>
+                            {item.kind === "BLOCK"
+                              ? "Bloqueo"
+                              : "Apertura extra"}
+                          </strong>
+                          {item.resourceId
+                            ? resources.find((r) => r.id === item.resourceId)
+                                ?.name
+                            : "Todo el negocio"}{" "}
+                          · {item.reason}
+                        </>
+                      ) : (
+                        <>
+                          <strong>
+                            {item.attendeeName ??
+                              item.customer.fullName ??
+                              "Cliente sin nombre"}
+                          </strong>
+                          {item.service.name} · {item.resource.name}
+                          <StatusChip status={item.status} />
+                          {bookingNote(item, timezone, now)}
+                        </>
+                      )}
+                    </li>
+                  ))}
+              </ul>
+            </details>
           )}
           {/* Below lg: one card per professional, stacked. From lg: the
               hour axis and one equal column per professional. */}
@@ -305,7 +392,7 @@ async function AgendaContent({ params, searchParams }: Props) {
             role="region"
             aria-label="Turnos por profesional"
             tabIndex={0}
-            className="animate-enter flex flex-col gap-4 lg:grid lg:gap-3 lg:overflow-x-auto lg:pb-2 lg:[grid-template-columns:4rem_repeat(var(--agenda-cols),minmax(12rem,1fr))]"
+            className="animate-enter col-span-full flex min-w-0 flex-col gap-4 lg:grid lg:gap-3 lg:overflow-x-auto lg:pb-2 lg:[grid-template-columns:4rem_repeat(var(--agenda-cols),minmax(15rem,1fr))]"
             style={{ "--agenda-cols": resources.length } as React.CSSProperties}
           >
             <div
@@ -404,24 +491,6 @@ async function AgendaContent({ params, searchParams }: Props) {
   );
 }
 
-function Chevron({ d }: { d: string }) {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      width="18"
-      height="18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d={d} />
-    </svg>
-  );
-}
-
 // A block (closed time, hatched) or an extra opening (dashed edge). The kind
 // is written, so neither depends on color; tenant-wide ones say so. Below lg
 // it lines up with the booking cards, past their hour column.
@@ -450,7 +519,7 @@ function ExceptionBand({
           : undefined
       }
     >
-      <p className="truncate">
+      <p className="wrap-anywhere">
         <span className="font-semibold text-foreground">
           {block ? "Bloqueo" : "Apertura extra"}
         </span>{" "}
@@ -459,7 +528,7 @@ function ExceptionBand({
           {clock(exception.endAt, timeZone)}
         </span>
       </p>
-      <p className="truncate">
+      <p className="wrap-anywhere">
         {[
           exception.resourceId === null ? "Todo el negocio" : null,
           exception.reason,

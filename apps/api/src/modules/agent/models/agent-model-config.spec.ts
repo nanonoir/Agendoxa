@@ -32,12 +32,73 @@ describe('agent model configuration', () => {
         AGENT_SYNTHETIC_TENANT_IDS: ` ${TENANT.toUpperCase()} ,`,
       }).provider,
     ).toMatchObject({ kind: 'groq', syntheticTenantIds: [TENANT] });
-    expect(
-      readAgentModelConfig({ ...GROQ, NODE_ENV: 'production' }).provider,
-    ).toEqual({
-      kind: 'disabled',
-      reason: 'development_provider_in_production',
+  });
+
+  describe('in production', () => {
+    const PRODUCTION_GROQ = {
+      ...GROQ,
+      NODE_ENV: 'production',
+      AGENT_CHECKPOINT_DATABASE_URL: 'postgres://runtime@postgres/agendoxa',
+      AGENT_PRODUCTION_TENANT_IDS: TENANT,
+    };
+
+    it('serves only the explicitly authorized tenants with Groq', () => {
+      expect(readAgentModelConfig(PRODUCTION_GROQ).provider).toEqual({
+        kind: 'groq',
+        apiKey: 'test-key',
+        syntheticTenantIds: [TENANT],
+      });
     });
+
+    it('never answers with the scripted model', () => {
+      expect(readAgentModelConfig({ NODE_ENV: 'production' }).provider).toEqual(
+        {
+          kind: 'disabled',
+          reason: 'development_provider_in_production',
+        },
+      );
+    });
+
+    it.each([
+      'GROQ_API_KEY',
+      'AGENT_CHECKPOINT_DATABASE_URL',
+      'AGENT_PRODUCTION_TENANT_IDS',
+    ])('stops the start without %s', (name) => {
+      expect(() =>
+        readAgentModelConfig({ ...PRODUCTION_GROQ, [name]: ' ' }),
+      ).toThrow(`Invalid agent configuration: ${name}`);
+    });
+
+    it('rejects fictitious tenants and keeps the approved model', () => {
+      expect(() =>
+        readAgentModelConfig({
+          ...PRODUCTION_GROQ,
+          AGENT_SYNTHETIC_TENANT_IDS: TENANT,
+        }),
+      ).toThrow('Invalid agent configuration: AGENT_SYNTHETIC_TENANT_IDS');
+      expect(() =>
+        readAgentModelConfig({ ...PRODUCTION_GROQ, AGENT_MODEL: 'llama-x' }),
+      ).toThrow('Unknown agent profile');
+    });
+
+    it('does not echo the key in errors', () => {
+      expect(() =>
+        readAgentModelConfig({
+          ...PRODUCTION_GROQ,
+          AGENT_PRODUCTION_TENANT_IDS: '',
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          message: expect.not.stringContaining('test-key'),
+        }),
+      );
+    });
+  });
+
+  it('keeps production authorization out of local runs', () => {
+    expect(() =>
+      readAgentModelConfig({ ...GROQ, AGENT_PRODUCTION_TENANT_IDS: TENANT }),
+    ).toThrow('Invalid agent configuration: AGENT_PRODUCTION_TENANT_IDS');
   });
 
   it('needs both the key and an explicit switch for the paid provider', () => {

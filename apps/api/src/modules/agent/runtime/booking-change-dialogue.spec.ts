@@ -121,7 +121,8 @@ describe('dialogue for changing a booking', () => {
       },
       'reply-batch',
     );
-    expect(failed).toEqual(visible);
+    expect(failed).toMatchObject({ ...visible, origin: 'booking' });
+    expect(failed.pending).toBeNull();
     expect(
       changeDialogueRefusal(failed, move, next('third-batch')),
     ).toMatchObject({ reason: 'confirmation_not_found' });

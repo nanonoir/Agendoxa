@@ -4,6 +4,7 @@ import { toLocalMoment } from '../runtime/local-time.js';
 import type { ModelInput, UnresolvedReference } from '../runtime/model-port.js';
 import type { DraftToolOutcome, SlotSelection } from '../tools/contracts.js';
 import { dayLabel } from '../runtime/local-time.js';
+import { describeBooking } from './dialogue-bookings.js';
 import { FOUND_NUMBER_BASE, upcomingDays } from './dialogue-references.js';
 
 const names = (items: readonly { readonly name: string }[] | undefined) =>
@@ -39,11 +40,30 @@ function pendingLines(input: ModelInput): string[] {
         .join('; ')}`,
     );
   const pending = change?.pending;
+  const origin = change?.listed?.find(
+    ({ id }) => id === (pending?.action.bookingId ?? change.origin),
+  );
+  const from = origin
+    ? describeBooking(origin, input.business?.timezone ?? 'UTC')
+    : null;
+  if (!pending && change?.kind) {
+    const verb = change.kind === 'CANCEL' ? 'cancelar' : 'cambiar';
+    if (from)
+      lines.push(
+        change.kind === 'CANCEL'
+          ? `TURNO ELEGIDO para cancelar: ${from}.`
+          : `TURNO ELEGIDO para cambiar: ${from}. Se mantiene el servicio; buscá el nuevo horario para ese mismo servicio.`,
+      );
+    else if (change.listed?.length)
+      lines.push(
+        `FALTA SABER cuál turno quiere ${verb}: preguntale; no elijas vos.`,
+      );
+  }
   if (pending)
     lines.push(
       pending.action.kind === 'CANCEL'
-        ? 'PENDIENTE DE CONFIRMAR (usá confirmar si acepta, descartar si rechaza): la cancelación del turno que se le mostró.'
-        : `PENDIENTE DE CONFIRMAR (usá confirmar si acepta, descartar si rechaza): mover su turno al ${describeSlot(input, pending.action.slot)}.`,
+        ? `PENDIENTE DE CONFIRMAR (usá confirmar si acepta, descartar si rechaza): la cancelación de ${from ?? 'el turno que se le mostró'}.`
+        : `PENDIENTE DE CONFIRMAR (usá confirmar si acepta, descartar si rechaza): mover su turno${from ? ` de ${from}` : ''} al ${describeSlot(input, pending.action.slot)}.`,
     );
   else if (hold && startAt && serviceId && resource)
     lines.push(
@@ -93,14 +113,18 @@ export function renderContext(input: ModelInput): string {
 const UNRESOLVED: Record<UnresolvedReference, (input: ModelInput) => string> = {
   service_not_found: (input) =>
     `Ningún servicio coincide claramente. Servicios: ${names(input.directory?.services)}. Preguntá cuál quiere.`,
-  professional_not_found: (input) =>
-    `Ese profesional no atiende por acá. Profesionales: ${names(input.directory?.professionals)}.`,
   option_not_offered: () =>
     'Ese número no corresponde a una opción válida. Buscá u ofrecé horarios.',
   booking_not_selected: () =>
     'No está claro cuál turno. Mostrale sus turnos y preguntá cuál.',
-  nothing_to_confirm: () =>
-    'No hay nada pendiente de confirmar. No digas que se hizo algo; preguntá qué necesita.',
+  nothing_to_confirm: (input) =>
+    input.booking.offered.length > 0
+      ? `No hay nada pendiente de confirmar, pero sí opciones ofrecidas: ${input.booking.offered
+          .map((slot, index) => `${index + 1}) ${describeSlot(input, slot)}`)
+          .join(
+            '; ',
+          )}. Preguntale cuál quiere (o usá reservar si ya la eligió). No digas que se hizo algo.`
+      : 'No hay nada pendiente de confirmar. No digas que se hizo algo; preguntá qué necesita.',
 };
 
 const REFUSED: Record<string, string> = {

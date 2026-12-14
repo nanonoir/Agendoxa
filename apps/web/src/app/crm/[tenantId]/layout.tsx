@@ -1,3 +1,5 @@
+import "./crm.css";
+import { cookies } from "next/headers";
 import type { TenantContextView } from "@agendoxa/shared";
 import { redirect } from "next/navigation";
 import {
@@ -8,12 +10,14 @@ import {
 import { agendaEnabled } from "@/lib/api/agenda";
 import { bookingsEnabled } from "@/lib/api/bookings";
 import { customersEnabled } from "@/lib/api/customers";
+import { inboxEnabled } from "@/lib/api/inbox";
 import {
   getCurrentSession,
   getTenantAccess,
   isLegacyUnauthenticatedDemo,
 } from "@/lib/api/session";
-import { CrmNav } from "./crm-nav";
+import { CrmLocaleProvider } from "./crm-locale-provider";
+import { CrmShell } from "./crm-shell";
 
 const CONFIGURATION_PERMISSIONS = new Set([
   "tenant.manage",
@@ -41,6 +45,11 @@ function canShowBookingsNav(context: TenantContextView | null): boolean {
   return context === null || context.permissions.includes("schedule.view");
 }
 
+// The demo without login has no notices: they need a real session.
+function canShowNoticesNav(context: TenantContextView): boolean {
+  return bookingsEnabled() && context.permissions.includes("schedule.view");
+}
+
 function canShowCustomersNav(context: TenantContextView | null): boolean {
   if (!customersEnabled()) return false;
   return context === null || context.permissions.includes("schedule.view");
@@ -59,21 +68,26 @@ export default async function CrmLayout({
   // The segment arrives as it appears in the URL (still percent-encoded), so
   // it is reused as is; encoding it again would change the link.
   const { tenantId } = await params;
+  const preference = (await cookies()).get("crm-theme")?.value;
+  const theme =
+    preference === "light" || preference === "dark" ? preference : "system";
   const base = `/crm/${tenantId}`;
 
   if (isLegacyUnauthenticatedDemo()) {
     return (
-      <div className="flex flex-1 flex-col">
-        <CrmNav
-          base={base}
-          showAgenda={canShowAgendaNav(null)}
-          showBookings={canShowBookingsNav(null)}
-          showCustomers={canShowCustomersNav(null)}
-        />
-        <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 pt-8 pb-28 lg:pb-12 lg:has-data-crm-wide:max-w-none lg:has-data-crm-wide:px-8">
+      <CrmLocaleProvider>
+        <CrmShell
+          initialTheme={theme}
+          nav={{
+            base,
+            showAgenda: canShowAgendaNav(null),
+            showBookings: canShowBookingsNav(null),
+            showCustomers: canShowCustomersNav(null),
+          }}
+        >
           {children}
-        </main>
-      </div>
+        </CrmShell>
+      </CrmLocaleProvider>
     );
   }
 
@@ -107,24 +121,30 @@ export default async function CrmLayout({
   );
 
   return (
-    <div className="flex flex-1 flex-col">
-      <CrmNav
-        base={base}
-        showAgenda={canShowAgendaNav(context)}
-        showBookings={canShowBookingsNav(context)}
-        showCustomers={canShowCustomersNav(context)}
-        showSettings={canShowSettingsNav(context)}
-        session={{
-          userFullName: session.user.fullName,
-          tenantName: activeMembership?.tenantName ?? null,
-          roleName: context.role.name,
-          canSwitchBusiness: session.memberships.length > 1,
-          csrfToken: session.csrfToken,
+    <CrmLocaleProvider>
+      <CrmShell
+        initialTheme={theme}
+        nav={{
+          base,
+          showAgenda: canShowAgendaNav(context),
+          showBookings: canShowBookingsNav(context),
+          showCustomers: canShowCustomersNav(context),
+          showNotices: canShowNoticesNav(context),
+          showInbox:
+            inboxEnabled() &&
+            context.permissions.includes("messaging.conversations.read"),
+          showSettings: canShowSettingsNav(context),
+          session: {
+            userFullName: session.user.fullName,
+            tenantName: activeMembership?.tenantName ?? null,
+            roleName: context.role.name,
+            canSwitchBusiness: session.memberships.length > 1,
+            csrfToken: session.csrfToken,
+          },
         }}
-      />
-      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 pt-8 pb-28 lg:pb-12 lg:has-data-crm-wide:max-w-none lg:has-data-crm-wide:px-8">
+      >
         {children}
-      </main>
-    </div>
+      </CrmShell>
+    </CrmLocaleProvider>
   );
 }

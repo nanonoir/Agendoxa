@@ -3,6 +3,7 @@ import { AppController } from './app.controller.js';
 import { messagingPublicWhatsappLinks } from './composition/messaging-public-whatsapp-links.js';
 import { PrivateBookingsModule } from './composition/private-bookings.module.js';
 import { PrivateCustomersModule } from './composition/private-customers.module.js';
+import { PrivateNoticesModule } from './composition/private-notices.module.js';
 import { PrivateCatalogModule } from './composition/private-catalog.module.js';
 import { PrivateTenantProfileModule } from './composition/private-tenant-profile.module.js';
 import { PublicBusinessProfileModule } from './composition/public-business-profile.module.js';
@@ -54,6 +55,7 @@ export class AppModule {
         ? [
             PrivateBookingsModule.register(identityModule),
             PrivateCustomersModule.register(identityModule),
+            PrivateNoticesModule.register(identityModule),
             PrivateCatalogModule.register(identityModule),
             PrivateTenantProfileModule.register(identityModule),
           ]

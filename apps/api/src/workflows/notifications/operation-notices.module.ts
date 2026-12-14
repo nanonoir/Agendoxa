@@ -1,8 +1,10 @@
 // Composition of the internal-notice connector above `notifications`
-// (CON-01 MOD-DM-07). The commercial result source stays unwired (`null`) until
-// `bookings` provides one, so the connector is a no-op.
+// (CON-01 MOD-DM-07). `bookings` provides the durable source of committed
+// results that still lack their notice.
 
 import { Module } from '@nestjs/common';
+import { BookingsModule } from '../../modules/bookings/index.js';
+import { PENDING_BOOKING_NOTICES } from '../../modules/bookings/contracts/pending-booking-notices.js';
 import {
   INTERNAL_NOTICE_PROJECTOR,
   type InternalNoticeProjector,
@@ -20,9 +22,12 @@ import {
 } from './pending-operation-notices.port.js';
 
 @Module({
-  imports: [NotificationsModule, TenantsModule],
+  imports: [BookingsModule, NotificationsModule, TenantsModule],
   providers: [
-    { provide: PENDING_OPERATION_NOTICES, useValue: null },
+    {
+      provide: PENDING_OPERATION_NOTICES,
+      useExisting: PENDING_BOOKING_NOTICES,
+    },
     {
       provide: OperationNoticeConnector,
       inject: [

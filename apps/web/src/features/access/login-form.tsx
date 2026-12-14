@@ -2,12 +2,13 @@
 
 import type { SessionView } from "@agendoxa/shared";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   signInBrowser,
   signOutBrowser,
   type SignInResult,
 } from "@/lib/api/session-client";
+import { CrmAlert, FieldError } from "@/components/crm-alert";
 import { formatRetryAfter, sessionDestination } from "./format-retry-after";
 import { useSessionRecheckOnFocus } from "./use-session-recheck";
 
@@ -128,28 +129,34 @@ export function LoginForm({
 
   const fieldErrors =
     outcome?.kind === "validation" ? outcome.fieldErrors : undefined;
+
+  // Send the focus to the first invalid field once the fieldset is enabled.
+  useEffect(() => {
+    if (pending || !fieldErrors) return;
+    const target = fieldErrors.email ? "login-email" : "login-password";
+    if (fieldErrors.email || fieldErrors.password)
+      document.getElementById(target)?.focus();
+  }, [fieldErrors, pending]);
   const feedback = outcome ? renderOutcomeMessage(outcome) : null;
 
   return (
     <div className="animate-enter space-y-5 rounded-xl border border-border bg-surface p-5 sm:p-6">
       {initialNotice === "expired" && !outcome ? (
-        <div
-          role="status"
-          className="rounded-lg border border-border bg-background px-4 py-3 text-sm text-foreground"
-        >
-          Tu sesión venció o fue cerrada. Iniciá sesión nuevamente para entrar
-          al CRM.
-        </div>
+        <CrmAlert variant="info">
+          <p>
+            Tu sesión venció o fue cerrada. Iniciá sesión nuevamente para entrar
+            al CRM.
+          </p>
+        </CrmAlert>
       ) : null}
 
       {initialNotice === "unavailable" && !outcome ? (
-        <div
-          role="alert"
-          className="rounded-lg border border-border bg-background px-4 py-3 text-sm text-foreground"
-        >
-          No pudimos verificar si ya tenés una sesión activa porque el servicio
-          no está disponible temporalmente.
-        </div>
+        <CrmAlert variant="warning">
+          <p>
+            No pudimos verificar si ya tenés una sesión activa porque el
+            servicio no está disponible temporalmente.
+          </p>
+        </CrmAlert>
       ) : null}
 
       {uncertainSession ? (
@@ -187,17 +194,17 @@ export function LoginForm({
             </button>
           </div>
           {signOutMessage ? (
-            <p role="status" className="text-muted">
-              {signOutMessage}
-            </p>
+            <CrmAlert variant="warning">
+              <p>{signOutMessage}</p>
+            </CrmAlert>
           ) : null}
         </section>
       ) : null}
 
       {signOutMessage && !uncertainSession ? (
-        <p role="status" className="text-sm text-muted">
-          {signOutMessage}
-        </p>
+        <CrmAlert variant="info">
+          <p>{signOutMessage}</p>
+        </CrmAlert>
       ) : null}
 
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
@@ -224,15 +231,7 @@ export function LoginForm({
               }
               className={inputClassName}
             />
-            {fieldErrors?.email ? (
-              <p
-                id="login-email-error"
-                role="alert"
-                className="text-sm text-status-no-show"
-              >
-                {fieldErrors.email}
-              </p>
-            ) : null}
+            <FieldError forId="login-email">{fieldErrors?.email}</FieldError>
           </div>
 
           <div className="space-y-1.5">
@@ -256,29 +255,16 @@ export function LoginForm({
               }
               className={inputClassName}
             />
-            {fieldErrors?.password ? (
-              <p
-                id="login-password-error"
-                role="alert"
-                className="text-sm text-status-no-show"
-              >
-                {fieldErrors.password}
-              </p>
-            ) : null}
+            <FieldError forId="login-password">
+              {fieldErrors?.password}
+            </FieldError>
           </div>
         </fieldset>
 
         {feedback ? (
-          <p
-            role="alert"
-            className={`rounded-lg border border-border bg-background px-3 py-2.5 text-sm ${
-              feedback.tone === "error"
-                ? "text-status-no-show"
-                : "text-foreground"
-            }`}
-          >
-            {feedback.text}
-          </p>
+          <CrmAlert variant={feedback.tone}>
+            <p>{feedback.text}</p>
+          </CrmAlert>
         ) : null}
 
         <button

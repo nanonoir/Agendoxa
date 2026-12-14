@@ -23,6 +23,22 @@ import {
 
 export const CONVERSATION_STATE_VERSION = 3 as const;
 
+/** Closes every backend request for confirmation. */
+export const CONFIRMATION_PROMPT = '¿Lo confirmás? Respondeme sí o no.';
+
+/** Audio, images or files: not read in the MVP. */
+export const UNREADABLE =
+  'Por ahora no puedo escuchar audios ni ver archivos, ¿me lo escribís?';
+
+/** Why the backend asks a confirmation again without being asked to. */
+export type ReaskNotice = 'unreadable' | 'confirm_again';
+
+/** What the provider said when a model call failed. No customer data. */
+export interface ProviderFailure {
+  readonly code: string;
+  readonly retryAfterMs: number | null;
+}
+
 /** Sequential tool invocations per execution, replays included. */
 export const MAX_TOOL_CALLS = 8;
 export const MAX_OFFERED_SLOTS = 5;
@@ -42,6 +58,23 @@ export interface UnresolvedOperation {
   readonly tool: MutatingToolName;
   readonly operationId: Uuid;
   readonly inputFingerprint: string;
+}
+
+/** A search waiting for the customer to say which service or professional. */
+export interface PendingChoice {
+  readonly kind: 'service' | 'professional';
+  /** The options asked about, in the order they were listed. */
+  readonly ids: readonly Uuid[];
+  readonly search: {
+    /** Null while the service is the question. */
+    readonly serviceId: Uuid | null;
+    /** Null for anyone, or while the professional is the question. */
+    readonly resourceId: Uuid | null;
+    readonly from: LocalDate;
+    readonly to: LocalDate;
+    readonly part: 'mañana' | 'tarde' | 'noche' | null;
+    readonly time: string | null;
+  };
 }
 
 /**
@@ -66,6 +99,7 @@ export interface BookingMemory {
   readonly offer: { readonly batchId: Uuid; readonly artifactId: Uuid } | null;
   readonly hold: PendingHold | null;
   readonly change?: ChangeDialogue;
+  readonly choice?: PendingChoice | null;
   readonly unresolved: UnresolvedOperation | null;
 }
 
@@ -245,8 +279,9 @@ export function applyToolOutcome(
     }
     return {
       ...settled,
-      // Its confirmation is now the last one asked.
-      change: { ...settled.change, pending: null },
+      // Its confirmation is now the last one asked, and a new booking ends any
+      // earlier listing of bookings to change.
+      change: { manageable: [], pending: null },
       intent: 'book',
       stage: 'awaiting_confirmation',
       serviceId: slot.serviceId,
@@ -255,6 +290,7 @@ export function applyToolOutcome(
       attendeeName: attendeeName ?? null,
       offered: [],
       offer: null,
+      choice: null,
       hold: {
         batchId,
         bookingId: outcome.value.booking.id,
@@ -441,6 +477,12 @@ export const ConversationState = new StateSchema({
     .default(emptyBookingMemory),
   /** The reply has wording held only in memory; without it, do not answer. */
   authored: z.boolean().default(false),
+  /** Kept with the run to measure provider limits. */
+  providerFailure: z
+    .custom<(ProviderFailure & { readonly at: string }) | null>(
+      (value) => typeof value === 'object',
+    )
+    .default(null),
   /** Id confirmed by the artifact owner; never the draft or summary text. */
   artifactId: z.string().default(''),
 });

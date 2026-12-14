@@ -189,8 +189,9 @@ export class DrizzleBookingOperationStore
     expiresAt: Date,
     notice?: { readonly bookingId: string; readonly confirmedAt: Date },
   ): Promise<void> {
-    const requiresNotice = result.kind === 'ok' && key.command !== 'createHold';
-    if (requiresNotice !== (notice !== undefined)) {
+    const announces = result.kind === 'ok' && key.command !== 'createHold';
+    const requires = announces && key.command === 'confirmHoldWithoutDeposit';
+    if ((requires && !notice) || (!announces && notice)) {
       throw new Error(
         'Notice fact does not match the booking operation outcome',
       );

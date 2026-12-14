@@ -19,6 +19,7 @@ import {
   signInRequestSchema,
   tenantContextViewSchema,
 } from "@agendoxa/shared";
+import { whatsappDemoTenants } from "../src/lib/api/whatsapp-contract.mjs";
 
 const sessionPath = "/api/v1/session";
 const revokeOthersPath = "/api/v1/session/revoke-others";
@@ -71,6 +72,8 @@ const ADMIN_PERMISSIONS = [
 ];
 
 const STAFF_PERMISSIONS = ["schedule.view"];
+// A role without schedule.view, for the CRM screens' no-permission state.
+const ROLE_PERMISSIONS = { Invitado: [] };
 
 function buildTenantContexts(memberships) {
   const contexts = new Map();
@@ -88,11 +91,33 @@ function buildTenantContexts(memberships) {
               name: membership.roleName,
               systemKey: "STAFF",
             },
-        permissions: isAdmin ? ADMIN_PERMISSIONS : STAFF_PERMISSIONS,
+        permissions: isAdmin
+          ? ADMIN_PERMISSIONS
+          : (ROLE_PERMISSIONS[membership.roleName] ?? STAFF_PERMISSIONS),
       }),
     );
   }
   return contexts;
+}
+
+function demoAccount(email, fullName, memberships) {
+  const items = memberships.map(([tenantId, tenantName, roleName], n) => ({
+    membershipId: `00000000-0000-4000-8000-00000000050${n + 5}`,
+    tenantId,
+    tenantName,
+    tenantSlug: tenantName.toLowerCase().replaceAll(" ", "-"),
+    roleName,
+  }));
+  const user = { id: "00000000-0000-4000-8000-000000000500", email, fullName };
+  return [
+    email,
+    {
+      user,
+      password: DEFAULT_DEMO_PASSWORD,
+      memberships: items,
+      contexts: buildTenantContexts(items),
+    },
+  ];
 }
 
 function createInitialAccounts() {
@@ -132,6 +157,72 @@ function createInitialAccounts() {
         contexts: buildTenantContexts(zeroView.memberships),
       },
     ],
+    // Failure demos of the Operation home: a business whose agenda answers
+    // 503 (mock-agenda) and one where the role lacks schedule.view.
+    demoAccount("fallas@example.com", "Fabián Fallas", [
+      [
+        "00000000-0000-4000-8000-000000000504",
+        "Barbería Sin Servicio",
+        "Admin",
+      ],
+      [
+        "00000000-0000-4000-8000-000000000097",
+        "Barbería Sin Permisos",
+        "Invitado",
+      ],
+    ]),
+    // RES-04: a role that sees the agenda and bookings of Barbería Centro
+    // but cannot cancel or record outcomes.
+    (() => {
+      const memberships = [
+        {
+          membershipId: "00000000-0000-4000-8000-000000000611",
+          tenantId: manyView.memberships[0].tenantId,
+          tenantName: manyView.memberships[0].tenantName,
+          tenantSlug: manyView.memberships[0].tenantSlug,
+          roleName: "Agenda",
+        },
+      ];
+      return [
+        "agenda@example.com",
+        {
+          user: {
+            id: "00000000-0000-4000-8000-000000000610",
+            email: "agenda@example.com",
+            fullName: "Andrea Agenda",
+          },
+          password: DEFAULT_DEMO_PASSWORD,
+          memberships,
+          contexts: buildTenantContexts(memberships),
+        },
+      ];
+    })(),
+    // CFG-06: keep the WhatsApp demo separate from Ana's business picker.
+    (() => {
+      const email = "whatsapp@example.com";
+      const memberships = [
+        {
+          membershipId: "00000000-0000-4000-8000-000000000621",
+          tenantId: whatsappDemoTenants.admin,
+          tenantName: "WhatsApp Demo",
+          tenantSlug: "whatsapp-demo",
+          roleName: "Admin",
+        },
+      ];
+      return [
+        email,
+        {
+          user: {
+            id: "00000000-0000-4000-8000-000000000620",
+            email,
+            fullName: "Admin WhatsApp",
+          },
+          password: DEFAULT_DEMO_PASSWORD,
+          memberships,
+          contexts: buildTenantContexts(memberships),
+        },
+      ];
+    })(),
   ]);
 }
 
