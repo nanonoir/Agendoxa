@@ -349,6 +349,28 @@ export class DrizzleMessagingIntakeRepository
     return row?.id ?? null;
   }
 
+  async listInboundProviderMessageIds(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+    messageIds: readonly string[],
+  ): Promise<string[]> {
+    if (messageIds.length === 0) return [];
+    const rows = await tenantTransactionOf(scope, tenantId)
+      .select({ providerMessageId: messages.providerMessageId })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.tenantId, tenantId),
+          eq(messages.conversationId, conversationId),
+          eq(messages.direction, 'INBOUND'),
+          inArray(messages.id, [...messageIds]),
+        ),
+      )
+      .orderBy(asc(messages.occurredAt), asc(messages.id));
+    return rows.flatMap((row) => row.providerMessageId ?? []);
+  }
+
   async insertMessage(
     scope: TransactionScope,
     input: {

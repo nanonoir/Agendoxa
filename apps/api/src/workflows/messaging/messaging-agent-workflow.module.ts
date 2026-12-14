@@ -85,11 +85,13 @@ import {
   ConversationConfirmationService,
   HandoffControlsService,
   MESSAGING_INTAKE_REPOSITORY,
+  MESSAGING_PRESENCE_PORT,
   MessagingModule,
   OutboundDispatchService,
   type AgentHistoryReader,
   type ConversationArtifactRepository,
   type MessagingIntakeRepository,
+  type MessagingPresencePort,
 } from '../../modules/messaging/index.js';
 import {
   PUBLIC_TENANT_PROFILE_READER,
@@ -440,6 +442,7 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
         ConversationConfirmationService,
         OperationNoticeConnector,
         CUSTOMER_DELETION_REQUEST_RECORDER,
+        MESSAGING_PRESENCE_PORT,
       ],
       useFactory: (
         worker: PgBossWorkerService | null,
@@ -453,6 +456,7 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
         confirmations: ConversationConfirmationService,
         notices: OperationNoticeConnector,
         deletionRequests: CustomerDeletionRequestRecorder,
+        presence: MessagingPresencePort | null,
       ) =>
         new ConversationOrchestrationService(
           worker,
@@ -466,6 +470,8 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
           confirmations,
           notices,
           deletionRequests,
+          undefined,
+          presence,
         ),
     },
   ],

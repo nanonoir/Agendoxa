@@ -212,6 +212,14 @@ export interface MessagingIntakeRepository {
     providerMessageId: string,
   ): Promise<string | null>;
 
+  /** Provider IDs of those inbound messages of one conversation that have one. */
+  listInboundProviderMessageIds(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+    messageIds: readonly string[],
+  ): Promise<string[]>;
+
   insertMessage(
     scope: TransactionScope,
     input: {
