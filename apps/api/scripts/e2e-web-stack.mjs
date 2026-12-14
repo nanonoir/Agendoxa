@@ -7,13 +7,17 @@
 // versioned migrations, seeds one synthetic business (Admin, evaluator with
 // every delegable permission, a role without WhatsApp access, one resource)
 // and a second business, writes their ids to E2E_STACK_FILE and runs the
-// built API (dist/main.js) in the foreground on E2E_API_PORT. With
-// E2E_WAHA=1 it also starts the WAHA image pinned in infra/production on
-// loopback, so the QR comes from a real, never linked, WAHA session.
+// built API (dist/main.js) with durable jobs in the foreground on
+// E2E_API_PORT. It also seeds synthetic conversations (SPEC-07). With
+// E2E_WAHA=1 it starts the WAHA image pinned in infra/production on
+// loopback, so the QR comes from a real, never linked, WAHA session;
+// otherwise a loopback stand-in accepts only `sendText`, records it next to
+// the stack file, and answers 503 to everything else.
 // Passwords are synthetic and random per run; nothing is printed.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcrypt';
@@ -32,7 +36,8 @@ const withWaha = process.env.E2E_WAHA === '1';
 const WAHA_IMAGE =
   'devlikeapro/waha@sha256:21fe3a3be3f500764ab7705609ad045e147845726423e896a90f7ba4ca179b76';
 const WAHA_CONTAINER = 'agx-e2e-web-waha';
-const WAHA_PORT = 3480;
+const WAHA_PORT = Number(process.env.E2E_WAHA_PORT ?? 3480);
+const sendsFile = path.join(path.dirname(stackFile), '.real-sends.json');
 
 if (process.argv.includes('--drop')) {
   // Teardown: the child database named in the stack file and WAHA.
@@ -122,15 +127,115 @@ await person(
   await business(otherTenantId, 'e2e-otro'),
   'otro@e2e.test',
 );
+
+/** One connected line with one conversation and its messages. */
+async function conversation({ line, number, sender, phone, control, texts }) {
+  const [{ id: connectionId }] = await q(
+    `INSERT INTO channel_connections (tenant_id, label, provider, provider_instance_key,
+       phone_number, scope_kind, lifecycle, connection_status, webhook_credential_ref)
+     VALUES ($1, $2, 'WAHA', $3, $4, 'GENERAL', 'ACTIVE', 'CONNECTED', $3) RETURNING id`,
+    [tenantId, line.label, line.session, number],
+  );
+  const [{ id: identityId }] = await q(
+    `INSERT INTO channel_external_identities (tenant_id, connection_id, provider,
+       external_sender_id, verified_phone_e164) VALUES ($1, $2, 'WAHA', $3, $4) RETURNING id`,
+    [tenantId, connectionId, sender, phone],
+  );
+  const [{ id: conversationId }] = await q(
+    `INSERT INTO conversations (tenant_id, connection_id, external_identity_id,
+       external_sender_id, control_mode, handoff_kind, handoff_expires_at, last_message_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, now()) RETURNING id`,
+    [
+      tenantId,
+      connectionId,
+      identityId,
+      sender,
+      control ? 'HUMAN' : 'AI',
+      control ? 'TIMED' : 'NONE',
+      control ? new Date(Date.now() + 3_600_000) : null,
+    ],
+  );
+  for (const [index, { author, body }] of texts.entries()) {
+    const at = new Date(Date.now() - (texts.length - index) * 60_000);
+    const customer = author === 'CUSTOMER';
+    await q(
+      `INSERT INTO messages (tenant_id, connection_id, conversation_id, direction,
+         author_kind, technical_origin, authorship_evidence, provider_message_id,
+         content_kind, body, received_at, timeliness_instant, timeliness_basis, occurred_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'TEXT', $9, $10, $10, 'RECEIVED_AT', $10)`,
+      [
+        tenantId,
+        connectionId,
+        conversationId,
+        customer ? 'INBOUND' : 'OUTBOUND',
+        author,
+        customer ? 'customer_inbound' : 'phone_app',
+        customer
+          ? 'customer_inbound_signal'
+          : 'provider_confirmed_native_human',
+        `e2e-${randomUUID()}`,
+        body,
+        at,
+      ],
+    );
+  }
+  return conversationId;
+}
+
+const conversations = {
+  ai: await conversation({
+    line: { label: 'Línea turnos', session: 'e2e-line-turnos' },
+    number: '+5491100000011',
+    sender: '1111@lid',
+    phone: '+5491155550011',
+    control: false,
+    texts: [{ author: 'CUSTOMER', body: 'Hola, quiero un turno' }],
+  }),
+  phone: await conversation({
+    line: { label: 'Línea local', session: 'e2e-line-local' },
+    number: '+5491100000012',
+    sender: '2222@lid',
+    phone: '+5491155550022',
+    control: true,
+    texts: [
+      { author: 'CUSTOMER', body: 'Llego tarde' },
+      { author: 'HUMAN', body: 'Dale, te esperamos' },
+    ],
+  }),
+};
 await pool.end();
 await server.end();
 
 mkdirSync(path.dirname(stackFile), { recursive: true });
 writeFileSync(
   stackFile,
-  JSON.stringify({ databaseName, tenantId, otherTenantId, password }),
+  JSON.stringify({
+    databaseName,
+    tenantId,
+    otherTenantId,
+    password,
+    conversations,
+  }),
   { mode: 0o600 },
 );
+writeFileSync(sendsFile, '[]');
+
+const apiRoot = fileURLToPath(new URL('..', import.meta.url));
+const jobs = spawnSync(
+  process.execPath,
+  ['dist/platform/jobs/pg-boss-migrate.cli.js'],
+  {
+    cwd: apiRoot,
+    stdio: ['ignore', 'ignore', 'inherit'],
+    env: {
+      PATH: process.env.PATH,
+      SystemRoot: process.env.SystemRoot,
+      NODE_ENV: 'test',
+      PGBOSS_DATABASE_URL: childUrl.toString(),
+    },
+  },
+);
+if (jobs.status !== 0) throw new Error('pg-boss migration failed');
 
 const wahaKey = randomBytes(32).toString('hex');
 if (withWaha) {
@@ -168,6 +273,29 @@ if (withWaha) {
     if (ok) break;
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
+} else {
+  const sends = [];
+  createServer((request, response) => {
+    let raw = '';
+    request.on('data', (chunk) => (raw += chunk));
+    request.on('end', () => {
+      if (request.url !== '/api/sendText') {
+        response.writeHead(503).end();
+        return;
+      }
+      const { session, chatId, text } = JSON.parse(raw);
+      sends.push({ session, chatId, text });
+      writeFileSync(sendsFile, JSON.stringify(sends));
+      // A server error after submission leaves the outcome unknown.
+      if (text.includes('incierto')) {
+        response.writeHead(500).end();
+        return;
+      }
+      response
+        .writeHead(201, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ id: `true_${chatId}_${sends.length}` }));
+    });
+  }).listen(WAHA_PORT, '127.0.0.1');
 }
 
 const api = spawn(process.execPath, ['dist/main.js'], {
@@ -184,11 +312,10 @@ const api = spawn(process.execPath, ['dist/main.js'], {
     IDENTITY_PUBLIC_ORIGIN: webOrigin,
     CRM_ALLOWED_ORIGIN: webOrigin,
     MESSAGING_CREDENTIALS_KEY: randomBytes(32).toString('hex'),
-    ...(withWaha && {
-      WAHA_BASE_URL: `http://127.0.0.1:${WAHA_PORT}`,
-      WAHA_API_KEY: wahaKey,
-      WAHA_WEBHOOK_CALLBACK_URL: `http://host.docker.internal:${apiPort}/api/v1/webhooks/waha`,
-    }),
+    JOBS_ENABLED: 'true',
+    WAHA_BASE_URL: `http://127.0.0.1:${WAHA_PORT}`,
+    WAHA_API_KEY: wahaKey,
+    WAHA_WEBHOOK_CALLBACK_URL: `http://host.docker.internal:${apiPort}/api/v1/webhooks/waha`,
   },
 });
 const stop = () => api.kill();

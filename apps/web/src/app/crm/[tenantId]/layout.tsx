@@ -8,6 +8,7 @@ import {
 import { agendaEnabled } from "@/lib/api/agenda";
 import { bookingsEnabled } from "@/lib/api/bookings";
 import { customersEnabled } from "@/lib/api/customers";
+import { inboxEnabled } from "@/lib/api/inbox";
 import {
   getCurrentSession,
   getTenantAccess,
@@ -113,6 +114,10 @@ export default async function CrmLayout({
         showAgenda={canShowAgendaNav(context)}
         showBookings={canShowBookingsNav(context)}
         showCustomers={canShowCustomersNav(context)}
+        showInbox={
+          inboxEnabled() &&
+          context.permissions.includes("messaging.conversations.read")
+        }
         showSettings={canShowSettingsNav(context)}
         session={{
           userFullName: session.user.fullName,

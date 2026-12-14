@@ -6,11 +6,20 @@ import { expect, type Page } from "@playwright/test";
 // per-run password. Kept under playwright/ (ignored by git).
 export const realStackFile = path.resolve("playwright/.real-stack.json");
 
+export type WahaSend = { session: string; chatId: string; text: string };
+
+/** What the loopback WAHA stand-in received (not written with E2E_WAHA=1). */
+export const readSends = (): WahaSend[] =>
+  JSON.parse(
+    readFileSync(path.resolve("playwright/.real-sends.json"), "utf8"),
+  ) as WahaSend[];
+
 export type RealStack = {
   databaseName: string;
   tenantId: string;
   otherTenantId: string;
   password: string;
+  conversations: { ai: string; phone: string };
 };
 
 export const readStack = (): RealStack =>

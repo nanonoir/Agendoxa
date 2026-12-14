@@ -19,7 +19,11 @@ test("Admin creates, pauses, resumes and requests a QR", async ({ page }) => {
   await expect(page.getByText("Datos de prueba de WAHA.")).toHaveCount(0);
 
   await page.getByText("Nueva conexión").click();
-  await page.getByLabel("Nombre de la conexión").fill(label);
+  // Each existing card has its own edit form with the same labels.
+  await page
+    .locator("details", { hasText: "Nueva conexión" })
+    .getByLabel("Nombre de la conexión")
+    .fill(label);
   await page.getByLabel("Número internacional").fill("+5491100000001");
   await page.getByRole("button", { name: "Crear conexión" }).click();
   await expect(
