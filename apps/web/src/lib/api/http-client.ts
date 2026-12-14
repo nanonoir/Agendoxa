@@ -15,13 +15,18 @@ export class ApiNetworkError extends Error {
 }
 
 export class ApiHttpError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly body: unknown,
-    public readonly retryAfter: string | null = null,
-  ) {
+  readonly status: number;
+  readonly body: unknown;
+  readonly retryAfter: string | null;
+
+  // Explicit fields (no parameter properties) keep this file loadable by
+  // Node's type stripping in scripts/public-catalog.test.mjs.
+  constructor(status: number, body: unknown, retryAfter: string | null = null) {
     super(`API request failed with status ${status}`);
     this.name = "ApiHttpError";
+    this.status = status;
+    this.body = body;
+    this.retryAfter = retryAfter;
   }
 }
 
