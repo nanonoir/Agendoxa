@@ -10,7 +10,7 @@ import {
   notInArray,
   or,
 } from 'drizzle-orm';
-import { runTransaction, type DatabaseTransaction } from '../src/client.js';
+import { runTransaction, type DatabaseTransaction } from './client.js';
 import type pg from 'pg';
 import {
   availabilityCalendars,
@@ -30,7 +30,7 @@ import {
   tenantMemberships,
   tenants,
   users,
-} from '../src/schema/index.js';
+} from './schema/index.js';
 
 // Synthetic demo dataset for one existing tenant (see
 // docs/references/demo-tenant.md). It writes rows the way the API's CRM

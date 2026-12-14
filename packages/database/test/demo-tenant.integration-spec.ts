@@ -5,11 +5,13 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { CUSTOMERS } from '../src/demo-tenant.js';
 import {
-  CUSTOMERS,
   DemoTenantError,
+  formatDemoTenantSummary,
+  parseDemoTenantCommand,
   provisionDemoTenant,
-} from '../scripts/demo-tenant-provision.js';
+} from '../src/index.js';
 
 const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
@@ -441,5 +443,67 @@ describe('demo tenant provisioning', () => {
       provisionDemoTenant(pool, { slug: other.slug, now }),
     ).rejects.toThrow(/without deposit/);
     expect(await tableCounts()).toEqual(before);
+  });
+});
+
+// Shared by `pnpm db:demo-tenant` and the production `ops/demo-tenant.mjs`.
+describe('demo tenant command', () => {
+  it('needs a valid slug and a confirmation that repeats it', () => {
+    expect(parseDemoTenantCommand({})).toEqual({
+      error: 'Set DEMO_TENANT_SLUG to the slug of the demo tenant.',
+    });
+    expect(
+      parseDemoTenantCommand({
+        DEMO_TENANT_SLUG: 'Barberia Demo',
+        DEMO_SEED_CONFIRM: 'Barberia Demo',
+      }),
+    ).toEqual({
+      error: 'Set DEMO_TENANT_SLUG to the slug of the demo tenant.',
+    });
+    expect(
+      parseDemoTenantCommand({
+        DEMO_TENANT_SLUG: 'barberia-demo',
+        DEMO_SEED_CONFIRM: 'otro-negocio',
+      }),
+    ).toEqual({ error: 'Set DEMO_SEED_CONFIRM to the same slug to confirm.' });
+  });
+
+  it('trims the slug and defaults the edition to 1', () => {
+    expect(
+      parseDemoTenantCommand({
+        DEMO_TENANT_SLUG: ' barberia-demo ',
+        DEMO_SEED_CONFIRM: 'barberia-demo',
+        DEMO_SEED_EDITION: ' ',
+      }),
+    ).toEqual({ slug: 'barberia-demo', edition: '1' });
+    expect(
+      parseDemoTenantCommand({
+        DEMO_TENANT_SLUG: 'barberia-demo',
+        DEMO_SEED_CONFIRM: 'barberia-demo',
+        DEMO_SEED_EDITION: '2',
+      }),
+    ).toEqual({ slug: 'barberia-demo', edition: '2' });
+  });
+
+  it('summarizes the run without identifiers or credentials', () => {
+    expect(
+      formatDemoTenantSummary('barberia-demo', '2', {
+        tenantId: demo.id,
+        anchorDate: '2026-12-16',
+        trainingBlock: 'WITHDRAWN',
+        created: {
+          bookings: 0,
+          skippedOccupied: 3,
+          skippedBlocked: 1,
+          skippedInactive: 0,
+        },
+      }),
+    ).toBe(
+      'Demo data for "barberia-demo" (edition 2, today 2026-12-16 in the business timezone): ' +
+        '0 new bookings, 3 skipped on occupied slots, 1 inside active blocks, ' +
+        '0 on deactivated services or resources; ' +
+        'training block withdrawn (it would cover current bookings). ' +
+        'No credentials, holds, messages or jobs were created.',
+    );
   });
 });
