@@ -170,6 +170,32 @@ function createInitialAccounts() {
         "Invitado",
       ],
     ]),
+    // RES-04: a role that sees the agenda and bookings of Barbería Centro
+    // but cannot cancel or record outcomes.
+    (() => {
+      const memberships = [
+        {
+          membershipId: "00000000-0000-4000-8000-000000000611",
+          tenantId: manyView.memberships[0].tenantId,
+          tenantName: manyView.memberships[0].tenantName,
+          tenantSlug: manyView.memberships[0].tenantSlug,
+          roleName: "Agenda",
+        },
+      ];
+      return [
+        "agenda@example.com",
+        {
+          user: {
+            id: "00000000-0000-4000-8000-000000000610",
+            email: "agenda@example.com",
+            fullName: "Andrea Agenda",
+          },
+          password: DEFAULT_DEMO_PASSWORD,
+          memberships,
+          contexts: buildTenantContexts(memberships),
+        },
+      ];
+    })(),
   ]);
 }
 

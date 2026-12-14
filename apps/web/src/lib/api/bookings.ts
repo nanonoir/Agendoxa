@@ -4,11 +4,14 @@ import {
   bookingDetailSchema,
   bookingEventListSchema,
   bookingPageSchema,
+  cancelBookingRequestSchema,
+  correctOutcomeRequestSchema,
   createCrmBookingWithoutDepositRequestSchema,
   customerListQuerySchema,
   freeSlotListSchema,
   freeSlotsQuerySchema,
   idempotencyKeySchema,
+  recordOutcomeRequestSchema,
   resourceListSchema,
   serviceListSchema,
   sessionViewSchema,
@@ -18,9 +21,12 @@ import {
   type BookingDetail,
   type BookingEvent,
   type BookingPage,
+  type CancelBookingRequest,
+  type CorrectOutcomeRequest,
   type CreateCrmBookingWithoutDepositRequest,
   type CustomerSummary,
   type FreeSlotsQuery,
+  type RecordOutcomeRequest,
   type TenantContextView,
 } from "@agendoxa/shared";
 import { headers as incomingHeaders } from "next/headers";
@@ -142,7 +148,12 @@ function failed(cause: unknown): { ok: false; failure: BookingFailure } {
 
 // Which booking actions to offer. Hiding one is usability only: the API
 // checks the permission again on every command (API-DM-08).
-export type BookingPermissions = { canCreate: boolean };
+export type BookingPermissions = {
+  canCreate: boolean;
+  canCancel: boolean;
+  canRecordOutcome: boolean;
+  canCorrectOutcome: boolean;
+};
 
 // With a session (ACC-01), the grants come from the cookie-bound /me, like
 // the agenda's. The legacy demo without login reads the mock /me.
@@ -170,7 +181,15 @@ export async function getBookingPermissions(
   const granted = new Set(context.value.permissions);
   if (context.value.tenantId !== tenantId || !granted.has("schedule.view"))
     return { ok: false, failure: { kind: "forbidden" } };
-  return { ok: true, value: { canCreate: granted.has("bookings.create") } };
+  return {
+    ok: true,
+    value: {
+      canCreate: granted.has("bookings.create"),
+      canCancel: granted.has("bookings.cancel"),
+      canRecordOutcome: granted.has("bookings.record_outcome"),
+      canCorrectOutcome: granted.has("bookings.correct_outcome"),
+    },
+  };
 }
 
 // `from` is inclusive and `to` exclusive, both instants on the start. A
@@ -288,3 +307,81 @@ export function createBooking(
     userId,
   );
 }
+
+// Commands on one booking (RES-04): each answers the updated detail. Like
+// createBooking, the caller keeps one key per intended change and reuses it
+// only when the failure says `retryWithSameKey`.
+function postBookingCommand(
+  tenantId: string,
+  bookingId: string,
+  endpoint: string,
+  body: unknown,
+  idempotencyKey: string,
+  userId: string | null,
+): Promise<BookingResult<BookingDetail>> {
+  return run(
+    bookingPath(tenantId, bookingId, endpoint),
+    (data) => bookingDetailSchema.parse(data),
+    {
+      ...requestOptions(),
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKeySchema.parse(idempotencyKey),
+      },
+      body: JSON.stringify(body),
+    },
+    userId,
+  );
+}
+
+// Needs bookings.cancel (canCancel).
+export const cancelBooking = (
+  tenantId: string,
+  bookingId: string,
+  input: CancelBookingRequest,
+  idempotencyKey: string,
+  userId: string | null,
+) =>
+  postBookingCommand(
+    tenantId,
+    bookingId,
+    "/cancel",
+    cancelBookingRequestSchema.parse(input),
+    idempotencyKey,
+    userId,
+  );
+
+// Needs bookings.record_outcome (canRecordOutcome).
+export const recordBookingOutcome = (
+  tenantId: string,
+  bookingId: string,
+  input: RecordOutcomeRequest,
+  idempotencyKey: string,
+  userId: string | null,
+) =>
+  postBookingCommand(
+    tenantId,
+    bookingId,
+    "/outcome",
+    recordOutcomeRequestSchema.parse(input),
+    idempotencyKey,
+    userId,
+  );
+
+// Needs bookings.correct_outcome (canCorrectOutcome).
+export const correctBookingOutcome = (
+  tenantId: string,
+  bookingId: string,
+  input: CorrectOutcomeRequest,
+  idempotencyKey: string,
+  userId: string | null,
+) =>
+  postBookingCommand(
+    tenantId,
+    bookingId,
+    "/outcome-correction",
+    correctOutcomeRequestSchema.parse(input),
+    idempotencyKey,
+    userId,
+  );

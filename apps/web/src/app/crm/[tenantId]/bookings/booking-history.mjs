@@ -10,6 +10,8 @@ const eventLabels = {
   CANCELLED: "Cancelada",
   EXPIRED: "Vencida",
   OUTCOME_RECORDED: "Resultado registrado",
+  OUTCOME_CORRECTED: "Resultado corregido",
+  LATE_CHANGE_ADMIN_EXCEPTION: "Excepción de Admin por cambio tardío",
 };
 
 /**
@@ -21,6 +23,16 @@ export const eventLabel = (eventType) =>
   Object.hasOwn(eventLabels, eventType)
     ? eventLabels[eventType]
     : "Cambio en la reserva";
+
+// A cancellation without a written reason records its cause instead.
+/** @type {Record<string, string>} */
+const causeLabels = {
+  CUSTOMER_REQUEST: "Pedido del cliente",
+  BUSINESS_OPERATIONAL: "Decisión del negocio",
+};
+
+/** @param {string} reason */
+export const eventReasonLabel = (reason) => causeLabels[reason] ?? reason;
 
 /** @type {Record<string, string>} */
 const actorLabels = {
