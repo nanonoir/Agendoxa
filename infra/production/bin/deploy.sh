@@ -72,8 +72,10 @@ if [[ "$skip_migrations" == false ]]; then
   systemctl stop agendoxa-idempotency-purge.timer agendoxa-idempotency-purge.service \
     2>/dev/null || true
   compose --profile app stop api || abort_before_migration "API did not stop"
-  [[ -z "$(compose --profile app ps --status running -q api)" ]] \
-    || abort_before_migration "API is still running"
+  # A failed `ps` prints nothing: without its status it would read as "stopped".
+  running="$(compose --profile app ps --status running -q api)" \
+    || abort_before_migration "cannot verify that the API stopped"
+  [[ -z "$running" ]] || abort_before_migration "API is still running"
 
   sessions=""
   for _ in $(seq 1 30); do
