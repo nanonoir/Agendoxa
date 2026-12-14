@@ -48,7 +48,7 @@ Elecciones de implementación:
 
 - Staff: `staff@onflowlabs.com`.
 - Sin `DEMO_STAFF_PASSWORD` o `DEMO_EVALUATOR_PASSWORD`: la cuenta se crea sin credencial y una ejecución posterior la completa.
-- Usuario existente: se reutiliza por correo solo si pasa las [guardas de cuentas y roles](../../references/demo-tenant.md#cuentas) y su credencial no se pisa.
+- Usuario existente: se reutiliza por correo solo si pasa las [guardas de cuentas y roles](../../references/demo-tenant.md#cuentas). La credencial del Staff nunca se sobrescribe y la del dueño no se toca. Si la credencial del Evaluador se reemplaza al alinearla con `DEMO_EVALUATOR_PASSWORD`, la misma transacción revoca sus sesiones; si ya coincide, se conservan.
 - bcrypt costo 12; más de 72 bytes UTF-8 se rechaza sin escribir.
 
 ## Decisiones (Nahuel, 2026-12-14)
@@ -82,6 +82,7 @@ Validación de D-E (2026-12-14):
 - Integración PostgreSQL de `demo-tenant` y `evaluation-profile`: 39/39. La verificación del ingreso se prueba con un `fetch` simulado.
 - `bash -n` de `demo-tenant.sh` y `git diff --check`: correctos. Una copia del lanzador con `docker`, `id`, `install` y el backup simulados recorrió éxito, ensayo rechazado, verificación fallida, release anterior y solo ensayo.
 - Ampliación del rol «Evaluador» incompleto: database `lint`, `typecheck` y `build`, `pnpm db:check`, las dos specs de integración (41/41) y `git diff --check`: correctos.
+- Corrección de revisión: database `lint`, `typecheck`, `build`, Prettier focalizado y `git diff --check` correctos. `demo-tenant` y `evaluation-profile` (41/41 en PostgreSQL de prueba): reemplazar la credencial revoca las sesiones del Evaluador; el ensayo, una contraseña idéntica y las sesiones ajenas quedan sin cambios.
 
 No comprobado: build de la imagen de producción, ejecución del lanzador, ingreso real por la API con las cuentas creadas y estado del negocio desplegado (horarios, política, cuenta y rol del evaluador ya existentes).
 

@@ -31,6 +31,7 @@ import {
   slotClaims,
   tenantMemberships,
   tenants,
+  userSessions,
   users,
 } from './schema/index.js';
 
@@ -1012,6 +1013,17 @@ async function insertAccounts(
         .update(users)
         .set({ credentialRef: passwordHash, updatedAt: now })
         .where(eq(users.id, userId));
+      // Like the operator reset: revoke only sessions not already revoked.
+      if (outcome === 'ALIGNED')
+        await tx
+          .update(userSessions)
+          .set({ revokedAt: now })
+          .where(
+            and(
+              eq(userSessions.userId, userId),
+              isNull(userSessions.revokedAt),
+            ),
+          );
     }
 
     if (!existingRole)

@@ -547,7 +547,7 @@ describe('demo provisioning with isolated accounts', () => {
       )
     )[0]?.credential_ref;
 
-  it('creates the accounts without credential, fills them later and only realigns the evaluator', async () => {
+  it('fills empty credentials and revokes only evaluator sessions on real alignment', async () => {
     const tenant = await freshTenant('sin-clave');
     const first = await provisionDemoTenant(pool, { slug: tenant.slug, now });
     expect(first.credentials).toEqual({ staff: 'NONE', evaluador: 'NONE' });
@@ -570,6 +570,32 @@ describe('demo provisioning with isolated accounts', () => {
     const kept = await credentialOf('evaluador@devlights.com');
     expect(await compare(PASSWORDS.evaluador, kept!)).toBe(true);
 
+    const liveEvaluator = 'a'.repeat(64);
+    const expiredEvaluator = 'b'.repeat(64);
+    await pool.query(
+      `INSERT INTO user_sessions (token_digest, user_id, csrf_token, issued_at, expires_at, revoked_at)
+       VALUES ($1, $5, repeat('c', 43), $7, $9, NULL),
+              ($2, $5, repeat('c', 43), $7, $8, NULL),
+              ($3, $5, repeat('c', 43), $7, $9, $8),
+              ($4, $6, repeat('c', 43), $7, $9, NULL)`,
+      [
+        liveEvaluator,
+        expiredEvaluator,
+        'c'.repeat(64),
+        'd'.repeat(64),
+        demoId(tenant.id, 'user:evaluador'),
+        demoId(tenant.id, 'user:staff'),
+        new Date(now.getTime() - 2 * DAY),
+        new Date(now.getTime() - DAY),
+        new Date(now.getTime() + DAY),
+      ],
+    );
+    const sessions = () =>
+      one<{ token_digest: string; revoked_at: Date | null }>(
+        `SELECT * FROM user_sessions ORDER BY token_digest`,
+      );
+    const sessionsBefore = await sessions();
+
     // The same passwords again change nothing...
     const same = await provisionDemoTenant(pool, {
       slug: tenant.slug,
@@ -581,13 +607,24 @@ describe('demo provisioning with isolated accounts', () => {
       evaluador: 'UNCHANGED',
     });
     expect(await credentialOf('evaluador@devlights.com')).toBe(kept);
+    expect(await sessions()).toEqual(sessionsBefore);
 
-    // ...and new ones only replace the evaluator's public password.
+    const replacement = { staff: 'Otra-clave-1!', evaluador: 'Otra-clave-2!' };
     const staffKept = await credentialOf('staff@onflowlabs.com');
+    const dryRun = await provisionDemoTenant(pool, {
+      slug: tenant.slug,
+      now,
+      passwords: replacement,
+      dryRun: true,
+    });
+    expect(dryRun.credentials.evaluador).toBe('ALIGNED');
+    expect(await credentialOf('evaluador@devlights.com')).toBe(kept);
+    expect(await sessions()).toEqual(sessionsBefore);
+
     const again = await provisionDemoTenant(pool, {
       slug: tenant.slug,
       now,
-      passwords: { staff: 'Otra-clave-1!', evaluador: 'Otra-clave-2!' },
+      passwords: replacement,
     });
     expect(again.credentials).toEqual({
       staff: 'EXISTING',
@@ -596,6 +633,14 @@ describe('demo provisioning with isolated accounts', () => {
     expect(await credentialOf('staff@onflowlabs.com')).toBe(staffKept);
     const aligned = await credentialOf('evaluador@devlights.com');
     expect(await compare('Otra-clave-2!', aligned!)).toBe(true);
+    // Operator reset semantics include expired rows not yet marked revoked.
+    expect(await sessions()).toEqual(
+      sessionsBefore.map((session) =>
+        [liveEvaluator, expiredEvaluator].includes(session.token_digest)
+          ? { ...session, revoked_at: now }
+          : session,
+      ),
+    );
   });
 
   it('reuses an existing user and role, aligning only the evaluator credential', async () => {
