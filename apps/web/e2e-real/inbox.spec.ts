@@ -78,6 +78,19 @@ test("tells a phone intervention from a CRM takeover and shows an uncertain send
   );
 });
 
+test("explains disabled WhatsApp changes without reporting a system failure", async ({
+  page,
+}) => {
+  const { tenantId, conversations } = readStack();
+  await logIn(page, "admin@e2e.test");
+  await page.goto(inbox(tenantId, conversations.disabled));
+  const state = page.getByRole("region", { name: "Estado de la conversación" });
+  await expect(
+    state.getByText("Los cambios de turnos por WhatsApp están deshabilitados."),
+  ).toBeVisible();
+  await expect(state.getByText(/Falló una operación/)).toHaveCount(0);
+});
+
 test("the evaluator answers and controls (D19); other roles get nothing", async ({
   page,
 }) => {

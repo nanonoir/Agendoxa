@@ -37,6 +37,23 @@ for file in api.env web.env drizzle.env jobs.env agent-checkpoints.env roles.env
   [[ -s "$config/$file" ]] || die "missing $config/$file (run configure.sh)"
 done
 
+# Compare key names only. api.env can keep operator overrides or extra keys.
+api_template="$AGENDOXA_REPO_DIR/infra/production/env/api.env.example"
+missing_api_keys="$(
+  awk '
+    /^[[:blank:]]*(export[[:blank:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:blank:]]*=/ {
+      key = $0
+      sub(/=.*/, "", key)
+      sub(/^[[:blank:]]*(export[[:blank:]]+)?/, "", key)
+      sub(/[[:blank:]]+$/, "", key)
+      if (FILENAME == ARGV[1]) required[key] = 1
+      else delete required[key]
+    }
+    END { for (key in required) print key }
+  ' "$api_template" "$config/api.env" | LC_ALL=C sort
+)" || die "cannot compare $config/api.env with $api_template"
+[[ -z "$missing_api_keys" ]] || die "missing keys in $config/api.env: ${missing_api_keys//$'\n'/, }. Add them before deploying (deployment-runbook.md#5-release)."
+
 install -d -m 0750 "$AGENDOXA_STATE_DIR"
 previous="$(cat "$AGENDOXA_STATE_DIR/current-release" 2>/dev/null || echo none)"
 log "deploying $sha (previous: $previous)"

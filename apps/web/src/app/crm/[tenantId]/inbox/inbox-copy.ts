@@ -37,6 +37,8 @@ export const controlLabels: Record<ControlKind, string> = {
 export const escalationLabels: Record<string, string> = {
   REQUESTED: "El cliente pidió hablar con una persona.",
   UNRESOLVED: "Doxa no pudo resolver la consulta.",
+  BOOKING_CHANGES_DISABLED:
+    "Los cambios de turnos por WhatsApp están deshabilitados.",
   TOOL_FAILURE: "Falló una operación de Doxa.",
 };
 

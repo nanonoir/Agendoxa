@@ -468,6 +468,7 @@ export const ConversationState = new StateSchema({
       'deletion_requested',
       'monetary_consequence',
       'tool_failure',
+      'booking_changes_disabled',
     ])
     .default('invalid_response'),
   booking: z

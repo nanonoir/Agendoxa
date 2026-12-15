@@ -684,6 +684,36 @@ describe('durable conversation artifacts (PostgreSQL 18)', () => {
     });
   });
 
+  it('routes disabled changes to the inbox and tells the customer who will help', async () => {
+    const batch = await seedBatch();
+    const { run, escalateToHumanInScope, enqueueAiReplyInScope } = orchestrate({
+      runBatch: async (b) => ({
+        kind: 'handed_off',
+        summaryId: (await newStore().prepareSummary(
+          b,
+          'booking_changes_disabled',
+        ))!,
+      }),
+    });
+    await expect(run(batch)).resolves.toMatchObject({ kind: 'handed_off' });
+    expect(escalateToHumanInScope).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        reason: 'BOOKING_CHANGES_DISABLED',
+        summary: HANDOFFS.booking_changes_disabled.summary,
+      }),
+    );
+    expect(enqueueAiReplyInScope).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        text: expect.stringContaining('Una persona del equipo'),
+      }),
+    );
+    expect(HANDOFFS.booking_changes_disabled.closing).not.toContain(
+      'no pude resolverlo',
+    );
+  });
+
   it('records deletionStatus=REQUESTED (never EXECUTED) on deletion_requested handoff and routes tool_failure with TOOL_FAILURE', async () => {
     const deletionBatch = await seedBatch();
     const {
