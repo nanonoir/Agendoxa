@@ -50,7 +50,11 @@ import {
 import type { ReaskNotice } from './runtime-state.js';
 
 export type SummaryCause =
-  'invalid_response' | 'context_unusable' | 'tool_failure' | HandoffRequest;
+  | 'invalid_response'
+  | 'context_unusable'
+  | 'tool_failure'
+  | 'booking_changes_disabled'
+  | HandoffRequest;
 
 /**
  * Seam for authorized, budgeted history. The result goes to the model and is
@@ -800,6 +804,13 @@ export function compileConversationGraph(
           outcome.reason === 'authority_unavailable'
         )
           return { ...discarded, ...unavailable };
+        if (outcome.reason === 'booking_changes_disabled') {
+          return {
+            ...discarded,
+            route: 'handoff',
+            handoffCause: outcome.reason,
+          };
+        }
         // BR-AGT-06: a broken tool ends with a person, not with silence.
         if (
           outcome.code === 'external_dependency' ||

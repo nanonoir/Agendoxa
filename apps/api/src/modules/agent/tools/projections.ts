@@ -66,6 +66,7 @@ const SAFE_REFUSAL_REASONS = new Set<string>([
   'slot_unavailable',
   'state_changed',
   'requester_not_eligible',
+  'booking_changes_disabled',
   'deposit_required',
   'late_change_requires_acceptance',
   'reschedule_limit_reached',

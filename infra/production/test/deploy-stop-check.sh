@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cut-over gate of deploy.sh: "did the API stop?" (SPEC-05).
+# Environment and API stop gates of deploy.sh.
 #
 #   bash infra/production/test/deploy-stop-check.sh
 #
@@ -57,7 +57,14 @@ stub "$work/stubs/systemctl" <<'STUB'
 echo "systemctl $*" >>"$CALLS"
 STUB
 
-for file in api.env web.env drizzle.env jobs.env agent-checkpoints.env; do
+mkdir -p "$work/infra/production/env"
+cat >"$work/infra/production/env/api.env.example" <<'ENV'
+AGENT_BOOKING_CHANGES_ENABLED=true
+GROQ_API_KEY=template-placeholder
+# OPTIONAL_KEY=ignored
+ENV
+
+for file in web.env drizzle.env jobs.env agent-checkpoints.env; do
   echo STUB=1 >"$work/config/$file"
 done
 for key in DRIZZLE JOBS RUNTIME AGENT_MIGRATOR AGENT_RUNTIME MAINTENANCE CONSOLE; do
@@ -79,6 +86,7 @@ check() { # description, command...
 called() { grep -qF -- "$1" "$CALLS"; }
 not_called() { ! called "$1"; }
 logged() { grep -qF -- "$1" "$work/output"; }
+not_logged() { ! logged "$1"; }
 
 run_deploy() { # ps exit status, ps output
   rm -rf "$work/state"
@@ -107,6 +115,21 @@ expect_abort() { # reason
     "systemctl start agendoxa-idempotency-purge.timer"
 }
 
+echo "missing active key aborts before cut-over"
+cat >"$work/config/api.env" <<'ENV'
+# AGENT_BOOKING_CHANGES_ENABLED=true
+GROQ_API_KEY=
+OPENAI_API_KEY=stub-operator-secret
+ENV
+run_deploy 0 ""
+check "exits with status 1" test "$status" -eq 1
+check "names the missing key" logged "missing keys in $work/config/api.env: AGENT_BOOKING_CHANGES_ENABLED."
+check "does not show values" not_logged "stub-operator-secret"
+check "does not stop the API or start PostgreSQL" not_called " compose "
+check "does not stop timers" not_called "systemctl"
+check "does not back up or migrate" not_called "backup-db.sh"
+printf 'AGENT_BOOKING_CHANGES_ENABLED=false\n' >>"$work/config/api.env"
+
 echo "compose ps fails with empty output"
 run_deploy 1 ""
 expect_abort "cannot verify that the API stopped"
@@ -118,6 +141,7 @@ expect_abort "API is still running"
 echo "compose ps succeeds with empty output"
 run_deploy 0 ""
 check "exits with status 0" test "$status" -eq 0
+check "preserves the value set by the operator" grep -qxF "AGENT_BOOKING_CHANGES_ENABLED=false" "$work/config/api.env"
 check "runs backup-db.sh" called "backup-db.sh pre-${sha:0:12}"
 check "runs the Drizzle migration" called "node ops/db-migrate.mjs"
 

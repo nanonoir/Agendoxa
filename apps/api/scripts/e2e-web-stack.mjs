@@ -191,6 +191,14 @@ const conversations = {
     control: false,
     texts: [{ author: 'CUSTOMER', body: 'Hola, quiero un turno' }],
   }),
+  disabled: await conversation({
+    line: { label: 'Línea cambios', session: 'e2e-line-cambios' },
+    number: '+5491100000013',
+    sender: '3333@lid',
+    phone: '+5491155550033',
+    control: true,
+    texts: [{ author: 'CUSTOMER', body: 'Quiero mover mi turno' }],
+  }),
   phone: await conversation({
     line: { label: 'Línea local', session: 'e2e-line-local' },
     number: '+5491100000012',
@@ -203,6 +211,10 @@ const conversations = {
     ],
   }),
 };
+await q(
+  'UPDATE conversations SET escalation_reason = $1 WHERE tenant_id = $2 AND id = $3',
+  ['BOOKING_CHANGES_DISABLED', tenantId, conversations.disabled],
+);
 await pool.end();
 await server.end();
 

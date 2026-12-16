@@ -68,6 +68,21 @@ describe('customer reply wording', () => {
     expect(reply.text).toContain('¿Te lo guardo?');
   });
 
+  it.each([
+    ['Tengo estos horarios:', 'Tengo estos horarios:'],
+    ['Tengo estos horarios.', 'Tengo estos horarios.'],
+    ['¿Te sirve alguno?', '¿Te sirve alguno?'],
+    ['¡Encontré horarios!', '¡Encontré horarios!'],
+    ['Tengo estos horarios', 'Tengo estos horarios.'],
+  ])('punctuates the slot list introduction "%s"', (text, expected) => {
+    const reply = writeCustomerReply(
+      slots(12, 13),
+      draft({ text, offer: [item(12).selection, item(13).selection] }),
+    );
+    expect(reply.offeredSlots).toHaveLength(2);
+    expect(reply.text.split('\n')[0]).toBe(expected);
+  });
+
   it('offers nothing when the model only answered with words', () => {
     expect(
       writeCustomerReply(slots(12), draft({ text: 'Abrimos a las 9.' })),

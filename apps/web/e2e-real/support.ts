@@ -19,7 +19,7 @@ export type RealStack = {
   tenantId: string;
   otherTenantId: string;
   password: string;
-  conversations: { ai: string; phone: string };
+  conversations: { ai: string; phone: string; disabled: string };
 };
 
 export const readStack = (): RealStack =>
