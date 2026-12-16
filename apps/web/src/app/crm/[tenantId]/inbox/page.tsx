@@ -1,6 +1,7 @@
 import type {
   ConversationPage,
   ConversationSummary,
+  MessageItem,
   MessagePage,
 } from "@agendoxa/shared";
 import Image from "next/image";
@@ -8,7 +9,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ArrowLeftIcon } from "@phosphor-icons/react/dist/ssr/ArrowLeft";
-import { CaretRightIcon } from "@phosphor-icons/react/dist/ssr/CaretRight";
+import { UserIcon } from "@phosphor-icons/react/dist/ssr/User";
 import { CrmAlert } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
@@ -19,29 +20,36 @@ import {
   inboxEnabled,
   listConversations,
   listMessages,
+  type ConversationFilter,
   type InboxAccess,
 } from "@/lib/api/inbox";
+import { readNow } from "../agenda/agenda-time";
 import { changeConversationControl, sendReply } from "./inbox-actions";
 import {
   authorLabel,
+  avatarText,
   connectionBlock,
   contactName,
   controlKind,
   controlLabels,
+  controlTones,
   deliveryState,
   escalationLabels,
+  filterLabels,
+  isConversationFilter,
+  type ControlKind,
 } from "./inbox-copy";
 import {
   ControlForm,
   InboxRefresh,
   ReplyForm,
+  ScrollToLatest,
   TakeoverDuration,
 } from "./inbox-forms";
 import { InboxSkeleton } from "./inbox-skeleton";
 
 type Props = PageProps<"/crm/[tenantId]/inbox">;
 
-const panel = "crm-panel";
 const linkClass = "crm-button";
 
 const first = (value: string | string[] | undefined) =>
@@ -69,6 +77,11 @@ async function Inbox({ params, searchParams }: Props) {
   const selectedId = first(query.conversation);
   const listCursor = first(query.list);
   const before = first(query.before);
+  const requested = first(query.filter);
+  const filter: ConversationFilter = isConversationFilter(requested)
+    ? requested
+    : "all";
+  const filterParam = filter === "all" ? undefined : filter;
   const base = `/crm/${tenantId}/inbox`;
   const href = (values: Record<string, string | undefined>) => {
     const next = new URLSearchParams();
@@ -83,7 +96,7 @@ async function Inbox({ params, searchParams }: Props) {
   try {
     access = await getInboxAccess(tenantId);
     [page, timeZone] = await Promise.all([
-      listConversations(tenantId, listCursor),
+      listConversations(tenantId, listCursor, filter),
       getInboxTimeZone(tenantId),
     ]);
   } catch (error) {
@@ -131,110 +144,176 @@ async function Inbox({ params, searchParams }: Props) {
     minute: "2-digit",
     hourCycle: "h23",
   });
-  const at = (instant: string) => time.format(new Date(instant));
+  const clock = new Intl.DateTimeFormat("es-AR", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const shortDate = new Intl.DateTimeFormat("es-AR", {
+    timeZone,
+    day: "2-digit",
+    month: "2-digit",
+  });
+  const longDate = new Intl.DateTimeFormat("es-AR", {
+    timeZone,
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+  const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone });
+  const now = readNow();
+  const today = dayKey.format(now);
+  const yesterday = dayKey.format(now - 86_400_000);
+  const dates: Dates = {
+    at: (instant) => time.format(new Date(instant)),
+    clock: (instant) => clock.format(new Date(instant)),
+    day: (instant) => dayKey.format(new Date(instant)),
+    dayLabel: (instant) => {
+      const key = dayKey.format(new Date(instant));
+      if (key === today) return "Hoy";
+      if (key === yesterday) return "Ayer";
+      return longDate.format(new Date(instant));
+    },
+    listStamp: (instant) =>
+      dayKey.format(new Date(instant)) === today
+        ? clock.format(new Date(instant))
+        : shortDate.format(new Date(instant)),
+  };
 
   return (
-    <div className="animate-enter grid items-start gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
+    <div className="animate-enter grid overflow-hidden rounded-2xl border border-border bg-surface shadow-(--raised) lg:h-[calc(100dvh-13rem)] lg:min-h-[34rem] lg:grid-cols-[23rem_minmax(0,1fr)]">
       <section
         aria-label="Conversaciones"
-        className={`min-w-0 space-y-3 ${selectedId ? "hidden lg:block" : ""}`}
+        className={`min-h-0 min-w-0 flex-col border-border lg:flex lg:border-r ${selectedId ? "hidden" : "flex"}`}
       >
-        <InboxRefresh />
-        {page.items.length === 0 && (
-          <div
-            className={`${panel} grid justify-items-center text-center text-sm text-muted`}
-          >
-            <Image
-              src="/doxa-agent/states/doxa-waving.webp"
-              alt=""
-              width={104}
-              height={104}
-            />
-            <p>Todavía no hay conversaciones.</p>
+        <div className="space-y-3 border-b border-border p-3">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <h2 className="font-semibold">Conversaciones</h2>
+            <InboxRefresh />
           </div>
-        )}
-        <ul className="space-y-2">
-          {page.items.map((conversation) => (
-            <li key={conversation.id}>
-              <Link
-                href={href({
-                  conversation: conversation.id,
-                  list: listCursor,
-                })}
-                aria-current={
-                  conversation.id === selectedId ? "true" : undefined
-                }
-                className="press block min-h-11 space-y-1 rounded-xl border border-border bg-surface p-4 hover:border-accent aria-[current=true]:border-accent aria-[current=true]:bg-(--selected)"
-              >
-                <span className="flex items-baseline justify-between gap-2">
-                  <span className="min-w-0 truncate font-semibold">
-                    {contactName(conversation)}
-                  </span>
-                  {conversation.lastMessageAt && (
-                    <span className="shrink-0 text-xs text-muted">
-                      {at(conversation.lastMessageAt)}
-                    </span>
-                  )}
-                </span>
-                <span className="block truncate text-xs text-muted">
-                  {conversation.connectionLabel}
-                </span>
-                <span className="flex items-center justify-between gap-2 text-xs">
-                  <span className="min-w-0 wrap-anywhere">
-                    {controlLabels[controlKind(conversation)]}
-                    {conversation.control.ambiguitySuspended &&
-                      " · Requiere revisión"}
-                  </span>
-                  <CaretRightIcon
-                    size={16}
-                    className="shrink-0 text-accent"
-                    aria-hidden
-                  />
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-        {(listCursor || page.nextCursor) && (
           <nav
-            aria-label="Paginación de conversaciones"
-            className="flex flex-wrap gap-2"
+            aria-label="Filtrar conversaciones"
+            className="flex flex-wrap gap-1.5"
           >
-            {listCursor && (
+            {(Object.keys(filterLabels) as ConversationFilter[]).map((key) => (
               <Link
-                href={href({ conversation: selectedId })}
-                className={linkClass}
+                key={key}
+                href={href({ filter: key === "all" ? undefined : key })}
+                aria-current={key === filter ? "true" : undefined}
+                className="rounded-full border border-border px-3 py-1.5 text-xs font-medium text-muted hover:border-accent hover:text-foreground aria-[current=true]:border-accent aria-[current=true]:bg-(--selected) aria-[current=true]:text-accent"
               >
-                Volver al inicio
+                {filterLabels[key]}
               </Link>
-            )}
-            {page.nextCursor && (
-              <Link
-                href={href({
-                  conversation: selectedId,
-                  list: page.nextCursor,
-                })}
-                className={linkClass}
-              >
-                Siguiente página
-              </Link>
-            )}
+            ))}
           </nav>
-        )}
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {page.items.length === 0 && (
+            <div className="grid justify-items-center gap-2 p-8 text-center text-sm text-muted">
+              <Image
+                src="/doxa-agent/states/doxa-waving.webp"
+                alt=""
+                width={96}
+                height={96}
+              />
+              <p>
+                {filter === "all"
+                  ? "Todavía no hay conversaciones."
+                  : "No hay conversaciones con este filtro."}
+              </p>
+            </div>
+          )}
+          <ul className="divide-y divide-border">
+            {page.items.map((conversation) => {
+              const kind = controlKind(conversation);
+              const current = conversation.id === selectedId;
+              return (
+                <li key={conversation.id}>
+                  <Link
+                    href={href({
+                      conversation: conversation.id,
+                      list: listCursor,
+                      filter: filterParam,
+                    })}
+                    aria-current={current ? "true" : undefined}
+                    className="flex min-h-11 gap-3 border-l-[3px] border-transparent px-3 py-3 hover:bg-background aria-[current=true]:border-accent aria-[current=true]:bg-(--selected)"
+                  >
+                    <Avatar conversation={conversation} />
+                    <span className="min-w-0 flex-1 space-y-0.5">
+                      <span className="flex items-baseline justify-between gap-2">
+                        <span className="min-w-0 truncate font-semibold">
+                          {contactName(conversation)}
+                        </span>
+                        {conversation.lastMessageAt && (
+                          <time
+                            dateTime={conversation.lastMessageAt}
+                            className="shrink-0 text-xs text-muted tabular-nums"
+                          >
+                            {dates.listStamp(conversation.lastMessageAt)}
+                          </time>
+                        )}
+                      </span>
+                      <span className="block truncate text-sm text-muted">
+                        {conversation.connectionLabel}
+                        {connectionBlock(conversation) && " · sin conexión"}
+                      </span>
+                      <span className="flex flex-wrap gap-1 pt-1">
+                        <ControlChip kind={kind} />
+                        {conversation.control.ambiguitySuspended && (
+                          <span className="rounded-full bg-status-no-show/15 px-2 py-0.5 text-xs font-medium text-status-no-show">
+                            Requiere revisión
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+          {(listCursor || page.nextCursor) && (
+            <nav
+              aria-label="Paginación de conversaciones"
+              className="flex flex-wrap justify-center gap-2 p-3"
+            >
+              {listCursor && (
+                <Link
+                  href={href({ conversation: selectedId, filter: filterParam })}
+                  className={linkClass}
+                >
+                  Volver al inicio
+                </Link>
+              )}
+              {page.nextCursor && (
+                <Link
+                  href={href({
+                    conversation: selectedId,
+                    list: page.nextCursor,
+                    filter: filterParam,
+                  })}
+                  className={linkClass}
+                >
+                  Siguiente página
+                </Link>
+              )}
+            </nav>
+          )}
+        </div>
       </section>
 
       {selectedId ? (
-        <div className="min-w-0 space-y-3">
-          <Link
-            href={href({ list: listCursor })}
-            className={`${linkClass} lg:hidden`}
-          >
-            <ArrowLeftIcon size={20} aria-hidden /> Conversaciones
-          </Link>
+        <div className="flex min-h-[70dvh] min-w-0 flex-col lg:min-h-0">
           {threadFailed && (
-            <CrmAlert variant="warning">
-              <p>No pudimos cargar esta conversación.</p>
-            </CrmAlert>
+            <div className="space-y-3 p-4">
+              <BackLink
+                href={href({ list: listCursor, filter: filterParam })}
+              />
+              <CrmAlert variant="warning">
+                <p>No pudimos cargar esta conversación.</p>
+              </CrmAlert>
+            </div>
           )}
           {thread && (
             <Thread
@@ -243,31 +322,110 @@ async function Inbox({ params, searchParams }: Props) {
               access={access}
               conversation={thread.conversation}
               history={thread.history}
-              at={at}
+              dates={dates}
+              backHref={href({ list: listCursor, filter: filterParam })}
               olderHref={
                 thread.history.nextCursor
                   ? href({
                       conversation: selectedId,
                       list: listCursor,
+                      filter: filterParam,
                       before: thread.history.nextCursor,
                     })
                   : null
               }
               latestHref={
                 before
-                  ? href({ conversation: selectedId, list: listCursor })
+                  ? href({
+                      conversation: selectedId,
+                      list: listCursor,
+                      filter: filterParam,
+                    })
                   : null
               }
             />
           )}
         </div>
       ) : (
-        <p className={`${panel} hidden text-sm text-muted lg:block`}>
-          Elegí una conversación.
-        </p>
+        <div className="hidden place-content-center justify-items-center gap-3 bg-background p-8 text-center lg:grid">
+          <Image
+            src="/doxa-agent/states/doxa-waving.webp"
+            alt=""
+            width={120}
+            height={120}
+          />
+          <p className="font-semibold">Elegí una conversación</p>
+          <p className="max-w-xs text-sm text-muted">
+            Vas a ver el historial, quién la atiende y desde dónde responder.
+          </p>
+        </div>
       )}
     </div>
   );
+}
+
+type Dates = {
+  at: (instant: string) => string;
+  clock: (instant: string) => string;
+  day: (instant: string) => string;
+  dayLabel: (instant: string) => string;
+  listStamp: (instant: string) => string;
+};
+
+function Avatar({
+  conversation,
+  size = "size-11",
+}: {
+  conversation: ConversationSummary;
+  size?: string;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`${size} grid shrink-0 place-items-center rounded-full bg-(--selected) text-sm font-semibold text-accent tabular-nums`}
+    >
+      {avatarText(conversation)}
+    </span>
+  );
+}
+
+function ControlChip({ kind }: { kind: ControlKind }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${controlTones[kind]}`}
+    >
+      <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+      {controlLabels[kind]}
+    </span>
+  );
+}
+
+function BackLink({ href }: { href: string }) {
+  return (
+    <Link
+      href={href}
+      aria-label="Volver a las conversaciones"
+      className="grid size-9 shrink-0 place-items-center rounded-full text-muted hover:bg-(--selected) hover:text-accent lg:hidden"
+    >
+      <ArrowLeftIcon size={20} aria-hidden />
+    </Link>
+  );
+}
+
+const contentLabel = (kind: MessageItem["contentKind"]) =>
+  kind === "IMAGE"
+    ? "Imagen"
+    : kind === "PDF"
+      ? "PDF"
+      : "Contenido no compatible";
+
+/** Who wrote an outbound or unconfirmed message changes its bubble. */
+function bubbleClass(message: MessageItem) {
+  if (message.direction === "INBOUND")
+    return "mr-auto rounded-bl-md border border-border bg-surface";
+  if (message.authorKind === "HUMAN")
+    return "ml-auto rounded-br-md bg-accent text-background";
+  return "ml-auto rounded-br-md border border-accent/30 bg-(--selected)";
 }
 
 function Thread({
@@ -275,7 +433,8 @@ function Thread({
   access,
   conversation,
   history,
-  at,
+  dates,
+  backHref,
   olderHref,
   latestHref,
 }: {
@@ -283,7 +442,8 @@ function Thread({
   access: InboxAccess;
   conversation: ConversationSummary;
   history: MessagePage;
-  at: (instant: string) => string;
+  dates: Dates;
+  backHref: string;
   olderHref: string | null;
   latestHref: string | null;
 }) {
@@ -292,38 +452,74 @@ function Thread({
   const blocked = connectionBlock(conversation);
   const command = (name: "takeover" | "handback" | "review") =>
     changeConversationControl.bind(null, tenantId, id, name);
+  const messages = history.items.toReversed();
   return (
     <>
       <section
         aria-label="Estado de la conversación"
-        className={`${panel} space-y-3`}
+        className="space-y-3 border-b border-border px-4 py-3"
       >
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="min-w-0 text-lg font-semibold wrap-anywhere">
-            {contactName(conversation)}
-          </h2>
-          {customerId && access.canSeeCustomers && (
-            <Link
-              href={`/crm/${tenantId}/customers/${customerId}`}
-              className="crm-button"
-            >
-              Ver ficha del cliente
-            </Link>
-          )}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <BackLink href={backHref} />
+          <Avatar conversation={conversation} size="size-10" />
+          <div className="min-w-0 flex-1 space-y-1">
+            <h2 className="truncate leading-tight font-semibold">
+              {contactName(conversation)}
+            </h2>
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+              <ControlChip kind={kind} />
+              <span className="min-w-0 wrap-anywhere">
+                {[
+                  conversation.connectionLabel,
+                  blocked,
+                  control.takenOverByMembershipId === access.membershipId &&
+                    "la tomaste vos",
+                  control.handoffKind === "TIMED" &&
+                    control.handoffExpiresAt &&
+                    `vuelve a Doxa ${dates.at(control.handoffExpiresAt)}`,
+                  control.handoffKind === "INDEFINITE" &&
+                    "hasta que la devuelvas",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {customerId && access.canSeeCustomers && (
+              <Link
+                href={`/crm/${tenantId}/customers/${customerId}`}
+                className="crm-button"
+              >
+                <UserIcon size={18} aria-hidden /> Ver ficha
+              </Link>
+            )}
+            {access.canHandoff && (
+              <>
+                {!(kind === "crm" && control.handoffKind === "INDEFINITE") && (
+                  <ControlForm
+                    action={command("takeover")}
+                    label="Tomar control"
+                  >
+                    <TakeoverDuration compact />
+                  </ControlForm>
+                )}
+                {control.controlMode === "HUMAN" && (
+                  <ControlForm
+                    action={command("handback")}
+                    label="Devolver a Doxa"
+                  />
+                )}
+                {control.ambiguitySuspended && (
+                  <ControlForm
+                    action={command("review")}
+                    label="Marcar como revisada"
+                  />
+                )}
+              </>
+            )}
+          </div>
         </div>
-        <p className="text-sm text-muted wrap-anywhere">
-          Conexión: {conversation.connectionLabel}
-          {blocked ? ` · ${blocked}` : ""}
-        </p>
-        <p className="inline-flex max-w-full rounded-full border border-border bg-bar px-3 py-1 text-sm font-medium wrap-anywhere">
-          {controlLabels[kind]}
-          {control.takenOverByMembershipId === access.membershipId &&
-            " · la tomaste vos"}
-          {control.handoffKind === "TIMED" &&
-            control.handoffExpiresAt &&
-            ` · vuelve a Doxa ${at(control.handoffExpiresAt)}`}
-          {control.handoffKind === "INDEFINITE" && " · hasta que la devuelvas"}
-        </p>
         {control.escalationReason && (
           <CrmAlert variant="info">
             <p>
@@ -341,83 +537,91 @@ function Thread({
             </p>
           </CrmAlert>
         )}
-        {access.canHandoff && (
-          <div className="flex flex-wrap items-start gap-3">
-            {!(kind === "crm" && control.handoffKind === "INDEFINITE") && (
-              <ControlForm action={command("takeover")} label="Tomar control">
-                <TakeoverDuration />
-              </ControlForm>
-            )}
-            {control.controlMode === "HUMAN" && (
-              <ControlForm
-                action={command("handback")}
-                label="Devolver a Doxa"
-              />
-            )}
-            {control.ambiguitySuspended && (
-              <ControlForm
-                action={command("review")}
-                label="Marcar como revisada"
-              />
-            )}
-          </div>
-        )}
       </section>
 
-      <section
-        aria-label="Historial de mensajes"
-        className={`${panel} space-y-3`}
+      <ScrollToLatest
+        count={messages.length}
+        className="min-h-0 flex-1 overflow-y-auto bg-background px-3 py-4 sm:px-6"
       >
-        {olderHref && (
-          <Link href={olderHref} className={linkClass}>
-            Ver mensajes anteriores
-          </Link>
-        )}
-        {history.items.length === 0 && (
-          <p className="text-sm text-muted">Sin mensajes.</p>
-        )}
-        <ol className="space-y-2">
-          {history.items.toReversed().map((message) => {
-            const delivery =
-              message.delivery && deliveryState(message.delivery);
-            return (
-              <li
-                key={message.id}
-                className={`max-w-[92%] space-y-1 rounded-xl border p-3 sm:max-w-[85%] ${
-                  message.direction === "OUTBOUND"
-                    ? "ml-auto border-accent/40 bg-(--selected)"
-                    : "border-border bg-background"
-                }`}
-              >
-                <p className="text-xs text-muted">
-                  {authorLabel(message, access.membershipId)} ·{" "}
-                  {at(message.occurredAt)}
-                </p>
-                <p className="text-sm wrap-anywhere whitespace-pre-wrap">
-                  {message.contentKind === "TEXT"
-                    ? message.body
-                    : `[${message.contentKind === "IMAGE" ? "Imagen" : message.contentKind === "PDF" ? "PDF" : "Contenido no compatible"}] ${message.body ?? ""}`}
-                </p>
-                {delivery && (
-                  <p
-                    className={`text-xs ${delivery.tone ? "font-medium text-status-no-show" : "text-muted"}`}
+        <section aria-label="Historial de mensajes" className="space-y-2">
+          {olderHref && (
+            <p className="text-center">
+              <Link href={olderHref} className={linkClass}>
+                Ver mensajes anteriores
+              </Link>
+            </p>
+          )}
+          {messages.length === 0 && (
+            <p className="py-8 text-center text-sm text-muted">Sin mensajes.</p>
+          )}
+          <ol className="space-y-2">
+            {messages.map((message, index) => {
+              const delivery =
+                message.delivery && deliveryState(message.delivery);
+              const newDay =
+                index === 0 ||
+                dates.day(messages[index - 1]!.occurredAt) !==
+                  dates.day(message.occurredAt);
+              const fromTeam = message.authorKind === "HUMAN";
+              return (
+                <li key={message.id} className="space-y-2">
+                  {newDay && (
+                    <p className="flex justify-center pt-2">
+                      <span className="rounded-full border border-border bg-surface px-3 py-1 text-xs text-muted first-letter:uppercase">
+                        {dates.dayLabel(message.occurredAt)}
+                      </span>
+                    </p>
+                  )}
+                  <div
+                    className={`w-fit max-w-[88%] space-y-1 rounded-2xl px-3.5 py-2 shadow-(--raised) sm:max-w-[75%] ${bubbleClass(message)}`}
                   >
-                    {delivery.label}
-                  </p>
-                )}
-              </li>
-            );
-          })}
-        </ol>
-        {latestHref && (
-          <Link href={latestHref} className={linkClass}>
-            Ir a los mensajes recientes
-          </Link>
-        )}
-      </section>
+                    {message.authorKind !== "CUSTOMER" && (
+                      <p
+                        className={`text-xs font-semibold ${fromTeam && message.direction === "OUTBOUND" ? "opacity-85" : "text-accent"}`}
+                      >
+                        {authorLabel(message, access.membershipId)}
+                      </p>
+                    )}
+                    <p className="text-sm wrap-anywhere whitespace-pre-wrap">
+                      {message.contentKind === "TEXT"
+                        ? message.body
+                        : `[${contentLabel(message.contentKind)}] ${message.body ?? ""}`}
+                    </p>
+                    <p
+                      className={`text-right text-[0.6875rem] tabular-nums ${fromTeam && message.direction === "OUTBOUND" ? "opacity-80" : "text-muted"}`}
+                    >
+                      <time dateTime={message.occurredAt}>
+                        {dates.clock(message.occurredAt)}
+                      </time>
+                      {delivery && !delivery.tone && ` · ${delivery.label}`}
+                    </p>
+                  </div>
+                  {delivery?.tone && (
+                    <p
+                      className={`max-w-[88%] text-xs font-medium text-status-no-show sm:max-w-[75%] ${message.direction === "OUTBOUND" ? "ml-auto text-right" : ""}`}
+                    >
+                      {delivery.label}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+          {latestHref && (
+            <p className="text-center">
+              <Link href={latestHref} className={linkClass}>
+                Ir a los mensajes recientes
+              </Link>
+            </p>
+          )}
+        </section>
+      </ScrollToLatest>
 
       {access.canReply && (
-        <section aria-label="Responder" className={`${panel} space-y-3`}>
+        <section
+          aria-label="Responder"
+          className="space-y-2 border-t border-border bg-surface px-3 py-3"
+        >
           {blocked ? (
             <CrmAlert variant="warning">
               <p>{blocked} No se puede responder.</p>
@@ -425,7 +629,7 @@ function Thread({
           ) : (
             <>
               {control.controlMode === "AI" && (
-                <p className="text-sm text-muted">
+                <p className="px-1 text-xs text-muted">
                   Al enviar, tomás la conversación por un tiempo y Doxa deja de
                   responder.
                 </p>

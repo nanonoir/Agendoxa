@@ -3,6 +3,7 @@ import type {
   MessageDeliveryProjection,
   MessageItem,
 } from "@agendoxa/shared";
+import type { ConversationFilter } from "@/lib/api/inbox";
 
 /** WhatsApp ids are not phone numbers, so only a verified phone is shown. */
 export function contactName({
@@ -33,6 +34,30 @@ export const controlLabels: Record<ControlKind, string> = {
   phone: "Intervención desde el teléfono",
   escalated: "Doxa pidió ayuda",
 };
+
+/** Chip colors per holder; the label is always written next to the color. */
+export const controlTones: Record<ControlKind, string> = {
+  ai: "bg-(--selected) text-accent",
+  crm: "bg-status-confirmed/15 text-status-confirmed",
+  phone: "bg-status-review/15 text-status-review",
+  escalated: "bg-status-hold/15 text-status-hold",
+};
+
+/** Two characters for the avatar: the last digits we can show. */
+export function avatarText(conversation: ConversationSummary) {
+  return contactName(conversation).replace(/\D/g, "").slice(-2) || "?";
+}
+
+export const filterLabels: Record<ConversationFilter, string> = {
+  all: "Todas",
+  ai: "Doxa",
+  human: "Equipo",
+  review: "Para revisar",
+};
+
+export const isConversationFilter = (
+  value: string | undefined,
+): value is ConversationFilter => value !== undefined && value in filterLabels;
 
 export const escalationLabels: Record<string, string> = {
   REQUESTED: "El cliente pidió hablar con una persona.",
