@@ -39,9 +39,49 @@ export function InboxRefresh() {
     return () => window.clearInterval(timer);
   }, [router]);
   return (
-    <button type="button" onClick={() => router.refresh()} className={button}>
-      <ArrowClockwiseIcon size={20} aria-hidden /> Actualizar
+    <button
+      type="button"
+      onClick={() => router.refresh()}
+      aria-label="Actualizar conversaciones"
+      title="Actualizar"
+      className="grid size-9 shrink-0 place-items-center rounded-full text-muted hover:bg-(--selected) hover:text-accent"
+    >
+      <ArrowClockwiseIcon size={18} aria-hidden />
     </button>
+  );
+}
+
+/**
+ * Keeps the history scrolled to the newest message: on open, and when a
+ * message arrives while the reader is already near the bottom.
+ */
+export function ScrollToLatest({
+  count,
+  children,
+  className,
+}: {
+  count: number;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const nearBottom = useRef(true);
+  useEffect(() => {
+    const element = box.current;
+    if (element && nearBottom.current) element.scrollTop = element.scrollHeight;
+  }, [count]);
+  return (
+    <div
+      ref={box}
+      onScroll={(event) => {
+        const element = event.currentTarget;
+        nearBottom.current =
+          element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+      }}
+      className={className}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -82,13 +122,10 @@ export function ReplyForm({ action }: { action: InboxAction }) {
       noValidate
       onSubmit={onSubmit}
       onInput={clear}
-      className="space-y-3"
+      className="space-y-2"
     >
-      <div className="space-y-1">
-        <label
-          htmlFor={fieldId}
-          className="block text-sm font-medium text-foreground"
-        >
+      <div className="flex items-end gap-2">
+        <label htmlFor={fieldId} className="sr-only">
           Respuesta manual
         </label>
         <textarea
@@ -97,30 +134,48 @@ export function ReplyForm({ action }: { action: InboxAction }) {
           name="text"
           required
           data-required-message={TEXT_REQUIRED}
-          rows={3}
+          rows={1}
           maxLength={4096}
           value={text}
           readOnly={pending}
+          placeholder="Escribí un mensaje…"
           onChange={(event) => setText(event.target.value)}
-          className="crm-field min-h-24 resize-y"
+          onKeyDown={(event) => {
+            // Enter sends, Shift+Enter adds a line, like WhatsApp Web.
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }
+          }}
+          className="crm-field field-sizing-content max-h-40 min-h-11 flex-1 resize-none rounded-3xl px-4 py-2.5"
         />
-        <FieldError forId={fieldId}>{errors.text}</FieldError>
+        <button
+          type="submit"
+          disabled={pending}
+          aria-label={pending ? "Enviando…" : "Enviar"}
+          title="Enviar"
+          className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-background hover:opacity-90 disabled:cursor-wait disabled:opacity-60"
+        >
+          <PaperPlaneRightIcon size={20} weight="fill" aria-hidden />
+        </button>
       </div>
-      <button type="submit" disabled={pending} className="crm-button primary">
-        <PaperPlaneRightIcon size={20} aria-hidden />
-        {pending ? "Enviando…" : "Enviar"}
-      </button>
+      <FieldError forId={fieldId}>{errors.text}</FieldError>
       <Feedback result={result} />
     </form>
   );
 }
 
-export function TakeoverDuration() {
+/** `compact` hides the visible caption; the select keeps its label. */
+export function TakeoverDuration({ compact = false }: { compact?: boolean }) {
   const defaultValue = takeoverDurationOptions[0].value;
   const [duration, setDuration] = useState(defaultValue);
   return (
-    <div className="grid min-w-48 gap-1 text-sm">
-      <span aria-hidden="true" className="font-medium">
+    <div className={`grid gap-1 text-sm ${compact ? "min-w-44" : "min-w-48"}`}>
+      <span aria-hidden="true" className={compact ? "sr-only" : "font-medium"}>
         Duración
       </span>
       <CrmSelect

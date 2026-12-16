@@ -92,12 +92,26 @@ export async function getInboxTimeZone(tenantId: string): Promise<string> {
 const cursorQuery = (cursor: string | undefined) =>
   cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
 
+/** Filters the list query supports (MSG-06): who holds it, or a review. */
+export type ConversationFilter = "all" | "ai" | "human" | "review";
+
+const filterQuery: Record<ConversationFilter, string> = {
+  all: "",
+  ai: "&controlMode=AI",
+  human: "&controlMode=HUMAN",
+  review: "&ambiguitySuspended=true",
+};
+
 export async function listConversations(
   tenantId: string,
   cursor?: string,
+  filter: ConversationFilter = "all",
 ): Promise<ConversationPage> {
   return conversationPageSchema.parse(
-    await read(tenantId, `/conversations?limit=25${cursorQuery(cursor)}`),
+    await read(
+      tenantId,
+      `/conversations?limit=25${filterQuery[filter]}${cursorQuery(cursor)}`,
+    ),
   );
 }
 
