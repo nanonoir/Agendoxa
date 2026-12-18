@@ -886,11 +886,7 @@ describe('MSG-05 durable intake, 5s grouping, pg-boss worker & outbound correlat
     ).toHaveLength(2);
   });
 
-  function namedMessage(
-    sender: string,
-    delivery: string,
-    displayName: string,
-  ) {
+  function namedMessage(sender: string, delivery: string, displayName: string) {
     const base = senderMessage('inst-paused-1', sender, delivery);
     return {
       ...base,
@@ -957,28 +953,20 @@ describe('MSG-05 durable intake, 5s grouping, pg-boss worker & outbound correlat
         (c) => c.identityId,
       );
 
-    await postSignedWebhook(
-      connActiveId,
-      webhookSecretA,
-      {
-        ...namedMessage(sender, 'CLOCK-1', 'Reloj Uno'),
-        session: 'inst-active-1',
-      },
-    ).expect(200);
+    await postSignedWebhook(connActiveId, webhookSecretA, {
+      ...namedMessage(sender, 'CLOCK-1', 'Reloj Uno'),
+      session: 'inst-active-1',
+    }).expect(200);
     const afterFirst = await readSenderLinks(connActiveId, sender);
     // A fresh push-name write must not hide the sender from the refresh.
     expect(afterFirst.identity.displayNameUpdatedAt).not.toBeNull();
     expect(afterFirst.identity.savedNameCheckedAt).toBeNull();
     expect(await dueIds()).toContain(afterFirst.identity.id);
 
-    await postSignedWebhook(
-      connActiveId,
-      webhookSecretA,
-      {
-        ...namedMessage(sender, 'CLOCK-2', 'Reloj Dos'),
-        session: 'inst-active-1',
-      },
-    ).expect(200);
+    await postSignedWebhook(connActiveId, webhookSecretA, {
+      ...namedMessage(sender, 'CLOCK-2', 'Reloj Dos'),
+      session: 'inst-active-1',
+    }).expect(200);
     const afterSecond = await readSenderLinks(connActiveId, sender);
     expect(afterSecond.identity.savedNameCheckedAt).toBeNull();
     expect(await dueIds()).toContain(afterSecond.identity.id);
