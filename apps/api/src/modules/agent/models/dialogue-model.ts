@@ -418,9 +418,11 @@ export class DialogueModel implements ModelPort {
           ? `El ${dayLabel(date)} no atendemos.`
           : `Horario habitual del ${dayLabel(date)}: ${today
               .map(({ startTime, endTime }) => `${startTime} a ${endTime}`)
-              .join(
-                ' y ',
-              )}${outside ? `; las ${missed} quedan fuera de ese horario` : ''}.`,
+              .join(' y ')}; las ${missed} ${
+              outside
+                ? 'quedan fuera de ese horario'
+                : 'están dentro de ese horario, pero en esta búsqueda no hay lugar libre a esa hora'
+            }.`,
       );
     }
     return lines.length ? `${lines.join(' ')} ` : '';

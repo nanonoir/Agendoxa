@@ -616,6 +616,35 @@ describe('dialogue model', () => {
     }
   });
 
+  it.each([
+    ['17:00', 'las 17:00 quedan fuera de ese horario'],
+    ['11:30', 'las 11:30 están dentro de ese horario, pero'],
+  ])(
+    'explains a missed %s with the verified hours of that day',
+    async (hora, reason) => {
+      const { ask, seen } = scripted(
+        [
+          'buscar_horarios',
+          { servicio: 'Corte', desde: '2026-12-12', hasta: '2026-12-12', hora },
+        ],
+        'Ok',
+      );
+      const business = {
+        ...context().business!,
+        openings: [{ weekday: 6, startTime: '09:00', endTime: '13:00' }],
+      };
+      await ask(context({ business }));
+      // Only what the model was shown matters here, not its reply.
+      await ask(
+        context({ business, toolCalls: 1, toolOutcome: found(TEN, ELEVEN) }),
+      ).catch(() => null);
+      const result = seen[1]!.messages.at(-1)!.text;
+      expect(result).toContain(`Hora solicitada sin disponibilidad: ${hora}.`);
+      expect(result).toContain('09:00 a 13:00');
+      expect(result).toContain(reason);
+    },
+  );
+
   it('guides the model directly to reprogramar_turno on exact reschedule match (C02/P14 regression)', async () => {
     const { ask, seen } = scripted(
       [
