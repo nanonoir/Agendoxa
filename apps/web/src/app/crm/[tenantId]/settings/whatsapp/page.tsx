@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import Image from "next/image";
 import { ArrowsClockwiseIcon } from "@phosphor-icons/react/dist/ssr/ArrowsClockwise";
+import { CaretRightIcon } from "@phosphor-icons/react/dist/ssr/CaretRight";
 import { PlusIcon } from "@phosphor-icons/react/dist/ssr/Plus";
 import { PhoneIcon } from "@phosphor-icons/react/dist/ssr/Phone";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/ssr/PencilSimple";
@@ -85,6 +86,12 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
     );
   }
   const { aiEnabled, connections, resources } = data;
+  const current = connections.filter(
+    ({ lifecycle }) => lifecycle !== "RETIRED",
+  );
+  const retired = connections.filter(
+    ({ lifecycle }) => lifecycle === "RETIRED",
+  );
   return (
     <>
       <section
@@ -161,10 +168,14 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
             )}
           </div>
         </div>
-        {connections.length === 0 && (
-          <p className="text-sm text-muted">Sin conexiones.</p>
+        {current.length === 0 && (
+          <p className="text-sm text-muted lg:col-span-2">
+            {retired.length === 0
+              ? "Sin conexiones."
+              : "No hay conexiones habilitadas ni pausadas."}
+          </p>
         )}
-        {connections.map((connection) => (
+        {current.map((connection) => (
           <ConnectionCard
             key={connection.id}
             connection={connection}
@@ -173,6 +184,29 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
             canManage={access.canManage}
           />
         ))}
+        {retired.length > 0 && (
+          <details className="group lg:col-span-2">
+            <summary className="crm-button">
+              <CaretRightIcon
+                size={20}
+                aria-hidden
+                className="group-open:rotate-90"
+              />
+              Conexiones retiradas ({retired.length})
+            </summary>
+            <div className="mt-3 grid items-start gap-4 lg:grid-cols-2">
+              {retired.map((connection) => (
+                <ConnectionCard
+                  key={connection.id}
+                  connection={connection}
+                  tenantId={tenantId}
+                  resources={resources}
+                  canManage={access.canManage}
+                />
+              ))}
+            </div>
+          </details>
+        )}
       </section>
     </>
   );

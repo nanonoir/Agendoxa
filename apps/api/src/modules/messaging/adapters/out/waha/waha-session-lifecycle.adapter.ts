@@ -152,6 +152,30 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
     this.now = options.now ?? (() => new Date().toISOString());
   }
 
+  /**
+   * One provider call bounded by the remaining operation budget. Without a
+   * budget it behaves exactly like the client default.
+   */
+  private callWithin(
+    deadlineAtMs: number | undefined,
+    params: Parameters<WahaHttpClient['requestJson']>[0],
+  ): ReturnType<WahaHttpClient['requestJson']> {
+    if (deadlineAtMs === undefined) {
+      return this.httpClient.requestJson(params);
+    }
+    const remaining = deadlineAtMs - Date.now();
+    if (remaining <= 0) {
+      return Promise.resolve({
+        kind: 'network_error' as const,
+        failure: { code: 'timeout' as const },
+      });
+    }
+    return this.httpClient.requestJson({
+      ...params,
+      timeoutMs: Math.min(remaining, this.config.timeoutMs),
+    });
+  }
+
   private async buildSessionConfig(
     command: EnsureInstanceCommand,
     session: string,
@@ -231,7 +255,12 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       };
     }
 
-    const existing = await this.httpClient.requestJson({
+    const deadlineAtMs =
+      command.timeoutMs === undefined
+        ? undefined
+        : Date.now() + command.timeoutMs;
+
+    const existing = await this.callWithin(deadlineAtMs, {
       method: 'GET',
       path: `/api/sessions/${encodeURIComponent(session)}`,
     });
@@ -240,7 +269,24 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       return { kind: 'failed', failure: existing.failure };
     }
 
-    const builtConfig = await this.buildSessionConfig(command, session);
+    // Credential resolution can block on storage. Only race the read-only
+    // config builder: a late result must never start a session write.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const config = this.buildSessionConfig(command, session);
+    const builtConfig =
+      deadlineAtMs === undefined
+        ? await config
+        : await Promise.race([
+            config,
+            new Promise<null>((resolve) => {
+              timer = setTimeout(
+                resolve,
+                Math.max(0, deadlineAtMs - Date.now()),
+                null,
+              );
+            }),
+          ]).finally(() => clearTimeout(timer));
+    if (!builtConfig) return { kind: 'failed', failure: { code: 'timeout' } };
     if (builtConfig.kind === 'failed') {
       return { kind: 'failed', failure: builtConfig.failure };
     }
@@ -275,7 +321,7 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       let currentStatus = extractSessionStatus(existing.body);
 
       if (needsConfigSync) {
-        const synced = await this.httpClient.requestJson({
+        const synced = await this.callWithin(deadlineAtMs, {
           method: 'PUT',
           path: `/api/sessions/${encodeURIComponent(session)}`,
           body: {
@@ -299,7 +345,7 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       }
 
       if (currentStatus === 'STOPPED' || currentStatus === 'FAILED') {
-        const started = await this.httpClient.requestJson({
+        const started = await this.callWithin(deadlineAtMs, {
           method: 'POST',
           path: `/api/sessions/${encodeURIComponent(session)}/start`,
         });
@@ -333,7 +379,7 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       };
     }
 
-    const created = await this.httpClient.requestJson({
+    const created = await this.callWithin(deadlineAtMs, {
       method: 'POST',
       path: '/api/sessions',
       body: {
@@ -436,7 +482,12 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       };
     }
 
-    const sessionResp = await this.httpClient.requestJson({
+    const deadlineAtMs =
+      command.timeoutMs === undefined
+        ? undefined
+        : Date.now() + command.timeoutMs;
+
+    const sessionResp = await this.callWithin(deadlineAtMs, {
       method: 'GET',
       path: `/api/sessions/${encodeURIComponent(session)}`,
     });
@@ -445,8 +496,9 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       return { kind: 'failed', failure: sessionResp.failure };
     }
 
+    // The session may not be visible yet right after creation: transient.
     if (sessionResp.status === 404) {
-      return { kind: 'unavailable', reason: 'not_ready' };
+      return { kind: 'unavailable', reason: 'starting' };
     }
 
     if (sessionResp.status < 200 || sessionResp.status >= 300) {
@@ -473,11 +525,17 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       };
     }
 
+    if (status === 'STARTING') {
+      return { kind: 'unavailable', reason: 'starting' };
+    }
+
+    // STOPPED, FAILED or unknown statuses are terminal for this read: the
+    // caller must not restart the session to retry.
     if (status !== 'SCAN_QR_CODE') {
       return { kind: 'unavailable', reason: 'not_ready' };
     }
 
-    const qrResp = await this.httpClient.requestJson({
+    const qrResp = await this.callWithin(deadlineAtMs, {
       method: 'GET',
       path: `/api/${encodeURIComponent(session)}/auth/qr?format=raw`,
     });
@@ -487,7 +545,7 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
     }
 
     if (qrResp.status === 404 || qrResp.status === 422) {
-      return { kind: 'unavailable', reason: 'not_ready' };
+      return { kind: 'unavailable', reason: 'starting' };
     }
 
     if (qrResp.status < 200 || qrResp.status >= 300) {
@@ -501,7 +559,7 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       ? nonEmptyString(qrResp.body.value)
       : undefined;
     if (!qrData) {
-      return { kind: 'unavailable', reason: 'not_ready' };
+      return { kind: 'unavailable', reason: 'starting' };
     }
 
     return {
