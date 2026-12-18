@@ -31,7 +31,6 @@ import {
   serviceResources,
   slotClaims,
   channelConnections,
-  channelExternalIdentities,
   conversationAdmissions,
   conversationBatches,
   conversationConfirmations,
@@ -43,7 +42,7 @@ import {
   tenants,
 } from '@agendoxa/database';
 import { Test } from '@nestjs/testing';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { AppModule } from '../src/app.module.js';
 import { DATABASE_CONNECTION } from '../src/database/database.module.js';
 import type { CustomerToolExecutor } from '../src/modules/agent/tools/contracts.js';
@@ -229,13 +228,14 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
       connectionStatus: 'CONNECTED',
       webhookCredentialRef: 'ref-test',
     });
-    await db.insert(channelExternalIdentities).values({
-      id: identityId,
-      tenantId: ids.tenantId,
-      connectionId: ids.connectionId,
-      externalSenderId: 'sender@lid',
-      customerId: ids.requesterId,
-    });
+    // Raw SQL: this seed also runs on the 0023 schema, and a Drizzle insert
+    // names every current column, including ones added later.
+    await db.execute(
+      sql`INSERT INTO channel_external_identities
+            (id, tenant_id, connection_id, external_sender_id, customer_id)
+          VALUES (${identityId}, ${ids.tenantId}, ${ids.connectionId},
+            'sender@lid', ${ids.requesterId})`,
+    );
     await db.insert(conversations).values({
       id: ids.conversationId,
       tenantId: ids.tenantId,

@@ -74,8 +74,7 @@ export type ConfirmationReplyAttribution =
   | { readonly kind: 'refused'; readonly reason: ConfirmationReplyRefusal };
 
 export type ConfirmationVerificationRefusal =
-  | ConfirmationReplyRefusal
-  | 'late_acceptance_required';
+  ConfirmationReplyRefusal | 'late_acceptance_required';
 
 export type ConfirmationVerification =
   | {

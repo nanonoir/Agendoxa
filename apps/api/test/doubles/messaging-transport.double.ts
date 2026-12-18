@@ -679,7 +679,11 @@ export class FakeMessagingTransportDouble implements MessagingTransportPort {
               ...(authorship.direction === 'INBOUND' &&
               authorship.author === 'CUSTOMER' &&
               sanitizeContactDisplayName(payload.displayName) !== undefined
-                ? { displayName: sanitizeContactDisplayName(payload.displayName)! }
+                ? {
+                    displayName: sanitizeContactDisplayName(
+                      payload.displayName,
+                    )!,
+                  }
                 : {}),
             },
             direction: authorship.direction,

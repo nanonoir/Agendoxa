@@ -660,7 +660,9 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
       const { asking, result } = await prepare(ids, action);
       if (result.kind !== 'ok') throw new Error(JSON.stringify(result.error));
       expect(result.value.summary).toContain(
-        kind === 'CANCEL' ? 'Voy a cancelar' : 'Voy a mover',
+        kind === 'CANCEL'
+          ? 'Está pendiente la cancelación'
+          : 'El cambio pendiente es',
       );
       const quoted = await deliver(ids, asking, result.value);
       const input = { bookingId, confirmationId: result.value.confirmationId };
@@ -917,7 +919,7 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
     expect(await noticesOf(ids)).toEqual([]);
   });
 
-  it('refuses a confirmation whose booking changed, and one the customer never gave', async () => {
+  it('refuses a confirmation whose booking changed', async () => {
     const ids = await seed();
     const bookingId = await booking(ids);
     const stale = await ask(ids, { kind: 'CANCEL', bookingId });
@@ -944,22 +946,53 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
       kind: 'refused',
       error: { reason: 'state_changed' },
     });
-
-    const declined = await ask(
-      ids,
-      { kind: 'CANCEL', bookingId },
-      'no, dejalo como está',
-    );
-    await expect(
-      tools.execute(
-        'cancelOwnBooking',
-        { bookingId, confirmationId: declined.asked.confirmationId },
-        declined.reply,
-      ),
-    ).resolves.toMatchObject({ kind: 'refused' });
     await expect(snapshot(bookingId)).resolves.toMatchObject({
       booking: { status: 'CONFIRMED' },
     });
+    expect(await noticesOf(ids)).toEqual([]);
+  });
+
+  // Messaging proves the reply, the agent reads it: a "no" drops what is pending.
+  it('does not run a change the customer declined', async () => {
+    const ids = await seed();
+    const bookingId = await booking(ids);
+    const before = await snapshot(bookingId);
+    const say = dialogue(ids);
+    await say('¿Qué turnos tengo?', listOwn);
+    const change = await say(
+      'Quiero cancelar mi turno',
+      proposeChange({ kind: 'CANCEL', bookingId }),
+    );
+    if (
+      change.draft?.kind !== 'ok' ||
+      change.draft.tool !== 'prepareCustomerAction'
+    )
+      throw new Error('No confirmation requested');
+    const asked = change.draft.value;
+    const quoted = await deliver(ids, change.asking, asked);
+    const declined = await say(
+      'no, dejalo como está',
+      { kind: 'reply', discardPending: true },
+      quoted,
+    );
+    expect(declined.outcome.kind).toBe('reply_prepared');
+
+    const late = await say(
+      YES,
+      {
+        kind: 'proposal',
+        proposal: {
+          name: 'cancelOwnBooking',
+          arguments: { bookingId, confirmationId: asked.confirmationId },
+        },
+      },
+      quoted,
+    );
+    expect(late.draft).toMatchObject({
+      kind: 'refused',
+      reason: 'confirmation_not_found',
+    });
+    await expect(snapshot(bookingId)).resolves.toEqual(before);
     expect(await noticesOf(ids)).toEqual([]);
   });
 

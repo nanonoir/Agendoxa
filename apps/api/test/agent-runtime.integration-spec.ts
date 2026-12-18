@@ -389,6 +389,7 @@ it('admits independent conversations while holding the first thread, but fences 
         kind: 'reply_prepared',
         draftId: runtime.ids.get(batch.batchId),
         sourceMessageIds: batch.messageIds,
+        conversational: true,
       });
     }
     await expect(runtime.run.runBatch(first)).resolves.toEqual(unavailable);
