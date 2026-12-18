@@ -27,7 +27,10 @@ import type {
 } from '../ports/channel-connection.repository.js';
 import type { MessagingAuditWriter } from '../ports/messaging-audit.port.js';
 import type { MessagingIntakeRepository } from '../ports/messaging-intake.repository.js';
-import type { MessagingSessionLifecyclePort } from '../ports/messaging-session-lifecycle.port.js';
+import type {
+  MessagingSessionLifecyclePort,
+  ReadQrResult,
+} from '../ports/messaging-session-lifecycle.port.js';
 import {
   ChannelConnectionNotFoundError,
   ChannelConnectionStateError,
@@ -45,6 +48,12 @@ export const MESSAGING_PERMISSIONS = {
 } as const;
 
 const DEFAULT_SECRET_ROTATION_OVERLAP_MINUTES = 15;
+
+/** Smallest remaining budget worth starting a QR read with. */
+const MIN_QR_READ_MS = 250;
+
+const QR_BUDGET_MS = 8_000;
+const QR_INTERVAL_MS = 1_000;
 
 export function toChannelConnectionDto(
   record: ChannelConnectionRecord,
@@ -77,6 +86,8 @@ export class ChannelConnectionsService {
     private readonly sessionLifecycle: MessagingSessionLifecyclePort | null,
     private readonly intake: MessagingIntakeRepository | null = null,
     private readonly now: () => Date = () => new Date(),
+    private readonly sleep: (ms: number) => Promise<void> = (ms) =>
+      new Promise((resolve) => setTimeout(resolve, ms)),
   ) {}
 
   async listConnections(
@@ -545,65 +556,103 @@ export class ChannelConnectionsService {
       throw new ProviderUnavailableError('provider_unavailable');
     }
 
-    // External I/O outside transaction (CON-03 §3, INT-DM-04).
+    // External I/O outside transaction (CON-03 �3, INT-DM-04). The whole wait
+    // (ensure once + transient QR reads) shares one bounded budget.
+    const deadline = this.now().getTime() + QR_BUDGET_MS;
+    const remainingMs = () => deadline - this.now().getTime();
+
     const ensured = await this.sessionLifecycle.ensureInstance({
       tenantId: connection.tenantId,
       connectionId: connection.id,
       providerInstanceKey: connection.providerInstanceKey,
       webhookCredentialRef: { credentialRef: connection.webhookCredentialRef },
+      timeoutMs: QR_BUDGET_MS,
     });
 
-    if (ensured.kind === 'failed') {
-      await this.recordProviderStatus(
-        connection.tenantId,
-        connection.id,
-        'FAILED',
-        'PROVIDER_UNAVAILABLE',
-      );
-      throw new ProviderUnavailableError('provider_unavailable');
+    let outcome: ReadQrResult =
+      ensured.kind === 'failed'
+        ? ensured
+        : { kind: 'unavailable', reason: 'starting' };
+    if (ensured.kind === 'ready') {
+      // Never start a read without a meaningful slice of budget left: a tiny
+      // timeout would turn a merely pending QR into a provider failure.
+      for (;;) {
+        const timeoutMs = remainingMs();
+        if (timeoutMs < MIN_QR_READ_MS) break;
+        outcome = await this.sessionLifecycle.readQr({
+          tenantId: connection.tenantId,
+          connectionId: connection.id,
+          providerInstanceKey: connection.providerInstanceKey,
+          timeoutMs,
+        });
+        if (outcome.kind !== 'unavailable' || outcome.reason !== 'starting') {
+          break;
+        }
+        if (remainingMs() - QR_INTERVAL_MS < MIN_QR_READ_MS) {
+          break;
+        }
+        await this.sleep(QR_INTERVAL_MS);
+      }
     }
 
-    const qr = await this.sessionLifecycle.readQr({
-      tenantId: connection.tenantId,
-      connectionId: connection.id,
-      providerInstanceKey: connection.providerInstanceKey,
-    });
-
-    if (qr.kind === 'already_connected') {
-      await this.recordProviderStatus(
-        connection.tenantId,
-        connection.id,
-        'CONNECTED',
-        null,
-        this.now(),
-      );
-      throw new ChannelConnectionStateError('connection_already_connected');
-    }
-    if (qr.kind === 'unavailable') {
-      throw new ChannelConnectionStateError('qr_expired');
-    }
-    if (qr.kind === 'failed') {
-      await this.recordProviderStatus(
-        connection.tenantId,
-        connection.id,
-        'FAILED',
-        'PROVIDER_UNAVAILABLE',
-      );
-      throw new ProviderUnavailableError('provider_unavailable');
-    }
-
-    await this.recordProviderStatus(
+    // Single short locked transaction: re-validate the connection and apply
+    // the outcome atomically, so a concurrent retire/pause/connect is never
+    // overwritten. Domain errors are thrown after the transaction commits.
+    const budgetExpired = remainingMs() <= 0;
+    const verdict = await this.transactions.runInTenant(
       connection.tenantId,
-      connection.id,
-      'AWAITING_QR',
-      null,
+      async (scope) => {
+        const current = await this.repository.findByIdForUpdate(
+          scope,
+          connection.tenantId,
+          connection.id,
+        );
+        if (!current || current.lifecycle !== 'ACTIVE') {
+          throw new ChannelConnectionStateError('connection_state_changed');
+        }
+        if (current.status === 'CONNECTED') {
+          throw new ChannelConnectionStateError('connection_already_connected');
+        }
+        const timestamp = this.now();
+        const write = (
+          status: 'CONNECTED' | 'AWAITING_QR' | 'FAILED',
+          error: 'PROVIDER_UNAVAILABLE' | null,
+          lastConnectedAt?: Date,
+        ) =>
+          this.repository.updateConnectionStatus(
+            scope,
+            connection.tenantId,
+            connection.id,
+            {
+              status,
+              error,
+              ...(lastConnectedAt ? { lastConnectedAt } : {}),
+              now: timestamp,
+            },
+          );
+        switch (outcome.kind) {
+          case 'already_connected':
+            await write('CONNECTED', null, timestamp);
+            return new ChannelConnectionStateError(
+              'connection_already_connected',
+            );
+          case 'unavailable':
+            return new ChannelConnectionStateError('qr_expired');
+          case 'failed':
+            if (outcome.failure.code === 'timeout' && budgetExpired)
+              return new ChannelConnectionStateError('qr_expired');
+            await write('FAILED', 'PROVIDER_UNAVAILABLE');
+            return new ProviderUnavailableError('provider_unavailable');
+          case 'challenge':
+            await write('AWAITING_QR', null);
+            return outcome;
+        }
+      },
     );
 
-    return {
-      qrData: qr.challenge.qrData,
-      observedAt: qr.challenge.observedAt,
-      expiresAt: qr.challenge.expiresAt ?? null,
-    };
+    if (verdict instanceof Error) throw verdict;
+    const { qrData, observedAt, expiresAt } = verdict.challenge;
+    return { qrData, observedAt, expiresAt: expiresAt ?? null };
   }
 
   /** Public landing links projection (WEB-01, BR-CH-02). */
@@ -623,28 +672,5 @@ export class ChannelConnectionsService {
     connectionId: string,
   ): Promise<TrustedConnectionLookupResult> {
     return this.repository.resolveForWebhookByConnectionId(connectionId);
-  }
-
-  private async recordProviderStatus(
-    tenantId: string,
-    connectionId: string,
-    status: 'CONNECTED' | 'AWAITING_QR' | 'DISCONNECTED' | 'FAILED',
-    error: 'PROVIDER_UNAVAILABLE' | null,
-    lastConnectedAt?: Date,
-  ): Promise<void> {
-    const timestamp = this.now();
-    await this.transactions.runInTenant(tenantId, async (scope) => {
-      await this.repository.updateConnectionStatus(
-        scope,
-        tenantId,
-        connectionId,
-        {
-          status,
-          error,
-          ...(lastConnectedAt ? { lastConnectedAt } : {}),
-          now: timestamp,
-        },
-      );
-    });
   }
 }
