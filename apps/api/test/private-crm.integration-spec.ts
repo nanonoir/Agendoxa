@@ -712,6 +712,43 @@ describe('private CRM routes through the runtime composition', () => {
     const path = (data: typeof a) => `${base(data.tenantId)}/customers`;
     const customerPath = (data: typeof a) => `${path(data)}/${data.customerId}`;
 
+    it('lists unnamed customers after every named one, across pages', async () => {
+      const unnamedIds = [randomUUID(), randomUUID()];
+      const namedIds = [randomUUID(), randomUUID()];
+      await db.insert(customers).values([
+        { tenantId: a.tenantId, id: unnamedIds[0]! },
+        { tenantId: a.tenantId, id: unnamedIds[1]! },
+        { tenantId: a.tenantId, id: namedIds[0]!, fullName: 'zz Último' },
+        { tenantId: a.tenantId, id: namedIds[1]!, fullName: 'AA Primero' },
+      ]);
+
+      const seen: { id: string; fullName: string | null }[] = [];
+      let cursor: string | null | undefined;
+      do {
+        const page = customerPageSchema.parse(
+          (
+            await api()
+              .get(path(a))
+              .set('Cookie', sessionA.Cookie)
+              .query({ limit: 2, ...(cursor && { cursor }) })
+              .expect(200)
+          ).body,
+        );
+        seen.push(...page.items);
+        cursor = page.nextCursor;
+      } while (cursor);
+
+      const ids = seen.map(({ id }) => id);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids).toEqual(expect.arrayContaining([...unnamedIds, ...namedIds]));
+      const firstUnnamed = seen.findIndex(({ fullName }) => fullName === null);
+      expect(firstUnnamed).toBeGreaterThan(0);
+      expect(
+        seen.slice(firstUnnamed).every(({ fullName }) => fullName === null),
+      ).toBe(true);
+      expect(ids.indexOf(namedIds[1]!)).toBeLessThan(ids.indexOf(namedIds[0]!));
+    });
+
     it('requires schedule.view and scopes search, pagination, detail and history to the tenant', async () => {
       for (const url of [
         path(a),
