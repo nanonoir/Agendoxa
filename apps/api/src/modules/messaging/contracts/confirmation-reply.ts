@@ -75,7 +75,6 @@ export type ConfirmationReplyAttribution =
 
 export type ConfirmationVerificationRefusal =
   | ConfirmationReplyRefusal
-  /** No longer produced: meaning is the agent's, not Messaging's. */
   | 'late_acceptance_required';
 
 export type ConfirmationVerification =
