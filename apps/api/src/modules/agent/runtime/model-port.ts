@@ -71,8 +71,15 @@ export interface ModelInput {
   readonly customer?: AgentCustomerProfile;
 }
 
+/** No customer history or executable tools enter the final wording step. */
+export type ComposeReply = (
+  instruction: string,
+  signal: AbortSignal,
+) => Promise<string>;
+
 /** Provider output is a proposal, never authority to execute a tool. */
 export interface ModelPort {
+  readonly composeReply?: ComposeReply;
   interpret(
     profile: ResolvedProfile,
     signal: AbortSignal,
@@ -127,6 +134,7 @@ export class RunModelRetry implements ModelPort {
       readonly maxRetries?: number;
       readonly onRetry?: () => void;
     } = {},
+    readonly composeReply?: ComposeReply,
   ) {}
 
   takeFailure(): ProviderFailure | null {

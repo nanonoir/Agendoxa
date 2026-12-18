@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import {
   END,
   START,
@@ -49,6 +50,8 @@ import {
 } from './runtime-state.js';
 import type { ReaskNotice } from './runtime-state.js';
 
+const decisions = new Logger('AgentDecisions');
+
 export type SummaryCause =
   | 'invalid_response'
   | 'context_unusable'
@@ -67,6 +70,9 @@ export type HistoryLoader = (
 
 /** Model wording plus the authorized context the backend renders it with. */
 export interface ReplyDraft {
+  /** Ephemeral: never included in graph state or artifact storage. */
+  readonly wording?: (instruction: string) => Promise<string>;
+  readonly confirmedSlot?: SlotSelection;
   readonly text?: string;
   readonly offer?: readonly SlotSelection[];
   readonly notice?: 'clarify' | ReaskNotice;
@@ -343,7 +349,13 @@ export function compileConversationGraph(
   ): Promise<ConversationUpdate> => {
     const stopped = await stop(state, context);
     if (stopped) return stopped;
-    const { artifacts, batch, cancel, scratch } = (context ?? {}) as RunContext;
+    const {
+      artifacts,
+      batch,
+      cancel,
+      scratch,
+      model: runModel,
+    } = (context ?? {}) as RunContext;
     // A checkpointed success marker has no payload. The owner may recover a
     // stored artifact independently; never create a generic replacement.
     if (
@@ -353,6 +365,32 @@ export function compileConversationGraph(
     )
       return unavailable;
     if (!artifacts || !batch || !(cancel instanceof AbortSignal)) return {};
+    const compose = runModel?.composeReply;
+    const { serviceId, resource, startAt, stage } = state.booking;
+    const wording =
+      compose && scratch?.loaded
+        ? async (instruction: string) => {
+            // Reserve time for binding the actual presentation and dispatch.
+            const remaining =
+              Math.min(
+                state.deadlineMs,
+                (context?.deadlineMs as number | undefined) ?? state.deadlineMs,
+              ) -
+              now() -
+              2000;
+            if (remaining < 750) return '';
+            const signal = AbortSignal.any([
+              cancel,
+              AbortSignal.timeout(Math.min(5000, Math.floor(remaining))),
+            ]);
+            try {
+              return await bounded(signal, () => compose(instruction, signal));
+            } catch {
+              // A wording failure cannot invalidate or retry a committed command.
+              return '';
+            }
+          }
+        : undefined;
     try {
       const draft = await bounded(cancel, () =>
         state.route === 'handoff'
@@ -363,7 +401,19 @@ export function compileConversationGraph(
                 ? state.toolOutcome
                 : (scratch?.outcome ?? null),
               ...(scratch?.reply || scratch?.loaded
-                ? [{ ...scratch.reply, context: scratch.loaded }]
+                ? [
+                    {
+                      ...scratch.reply,
+                      context: scratch.loaded,
+                      ...(wording ? { wording } : {}),
+                      ...(stage === 'confirmed' &&
+                      serviceId &&
+                      resource &&
+                      startAt
+                        ? { confirmedSlot: { serviceId, resource, startAt } }
+                        : {}),
+                    },
+                  ]
                 : []),
             ),
       );
@@ -602,11 +652,32 @@ export function compileConversationGraph(
       if (!refusal && requiresBookingEvidence(proposal.name)) {
         try {
           const proof = await verify(state, context, proposal);
+          decisions.log({event: 'agent_evidence', requestId: context.requestId, tool: proposal.name, proof, messages: batch.context.sourceMessageIds.length});
           const late = await stop(state, runtime.context);
           if (late) return late;
           const again = proof === 'unclear' && askAgain(state, proposal);
           // Nothing runs on doubtful consent: show the same terms once more.
-          if (again) return { pendingTool: again };
+          if (again) {
+            const attempts = state.booking.evidenceReasks ?? 0;
+            if (attempts >= 1) {
+              if (context.scratch)
+                context.scratch.reply = {
+                  text: 'No pudimos completar el pedido. ¿Querés que te comunique con alguien del equipo?',
+                };
+              return {
+                route: 'reply',
+                pendingTool: null,
+                toolOutcome: null,
+                authored: true,
+                booking: discardBookingChoices(state.booking),
+                candidates: [],
+              };
+            }
+            return {
+              pendingTool: again,
+              booking: { ...state.booking, evidenceReasks: attempts + 1 },
+            };
+          }
           if (proof !== true)
             refusal = {
               code: 'conflict',
@@ -739,6 +810,7 @@ export function compileConversationGraph(
           operationId,
           batch.batchId,
         );
+        decisions.log({ event: 'agent_tool_result', requestId, tool: proposal.name, outcome: toolOutcome.kind, reason: refusal?.reason, stage: booking.stage });
         if (
           toolOutcome.kind === 'ok' &&
           isMutation(proposal.name) &&

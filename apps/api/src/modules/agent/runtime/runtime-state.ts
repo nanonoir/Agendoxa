@@ -23,8 +23,8 @@ import {
 
 export const CONVERSATION_STATE_VERSION = 3 as const;
 
-/** Closes every backend request for confirmation. */
-export const CONFIRMATION_PROMPT = '¿Lo confirmás? Respondeme sí o no.';
+/** Wording fallback only. Authorization never reads this text. */
+export const CONFIRMATION_PROMPT = '¿Lo confirmamos?';
 
 /** Audio, images or files: not read in the MVP. */
 export const UNREADABLE =
@@ -83,6 +83,7 @@ export interface PendingChoice {
  * Every reference is revalidated by its owner before it has an effect.
  */
 export interface BookingMemory {
+  readonly evidenceReasks?: number;
   readonly intent: 'none' | 'book';
   readonly stage:
     | 'idle'

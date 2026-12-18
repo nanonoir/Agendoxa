@@ -25,7 +25,7 @@ import type {
   ReplyDraft,
   SummaryCause,
 } from '../../modules/agent/runtime/conversation-graph.js';
-import { handoffOf, HANDOFFS, writeCustomerReply } from './customer-reply.js';
+import { composeCustomerReply, handoffOf, HANDOFFS } from './customer-reply.js';
 import { batchFingerprint } from '../../modules/agent/runtime/runtime-state.js';
 import type {
   DraftToolOutcome,
@@ -109,7 +109,10 @@ export class MessagingArtifactStore
     toolOutcome: DraftToolOutcome | null,
     draft?: ReplyDraft,
   ): Promise<{ id: string; offeredSlots: readonly SlotSelection[] } | null> {
-    const { text, offeredSlots } = writeCustomerReply(toolOutcome, draft);
+    const { text, offeredSlots } = await composeCustomerReply(
+      toolOutcome,
+      draft,
+    );
     const content = text.trim();
     const confirmationId =
       toolOutcome?.kind === 'ok' &&

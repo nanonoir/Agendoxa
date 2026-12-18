@@ -388,7 +388,7 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
         ? { kind: 'ok', tool: 'createHold', value: asked }
         : { kind: 'ok', tool: 'prepareCustomerAction', value: asked },
     );
-    expect(text).toContain('¿Lo confirmás? Respondeme sí o no.');
+    expect(text).toContain('¿Lo confirmamos?');
     const { tenantId, conversationId, connectionId } = ids;
     const artifact = await run(tenantId, (scope) =>
       artifacts.insertIfAbsent(scope, {
@@ -791,7 +791,7 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
     const ids = await seed();
     const bookingId = await booking(ids);
     const { asked, reply } = await ask(ids, { kind: 'CANCEL', bookingId });
-    expect(asked.summary).toContain('Voy a cancelar tu turno de Corte con Ana');
+    expect(asked.summary).toContain('cancelación de tu turno de Corte con Ana');
     const input = { bookingId, confirmationId: asked.confirmationId };
 
     const result = await tools.execute('cancelOwnBooking', input, reply);
@@ -878,7 +878,7 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
     if (result.kind !== 'ok') throw new Error('Preparation refused');
     // Origin, destination and price are all in what the customer is asked.
     expect(result.value.summary).toMatch(
-      /Voy a mover tu turno de Corte con Ana, .+, al Corte con Ana, .+, por \$10$/,
+      /El cambio pendiente es de Corte con Ana, .+ a Corte con Ana, .+, por \$10$/,
     );
     await expect(snapshot(bookingId)).resolves.toEqual(before);
     expect(await noticesOf(ids)).toEqual([]);
