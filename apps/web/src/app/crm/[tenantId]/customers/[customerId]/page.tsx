@@ -36,6 +36,7 @@ import {
   restrictionChipBase,
   restrictionChipClass,
   restrictionLabel,
+  whatsappNameLabel,
 } from "../customer-copy";
 import {
   ApplyRestrictionForm,
@@ -179,7 +180,7 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
           aria-hidden="true"
           className="grid size-14 shrink-0 place-items-center rounded-full bg-foreground text-lg font-semibold text-background"
         >
-          {initials(customer.fullName)}
+          {initials(customer.fullName ?? customer.whatsappName?.name ?? null)}
         </span>
         <div className="min-w-0 flex-1 wrap-anywhere">
           <SectionHeader
@@ -190,6 +191,11 @@ async function CustomerDetailContent({ params, searchParams }: Props) {
                 : `Sin teléfono registrado · Alta ${formatDateTime(customer.createdAt)}`
             }
           />
+          {!customer.fullName && customer.whatsappName && (
+            <p className="text-sm text-muted">
+              {whatsappNameLabel(customer.whatsappName)}
+            </p>
+          )}
         </div>
         {/* Below sm the restriction box right under the header says it. */}
         <span

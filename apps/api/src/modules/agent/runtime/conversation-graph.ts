@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import {
   END,
   START,
@@ -23,6 +24,8 @@ import type { BudgetedHistory } from './history-budget.js';
 import type { PreparedChange } from './booking-change-dialogue.js';
 import {
   ModelNotCalled,
+  type Clarification,
+  type ComposeRequest,
   type HandoffRequest,
   type ModelPort,
 } from './model-port.js';
@@ -37,6 +40,7 @@ import {
   batchFingerprint,
   conversationThreadKey,
   discardBookingChoices,
+  emptyBookingMemory,
   expireBookingMemory,
   groundingRefusal,
   isMutation,
@@ -48,6 +52,14 @@ import {
   type ConversationUpdate,
 } from './runtime-state.js';
 import type { ReaskNotice } from './runtime-state.js';
+
+const decisions = new Logger('AgentDecisions');
+
+/** Reads of the tenant's catalog: they offer nothing and change no state. */
+const CATALOG_READS: ReadonlySet<string> = new Set([
+  'getBusinessInformation',
+  'listServices',
+]);
 
 export type SummaryCause =
   | 'invalid_response'
@@ -67,8 +79,15 @@ export type HistoryLoader = (
 
 /** Model wording plus the authorized context the backend renders it with. */
 export interface ReplyDraft {
+  /** Ephemeral: never included in graph state or artifact storage. */
+  readonly wording?: (request: ComposeRequest) => Promise<string>;
+  readonly confirmedSlot?: SlotSelection;
   readonly text?: string;
   readonly offer?: readonly SlotSelection[];
+  /** `text` already names every offered slot; send it as written. */
+  readonly complete?: boolean;
+  /** Verified content of `text`, for the model to word instead. */
+  readonly clarify?: Clarification;
   readonly notice?: 'clarify' | ReaskNotice;
   readonly context?: Extract<BudgetedHistory, { kind: 'ready' }>;
 }
@@ -343,7 +362,13 @@ export function compileConversationGraph(
   ): Promise<ConversationUpdate> => {
     const stopped = await stop(state, context);
     if (stopped) return stopped;
-    const { artifacts, batch, cancel, scratch } = (context ?? {}) as RunContext;
+    const {
+      artifacts,
+      batch,
+      cancel,
+      scratch,
+      model: runModel,
+    } = (context ?? {}) as RunContext;
     // A checkpointed success marker has no payload. The owner may recover a
     // stored artifact independently; never create a generic replacement.
     if (
@@ -353,6 +378,32 @@ export function compileConversationGraph(
     )
       return unavailable;
     if (!artifacts || !batch || !(cancel instanceof AbortSignal)) return {};
+    const compose = runModel?.composeReply;
+    const { serviceId, resource, startAt, stage } = state.booking;
+    const wording =
+      compose && scratch?.loaded
+        ? async (request: ComposeRequest) => {
+            // Reserve time for binding the actual presentation and dispatch.
+            const remaining =
+              Math.min(
+                state.deadlineMs,
+                (context?.deadlineMs as number | undefined) ?? state.deadlineMs,
+              ) -
+              now() -
+              2000;
+            if (remaining < 750) return '';
+            const signal = AbortSignal.any([
+              cancel,
+              AbortSignal.timeout(Math.min(8000, Math.floor(remaining))),
+            ]);
+            try {
+              return await bounded(signal, () => compose(request, signal));
+            } catch {
+              // A wording failure cannot invalidate or retry a committed command.
+              return '';
+            }
+          }
+        : undefined;
     try {
       const draft = await bounded(cancel, () =>
         state.route === 'handoff'
@@ -363,7 +414,19 @@ export function compileConversationGraph(
                 ? state.toolOutcome
                 : (scratch?.outcome ?? null),
               ...(scratch?.reply || scratch?.loaded
-                ? [{ ...scratch.reply, context: scratch.loaded }]
+                ? [
+                    {
+                      ...scratch.reply,
+                      context: scratch.loaded,
+                      ...(wording ? { wording } : {}),
+                      ...(stage === 'confirmed' &&
+                      serviceId &&
+                      resource &&
+                      startAt
+                        ? { confirmedSlot: { serviceId, resource, startAt } }
+                        : {}),
+                    },
+                  ]
                 : []),
             ),
       );
@@ -516,7 +579,11 @@ export function compileConversationGraph(
             reason: turn.reason,
           } as const;
           if (scratch) scratch.outcome = toolOutcome;
-          return { toolOutcome, toolCalls: state.toolCalls + 1 };
+          return {
+            toolOutcome,
+            toolCalls: state.toolCalls + 1,
+            catalogOnly: false,
+          };
         }
         if (turn.kind === 'reply') {
           const known = new Set(
@@ -528,6 +595,10 @@ export function compileConversationGraph(
             scratch.reply = {
               ...(turn.text ? { text: turn.text } : {}),
               ...(offer?.length ? { offer } : {}),
+              ...(turn.complete && offer?.length === turn.offer?.length
+                ? { complete: true }
+                : {}),
+              ...(turn.clarify && turn.text ? { clarify: turn.clarify } : {}),
             };
           const { changing } = turn;
           const prepared = state.booking.change?.pending;
@@ -540,11 +611,17 @@ export function compileConversationGraph(
                   candidates: [],
                 }
               : // A question stays open only until the next answer of ours.
-                changing || turn.choice || state.booking.choice
+                changing ||
+                  turn.choice ||
+                  state.booking.choice ||
+                  turn.preferredTime
                 ? {
                     booking: {
                       ...state.booking,
                       choice: turn.choice ?? null,
+                      ...(turn.preferredTime
+                        ? { preferredTime: turn.preferredTime }
+                        : {}),
                       ...(changing
                         ? {
                             change: {
@@ -602,11 +679,39 @@ export function compileConversationGraph(
       if (!refusal && requiresBookingEvidence(proposal.name)) {
         try {
           const proof = await verify(state, context, proposal);
+          decisions.log({
+            event: 'agent_evidence',
+            requestId: context.requestId,
+            tool: proposal.name,
+            proof,
+            messages: batch.context.sourceMessageIds.length,
+          });
           const late = await stop(state, runtime.context);
           if (late) return late;
           const again = proof === 'unclear' && askAgain(state, proposal);
           // Nothing runs on doubtful consent: show the same terms once more.
-          if (again) return { pendingTool: again };
+          if (again) {
+            const attempts = state.booking.evidenceReasks ?? 0;
+            if (attempts >= 1) {
+              if (context.scratch)
+                context.scratch.reply = {
+                  text: 'No pudimos completar el pedido. ¿Querés que te comunique con alguien del equipo?',
+                };
+              return {
+                route: 'reply',
+                pendingTool: null,
+                toolOutcome: null,
+                catalogOnly: false,
+                authored: true,
+                booking: discardBookingChoices(state.booking),
+                candidates: [],
+              };
+            }
+            return {
+              pendingTool: again,
+              booking: { ...state.booking, evidenceReasks: attempts + 1 },
+            };
+          }
           if (proof !== true)
             refusal = {
               code: 'conflict',
@@ -625,6 +730,7 @@ export function compileConversationGraph(
           route: 'reply',
           pendingTool: null,
           candidates: [],
+          catalogOnly: false,
           toolOutcome: { kind: 'refused', tool: proposal.name, ...refusal },
         };
       return {
@@ -739,6 +845,14 @@ export function compileConversationGraph(
           operationId,
           batch.batchId,
         );
+        decisions.log({
+          event: 'agent_tool_result',
+          requestId,
+          tool: proposal.name,
+          outcome: toolOutcome.kind,
+          reason: refusal?.reason,
+          stage: booking.stage,
+        });
         if (
           toolOutcome.kind === 'ok' &&
           isMutation(proposal.name) &&
@@ -762,6 +876,10 @@ export function compileConversationGraph(
               ? { kind: 'ok', tool: toolOutcome.tool }
               : toolOutcome,
           toolCalls,
+          catalogOnly:
+            state.catalogOnly &&
+            toolOutcome.kind === 'ok' &&
+            CATALOG_READS.has(toolOutcome.tool),
           ...(toolOutcome.kind === 'ok' && toolOutcome.tool === 'findFreeSlots'
             ? {
                 candidates: projectSlots(
@@ -906,11 +1024,25 @@ export function initialConversationState(
     toolOutcome: null,
     candidates: [],
     toolCalls: 0,
+    catalogOnly: true,
     handoffCause: 'invalid_response',
     authored: false,
     providerFailure: null,
     artifactId: '',
   };
+}
+
+/** Order-independent form of dialogue memory; absent and null are alike. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.entries(item)
+            .filter(([, entry]) => entry !== null && entry !== undefined)
+            .sort(([a], [b]) => a.localeCompare(b)),
+        )
+      : item,
+  );
 }
 
 function failed(
@@ -1135,6 +1267,22 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
           kind: 'reply_prepared',
           draftId: state.artifactId,
           sourceMessageIds: [...batch.context.sourceMessageIds],
+          // Conversation only: no tool ran beyond successful catalog reads
+          // (which change nothing) and the dialogue state (offers,
+          // open questions, selections) did not move, so a newer message may
+          // make this reply obsolete without leaving anything unseen behind.
+          ...(state.catalogOnly &&
+          state.toolOutcome?.kind !== 'refused' &&
+          state.booking.offer?.batchId !== batch.batchId &&
+          mode === 'new' &&
+          canonical(state.booking) ===
+            canonical(
+              interrupted
+                ? interrupted.booking
+                : (booking ?? emptyBookingMemory()),
+            )
+            ? { conversational: true as const }
+            : {}),
         };
       if (state.route === 'handoff' && state.artifactId)
         return { kind: 'handed_off', summaryId: state.artifactId };

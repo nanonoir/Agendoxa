@@ -35,7 +35,7 @@ Neither port is exported from `@agendoxa/shared` (not an HTTP API contract).
 ### Pure normalization, scoped identity, and authorship (`D2`)
 
 - `normalizeEvent()` is pure, synchronous, and deterministic: zero DB queries, zero network calls, zero durable deduplication, zero durable outbound correlation, and zero handoff decisions.
-- `ExternalSenderIdentity` is scoped to `(provider, providerInstanceKey, connectionId, externalSenderId)`. `verifiedPhoneE164` is optional (T-2) and included only when verified by the adapter. Display names are never part of identity or matching.
+- `ExternalSenderIdentity` is scoped to `(provider, providerInstanceKey, connectionId, externalSenderId)`. `verifiedPhoneE164` is optional (T-2) and included only when verified by the adapter. Display names are never part of identity or matching. The optional `displayName` (the sanitized WhatsApp push name, only on customer inbound messages) is untrusted data used to address the person and to show them in the CRM; the business phone's saved contact name is read separately through `MessagingContactDirectoryPort` (BR-CLI-01).
 - Message authorship preserves four distinct dimensions:
   - `direction`: `'INBOUND' | 'OUTBOUND'`
   - `author`: `'CUSTOMER' | 'AI' | 'HUMAN' | 'AMBIGUOUS' | 'UNRESOLVED'`

@@ -25,7 +25,7 @@ import type {
   ReplyDraft,
   SummaryCause,
 } from '../../modules/agent/runtime/conversation-graph.js';
-import { handoffOf, HANDOFFS, writeCustomerReply } from './customer-reply.js';
+import { composeCustomerReply, handoffOf, HANDOFFS } from './customer-reply.js';
 import { batchFingerprint } from '../../modules/agent/runtime/runtime-state.js';
 import type {
   DraftToolOutcome,
@@ -109,7 +109,10 @@ export class MessagingArtifactStore
     toolOutcome: DraftToolOutcome | null,
     draft?: ReplyDraft,
   ): Promise<{ id: string; offeredSlots: readonly SlotSelection[] } | null> {
-    const { text, offeredSlots } = writeCustomerReply(toolOutcome, draft);
+    const { text, offeredSlots } = await composeCustomerReply(
+      toolOutcome,
+      draft,
+    );
     const content = text.trim();
     const confirmationId =
       toolOutcome?.kind === 'ok' &&
@@ -234,7 +237,8 @@ export class ConversationOrchestrationService implements OnModuleInit {
     private readonly confirmations: Pick<
       ConversationConfirmationService,
       'bindDispatchInScope'
-    >,
+    > &
+      Partial<Pick<ConversationConfirmationService, 'hasUndispatchedInScope'>>,
     private readonly notices: Pick<OperationNoticeConnector, 'projectPending'>,
     private readonly deletionRequests?: CustomerDeletionRequestRecorder,
     private readonly now: () => Date = () => new Date(),
@@ -456,6 +460,22 @@ export class ConversationOrchestrationService implements OnModuleInit {
         (conversation.controlMode === 'HUMAN' ||
           `rev-${conversation.controlRevision}` !==
             claimed.authorizationRevision)
+      ) {
+        outcome = { kind: 'superseded' };
+      }
+      // The customer already wrote again: a conversational reply (at most
+      // catalog reads, no offer or consent presentation) is outdated and
+      // the next batch sees these messages in its history anyway.
+      if (
+        outcome.kind === 'reply_prepared' &&
+        outcome.conversational &&
+        conversation.inboundGeneration > current.inboundGeneration &&
+        this.confirmations.hasUndispatchedInScope &&
+        !(await this.confirmations.hasUndispatchedInScope(scope, {
+          tenantId: action.tenantId,
+          conversationId: conversation.id,
+          batchId: claimed.runtimeBatch.batchId,
+        }))
       ) {
         outcome = { kind: 'superseded' };
       }

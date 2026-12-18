@@ -197,6 +197,11 @@ export class ConversationAdmissionService {
     ) {
       return refused('control_superseded');
     }
+    // Under the conversation lock: a newer customer message makes this batch
+    // stale, so nothing new is admitted from it (recoveries returned above).
+    if (conversation.inboundGeneration !== batch.inboundGeneration) {
+      return refused('control_superseded');
+    }
     const batchMessageIds = new Set(batch.messageIds);
     if (
       !admission.sourceMessageIds.every((id) => batchMessageIds.has(id)) ||
@@ -227,6 +232,7 @@ export class ConversationAdmissionService {
       challengeId: confirmationId,
       command: admission.command,
       target: request.target!,
+      sourceMessageIds: admission.sourceMessageIds,
       ...(request.currentTermsFingerprint !== undefined
         ? { currentTermsFingerprint: request.currentTermsFingerprint }
         : {}),
@@ -241,7 +247,11 @@ export class ConversationAdmissionService {
     if (
       cited &&
       (cited.length === 0 ||
-        !cited.every((id) => id.toLowerCase() === verification.replyMessageId))
+        new Set(cited.map((id) => id.toLowerCase())).size !==
+          verification.replyMessageIds.length ||
+        !cited.every((id) =>
+          verification.replyMessageIds.includes(id.toLowerCase()),
+        ))
     ) {
       return refused('confirmation_invalid');
     }

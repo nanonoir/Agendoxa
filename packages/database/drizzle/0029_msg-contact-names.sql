@@ -1,0 +1,6 @@
+CREATE TYPE "public"."channel_display_name_source" AS ENUM('ADDRESS_BOOK', 'PUSH_NAME');--> statement-breakpoint
+ALTER TABLE "channel_external_identities" ADD COLUMN "display_name" text;--> statement-breakpoint
+ALTER TABLE "channel_external_identities" ADD COLUMN "display_name_source" "channel_display_name_source";--> statement-breakpoint
+ALTER TABLE "channel_external_identities" ADD COLUMN "display_name_updated_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "channel_external_identities" ADD COLUMN "saved_name_checked_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "channel_external_identities" ADD CONSTRAINT "channel_external_identities_display_name_valid" CHECK (("channel_external_identities"."display_name" IS NULL AND "channel_external_identities"."display_name_source" IS NULL) OR ("channel_external_identities"."display_name" IS NOT NULL AND "channel_external_identities"."display_name_source" IS NOT NULL AND length(trim("channel_external_identities"."display_name")) > 0 AND length("channel_external_identities"."display_name") <= 80));

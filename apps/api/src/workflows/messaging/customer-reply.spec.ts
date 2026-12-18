@@ -1,10 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type {
   ReplyDraft,
   SummaryCause,
 } from '../../modules/agent/runtime/conversation-graph.js';
+import type { ComposeRequest } from '../../modules/agent/runtime/model-port.js';
 import type { DraftToolOutcome } from '../../modules/agent/tools/contracts.js';
-import { handoffOf, HANDOFFS, writeCustomerReply } from './customer-reply.js';
+import {
+  composeCustomerReply,
+  handoffOf,
+  HANDOFFS,
+  writeCustomerReply,
+} from './customer-reply.js';
 
 const ID = '88888888-8888-4888-8888-888888888881';
 const SERVICE = '99999999-9999-4999-8999-999999999991';
@@ -45,44 +51,45 @@ const draft = (extra: Partial<ReplyDraft> = {}): ReplyDraft =>
   }) as ReplyDraft;
 
 describe('customer reply wording', () => {
-  it('numbers at most five options and reports exactly those', () => {
-    const reply = writeCustomerReply(slots(12, 13, 14, 15, 16, 17), draft());
+  it('lists at most five options in time order as a contingency', () => {
+    const reply = writeCustomerReply(slots(16, 12, 13, 14, 15, 17), draft());
     expect(reply.offeredSlots).toHaveLength(5);
     expect(reply.offeredSlots.map(({ startAt }) => startAt)).toEqual(
       [12, 13, 14, 15, 16].map(at),
     );
-    // Tenant local time, names instead of identifiers.
-    expect(reply.text).toContain('09:00 con Martín');
-    expect(reply.text).toContain('5. ');
-    expect(reply.text).not.toContain('6. ');
+    // Tenant local time, names instead of identifiers, no numbered template.
+    expect(reply.text).toContain(
+      'con Martín a las 09:00, 10:00, 11:00, 12:00 o 13:00',
+    );
+    expect(reply.text).not.toMatch(/^\d\. /m);
     expect(reply.text).not.toContain(ID);
   });
 
-  it('keeps the model wording as an introduction of the chosen slots only', () => {
+  it('sends the model offer as written when it names the chosen slots', () => {
+    const text =
+      'Mañana tenemos a las 10 o a las 9 con Martín. ¿Cuál te sirve?';
     const reply = writeCustomerReply(
       slots(12, 13, 14),
-      draft({ text: 'A la mañana tengo esto', offer: [item(13).selection] }),
+      draft({
+        text,
+        complete: true,
+        offer: [item(13).selection, item(12).selection],
+      }),
     );
-    expect(reply.offeredSlots.map(({ startAt }) => startAt)).toEqual([at(13)]);
-    expect(reply.text).toMatch(/^A la mañana tengo esto\./);
-    expect(reply.text).toContain('¿Te lo guardo?');
+    expect(reply).toEqual({
+      text,
+      offeredSlots: [item(13).selection, item(12).selection],
+    });
   });
 
-  it.each([
-    ['Tengo estos horarios:', 'Tengo estos horarios:'],
-    ['Tengo estos horarios.', 'Tengo estos horarios.'],
-    ['¿Te sirve alguno?', '¿Te sirve alguno?'],
-    ['¡Encontré horarios!', '¡Encontré horarios!'],
-    ['Tengo estos horarios', 'Tengo estos horarios.'],
-  ])('punctuates the slot list introduction "%s"', (text, expected) => {
+  it('falls back to the backend list when the offer is not complete wording', () => {
     const reply = writeCustomerReply(
       slots(12, 13),
-      draft({ text, offer: [item(12).selection, item(13).selection] }),
+      draft({ offer: [item(12).selection, item(13).selection] }),
     );
     expect(reply.offeredSlots).toHaveLength(2);
-    expect(reply.text.split('\n')[0]).toBe(expected);
+    expect(reply.text).toContain('¿Cuál te sirve?');
   });
-
   it('offers nothing when the model only answered with words', () => {
     expect(
       writeCustomerReply(slots(12), draft({ text: 'Abrimos a las 9.' })),
@@ -101,7 +108,7 @@ describe('customer reply wording', () => {
       },
     } as unknown as DraftToolOutcome);
     expect(text).toContain(notice);
-    expect(text).toMatch(/Respondeme sí o no\.$/);
+    expect(text).toMatch(/¿Lo confirmamos\?$/);
     expect(text).not.toContain(ID);
   });
 
@@ -134,7 +141,7 @@ describe('customer reply wording', () => {
     );
     expect(text).toContain('$3.000');
     expect(text).toContain('Todavía no está confirmado');
-    expect(text).not.toContain('¿Lo confirmás?');
+    expect(text).not.toMatch(/¿.*confirm/);
   });
 
   it.each(['customer_restricted', 'constructor', undefined])(
@@ -159,6 +166,44 @@ describe('customer reply wording', () => {
         reason: 'slot_unavailable',
       } as DraftToolOutcome).text,
     ).toContain('Tu turno original se mantiene');
+  });
+});
+
+describe('backend questions worded by the model', () => {
+  const clarify = {
+    facts: ['Pueden atenderlo: Martín o Laura.'],
+    task: 'Preguntale con quién prefiere.',
+    names: ['Martín', 'Laura'],
+    options: ['Martín', 'Laura'],
+  };
+  const ask = (worded: string) =>
+    composeCustomerReply(
+      null,
+      draft({
+        text: '¿Con quién preferís: Martín o Laura?',
+        clarify,
+        wording: () => Promise.resolve(worded),
+      }),
+    );
+
+  it('sends a natural question that keeps every option', async () => {
+    await expect(
+      ask('Dale. ¿Lo preferís con Martín o con Laura?'),
+    ).resolves.toEqual({
+      text: 'Dale. ¿Lo preferís con Martín o con Laura?',
+      offeredSlots: [],
+    });
+  });
+
+  it.each([
+    ['drops an option', '¿Lo querés con Martín?'],
+    ['invents a time', '¿Con Martín o Laura a las 10?'],
+    ['asks nothing', 'Tenemos a Martín y a Laura.'],
+  ])('keeps the backend question when the wording %s', async (_case, text) => {
+    await expect(ask(text)).resolves.toEqual({
+      text: '¿Con quién preferís: Martín o Laura?',
+      offeredSlots: [],
+    });
   });
 });
 
@@ -190,12 +235,62 @@ describe('asking a confirmation again', () => {
 
   it.each([
     ['unreadable', /^Por ahora no puedo escuchar audios.+pendiente|respuesta:/],
-    ['confirm_again', /^Te lo pregunto de nuevo/],
+    ['confirm_again', /^Esto sigue pendiente/],
   ] as const)('says why before the question (%s)', (notice, intro) => {
     const { text } = writeCustomerReply(prepared, draft({ notice }));
     expect(text).toMatch(intro);
     expect(text).toContain('Voy a cancelar tu turno.');
-    expect(text.endsWith('¿Lo confirmás? Respondeme sí o no.')).toBe(true);
+    expect(text.endsWith('¿Lo confirmamos?')).toBe(true);
+  });
+
+  it('lets the model say why it shows the same terms again', async () => {
+    const wording = vi.fn((_request: ComposeRequest) =>
+      Promise.resolve(
+        'No puedo escuchar audios, ¿me lo escribís? Sigue pendiente: voy a cancelar tu turno. ¿Lo confirmamos?',
+      ),
+    );
+    const reply = await composeCustomerReply(
+      prepared,
+      draft({ notice: 'unreadable', wording }),
+    );
+    expect(wording.mock.calls[0]![0].facts[0]).toMatch(/audio/);
+    expect(reply.text).toMatch(/^No puedo escuchar audios/);
+  });
+
+  it('gives the wording the service description, or says there is none', async () => {
+    const confirmed = {
+      kind: 'ok',
+      tool: 'confirmHoldWithoutDeposit',
+      value: { status: 'CONFIRMED' },
+    } as DraftToolOutcome;
+    const wording = vi.fn((_request: ComposeRequest) =>
+      Promise.resolve('Listo, confirmado.'),
+    );
+    const confirmedSlot = item(13).selection;
+    const described = draft({ wording, confirmedSlot });
+    const directory = described.context!.directory!;
+    await composeCustomerReply(confirmed, {
+      ...described,
+      context: {
+        ...described.context!,
+        directory: {
+          ...directory,
+          services: [
+            { id: SERVICE, name: 'Corte', description: 'Lavado incluido' },
+          ],
+        },
+      },
+    } as ReplyDraft);
+    await composeCustomerReply(confirmed, described);
+    const [withDescription, without] = wording.mock.calls.map(
+      ([request]) => request.facts,
+    );
+    expect(withDescription).toContainEqual(
+      expect.stringMatching(/escrita por el negocio.+: Lavado incluido\.$/),
+    );
+    expect(without).toContainEqual(
+      expect.stringContaining('no cargó una descripción'),
+    );
   });
 
   it('does not announce a question that could not be asked', () => {

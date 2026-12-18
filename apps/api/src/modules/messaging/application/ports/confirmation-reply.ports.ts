@@ -184,6 +184,8 @@ export interface ConfirmationEvidencePort {
       readonly challengeMessageId: string;
       readonly challengeSentAt: Date;
       readonly replyMessageId: string;
+      /** Every message of the replying batch; none of them intervenes. */
+      readonly replyMessageIds?: readonly string[];
       readonly replySentAt: Date;
       readonly replyReceivedAt: Date;
     },

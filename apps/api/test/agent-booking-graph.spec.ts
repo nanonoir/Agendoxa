@@ -225,6 +225,9 @@ it('feeds reads back and books only across separate customer batches', async () 
     unresolved: null,
   });
   const done = await turn(confirm, 'confirmation');
+  for (const { outcome } of [offered, held, done]) {
+    expect(outcome).not.toHaveProperty('conversational');
+  }
   expect(done.outcome).toMatchObject({ kind: 'reply_prepared' });
   expect(done.values.booking).toMatchObject({
     stage: 'confirmed',

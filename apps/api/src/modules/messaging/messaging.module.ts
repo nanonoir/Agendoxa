@@ -53,6 +53,7 @@ import {
 } from './adapters/out/waha/waha-config.js';
 import { WahaHttpClient } from './adapters/out/waha/waha-http.client.js';
 import { WahaMessagingTransportAdapter } from './adapters/out/waha/waha-messaging-transport.adapter.js';
+import { WahaContactDirectoryAdapter } from './adapters/out/waha/waha-contact-directory.adapter.js';
 import { WahaPresenceAdapter } from './adapters/out/waha/waha-presence.adapter.js';
 import { WahaSessionLifecycleAdapter } from './adapters/out/waha/waha-session-lifecycle.adapter.js';
 import {
@@ -83,14 +84,17 @@ import {
   type MessagingIntakeRepository,
 } from './application/ports/messaging-intake.repository.js';
 import {
+  MESSAGING_CONTACT_DIRECTORY_PORT,
   MESSAGING_PRESENCE_PORT,
   MESSAGING_SESSION_LIFECYCLE_PORT,
   MESSAGING_TRANSPORT_PORT,
+  type MessagingContactDirectoryPort,
   type MessagingPresencePort,
   type MessagingSessionLifecyclePort,
   type MessagingTransportPort,
 } from './application/ports/index.js';
 import { ChannelConnectionsService } from './application/use-cases/channel-connections.service.js';
+import { ContactNameService } from './application/use-cases/contact-name.service.js';
 import { ConversationsService } from './application/use-cases/conversations.service.js';
 import { HandoffControlsService } from './application/use-cases/handoff-controls.service.js';
 import { ConversationAdmissionService } from './application/use-cases/conversation-admission.service.js';
@@ -109,6 +113,7 @@ interface WahaRuntimeBundle {
   readonly transport: MessagingTransportPort;
   readonly sessionLifecycle: MessagingSessionLifecyclePort;
   readonly presence: MessagingPresencePort;
+  readonly contacts: MessagingContactDirectoryPort;
 }
 
 const WAHA_RUNTIME_BUNDLE = Symbol('WAHA_RUNTIME_BUNDLE');
@@ -159,6 +164,7 @@ function buildOptionalWahaBundle(
       secretResolver,
     }),
     presence: new WahaPresenceAdapter({ config, httpClient }),
+    contacts: new WahaContactDirectoryAdapter({ config, httpClient }),
   };
 }
 
@@ -267,6 +273,36 @@ function buildOptionalWahaBundle(
       inject: [WAHA_RUNTIME_BUNDLE],
       useFactory: (bundle: WahaRuntimeBundle | null) =>
         bundle?.presence ?? null,
+    },
+    {
+      provide: MESSAGING_CONTACT_DIRECTORY_PORT,
+      inject: [WAHA_RUNTIME_BUNDLE],
+      useFactory: (bundle: WahaRuntimeBundle | null) =>
+        bundle?.contacts ?? null,
+    },
+    {
+      provide: ContactNameService,
+      inject: [
+        PG_BOSS_WORKER,
+        TRANSACTION_RUNNER,
+        CHANNEL_CONNECTION_REPOSITORY,
+        SCHEDULER_PORT,
+        MESSAGING_CONTACT_DIRECTORY_PORT,
+      ],
+      useFactory: (
+        worker: PgBossWorkerService | null,
+        transactions: TransactionRunner,
+        connections: ChannelConnectionRepository,
+        scheduler: SchedulerPort,
+        contacts: MessagingContactDirectoryPort | null,
+      ) =>
+        new ContactNameService(
+          worker,
+          transactions,
+          connections,
+          scheduler,
+          contacts,
+        ),
     },
     {
       provide: PERMISSION_CHECKER,
@@ -461,6 +497,7 @@ function buildOptionalWahaBundle(
     WebhookIntakeService,
     OutboundDispatchService,
     MessagingWorkerService,
+    ContactNameService,
     CHANNEL_CONNECTION_REPOSITORY,
     CONVERSATIONS_QUERY_REPOSITORY,
     MESSAGING_INTAKE_REPOSITORY,

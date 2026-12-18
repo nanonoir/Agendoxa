@@ -1,4 +1,8 @@
-import { toAgentBusinessContext } from '../../modules/agent/runtime/business-clock.js';
+import {
+  describeOpening,
+  regularOpenings,
+  toAgentBusinessContext,
+} from '../../modules/agent/runtime/business-clock.js';
 import type { HistoryLoader } from '../../modules/agent/runtime/conversation-graph.js';
 import {
   budgetHistory,
@@ -8,6 +12,7 @@ import {
 } from '../../modules/agent/runtime/history-budget.js';
 import type { CustomerBookingProfileReader } from '../../modules/bookings/contracts/customer-booking-profile.js';
 import type { ActiveServicesReader } from '../../modules/catalog/contracts/active-services-reader.js';
+import type { PublicRegularHoursSource } from '../../modules/catalog/contracts/public-regular-hours.js';
 import type { BookingCatalogNamesReader } from '../../modules/catalog/contracts/booking-catalog-names-reader.js';
 import type { CustomerProfileReader } from '../../modules/customers/contracts/customer-profile-reader.js';
 import type {
@@ -18,7 +23,13 @@ import type { TenantDirectory } from '../../modules/tenants/contracts/tenant-dir
 import type { TenantTimezoneReader } from '../../modules/tenants/contracts/tenant-timezone-reader.js';
 import type { TransactionRunner } from '../../platform/transactions/transaction-runner.js';
 
+/** Enough to tell the requester's near appointments apart. */
+const MAX_UPCOMING_SHOWN = 3;
+/** Keeps a long staff description from crowding the model's context. */
+const MAX_DESCRIPTION_CHARS = 300;
+
 export interface AgentContextFacades {
+  readonly regularHours?: PublicRegularHoursSource;
   readonly transactions: TransactionRunner;
   readonly history: AgentHistoryReader;
   readonly directory: TenantDirectory;
@@ -57,6 +68,15 @@ export function createAgentHistoryLoader(
           ? {
               messages,
               timezone: await facades.timezones.read(scope, tenantId),
+              // Courtesy data: a failed read must not cost the customer the answer.
+              whatsappName: await facades.history
+                .readSenderDisplayNameInScope(scope, {
+                  tenantId,
+                  connectionId,
+                  conversationId,
+                  requesterId,
+                })
+                .catch(() => null),
             }
           : null;
       },
@@ -91,7 +111,7 @@ export function createAgentHistoryLoader(
         : authority.scope.kind === 'RESTRICTED'
           ? authority.scope.resourceIds
           : undefined;
-    const [names, directory, customer] = await Promise.all([
+    const [names, directory, customer, hours] = await Promise.all([
       facades.directory.findNames([tenantId]),
       readDirectory(facades, tenantId, resourceIds),
       // Courtesy data: a failed read must not cost the customer the answer.
@@ -104,19 +124,33 @@ export function createAgentHistoryLoader(
         },
         signal,
       ).catch(() => null),
+      facades.regularHours?.findRegularHours(tenantId).catch(() => []),
     ]);
     signal.throwIfAborted();
     const business = names.find((entry) => entry.tenantId === tenantId);
     return business
       ? {
           ...result,
-          business: toAgentBusinessContext(
-            business.name,
-            loaded.timezone,
-            now(),
-          ),
+          business: {
+            ...toAgentBusinessContext(business.name, loaded.timezone, now()),
+            ...(hours?.length
+              ? (() => {
+                  const openings = regularOpenings(hours);
+                  return {
+                    openings,
+                    regularHours: openings.map(describeOpening),
+                  };
+                })()
+              : {}),
+          },
           directory,
-          ...(customer ? { customer } : {}),
+          ...(customer
+            ? {
+                customer: loaded.whatsappName
+                  ? { ...customer, whatsappName: loaded.whatsappName }
+                  : customer,
+              }
+            : {}),
         }
       : { kind: 'unusable', reason: 'missing_evidence' };
   };
@@ -140,7 +174,17 @@ async function readDirectory(
     resourceIds: allowed,
   });
   return {
-    services: offered.map(({ id, name }) => ({ id, name })),
+    // Read live on every run: only what is active and in scope right now.
+    services: offered.map(
+      ({ id, name, durationMinutes, price, description }) => ({
+        id,
+        name,
+        durationMinutes,
+        price,
+        description:
+          description?.trim().slice(0, MAX_DESCRIPTION_CHARS) || null,
+      }),
+    ),
     professionals: allowed.flatMap((id) => {
       const name = resources.get(id)?.name;
       return name ? [{ id, name }] : [];
@@ -170,6 +214,15 @@ async function readCustomer(
         usualService: bookings.mostFrequentService?.name ?? null,
         usualProfessional: bookings.mostFrequentResource?.name ?? null,
         upcomingCount: bookings.upcomingBookings.length,
+        upcoming: [...bookings.upcomingBookings]
+          .sort((a, b) => a.startAt.localeCompare(b.startAt))
+          .slice(0, MAX_UPCOMING_SHOWN)
+          .map(({ serviceName, resourceName, startAt, status }) => ({
+            serviceName,
+            resourceName,
+            startAt,
+            status,
+          })),
       }
     : null;
 }

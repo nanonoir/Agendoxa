@@ -5,6 +5,7 @@ import {
   phoneE164Schema,
   uuidSchema,
 } from "./common.js";
+import { whatsappContactNameSchema } from "./messaging.js";
 
 const fullNameSchema = boundedText(1, 120);
 const reasonSchema = boundedText(1, 500);
@@ -45,6 +46,8 @@ const contactPreferenceSchema = z.enum(["UNSET", "ACCEPTED", "REFUSED"]);
 
 export const customerDetailSchema = z.strictObject({
   ...customerFields,
+  /** Display only; never the customer's full name or identity (BR-CLI-01). */
+  whatsappName: whatsappContactNameSchema.nullable(),
   reminderPreference: contactPreferenceSchema,
   waitlistPreference: contactPreferenceSchema,
   deletionStatus: z.enum(["NONE", "REQUESTED", "EXECUTED"]),

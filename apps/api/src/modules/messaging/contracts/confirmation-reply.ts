@@ -2,11 +2,12 @@
  * Messaging-owned attribution of a customer reply to a confirmation challenge
  * that was already shown (AGT-02 Q3, INT-Q-03).
  *
- * `attributed` means one persisted customer message of the batch answers the
- * dispatched challenge in time, by quoting it or by being the very next message
- * of the conversation. It does not say what the message means: `verified` adds
- * the deterministic consent reading, never a model's. Neither is an admission
- * nor consumes the challenge, so no mutation may rely on them alone.
+ * `attributed` means the complete ordered batch of persisted customer text
+ * messages answers the dispatched challenge in time, by quoting it or by
+ * following it with nothing else said. It does not say what the batch means:
+ * the agent proposes the confirmation and Messaging only proves delivery,
+ * quotes, order, expiry, tenant and terms. Neither `attributed` nor `verified`
+ * is an admission nor consumes the challenge.
  */
 export type ConfirmationCommand =
   'confirmHoldWithoutDeposit' | 'cancelOwnBooking' | 'rescheduleOwnBooking';
@@ -56,7 +57,6 @@ export type ConfirmationReplyRefusal =
   | 'challenge_expired'
   | 'challenge_not_shown'
   | 'reply_not_quoted'
-  | 'ambiguous_reply'
   | 'reply_not_attributable'
   | 'reply_before_challenge';
 
@@ -64,23 +64,23 @@ export type ConfirmationReplyAttribution =
   | {
       readonly kind: 'attributed';
       readonly challengeId: string;
-      /** The only message whose interpretation may count for this challenge. */
+      /** The last message of the batch, the one that consumption records. */
       readonly replyMessageId: string;
+      /** The complete batch in arrival order: all of it is the customer's reply. */
+      readonly replyMessageIds: readonly string[];
       readonly action: ConfirmationAction;
       readonly termsFingerprint: string;
     }
   | { readonly kind: 'refused'; readonly reason: ConfirmationReplyRefusal };
 
 export type ConfirmationVerificationRefusal =
-  | ConfirmationReplyRefusal
-  /** The attributed reply is not an explicit, unconditional acceptance. */
-  | 'reply_not_affirmative'
-  | 'late_acceptance_required';
+  ConfirmationReplyRefusal | 'late_acceptance_required';
 
 export type ConfirmationVerification =
   | {
       readonly kind: 'verified';
       readonly replyMessageId: string;
+      readonly replyMessageIds: readonly string[];
       readonly termsFingerprint: string;
       readonly lateAccepted: boolean;
       /** What the customer was asked about, as stored. */
@@ -96,6 +96,8 @@ export type ConfirmationVerificationRequest = ConfirmationReplyRequest & {
   readonly lateAcceptanceId?: string;
   /** What is about to run; it must be what the customer was asked about. */
   readonly target?: ConfirmationAction;
+  /** When given, it must be exactly the messages of the batch. */
+  readonly sourceMessageIds?: readonly string[];
 };
 
 export interface IssueConfirmationInput {

@@ -11,9 +11,7 @@ import type { TransactionRunner } from '../../platform/transactions/transaction-
 
 /** The customer answered, but not with an acceptance that can be attributed. */
 const UNCLEAR: ReadonlySet<ConfirmationVerificationRefusal> = new Set([
-  'reply_not_affirmative',
   'reply_not_quoted',
-  'ambiguous_reply',
   'reply_not_attributable',
   'reply_before_challenge',
 ]);

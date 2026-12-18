@@ -7,6 +7,7 @@ import {
   channelConnectionResources,
   channelConnections,
   channelExternalIdentities,
+  customers,
   resources,
   type DatabaseConnection,
   type DatabaseTransaction,
@@ -25,6 +26,8 @@ import type {
   ChannelConnectionRecord,
   ChannelConnectionRepository,
   CreateChannelConnectionData,
+  ExternalIdentityNameLookupTarget,
+  ExternalIdentityNameRefreshCandidate,
   ExternalIdentityRecord,
   TrustedConnectionLookupResult,
   UpdateChannelConnectionControlsData,
@@ -82,6 +85,10 @@ function mapExternalIdentity(
     externalSenderId: row.externalSenderId,
     verifiedPhoneE164: row.verifiedPhoneE164,
     customerId: row.customerId,
+    displayName: row.displayName,
+    displayNameSource: row.displayNameSource,
+    displayNameUpdatedAt: row.displayNameUpdatedAt,
+    savedNameCheckedAt: row.savedNameCheckedAt,
   };
 }
 
@@ -759,6 +766,7 @@ export class DrizzleChannelConnectionRepository
       readonly externalSenderId: string;
       readonly verifiedPhoneE164?: string;
       readonly customerId?: string;
+      readonly pushName?: string;
       readonly now: Date;
     },
   ): Promise<ExternalIdentityRecord> {
@@ -774,15 +782,28 @@ export class DrizzleChannelConnectionRepository
       const nextPhone =
         input.verifiedPhoneE164 ?? existing.verifiedPhoneE164 ?? null;
       const nextCustomerId = input.customerId ?? existing.customerId ?? null;
+      // The push name never replaces the business phone's saved name.
+      const pushNameChanges =
+        input.pushName !== undefined &&
+        existing.displayNameSource !== 'ADDRESS_BOOK' &&
+        existing.displayName !== input.pushName;
       if (
         nextPhone !== existing.verifiedPhoneE164 ||
-        nextCustomerId !== existing.customerId
+        nextCustomerId !== existing.customerId ||
+        pushNameChanges
       ) {
         const updated = await tx
           .update(channelExternalIdentities)
           .set({
             verifiedPhoneE164: nextPhone,
             customerId: nextCustomerId,
+            ...(pushNameChanges
+              ? {
+                  displayName: input.pushName!,
+                  displayNameSource: 'PUSH_NAME' as const,
+                  displayNameUpdatedAt: input.now,
+                }
+              : {}),
             updatedAt: input.now,
           })
           .where(eq(channelExternalIdentities.id, existing.id))
@@ -801,6 +822,13 @@ export class DrizzleChannelConnectionRepository
         externalSenderId: input.externalSenderId,
         verifiedPhoneE164: input.verifiedPhoneE164 ?? null,
         customerId: input.customerId ?? null,
+        ...(input.pushName !== undefined
+          ? {
+              displayName: input.pushName,
+              displayNameSource: 'PUSH_NAME' as const,
+              displayNameUpdatedAt: input.now,
+            }
+          : {}),
         createdAt: input.now,
         updatedAt: input.now,
       })
@@ -812,12 +840,142 @@ export class DrizzleChannelConnectionRepository
         set: {
           verifiedPhoneE164: sql`COALESCE(${channelExternalIdentities.verifiedPhoneE164}, EXCLUDED.verified_phone_e164)`,
           customerId: sql`COALESCE(${channelExternalIdentities.customerId}, EXCLUDED.customer_id)`,
+          // A concurrent insert keeps a saved name; otherwise the push name wins.
+          displayName: sql`CASE WHEN ${channelExternalIdentities.displayNameSource} = 'ADDRESS_BOOK' OR EXCLUDED.display_name IS NULL THEN ${channelExternalIdentities.displayName} ELSE EXCLUDED.display_name END`,
+          displayNameSource: sql`CASE WHEN ${channelExternalIdentities.displayNameSource} = 'ADDRESS_BOOK' OR EXCLUDED.display_name IS NULL THEN ${channelExternalIdentities.displayNameSource} ELSE EXCLUDED.display_name_source END`,
+          displayNameUpdatedAt: sql`CASE WHEN ${channelExternalIdentities.displayNameSource} = 'ADDRESS_BOOK' OR EXCLUDED.display_name IS NULL THEN ${channelExternalIdentities.displayNameUpdatedAt} ELSE EXCLUDED.display_name_updated_at END`,
           updatedAt: input.now,
         },
       })
       .returning();
 
     return mapExternalIdentity(inserted[0]!);
+  }
+
+  async findExternalIdentityForNameLookup(
+    scope: TransactionScope,
+    tenantId: string,
+    identityId: string,
+  ): Promise<ExternalIdentityNameLookupTarget | null> {
+    const [row] = await tenantTransactionOf(scope, tenantId)
+      .select({
+        identityId: channelExternalIdentities.id,
+        tenantId: channelExternalIdentities.tenantId,
+        connectionId: channelExternalIdentities.connectionId,
+        providerInstanceKey: channelConnections.providerInstanceKey,
+        externalSenderId: channelExternalIdentities.externalSenderId,
+        lifecycle: channelConnections.lifecycle,
+        deletionStatus: customers.deletionStatus,
+      })
+      .from(channelExternalIdentities)
+      .innerJoin(
+        channelConnections,
+        and(
+          eq(channelConnections.tenantId, channelExternalIdentities.tenantId),
+          eq(channelConnections.id, channelExternalIdentities.connectionId),
+        ),
+      )
+      .leftJoin(
+        customers,
+        and(
+          eq(customers.tenantId, channelExternalIdentities.tenantId),
+          eq(customers.id, channelExternalIdentities.customerId),
+        ),
+      )
+      .where(
+        and(
+          eq(channelExternalIdentities.tenantId, tenantId),
+          eq(channelExternalIdentities.id, identityId),
+        ),
+      );
+    if (!row) {
+      return null;
+    }
+    return {
+      identityId: row.identityId,
+      tenantId: row.tenantId,
+      connectionId: row.connectionId,
+      providerInstanceKey: row.providerInstanceKey,
+      externalSenderId: row.externalSenderId,
+      eligible:
+        row.lifecycle !== 'RETIRED' && row.deletionStatus !== 'EXECUTED',
+    };
+  }
+
+  async recordSavedNameLookup(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly identityId: string;
+      readonly name?: string;
+      readonly now: Date;
+    },
+  ): Promise<boolean> {
+    const updated = await tenantTransactionOf(scope, input.tenantId)
+      .update(channelExternalIdentities)
+      .set({
+        // The lookup clock always moves; the name fields only when one was found.
+        savedNameCheckedAt: input.now,
+        ...(input.name !== undefined
+          ? {
+              // Bump the name clock only when the name or its source changes.
+              displayNameUpdatedAt: sql`CASE WHEN ${channelExternalIdentities.displayName} IS DISTINCT FROM ${input.name} OR ${channelExternalIdentities.displayNameSource} IS DISTINCT FROM 'ADDRESS_BOOK' THEN ${input.now}::timestamptz ELSE ${channelExternalIdentities.displayNameUpdatedAt} END`,
+              displayName: input.name,
+              displayNameSource: 'ADDRESS_BOOK' as const,
+            }
+          : {}),
+      })
+      .where(
+        and(
+          eq(channelExternalIdentities.tenantId, input.tenantId),
+          eq(channelExternalIdentities.id, input.identityId),
+          sql`NOT EXISTS (
+            SELECT 1 FROM customers c
+            WHERE c.tenant_id = ${channelExternalIdentities.tenantId}
+              AND c.id = ${channelExternalIdentities.customerId}
+              AND c.deletion_status = 'EXECUTED'
+          )`,
+        ),
+      )
+      .returning({ id: channelExternalIdentities.id });
+    return updated.length > 0;
+  }
+
+  async listIdentitiesDueForNameRefresh(
+    staleBefore: Date,
+    limit: number,
+  ): Promise<ExternalIdentityNameRefreshCandidate[]> {
+    const result = await this.db.execute<{
+      identityId: string;
+      tenantId: string;
+    }>(sql`
+      SELECT i.id AS "identityId", i.tenant_id AS "tenantId"
+      FROM channel_external_identities i
+      JOIN channel_connections cc
+        ON cc.tenant_id = i.tenant_id AND cc.id = i.connection_id
+      WHERE cc.lifecycle = 'ACTIVE' AND cc.connection_status = 'CONNECTED'
+        AND (i.saved_name_checked_at IS NULL
+          OR i.saved_name_checked_at < ${staleBefore})
+        AND EXISTS (
+          SELECT 1
+          FROM conversations cv
+          JOIN messages m
+            ON m.tenant_id = cv.tenant_id AND m.conversation_id = cv.id
+          WHERE cv.tenant_id = i.tenant_id AND cv.external_identity_id = i.id
+            AND m.direction = 'INBOUND' AND m.author_kind = 'CUSTOMER'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM customers c
+          WHERE c.tenant_id = i.tenant_id AND c.id = i.customer_id
+            AND c.deletion_status = 'EXECUTED'
+        )
+      ORDER BY i.saved_name_checked_at ASC NULLS FIRST, i.id ASC
+      LIMIT ${limit}
+    `);
+    return result.rows.map((row) => ({
+      identityId: row.identityId,
+      tenantId: row.tenantId,
+    }));
   }
 
   private async loadResourceIds(
