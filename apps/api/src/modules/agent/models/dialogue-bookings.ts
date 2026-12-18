@@ -7,6 +7,7 @@ import type {
   ListedBooking,
 } from '../runtime/booking-change-dialogue.js';
 import { toLocalMoment } from '../runtime/local-time.js';
+import type { Clarification } from '../runtime/model-port.js';
 
 export function describeBooking(
   { serviceName, resourceName, startAt }: ListedBooking,
@@ -14,6 +15,30 @@ export function describeBooking(
 ): string {
   const { day, time } = toLocalMoment(startAt, timezone);
   return `${serviceName} con ${resourceName}, ${day} a las ${time}`;
+}
+
+/** What the model words for `askWhich`; the numbered list is the contingency. */
+export function whichQuestion(
+  kind: ChangeSelection['kind'],
+  listed: readonly ListedBooking[],
+  timezone: string,
+): Clarification {
+  const moments = listed.map(({ startAt }) => toLocalMoment(startAt, timezone));
+  return {
+    facts: [
+      'No está claro a cuál de sus turnos se refiere. Sus turnos:',
+      ...listed.map((item) => `- ${describeBooking(item, timezone)}`),
+    ],
+    task:
+      kind === 'CANCEL'
+        ? 'Mostrale sus turnos y preguntale cuál quiere cancelar.'
+        : kind === 'RESCHEDULE'
+          ? 'Mostrale sus turnos y preguntale cuál quiere cambiar y para cuándo.'
+          : 'Mostrale sus turnos y preguntale a cuál se refiere.',
+    times: moments.map(({ time }) => time),
+    dates: moments.map(({ date }) => date),
+    names: listed.map(({ resourceName }) => resourceName),
+  };
 }
 
 export function askWhich(

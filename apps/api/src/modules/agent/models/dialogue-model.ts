@@ -12,6 +12,7 @@ import type { z } from 'zod';
 import type { ResolvedProfile } from '../runtime/model-profile.js';
 import {
   ModelTransientFailure,
+  type Clarification,
   type ModelInput,
   type ModelPort,
   type ModelTurn,
@@ -27,7 +28,8 @@ import {
   type PendingChoice,
   type ReaskNotice,
 } from '../runtime/runtime-state.js';
-import { toLocalMoment } from '../runtime/local-time.js';
+import { openingsOn } from '../runtime/business-clock.js';
+import { addDays, dayLabel, toLocalMoment } from '../runtime/local-time.js';
 import type {
   CustomerAction,
   CustomerBooking,
@@ -35,11 +37,13 @@ import type {
   SlotSelection,
   ToolProposal,
 } from '../tools/contracts.js';
-import { askWhich } from './dialogue-bookings.js';
+import { askWhich, whichQuestion } from './dialogue-bookings.js';
 import {
   askProfessional,
   askService,
+  professionalQuestion,
   serviceCandidates,
+  serviceQuestion,
 } from './dialogue-choices.js';
 import { DIALOGUE_SYSTEM_PROMPT } from './dialogue-prompt.js';
 import {
@@ -57,6 +61,11 @@ import {
 } from './dialogue-tools.js';
 import { renderContext, renderResult } from './dialogue-view.js';
 import { plainText, rejectReply } from './reply-guard.js';
+import {
+  checkWording,
+  mentionedTimes,
+  type WordingFacts,
+} from './verified-wording.js';
 
 export interface ChatCompletion {
   readonly text: string;
@@ -76,8 +85,13 @@ interface Step {
   readonly name: string;
   readonly args: Record<string, unknown>;
   readonly preference: SlotPreference;
+  /** Local dates a search covered. */
+  readonly range?: { readonly from: string; readonly to: string };
   result?: string;
 }
+
+/** Searched days whose regular hours can explain a miss. */
+const MAX_EXPLAINED_DAYS = 3;
 
 type Args<K extends DialogueToolName> = z.infer<
   (typeof DIALOGUE_TOOL_SCHEMAS)[K]
@@ -93,11 +107,17 @@ const unresolved = (
 ): ModelTurn => ({ kind: 'unresolved', tool, reason });
 const LIST_BOOKINGS = propose({ name: 'listOwnBookings', arguments: {} });
 const ANYONE = /^(cualquiera|indistinto|el que sea|no importa|quien sea)$/i;
-const CLOCK_TIMES = /\d{1,2}[:.]\d{2}/g;
 const MAX_OFFER = 5;
 const WHICH_ONE = 'No sé a cuál te referís. Tenés estos turnos:';
 const KEEPS_SERVICE =
   'Por este chat puedo cambiar el día y la hora de tu turno, pero no el servicio. Si querés otro servicio, puedo cancelar ese turno y reservar uno nuevo, o pedirlo a una persona del equipo.';
+const KEEPS_SERVICE_FACTS: Clarification = {
+  facts: [
+    'Por este chat se puede cambiar el día y la hora de un turno, pero no el servicio.',
+    'Si quiere otro servicio: cancelar ese turno y reservar uno nuevo, o pedírselo a una persona del equipo.',
+  ],
+  task: 'Explicalo brevemente y preguntale cómo prefiere seguir.',
+};
 /** Longer waits are an exhausted quota, which a person must see. */
 const BUSY_WINDOW_MS = 60_000;
 /** BR-AGT-06: a busy provider is said safely; it is no reason for a takeover. */
@@ -134,6 +154,8 @@ export class DialogueModel implements ModelPort {
   private readonly found: FoundSlot[] = [];
   private latestStart = 0;
   private missedTime: string | null = null;
+  private searched: { readonly from: string; readonly to: string } | null =
+    null;
   private bookings: readonly CustomerBooking[] | null = null;
   private lastAttempt = -1;
   /** Asked about in this run, before the checkpoint knows about it. */
@@ -218,6 +240,15 @@ export class DialogueModel implements ModelPort {
         name,
         args,
         preference: { part: search?.franja, time: search?.hora },
+        ...(search
+          ? {
+              range: searchRange(
+                input.business!.localDate,
+                search.desde,
+                search.hasta,
+              ),
+            }
+          : {}),
       };
     }
     return turn;
@@ -361,10 +392,40 @@ export class DialogueModel implements ModelPort {
     }
     if (outcome.kind === 'ok' && outcome.tool === 'listOwnBookings')
       this.bookings = outcome.value.items.slice(0, MAX_OFFER);
+    if (step.range) this.searched = step.range;
     step.result =
       (shown && this.missedTime
-        ? `Hora solicitada sin disponibilidad: ${this.missedTime}. `
+        ? `Hora solicitada sin disponibilidad: ${this.missedTime}. ${this.hoursOfSearch(input, this.missedTime)}`
         : '') + renderResult(input, outcome, shown);
+  }
+
+  /** Verified regular hours of the searched days, to explain a miss. */
+  private hoursOfSearch(input: ModelInput, missed: string): string {
+    const openings = input.business?.openings;
+    if (!openings?.length || !this.searched) return '';
+    const lines: string[] = [];
+    for (
+      let date = this.searched.from;
+      date <= this.searched.to && lines.length < MAX_EXPLAINED_DAYS;
+      date = addDays(date, 1)
+    ) {
+      const today = openingsOn(openings, date);
+      const outside = today.every(
+        ({ startTime, endTime }) => missed < startTime || missed >= endTime,
+      );
+      lines.push(
+        today.length === 0
+          ? `El ${dayLabel(date)} no atendemos.`
+          : `Horario habitual del ${dayLabel(date)}: ${today
+              .map(({ startTime, endTime }) => `${startTime} a ${endTime}`)
+              .join(' y ')}; las ${missed} ${
+              outside
+                ? 'quedan fuera de ese horario'
+                : 'están dentro de ese horario, pero en esta búsqueda no hay lugar libre a esa hora'
+            }.`,
+      );
+    }
+    return lines.length ? `${lines.join(' ')} ` : '';
   }
 
   private messages(input: ModelInput): BaseMessage[] {
@@ -431,14 +492,23 @@ export class DialogueModel implements ModelPort {
     input: ModelInput,
     messages: readonly BaseMessage[],
   ) {
-    return rejectReply(
+    const supported = messages
+      .slice(1)
+      .map(({ text: content }) => content)
+      .join('\n');
+    const rejected = rejectReply(
       text,
-      messages
-        .slice(1)
-        .map(({ text: content }) => content)
-        .join('\n'),
+      supported,
       this.found.length > 0 || input.booking.offered.length > 0,
     );
+    if (rejected) return rejected;
+    // Spoken times too ("hasta las 13"): each must be one the model was shown.
+    const known = new Set(mentionedTimes(supported).flat());
+    return mentionedTimes(text).some(
+      (readings) => !readings.some((time) => known.has(time)),
+    )
+      ? 'unsupported'
+      : null;
   }
 
   /** Wording that fails the check costs the run's retry, then is dropped. */
@@ -453,7 +523,7 @@ export class DialogueModel implements ModelPort {
       input.toolOutcome?.kind === 'ok' &&
       input.toolOutcome.tool === 'findFreeSlots' &&
       this.found.length > this.latestStart;
-    if (searched) return this.offerMentioned(text, input, messages);
+    if (searched) return this.offerMentioned(text, input);
     if (this.rejection(text, input, messages))
       throw new ModelTransientFailure('malformed_output', {
         fallback: { kind: 'reply', ...extra },
@@ -461,71 +531,97 @@ export class DialogueModel implements ModelPort {
     return { kind: 'reply', text, ...extra };
   }
 
+  /**
+   * The model writes the whole offer (RF-04). It is sent only when every fact
+   * in it is verified and every offered time is named; otherwise the run's
+   * retry is spent and the backend contingency lists the same options.
+   */
   private offer(
     slots: readonly FoundSlot[],
-    intro: string | null | undefined,
+    message: string | null | undefined,
     input: ModelInput,
-    messages: readonly BaseMessage[],
   ): ModelTurn {
-    const text = plainText(intro ?? '');
+    const text = plainText(message ?? '');
+    const { timezone } = input.business!;
     const shown = slots.slice(0, MAX_OFFER);
-    const usable =
-      text &&
-      this.timesVerified(text, shown, input) &&
-      !this.rejection(text, input, messages);
-    // The order given is kept: the nearest option comes first.
-    return {
+    const fallback: ModelTurn = {
       kind: 'reply',
       offer: shown.map(({ selection }) => selection),
       ...(this.missedTime ? { preferredTime: this.missedTime } : {}),
-      ...(usable ? { text } : {}),
+    };
+    if (!text) return fallback;
+    // Only the options the text names are offered, in the order the customer
+    // reads them: nothing unseen can be chosen later.
+    const position = ({ selection }: FoundSlot) =>
+      mentionedTimes(text).findIndex((readings) =>
+        readings.includes(toLocalMoment(selection.startAt, timezone).time),
+      );
+    const named = shown
+      .filter((slot) => position(slot) >= 0)
+      .sort((a, b) => position(a) - position(b));
+    if (named.length === 0 || checkWording(text, this.offerFacts(named, input)))
+      throw new ModelTransientFailure('malformed_output', { fallback });
+    return {
+      ...fallback,
+      offer: named.map(({ selection }) => selection),
+      text,
+      complete: true,
     };
   }
 
-  /** Allow a verified explanation of a miss, not arbitrary times from chat. */
-  private timesVerified(
-    text: string,
-    slots: readonly FoundSlot[],
+  /** Facts for an offer naming `named`, the options the text mentions. */
+  private offerFacts(
+    named: readonly FoundSlot[],
     input: ModelInput,
-  ): boolean {
-    const { timezone } = input.business!;
-    const offered = new Set(
-      slots.map(
-        ({ selection }) => toLocalMoment(selection.startAt, timezone).time,
-      ),
+  ): WordingFacts {
+    const business = input.business!;
+    const moments = named.map(({ selection }) =>
+      toLocalMoment(selection.startAt, business.timezone),
     );
-    if (this.missedTime) {
-      offered.add(this.missedTime);
-      for (const rule of input.business!.regularHours ?? [])
-        for (const time of rule.match(CLOCK_TIMES) ?? []) offered.add(time);
-    }
-    return (text.match(CLOCK_TIMES) ?? []).every((said) => {
-      const [hour = '', minute = ''] = said.split(/[:.]/);
-      return offered.has(`${hour.padStart(2, '0')}:${minute}`);
-    });
+    const openings = business.openings ?? [];
+    const range = this.searched;
+    const dates = [business.localDate, ...moments.map(({ date }) => date)];
+    for (
+      let date = range?.from;
+      date && range && date <= range.to;
+      date = addDays(date, 1)
+    )
+      dates.push(date);
+    const professionals = input.directory?.professionals ?? [];
+    const names = named.flatMap(({ selection: { resource } }) =>
+      resource.mode === 'SPECIFIC'
+        ? professionals
+            .filter(({ id }) => id === resource.resourceId)
+            .map(({ name }) => name)
+        : [],
+    );
+    const days = new Set(moments.map(({ date }) => date));
+    return {
+      today: business.localDate,
+      times: [
+        ...moments.map(({ time }) => time),
+        ...(this.missedTime ? [this.missedTime] : []),
+        ...openings.flatMap(({ startTime, endTime }) => [startTime, endTime]),
+      ],
+      dates,
+      // Options over several days must say which day each one is.
+      ...(days.size > 1 ? { requiredDates: [...days] } : {}),
+      knownNames: professionals.map(({ name }) => name),
+      names,
+      amounts: named.map(({ price }) => price),
+      question: true,
+    };
   }
 
-  /** The model listed times itself: offer those, so they can be chosen. */
-  private offerMentioned(
-    text: string,
-    input: ModelInput,
-    messages: readonly BaseMessage[],
-  ): ModelTurn {
+  /** The model named times without the offer function: offer exactly those. */
+  private offerMentioned(text: string, input: ModelInput): ModelTurn {
     const { timezone } = input.business!;
     const current = this.found.slice(this.latestStart);
-    const mentioned = current.filter(({ selection }) => {
-      const { time } = toLocalMoment(selection.startAt, timezone);
-      return (text.match(CLOCK_TIMES) ?? []).some(
-        (value) => value.replace('.', ':').padStart(5, '0') === time,
-      );
-    });
-    // Avoid duplicating an enumerated list; retain explanations of a miss.
-    return this.offer(
-      mentioned.length > 0 ? mentioned : current,
-      mentioned.length > 1 ? null : text,
-      input,
-      messages,
+    const said = mentionedTimes(text).flat();
+    const mentioned = current.filter(({ selection }) =>
+      said.includes(toLocalMoment(selection.startAt, timezone).time),
     );
+    return this.offer(mentioned.length > 0 ? mentioned : current, text, input);
   }
 
   private slot(number: number, input: ModelInput): SlotSelection | undefined {
@@ -562,11 +658,11 @@ export class DialogueModel implements ModelPort {
             : [],
         );
         return slots.length > 0
-          ? this.offer(slots, mensaje, input, messages)
+          ? this.offer(slots, mensaje, input)
           : unresolved('findFreeSlots', 'option_not_offered');
       }
       case 'reservar':
-        return this.reserve(data as Args<'reservar'>, input, messages);
+        return this.reserve(data as Args<'reservar'>, input);
       // `turno` is a number from the list shown to the customer; the change
       // check still requires it to be one of their authorized bookings.
       case 'cancelar_turno':
@@ -631,6 +727,7 @@ export class DialogueModel implements ModelPort {
         ? {
             kind: 'reply',
             text: askService(candidates),
+            clarify: serviceQuestion(candidates),
             choice: {
               kind: 'service',
               ids: candidates.map(({ id }) => id),
@@ -655,6 +752,7 @@ export class DialogueModel implements ModelPort {
       return {
         kind: 'reply',
         text: askProfessional(options),
+        clarify: professionalQuestion(options),
         choice: {
           kind: 'professional',
           ids: options.map(({ id }) => id),
@@ -677,7 +775,6 @@ export class DialogueModel implements ModelPort {
   private reserve(
     { opcion, para }: Args<'reservar'>,
     input: ModelInput,
-    messages: readonly BaseMessage[],
   ): ModelTurn {
     const slot = this.slot(opcion, input);
     // Choosing an option never confirms a hold: that is `confirmar` alone.
@@ -691,7 +788,6 @@ export class DialogueModel implements ModelPort {
         this.found.filter(({ selection }) => selection === slot),
         null,
         input,
-        messages,
       );
     return propose({
       name: 'createHold',
@@ -729,6 +825,7 @@ export class DialogueModel implements ModelPort {
       return {
         kind: 'reply',
         text: askWhich(kind, listed, input.business!.timezone, WHICH_ONE),
+        clarify: whichQuestion(kind, listed, input.business!.timezone),
       };
     }
     this.selection = { kind, listed, origin: chosen.id };
@@ -743,7 +840,12 @@ export class DialogueModel implements ModelPort {
           name === chosen.serviceName && id !== wanted.slot.serviceId,
       )
     )
-      return { kind: 'reply', text: KEEPS_SERVICE, changing: this.selection };
+      return {
+        kind: 'reply',
+        text: KEEPS_SERVICE,
+        clarify: KEEPS_SERVICE_FACTS,
+        changing: this.selection,
+      };
     return propose({
       name: 'prepareCustomerAction',
       arguments: {

@@ -332,6 +332,23 @@ export class ConversationConfirmationService {
     await this.confirmations.bindDispatch(scope, record, dispatch.id);
   }
 
+  /** Read-only: the batch presents a confirmation still awaiting dispatch. */
+  async hasUndispatchedInScope(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly conversationId: string;
+      readonly batchId: string;
+    },
+  ): Promise<boolean> {
+    const record = await this.confirmations.findUndispatched(scope, {
+      tenantId: input.tenantId.toLowerCase(),
+      conversationId: input.conversationId.toLowerCase(),
+      batchId: input.batchId.toLowerCase(),
+    });
+    return Boolean(record);
+  }
+
   /** For a declined or changed intention. */
   async supersedePendingInScope(
     scope: TransactionScope,

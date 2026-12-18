@@ -147,12 +147,23 @@ describe('dialogue model', () => {
   it('offers only slots found in this run, by their number', async () => {
     const { ask, seen } = scripted(
       ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-12' }],
-      ['ofrecer_horarios', { opciones: [102, 999], mensaje: '¿Te sirve?' }],
+      [
+        'ofrecer_horarios',
+        {
+          opciones: [102, 999],
+          mensaje: 'Mañana tenemos a las 11 con Martín. ¿Te sirve?',
+        },
+      ],
     );
     await ask();
     await expect(
       ask(context({ toolCalls: 1, toolOutcome: found(TEN, ELEVEN) })),
-    ).resolves.toEqual({ kind: 'reply', offer: [ELEVEN], text: '¿Te sirve?' });
+    ).resolves.toEqual({
+      kind: 'reply',
+      offer: [ELEVEN],
+      text: 'Mañana tenemos a las 11 con Martín. ¿Te sirve?',
+      complete: true,
+    });
     const result = seen[1]!.messages.at(-1)!.text;
     expect(result).toContain('101) sábado 12/12 10:00 con Martín');
     expect(JSON.stringify(seen)).not.toContain(MARTIN);
@@ -166,7 +177,12 @@ describe('dialogue model', () => {
     await ask();
     await expect(
       ask(context({ toolCalls: 1, toolOutcome: found(TEN, ELEVEN) })),
-    ).resolves.toEqual({ kind: 'reply', offer: [ELEVEN] });
+    ).resolves.toEqual({
+      kind: 'reply',
+      offer: [ELEVEN],
+      text: 'Tengo a las 11:00, ¿te sirve?',
+      complete: true,
+    });
   });
 
   it.each([
@@ -272,16 +288,26 @@ describe('dialogue model', () => {
     },
   );
 
-  it('allows an intro whose times are all offered, in the given order', async () => {
+  it('sends a verified offer in reading order and retries an unverified one', async () => {
     const { ask } = scripted(
       ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-12' }],
       [
         'ofrecer_horarios',
-        { opciones: [102, 101], mensaje: 'Te queda cerca 11:00 o 10:00.' },
+        {
+          opciones: [102, 101],
+          mensaje: 'Mañana te queda a las 11 o a las 10. ¿Cuál preferís?',
+        },
       ],
       [
         'ofrecer_horarios',
-        { opciones: [101], mensaje: 'Tengo a las 11:00, ¿te sirve?' },
+        {
+          opciones: [101, 102],
+          mensaje: 'Mañana tenemos a las 11. ¿Te sirve?',
+        },
+      ],
+      [
+        'ofrecer_horarios',
+        { opciones: [101], mensaje: 'Tengo a las 11:00 con Sofía, ¿te sirve?' },
       ],
     );
     await ask();
@@ -289,12 +315,22 @@ describe('dialogue model', () => {
     await expect(ask(next)).resolves.toEqual({
       kind: 'reply',
       offer: [ELEVEN, TEN],
-      text: 'Te queda cerca 11:00 o 10:00.',
+      text: 'Mañana te queda a las 11 o a las 10. ¿Cuál preferís?',
+      complete: true,
     });
-    // 11:00 is not among the slots being offered: the intro is dropped.
-    await expect(ask(next)).resolves.toEqual({ kind: 'reply', offer: [TEN] });
+    // Only what the customer reads is offered.
+    await expect(ask(next)).resolves.toEqual({
+      kind: 'reply',
+      offer: [ELEVEN],
+      text: 'Mañana tenemos a las 11. ¿Te sirve?',
+      complete: true,
+    });
+    // 11:00 is not offered and Sofía is not who attends: not sent as written.
+    await expect(ask(next)).rejects.toMatchObject({
+      code: 'malformed_output',
+      options: { fallback: { kind: 'reply', offer: [TEN] } },
+    });
   });
-
   it('never holds a slot the customer has not seen', async () => {
     const { ask } = scripted(
       ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-12' }],
@@ -490,6 +526,24 @@ describe('dialogue model', () => {
     expect(seen.map(({ isRetry }) => isRetry)).toEqual([false, true]);
   });
 
+  it('rejects a spoken time the model was never shown', async () => {
+    const history = [
+      { author: 'CUSTOMER' as const, text: '¿Puedo ir a las 17?' },
+    ];
+    const invented = scripted('Atendemos hasta las 14, así que no.');
+    await expect(ask(invented, history)).rejects.toMatchObject({
+      code: 'malformed_output',
+    });
+    const echoed = scripted('A las 17 no tenemos, ¿te busco otro horario?');
+    await expect(ask(echoed, history)).resolves.toMatchObject({
+      kind: 'reply',
+    });
+
+    function ask(run: ReturnType<typeof scripted>, messages: typeof history) {
+      return run.ask(context({ history: messages }));
+    }
+  });
+
   it.each([
     ['approvePaymentReview', {}],
     ['reservar', { opcion: 1, tenantId: 'x' }],
@@ -561,6 +615,35 @@ describe('dialogue model', () => {
       expect(reply.offer).toHaveLength(5);
     }
   });
+
+  it.each([
+    ['17:00', 'las 17:00 quedan fuera de ese horario'],
+    ['11:30', 'las 11:30 están dentro de ese horario, pero'],
+  ])(
+    'explains a missed %s with the verified hours of that day',
+    async (hora, reason) => {
+      const { ask, seen } = scripted(
+        [
+          'buscar_horarios',
+          { servicio: 'Corte', desde: '2026-12-12', hasta: '2026-12-12', hora },
+        ],
+        'Ok',
+      );
+      const business = {
+        ...context().business!,
+        openings: [{ weekday: 6, startTime: '09:00', endTime: '13:00' }],
+      };
+      await ask(context({ business }));
+      // Only what the model was shown matters here, not its reply.
+      await ask(
+        context({ business, toolCalls: 1, toolOutcome: found(TEN, ELEVEN) }),
+      ).catch(() => null);
+      const result = seen[1]!.messages.at(-1)!.text;
+      expect(result).toContain(`Hora solicitada sin disponibilidad: ${hora}.`);
+      expect(result).toContain('09:00 a 13:00');
+      expect(result).toContain(reason);
+    },
+  );
 
   it('guides the model directly to reprogramar_turno on exact reschedule match (C02/P14 regression)', async () => {
     const { ask, seen } = scripted(
@@ -981,6 +1064,12 @@ describe('service and professional questions', () => {
     await expect(ask(context({ directory }))).resolves.toEqual({
       kind: 'reply',
       text: question,
+      // The model words the question from these facts; `text` is the contingency.
+      clarify: {
+        facts: [expect.stringContaining('Perfilado de barba o Corte y barba')],
+        task: expect.any(String),
+        options: ['Perfilado de barba', 'Corte y barba'],
+      },
       choice: asking.choice,
     });
   });
