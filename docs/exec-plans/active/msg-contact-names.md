@@ -80,7 +80,14 @@ Excluded:
 ## Progress
 
 - [x] 1–7 implementation (uncommitted on the working tree, 2026-12-18)
-- [ ] 8 local activation
+- [x] 8 local activation (2026-12-18). Done in this order:
+  1. **Build and migrate.** `pnpm build`. Migration 0029 was applied to the local DB as the schema owner, recorded in `drizzle.__drizzle_migrations` with the hash Drizzle computes. The runtime role cannot create the `drizzle` schema, which is expected least privilege.
+  2. **API restart.** Restarted with `node .runtime/doxa-local/start.mjs`.
+  3. **Re-link instead of a separate restart.** The contacts-storage drift sync runs only inside `ensureInstance`, which is reached by a QR request or a secret rotation, not at startup. So the owner unlinked Onflow Local and re-linked it from the CRM, which applied the config and paired in one interruption.
+  4. **WAHA after re-link.** WORKING on GOWS with `storage.contacts: true`. The webhook (HMAC, `message.any,message.ack,session.status`) is delivering with HTTP 200. The contact list synced: 305 contacts, 206 with a saved name.
+  5. **Saved-name lookup.** The owner's identity had been checked at startup, while storage was still disabled. Its `saved_name_checked_at` was reset in the local DB, and the next refresh stored an `ADDRESS_BOOK` name.
+  6. **Final state.** No errors or warnings in the API logs. Onflow Local is CONNECTED with AI on, and the model is unchanged (GPT-6 Luna, low).
+  - Follow-up: a re-link does not trigger an early refresh. Names wait up to the 12 h interval unless the sender is new. Recorded as debt in TD-23.
 - [ ] Owner acceptance
 
 ## Decisions
