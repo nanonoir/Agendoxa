@@ -192,51 +192,61 @@ export class ConfirmationReplyService {
     if (!batch.messageIds.every((id) => loaded.has(id))) {
       return refused('invalid_batch');
     }
+    // The reply is the whole batch, in arrival order; nothing is dropped.
+    if (batch.messageIds.length === 0) return refused('invalid_batch');
     const members = new Set(batch.messageIds);
-    const asked = bareId(shown.providerMessageId);
-    const quoting = messages.filter(
-      (message) =>
-        members.has(message.id) &&
-        message.quotedProviderMessageId !== null &&
-        bareId(message.quotedProviderMessageId) === asked,
-    );
-    // Without a quote only a lone message that quotes nothing can answer, and
-    // only if nothing else was said since the challenge (checked below).
-    const sole =
-      members.size === 1
-        ? messages.find((message) => members.has(message.id))
-        : undefined;
-    const unquoted = quoting.length === 0;
-    const reply: ConfirmationBatchMessage | undefined = unquoted
-      ? sole?.quotedProviderMessageId === null
-        ? sole
-        : undefined
-      : quoting[0];
-    if (!reply) return refused('reply_not_quoted');
-    // Until we can attribute context across multiple real messages, don't
-    // ignore a second inbound that could contradict the quoted response.
-    if (quoting.length > 1 || members.size !== 1)
-      return refused('ambiguous_reply');
+    const replies: readonly ConfirmationBatchMessage[] = messages
+      .filter((message) => members.has(message.id))
+      .sort(
+        (a, b) =>
+          a.receivedAt.getTime() - b.receivedAt.getTime() ||
+          a.timelinessInstant.getTime() - b.timelinessInstant.getTime() ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      );
+    if (replies.length !== members.size) return refused('invalid_batch');
     if (
-      !sameConversation(reply, ids) ||
-      reply.batchId !== batchId ||
-      reply.direction !== 'INBOUND' ||
-      reply.authorKind !== 'CUSTOMER' ||
-      !reply.providerMessageId ||
-      reply.contentKind !== 'TEXT' ||
-      !reply.body?.trim()
+      !replies.every(
+        (reply) =>
+          sameConversation(reply, ids) &&
+          reply.batchId === batchId &&
+          reply.direction === 'INBOUND' &&
+          reply.authorKind === 'CUSTOMER' &&
+          reply.providerMessageId &&
+          reply.contentKind === 'TEXT' &&
+          reply.body?.trim(),
+      )
     ) {
       return refused('reply_not_attributable');
     }
 
-    // Both the claimed send time and our arrival time must fall strictly inside
-    // the window. Comparisons are positive so an invalid date is refused.
+    // A quote of anything but the challenge detaches the batch from it.
+    const asked = bareId(shown.providerMessageId);
+    const quotesChallenge = replies.some(
+      (reply) =>
+        reply.quotedProviderMessageId !== null &&
+        bareId(reply.quotedProviderMessageId) === asked,
+    );
+    if (
+      replies.some(
+        (reply) =>
+          reply.quotedProviderMessageId !== null &&
+          bareId(reply.quotedProviderMessageId) !== asked,
+      )
+    ) {
+      return refused('reply_not_quoted');
+    }
+    const unquoted = !quotesChallenge;
+    const reply = replies[replies.length - 1]!;
+
+    // Both the claimed send time and our arrival time of every message must
+    // fall strictly inside the window. Comparisons are positive so an invalid
+    // date is refused.
     const sentAt = shown.sentAt.getTime();
     const expiresAt = challenge.expiresAt.getTime();
-    const instants = [
-      reply.timelinessInstant.getTime(),
-      reply.receivedAt.getTime(),
-    ];
+    const instants = replies.flatMap((message) => [
+      message.timelinessInstant.getTime(),
+      message.receivedAt.getTime(),
+    ]);
     if (!instants.every((instant) => instant > sentAt)) {
       return refused('reply_before_challenge');
     }
@@ -258,8 +268,13 @@ export class ConfirmationReplyService {
         challengeMessageId: shown.messageId,
         challengeSentAt: shown.sentAt,
         replyMessageId: reply.id,
-        replySentAt: reply.timelinessInstant,
-        replyReceivedAt: reply.receivedAt,
+        replyMessageIds: replies.map((message) => message.id),
+        replySentAt: new Date(
+          Math.max(...replies.map((m) => m.timelinessInstant.getTime())),
+        ),
+        replyReceivedAt: new Date(
+          Math.max(...replies.map((m) => m.receivedAt.getTime())),
+        ),
       }))
     ) {
       return refused('reply_not_quoted');
@@ -269,6 +284,7 @@ export class ConfirmationReplyService {
       kind: 'attributed',
       challengeId,
       replyMessageId: reply.id,
+      replyMessageIds: replies.map((message) => message.id),
       action: challenge.action,
       termsFingerprint: challenge.termsFingerprint,
     };

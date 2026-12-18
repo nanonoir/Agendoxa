@@ -331,7 +331,7 @@ describe('AGT-02 live reads on PostgreSQL (I8)', () => {
     expect(await value('getBusinessInformation', restricted)).toEqual({
       name: 'Barbería',
       timezone: 'America/Argentina/Buenos_Aires',
-      informationalHours: ['MONDAY 09:00-10:00'],
+      informationalHours: ['lunes 09:00-10:00'],
     });
   });
 

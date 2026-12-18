@@ -107,7 +107,11 @@ export class DrizzleConfirmationEvidence implements ConfirmationEvidencePort {
         and(
           eq(messages.tenantId, key.tenantId),
           eq(messages.conversationId, key.conversationId),
-          notInArray(messages.id, [key.challengeMessageId, key.replyMessageId]),
+          notInArray(messages.id, [
+            key.challengeMessageId,
+            key.replyMessageId,
+            ...(key.replyMessageIds ?? []),
+          ]),
           or(
             gte(messages.occurredAt, key.challengeSentAt),
             gte(messages.receivedAt, key.challengeSentAt),

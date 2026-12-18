@@ -4,7 +4,9 @@
 // Invariants:
 // - Configures WAHA sessions explicitly for `GOWS` with `storage.messages`
 //   matching config (`enableMessageStorage`) and disables unnecessary extra
-//   storage categories (`groups`, `chats`, `labels`, `contacts`) per ND-5A.
+//   storage categories (`groups`, `chats`, `labels`) per ND-5A. `contacts`
+//   storage is enabled (ND-5A change, 2026-12-18) so the saved name of senders
+//   who wrote can be read (BR-CLI-01).
 // - Ignores non-individual feeds (`status`, `groups`, `channels`) at source.
 // - Resolves active webhook HMAC keys strictly via `WebhookSecretResolver`
 //   and never logs or returns raw secret material.
@@ -102,6 +104,23 @@ function hasMatchingWebhookConfig(
   });
 }
 
+/**
+ * True only when the stored session config explicitly disables GOWS contacts
+ * storage (the pre-ND-5A configuration). An absent or unreadable value never
+ * counts as drift, so a response that omits config cannot restart the session
+ * on every `ensureInstance`.
+ */
+function hasContactsStorageDisabled(existingBody: unknown): boolean {
+  if (!isPlainRecord(existingBody) || !isPlainRecord(existingBody.config)) {
+    return false;
+  }
+  const gows = existingBody.config.gows;
+  if (!isPlainRecord(gows) || !isPlainRecord(gows.storage)) {
+    return false;
+  }
+  return gows.storage.contacts === false;
+}
+
 function buildConnectionWebhookUrl(
   baseCallbackUrl: string,
   connectionId: string,
@@ -131,6 +150,30 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
     this.httpClient = options.httpClient;
     this.secretResolver = options.secretResolver;
     this.now = options.now ?? (() => new Date().toISOString());
+  }
+
+  /**
+   * One provider call bounded by the remaining operation budget. Without a
+   * budget it behaves exactly like the client default.
+   */
+  private callWithin(
+    deadlineAtMs: number | undefined,
+    params: Parameters<WahaHttpClient['requestJson']>[0],
+  ): ReturnType<WahaHttpClient['requestJson']> {
+    if (deadlineAtMs === undefined) {
+      return this.httpClient.requestJson(params);
+    }
+    const remaining = deadlineAtMs - Date.now();
+    if (remaining <= 0) {
+      return Promise.resolve({
+        kind: 'network_error' as const,
+        failure: { code: 'timeout' as const },
+      });
+    }
+    return this.httpClient.requestJson({
+      ...params,
+      timeoutMs: Math.min(remaining, this.config.timeoutMs),
+    });
   }
 
   private async buildSessionConfig(
@@ -191,7 +234,9 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
             groups: false,
             chats: false,
             labels: false,
-            contacts: false,
+            // ND-5A (2026-12-18): contacts are stored so the saved name of
+            // senders who wrote can be read (BR-CLI-01).
+            contacts: true,
           },
         },
         ...(webhooks.length > 0 ? { webhooks } : {}),
@@ -210,7 +255,12 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       };
     }
 
-    const existing = await this.httpClient.requestJson({
+    const deadlineAtMs =
+      command.timeoutMs === undefined
+        ? undefined
+        : Date.now() + command.timeoutMs;
+
+    const existing = await this.callWithin(deadlineAtMs, {
       method: 'GET',
       path: `/api/sessions/${encodeURIComponent(session)}`,
     });
@@ -219,16 +269,36 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       return { kind: 'failed', failure: existing.failure };
     }
 
-    const builtConfig = await this.buildSessionConfig(command, session);
+    // Credential resolution can block on storage. Only race the read-only
+    // config builder: a late result must never start a session write.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const config = this.buildSessionConfig(command, session);
+    const builtConfig =
+      deadlineAtMs === undefined
+        ? await config
+        : await Promise.race([
+            config,
+            new Promise<null>((resolve) => {
+              timer = setTimeout(
+                resolve,
+                Math.max(0, deadlineAtMs - Date.now()),
+                null,
+              );
+            }),
+          ]).finally(() => clearTimeout(timer));
+    if (!builtConfig) return { kind: 'failed', failure: { code: 'timeout' } };
     if (builtConfig.kind === 'failed') {
       return { kind: 'failed', failure: builtConfig.failure };
     }
 
     if (existing.status >= 200 && existing.status < 300) {
-      // Only call `PUT /api/sessions/:session` when webhook config actually drifted
-      // (e.g. secret rotation or URL change): in WAHA/GOWS, `PUT` stops and restarts
-      // the session, which would drop an active `SCAN_QR_CODE` or `WORKING` session
-      // back into `STARTING`.
+      // Only call `PUT /api/sessions/:session` when the config actually drifted
+      // (webhook secret rotation or URL change, or contacts storage still
+      // disabled): in WAHA/GOWS, `PUT` stops and restarts the session, which
+      // would drop an active `SCAN_QR_CODE` or `WORKING` session back into
+      // `STARTING`. A restart keeps authentication; this path never logs out
+      // and never requests a QR. After the single sync the stored config
+      // matches, so later calls do not restart it again.
       const desiredWebhooks = Array.isArray(builtConfig.config.webhooks)
         ? (builtConfig.config.webhooks as Array<{
             url?: string;
@@ -236,7 +306,7 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
           }>)
         : [];
       const expectedWebhook = desiredWebhooks[0];
-      const needsConfigSync =
+      const webhookDrifted =
         Boolean(this.config.webhookCallbackUrl) &&
         (!expectedWebhook?.url ||
           !expectedWebhook.hmac?.key ||
@@ -245,11 +315,13 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
             expectedWebhook.url,
             expectedWebhook.hmac.key,
           ));
+      const needsConfigSync =
+        webhookDrifted || hasContactsStorageDisabled(existing.body);
 
       let currentStatus = extractSessionStatus(existing.body);
 
       if (needsConfigSync) {
-        const synced = await this.httpClient.requestJson({
+        const synced = await this.callWithin(deadlineAtMs, {
           method: 'PUT',
           path: `/api/sessions/${encodeURIComponent(session)}`,
           body: {
@@ -273,7 +345,7 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       }
 
       if (currentStatus === 'STOPPED' || currentStatus === 'FAILED') {
-        const started = await this.httpClient.requestJson({
+        const started = await this.callWithin(deadlineAtMs, {
           method: 'POST',
           path: `/api/sessions/${encodeURIComponent(session)}/start`,
         });
@@ -307,7 +379,7 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       };
     }
 
-    const created = await this.httpClient.requestJson({
+    const created = await this.callWithin(deadlineAtMs, {
       method: 'POST',
       path: '/api/sessions',
       body: {
@@ -410,7 +482,12 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       };
     }
 
-    const sessionResp = await this.httpClient.requestJson({
+    const deadlineAtMs =
+      command.timeoutMs === undefined
+        ? undefined
+        : Date.now() + command.timeoutMs;
+
+    const sessionResp = await this.callWithin(deadlineAtMs, {
       method: 'GET',
       path: `/api/sessions/${encodeURIComponent(session)}`,
     });
@@ -419,8 +496,9 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       return { kind: 'failed', failure: sessionResp.failure };
     }
 
+    // The session may not be visible yet right after creation: transient.
     if (sessionResp.status === 404) {
-      return { kind: 'unavailable', reason: 'not_ready' };
+      return { kind: 'unavailable', reason: 'starting' };
     }
 
     if (sessionResp.status < 200 || sessionResp.status >= 300) {
@@ -447,11 +525,17 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       };
     }
 
+    if (status === 'STARTING') {
+      return { kind: 'unavailable', reason: 'starting' };
+    }
+
+    // STOPPED, FAILED or unknown statuses are terminal for this read: the
+    // caller must not restart the session to retry.
     if (status !== 'SCAN_QR_CODE') {
       return { kind: 'unavailable', reason: 'not_ready' };
     }
 
-    const qrResp = await this.httpClient.requestJson({
+    const qrResp = await this.callWithin(deadlineAtMs, {
       method: 'GET',
       path: `/api/${encodeURIComponent(session)}/auth/qr?format=raw`,
     });
@@ -461,7 +545,7 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
     }
 
     if (qrResp.status === 404 || qrResp.status === 422) {
-      return { kind: 'unavailable', reason: 'not_ready' };
+      return { kind: 'unavailable', reason: 'starting' };
     }
 
     if (qrResp.status < 200 || qrResp.status >= 300) {
@@ -475,7 +559,7 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       ? nonEmptyString(qrResp.body.value)
       : undefined;
     if (!qrData) {
-      return { kind: 'unavailable', reason: 'not_ready' };
+      return { kind: 'unavailable', reason: 'starting' };
     }
 
     return {

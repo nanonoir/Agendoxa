@@ -4,6 +4,10 @@
 // never selects them. Every output is mapped field by field. Reads only: no
 // staff session, no route and no state change.
 
+import {
+  describeOpening,
+  regularOpenings,
+} from '../../modules/agent/runtime/business-clock.js';
 import type {
   AuthorizedToolContext,
   FindFreeSlotsInput,
@@ -93,10 +97,8 @@ export function createAgentLiveReadPorts(
           value: {
             name: profile.name,
             timezone: profile.timezone,
-            informationalHours: hours.map(
-              ({ weekday, startTime, endTime }) =>
-                `${weekday} ${startTime}-${endTime}`,
-            ),
+            // Spanish weekdays: the model repeats them to the customer.
+            informationalHours: regularOpenings(hours).map(describeOpening),
           },
         };
       },

@@ -23,15 +23,22 @@ const normalize = (text: string) =>
       (word) => word && !['de', 'con', 'el', 'la', 'un', 'una'].includes(word),
     );
 
+/**
+ * Accents and case aside, an exact name. `partial` also accepts the one name
+ * sharing all its words (a professional's first name); services never use it,
+ * since a loose word ("reunión") must not pick one of them.
+ */
 export function matchName<T extends { readonly name: string }>(
   wanted: string,
   options: readonly T[],
+  { partial = true }: { readonly partial?: boolean } = {},
 ): T | undefined {
   const words = normalize(wanted);
   if (words.length === 0) return undefined;
   const key = words.join(' ');
   const exact = options.filter(({ name }) => normalize(name).join(' ') === key);
   if (exact.length > 0) return exact.length === 1 ? exact[0] : undefined;
+  if (!partial) return undefined;
   const within = (part: readonly string[], whole: readonly string[]) =>
     part.length > 0 && part.every((word) => whole.includes(word));
   const close = options.filter(({ name }) => {
@@ -79,7 +86,7 @@ const evenly = <T>(items: readonly T[], count: number): T[] =>
       );
 
 /**
- * A readable subset, in time order. `exact` tells whether the preference was
+ * A readable subset, nearest first on a miss. `exact` tells whether the preference was
  * met; otherwise these are the nearest alternatives.
  */
 export function pickSlots(
@@ -103,18 +110,19 @@ export function pickSlots(
       (!time || local.time === time) && (!part || partOf(local.time) === part),
   );
   const exact = wanted.length > 0;
-  let pool = exact ? wanted : unique;
+  const pool = exact ? wanted : unique;
   if (!exact && (time || part)) {
     const target = minutes(
       time ?? { mañana: '10:00', tarde: '16:00', noche: '20:00' }[part!],
     );
-    pool = [...unique]
+    const nearest = [...unique]
       .sort(
         (a, b) =>
           Math.abs(minutes(a.local.time) - target) -
           Math.abs(minutes(b.local.time) - target),
       )
       .slice(0, MAX_SHOWN_SLOTS);
+    return { exact, slots: nearest.map(({ slot }) => slot) };
   }
   const days = new Map<string, typeof pool>();
   for (const entry of pool)

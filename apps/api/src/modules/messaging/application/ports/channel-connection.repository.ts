@@ -11,6 +11,7 @@ import type {
   PublicWhatsappLink,
 } from '@agendoxa/shared';
 import type { TransactionScope } from '../../../../platform/transactions/transaction-runner.js';
+import type { ContactDisplayNameSource } from '../../domain/contact-display-name.js';
 import type {
   TrustedConnectionAssignment,
   WebhookCredentialRef,
@@ -77,6 +78,29 @@ export interface ExternalIdentityRecord {
   readonly externalSenderId: string;
   readonly verifiedPhoneE164: string | null;
   readonly customerId: string | null;
+  /** Untrusted WhatsApp name for addressing and CRM display only (BR-CLI-01). */
+  readonly displayName: string | null;
+  readonly displayNameSource: ContactDisplayNameSource | null;
+  readonly displayNameUpdatedAt: Date | null;
+  /** Last saved-name lookup attempt; independent of name writes. */
+  readonly savedNameCheckedAt: Date | null;
+}
+
+/** An identity plus what its saved-name lookup needs (same tenant, same connection). */
+export interface ExternalIdentityNameLookupTarget {
+  readonly identityId: string;
+  readonly tenantId: string;
+  readonly connectionId: string;
+  readonly providerInstanceKey: string;
+  readonly externalSenderId: string;
+  /** False for retired connections or customers whose deletion was executed. */
+  readonly eligible: boolean;
+}
+
+/** A sender that wrote and has not had its saved-name lookup refreshed lately. */
+export interface ExternalIdentityNameRefreshCandidate {
+  readonly identityId: string;
+  readonly tenantId: string;
 }
 
 export type TrustedConnectionLookupResult =
@@ -206,9 +230,47 @@ export interface ChannelConnectionRepository {
       readonly externalSenderId: string;
       readonly verifiedPhoneE164?: string;
       readonly customerId?: string;
+      /**
+       * Sanitized push name ("apodo"). Stored as `PUSH_NAME`; never replaces an
+       * `ADDRESS_BOOK` name. Callers omit it for deleted customers.
+       */
+      readonly pushName?: string;
       readonly now: Date;
     },
   ): Promise<ExternalIdentityRecord>;
+
+  /** Lookup target for the saved-name job, or null if the identity is gone. */
+  findExternalIdentityForNameLookup(
+    scope: TransactionScope,
+    tenantId: string,
+    identityId: string,
+  ): Promise<ExternalIdentityNameLookupTarget | null>;
+
+  /**
+   * Records a completed saved-name lookup. A `name` becomes the `ADDRESS_BOOK`
+   * name (it wins over the push name); without one, only the lookup time is
+   * stored and the push name stays. No-op when the customer's deletion was
+   * executed. Returns false when nothing was written.
+   */
+  recordSavedNameLookup(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly identityId: string;
+      readonly name?: string;
+      readonly now: Date;
+    },
+  ): Promise<boolean>;
+
+  /**
+   * Cross-tenant bootstrap read for the periodic refresh: senders of ACTIVE
+   * connections who wrote at least once and were not looked up since
+   * `staleBefore`, least recently checked first, at most `limit`.
+   */
+  listIdentitiesDueForNameRefresh(
+    staleBefore: Date,
+    limit: number,
+  ): Promise<ExternalIdentityNameRefreshCandidate[]>;
 }
 
 export const CHANNEL_CONNECTION_REPOSITORY = Symbol(

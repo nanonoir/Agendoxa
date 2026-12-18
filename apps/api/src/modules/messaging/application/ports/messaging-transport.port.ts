@@ -162,6 +162,12 @@ export interface ExternalSenderIdentity {
    * Absence is valid (roadmap T-2).
    */
   readonly verifiedPhoneE164?: string;
+  /**
+   * Sanitized WhatsApp profile name ("apodo", push name) of a customer inbound
+   * message. Untrusted text for addressing and CRM display only: never part of
+   * identity, matching, linking or authorization (BR-CLI-01).
+   */
+  readonly displayName?: string;
 }
 
 export type MessageDirection = 'INBOUND' | 'OUTBOUND';

@@ -44,6 +44,10 @@
     "connectionStatus": "CONNECTED",
     "externalSenderId": "184729104829104@lid",
     "verifiedPhoneE164": null,
+    "whatsappName": {
+      "name": "Ana",
+      "source": "PUSH_NAME"
+    },
     "customerId": "44444444-4444-4444-8444-444444444444",
     "control": {
       "controlMode": "AI",

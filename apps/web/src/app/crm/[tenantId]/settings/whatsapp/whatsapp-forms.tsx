@@ -2,7 +2,9 @@
 
 import Image from "next/image";
 import { QrCodeIcon } from "@phosphor-icons/react/dist/ssr/QrCode";
+import { CircleNotchIcon } from "@phosphor-icons/react/dist/ssr/CircleNotch";
 import { CheckIcon } from "@phosphor-icons/react/dist/ssr/Check";
+import { useFormStatus } from "react-dom";
 import {
   createContext,
   useActionState,
@@ -270,6 +272,29 @@ export function ConnectionForm({
   );
 }
 
+// Must render inside the form: useFormStatus exposes the submitted intent.
+function QrButton({ idleLabel }: { idleLabel: string }) {
+  const { pending, data } = useFormStatus();
+  const preparing = pending && data?.get("intent") === "qr";
+  return (
+    <>
+      <button type="submit" name="intent" value="qr" className={button}>
+        {preparing ? (
+          <CircleNotchIcon size={20} aria-hidden className="animate-spin" />
+        ) : (
+          <QrCodeIcon size={20} aria-hidden />
+        )}
+        {preparing ? "Preparando QR…" : pending ? "Cargando…" : idleLabel}
+      </button>
+      {preparing && (
+        <span role="status" className="sr-only">
+          Preparando QR…
+        </span>
+      )}
+    </>
+  );
+}
+
 export function PairingForm({
   action,
   demo,
@@ -310,18 +335,17 @@ export function PairingForm({
       className="min-w-0 space-y-2 has-[img]:w-full"
     >
       <fieldset disabled={pending} className="space-y-3">
-        <button type="submit" name="intent" value="qr" className={button}>
-          <QrCodeIcon size={20} aria-hidden />
-          {pending
-            ? "Cargando…"
-            : qr
+        <QrButton
+          idleLabel={
+            qr
               ? demo
                 ? "Renovar QR de prueba"
                 : "Renovar QR"
               : demo
                 ? "Obtener QR de prueba"
-                : "Obtener QR para vincular"}
-        </button>
+                : "Obtener QR para vincular"
+          }
+        />
         {qr && (
           <div
             className="grid justify-items-center gap-3 rounded-xl bg-background p-4 text-center"

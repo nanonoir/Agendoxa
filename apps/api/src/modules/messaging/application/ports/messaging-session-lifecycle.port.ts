@@ -15,6 +15,8 @@ export interface EnsureInstanceCommand {
   readonly connectionId: string;
   readonly providerInstanceKey: string;
   readonly webhookCredentialRef: WebhookCredentialRef;
+  /** Optional total time budget (ms) for all provider calls of this operation. */
+  readonly timeoutMs?: number;
 }
 
 export type EnsureInstanceResult =
@@ -48,6 +50,8 @@ export interface ReadQrCommand {
   readonly tenantId: string;
   readonly connectionId: string;
   readonly providerInstanceKey: string;
+  /** Optional total time budget (ms) for all provider calls of this read. */
+  readonly timeoutMs?: number;
 }
 
 export type ReadQrResult =
@@ -61,7 +65,11 @@ export type ReadQrResult =
     }
   | {
       readonly kind: 'unavailable';
-      readonly reason: 'not_ready' | 'expired';
+      /**
+       * `starting`: transient (session booting or QR not generated yet), the
+       * caller may read again. `not_ready`/`expired`: terminal for this read.
+       */
+      readonly reason: 'starting' | 'not_ready' | 'expired';
     }
   | {
       readonly kind: 'failed';

@@ -475,6 +475,7 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
         BOOKING_CATALOG_NAMES_READER,
         CUSTOMER_PROFILE_READER,
         CUSTOMER_BOOKING_PROFILE_READER,
+        PUBLIC_REGULAR_HOURS_SOURCE,
       ],
       useFactory: (
         transactions: TransactionRunner,
@@ -486,6 +487,7 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
         catalogNames: BookingCatalogNamesReader,
         customers: CustomerProfileReader,
         customerBookings: CustomerBookingProfileReader,
+        regularHours: PublicRegularHoursSource,
       ) =>
         createAgentHistoryLoader(
           {
@@ -498,6 +500,7 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
             catalogNames,
             customers,
             customerBookings,
+            regularHours,
           },
           countHistoryTokens,
         ),

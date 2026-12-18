@@ -136,6 +136,8 @@ export class DrizzleConversationsQueryRepository
         connectionStatus: channelConnections.connectionStatus,
         externalSenderId: conversations.externalSenderId,
         verifiedPhoneE164: channelExternalIdentities.verifiedPhoneE164,
+        displayName: channelExternalIdentities.displayName,
+        displayNameSource: channelExternalIdentities.displayNameSource,
         customerId: conversations.customerId,
         controlMode: conversations.controlMode,
         handoffKind: conversations.handoffKind,
@@ -179,6 +181,10 @@ export class DrizzleConversationsQueryRepository
       connectionStatus: row.connectionStatus,
       externalSenderId: row.externalSenderId,
       verifiedPhoneE164: row.verifiedPhoneE164,
+      whatsappName:
+        row.displayName !== null && row.displayNameSource !== null
+          ? { name: row.displayName, source: row.displayNameSource }
+          : null,
       customerId: row.customerId,
       control: {
         controlMode: row.controlMode,
@@ -227,6 +233,8 @@ export class DrizzleConversationsQueryRepository
         connectionStatus: channelConnections.connectionStatus,
         externalSenderId: conversations.externalSenderId,
         verifiedPhoneE164: channelExternalIdentities.verifiedPhoneE164,
+        displayName: channelExternalIdentities.displayName,
+        displayNameSource: channelExternalIdentities.displayNameSource,
         customerId: conversations.customerId,
         controlMode: conversations.controlMode,
         handoffKind: conversations.handoffKind,
@@ -277,6 +285,10 @@ export class DrizzleConversationsQueryRepository
       connectionStatus: row.connectionStatus,
       externalSenderId: row.externalSenderId,
       verifiedPhoneE164: row.verifiedPhoneE164,
+      whatsappName:
+        row.displayName !== null && row.displayNameSource !== null
+          ? { name: row.displayName, source: row.displayNameSource }
+          : null,
       customerId: row.customerId,
       control: {
         controlMode: row.controlMode,

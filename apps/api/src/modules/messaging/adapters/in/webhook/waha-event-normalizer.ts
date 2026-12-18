@@ -7,7 +7,10 @@
 // - Non-individual chats (`@g.us`, `@broadcast`, `@newsletter`, `status@broadcast`)
 //   are ignored as `unsupported_event` (BR-CH-01 / BR-CH-07).
 // - `@lid` identities never fabricate `verifiedPhoneE164`; display/push names
-//   are never used for identity or merging (T-2).
+//   are never used for identity or merging (T-2). The sanitized push name
+//   (`_data.Info.PushName`) of customer inbound messages only travels as
+//   `sender.displayName`, untrusted text for addressing and CRM display
+//   (BR-CLI-01); it is never read from outbound or non-customer events.
 // - Contradictory inbound/non-customer signals (e.g. `fromMe: false` + `source: 'api'`)
 //   remain indeterminate (`OUTBOUND` / `UNRESOLVED` / `unknown` / `insufficient_provider_signal`)
 //   and never become customer commands.
@@ -33,6 +36,7 @@ import type {
   RequiredMediaKind,
   UtcInstant,
 } from '../../../application/ports/index.js';
+import { sanitizeContactDisplayName } from '../../../domain/contact-display-name.js';
 import { isSafeWahaMediaFilename } from '../../out/waha/waha-config.js';
 import { WAHA_PROVIDER_ID } from '../../out/waha/waha-pinning.js';
 
@@ -618,6 +622,10 @@ export function normalizeWahaEvent(
       options.nativeHumanDetection ?? 'unqualified',
     );
     const content = normalizeWahaContent(payload, providerInstanceKey);
+    const displayName =
+      authorship.direction === 'INBOUND' && authorship.author === 'CUSTOMER'
+        ? sanitizeContactDisplayName(gowsInfo?.PushName)
+        : undefined;
 
     return {
       kind: 'normalized',
@@ -636,6 +644,7 @@ export function normalizeWahaEvent(
             connectionId,
             externalSenderId,
             ...(verifiedPhoneE164 !== undefined ? { verifiedPhoneE164 } : {}),
+            ...(displayName !== undefined ? { displayName } : {}),
           },
           direction: authorship.direction,
           author: authorship.author,

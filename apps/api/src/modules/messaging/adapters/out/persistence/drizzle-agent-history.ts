@@ -5,6 +5,7 @@ import type {
   AgentHistoryMessage,
   AgentHistoryQuery,
   AgentHistoryReader,
+  AgentSenderDisplayName,
 } from '../../../contracts/agent-history.js';
 
 const customerWindowSize = 10;
@@ -27,6 +28,31 @@ const confirmedOutbound = sql`
 `;
 
 export class DrizzleAgentHistory implements AgentHistoryReader {
+  async readSenderDisplayNameInScope(
+    scope: TransactionScope,
+    input: Pick<
+      AgentHistoryQuery,
+      'tenantId' | 'connectionId' | 'conversationId' | 'requesterId'
+    >,
+  ): Promise<AgentSenderDisplayName | null> {
+    const { tenantId, connectionId, conversationId, requesterId } = input;
+    const result = await tenantTransactionOf(scope, tenantId).execute<{
+      name: string;
+      source: AgentSenderDisplayName['source'];
+    }>(sql`
+      SELECT i.display_name AS name, i.display_name_source AS source
+      FROM conversations c
+      JOIN channel_external_identities i
+        ON i.tenant_id = c.tenant_id AND i.id = c.external_identity_id
+      JOIN customers cu ON cu.tenant_id = c.tenant_id AND cu.id = c.customer_id
+      WHERE c.tenant_id = ${tenantId} AND c.connection_id = ${connectionId}
+        AND c.id = ${conversationId} AND c.customer_id = ${requesterId}
+        AND i.display_name IS NOT NULL AND cu.deletion_status <> 'EXECUTED'
+    `);
+    const row = result.rows[0];
+    return row ? { name: row.name, source: row.source } : null;
+  }
+
   async readInScope(
     scope: TransactionScope,
     input: AgentHistoryQuery,

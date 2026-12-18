@@ -26,7 +26,7 @@ export const DIALOGUE_TOOL_SCHEMAS = {
   }),
   ofrecer_horarios: z.strictObject({
     opciones: z.array(z.number().int().min(1)).min(1).max(30),
-    mensaje: z.string().trim().max(400).nullish(),
+    mensaje: z.string().trim().max(900).nullish(),
   }),
   reservar: z.strictObject({
     opcion: z.number().int().min(1),
@@ -92,7 +92,7 @@ export const DIALOGUE_TOOLS = [
     'buscar_horarios',
     'Horarios libres de un servicio entre dos fechas.',
     {
-      servicio: text('Nombre del servicio como lo dijo el cliente'),
+      servicio: text('Nombre exacto de un servicio de Servicios disponibles'),
       desde: text('AAAA-MM-DD'),
       hasta: optionalTextParam('AAAA-MM-DD, igual a desde si es un solo día'),
       profesional: optionalTextParam('Solo si el cliente nombró a alguien'),
@@ -106,57 +106,62 @@ export const DIALOGUE_TOOLS = [
   ),
   define(
     'ofrecer_horarios',
-    'Muestra al cliente opciones de la última búsqueda. El sistema arma la lista.',
+    'Ofrece al cliente opciones de la última búsqueda, con tu propio mensaje.',
     {
       opciones: {
         type: 'array',
         items: { type: 'integer' },
-        description: 'Números de la búsqueda, hasta 5',
+        description:
+          'Números de la búsqueda, hasta 5, las más cercanas a lo pedido',
       },
       mensaje: optionalTextParam(
-        'Frase breve de introducción, sin repetir horarios',
+        'Mensaje completo para el cliente, en nombre del negocio («tenemos»): nombra la hora de cada opción elegida de la más temprana a la más tarde y termina con una pregunta. Solo se ofrecen las horas que nombres. Sin listas numeradas ni datos que no estén en la búsqueda o el CONTEXTO.',
       ),
     },
     ['opciones'],
   ),
   define(
     'reservar',
-    'El cliente eligió una opción ya ofrecida.',
+    'El cliente eligió una opción de OPCIONES OFRECIDAS. Solo guarda ese horario: no confirma nada.',
     {
-      opcion: number('Número de la opción ofrecida'),
+      opcion: number('Número (1 a 5) de OPCIONES OFRECIDAS'),
       para: optionalTextParam(
         'Nombre de quien asiste, solo si no es el cliente',
       ),
     },
     ['opcion'],
   ),
-  define('ver_mis_turnos', 'Turnos vigentes del cliente.'),
+  define('ver_mis_turnos', 'Turnos vigentes del cliente, numerados.'),
   define(
     'cancelar_turno',
-    'Prepara la cancelación de un turno listado (solo si NO hay una cancelación PENDIENTE DE CONFIRMAR).',
+    'Prepara la cancelación de un turno numerado por ver_mis_turnos. No la ejecuta. No la uses si ya hay una cancelación PENDIENTE DE CONFIRMAR.',
     {
-      turno: optionalNumberParam('Número en ver_mis_turnos'),
+      turno: optionalNumberParam(
+        'Número del turno en ver_mis_turnos; omitilo solo si hay uno',
+      ),
     },
   ),
   define(
     'reprogramar_turno',
-    'Prepara el cambio de un turno listado a un horario nuevo (solo si NO hay una reprogramación PENDIENTE DE CONFIRMAR).',
+    'Prepara el cambio de un turno numerado por ver_mis_turnos a un horario nuevo ya buscado. No lo ejecuta. No la uses si ya hay un cambio PENDIENTE DE CONFIRMAR.',
     {
-      turno: optionalNumberParam('Número en ver_mis_turnos'),
+      turno: optionalNumberParam(
+        'Número del turno en ver_mis_turnos; omitilo solo si hay uno',
+      ),
       opcion: number('Número del horario nuevo'),
     },
     ['opcion'],
   ),
   define(
     'confirmar',
-    'Ejecuta lo que está PENDIENTE DE CONFIRMAR en el CONTEXTO (reserva, cancelación o cambio) cuando el cliente acepta.',
+    'Ejecuta lo PENDIENTE DE CONFIRMAR. Solo si los mensajes actuales en conjunto aceptan de forma explícita e incondicional esa acción vigente, sin cambios ni revocación.',
   ),
-  define('descartar', 'El cliente no quiere seguir con lo pendiente.', {
+  define('descartar', 'El cliente rechaza o abandona lo pendiente.', {
     mensaje: optionalTextParam('Respuesta breve para el cliente'),
   }),
   define(
     'derivar',
-    'Pasa la conversación a una persona del equipo. Motivo persona solo si la pidió expresamente, nunca por una queja o un insulto.',
+    'Pasa la conversación a una persona del equipo. Motivo persona solo si la pidió o aceptó expresamente; nunca por una queja o un insulto.',
     { motivo: { type: 'string', enum: ['persona', 'borrar_datos', 'pagos'] } },
     ['motivo'],
   ),

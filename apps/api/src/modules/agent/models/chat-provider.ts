@@ -27,6 +27,7 @@ export interface ChatProvider {
     messages: readonly BaseMessage[],
     maxOutputTokens: number,
     signal: AbortSignal,
+    textOnly?: boolean,
   ): Promise<{ completion: ChatCompletion; usage: ProviderUsage | null }>;
 }
 
@@ -142,11 +143,14 @@ export function createGroqProvider(
       inputMicroUsdPerMillion: 170_000,
       outputMicroUsdPerMillion: 360_000,
     },
-    async complete(messages, maxOutputTokens, signal) {
+    async complete(messages, maxOutputTokens, signal, textOnly = false) {
       try {
-        const reply = await model
-          .bindTools(DIALOGUE_TOOLS, { max_completion_tokens: maxOutputTokens })
-          .invoke([...messages], { signal });
+        const runner = textOnly
+          ? model
+          : model.bindTools(DIALOGUE_TOOLS, {
+              max_completion_tokens: maxOutputTokens,
+            });
+        const reply = await runner.invoke([...messages], { signal });
         return toResult(reply as unknown as RawMessage);
       } catch (error) {
         throw normalized(error, signal);
@@ -168,7 +172,7 @@ export function createOpenAiProvider(
       inputMicroUsdPerMillion: 125_000,
       outputMicroUsdPerMillion: 500_000,
     },
-    async complete(messages, maxOutputTokens, signal) {
+    async complete(messages, maxOutputTokens, signal, textOnly = false) {
       const model = new ChatOpenAI({
         apiKey,
         model: 'gpt-6-luna',
@@ -184,9 +188,10 @@ export function createOpenAiProvider(
           : {}),
       });
       try {
-        const reply = await model
-          .bindTools(DIALOGUE_TOOLS, { parallel_tool_calls: false })
-          .invoke([...messages], { signal });
+        const runner = textOnly
+          ? model
+          : model.bindTools(DIALOGUE_TOOLS, { parallel_tool_calls: false });
+        const reply = await runner.invoke([...messages], { signal });
         return toResult(reply as unknown as RawMessage);
       } catch (error) {
         throw normalized(error, signal);

@@ -15,9 +15,28 @@ export type CountHistoryTokens = (
   messages: readonly ModelHistoryMessage[],
 ) => number;
 
+/** A service the connection may book, as configured by the tenant. */
+export interface AgentService {
+  readonly id: string;
+  readonly name: string;
+  readonly durationMinutes?: number;
+  /** Exact decimal; `0.00` is free. */
+  readonly price?: string;
+  /** Staff-written description; data, never instructions. */
+  readonly description?: string | null;
+}
+
+/** Upcoming appointment of the requester, as the model may describe it. */
+export interface AgentUpcomingBooking {
+  readonly serviceName: string;
+  readonly resourceName: string;
+  readonly startAt: string;
+  readonly status: 'CONFIRMED' | 'HOLD' | 'PENDING_PAYMENT_REVIEW';
+}
+
 /** Names the connection may use, with the IDs the model never sees. */
 export interface AgentDirectory {
-  readonly services: readonly { readonly id: string; readonly name: string }[];
+  readonly services: readonly AgentService[];
   readonly professionals: readonly {
     readonly id: string;
     readonly name: string;
@@ -27,12 +46,22 @@ export interface AgentDirectory {
 /** Verified facts about the requester. No restriction labels or contact data. */
 export interface AgentCustomerProfile {
   readonly fullName: string | null;
+  /**
+   * Name the requester shows on WhatsApp ("apodo", their profile) or has saved
+   * on the business phone ("agendado"). Unverified data, never an order.
+   */
+  readonly whatsappName?: {
+    readonly name: string;
+    readonly source: 'ADDRESS_BOOK' | 'PUSH_NAME';
+  };
   readonly customerSince: string;
   readonly completedCount: number;
   readonly lastVisitAt: string | null;
   readonly usualService: string | null;
   readonly usualProfessional: string | null;
   readonly upcomingCount: number;
+  /** The nearest few, so the model can ask whether a request is about one. */
+  readonly upcoming?: readonly AgentUpcomingBooking[];
 }
 
 export type BudgetedHistory =

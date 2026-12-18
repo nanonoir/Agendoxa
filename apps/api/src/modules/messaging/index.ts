@@ -27,6 +27,7 @@ export * from './application/ports/conversation-artifact.repository.js';
 export {
   AGENT_HISTORY_READER,
   type AgentHistoryReader,
+  type AgentSenderDisplayName,
 } from './contracts/agent-history.js';
 export { ConversationAdmissionService } from './application/use-cases/conversation-admission.service.js';
 export type {
@@ -47,10 +48,6 @@ export type {
   IssueConfirmationInput,
   VerifyOfferShownInput,
 } from './contracts/confirmation-reply.js';
-export {
-  classifyExplicitConsent,
-  type ExplicitConsent,
-} from './domain/explicit-consent.js';
 export * from './application/ports/channel-connection.repository.js';
 export * from './application/ports/conversations-query.repository.js';
 export * from './application/ports/messaging-audit.port.js';

@@ -181,6 +181,7 @@ describe('conversational admission (PostgreSQL 18)', () => {
       externalIdentityId: identityId,
       externalSenderId: 'sender@lid',
       customerId: requesterId,
+      inboundGeneration: 1,
     });
     await database.db.insert(conversationBatches).values({
       id: batchId,

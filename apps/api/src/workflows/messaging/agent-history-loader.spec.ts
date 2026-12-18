@@ -52,7 +52,7 @@ function fixture(
       {
         id: 'corte',
         name: 'Corte',
-        description: null,
+        description: '  Para clientes actuales.  ',
         durationMinutes: 30,
         price: '100.00',
       },
@@ -70,11 +70,26 @@ function fixture(
       lastVisitAt: '2026-11-01T12:00:00.000Z',
       mostFrequentService: { id: 'corte', name: 'Corte' },
       mostFrequentResource: null,
-      upcomingBookings: [],
+      upcomingBookings: [
+        '2026-12-20',
+        '2026-12-14',
+        '2026-12-18',
+        '2026-12-16',
+      ].map((day) => ({
+        id: day,
+        serviceName: 'Corte',
+        resourceName: 'Ana',
+        startAt: `${day}T13:00:00.000Z`,
+        endAt: `${day}T13:30:00.000Z`,
+        status: 'CONFIRMED' as const,
+      })),
     }),
   );
   const scope = {} as TransactionScope;
   const read = vi.fn(readInScope);
+  const readSenderName = vi.fn<
+    AgentHistoryReader['readSenderDisplayNameInScope']
+  >(() => Promise.resolve(null));
   const readZone = vi.fn(() =>
     Promise.resolve('America/Argentina/Buenos_Aires'),
   );
@@ -93,6 +108,7 @@ function fixture(
   return {
     scope,
     read,
+    readSenderName,
     readZone,
     findNames,
     listServices,
@@ -101,7 +117,10 @@ function fixture(
     load: createAgentHistoryLoader(
       {
         transactions,
-        history: { readInScope: read },
+        history: {
+          readInScope: read,
+          readSenderDisplayNameInScope: readSenderName,
+        },
         directory: { findNames },
         timezones: { read: readZone },
         controls: { resolveConversationAuthority: authority },
@@ -150,7 +169,15 @@ describe('authorized agent context composition', () => {
         localTime: '22:20',
       },
       directory: {
-        services: [{ id: 'corte', name: 'Corte' }],
+        services: [
+          {
+            id: 'corte',
+            name: 'Corte',
+            durationMinutes: 30,
+            price: '100.00',
+            description: 'Para clientes actuales.',
+          },
+        ],
         professionals: [
           { id: 'ana', name: 'Prof ana' },
           { id: 'beto', name: 'Prof beto' },
@@ -163,7 +190,14 @@ describe('authorized agent context composition', () => {
         lastVisitAt: '2026-11-01T12:00:00.000Z',
         usualService: 'Corte',
         usualProfessional: null,
-        upcomingCount: 0,
+        // Every upcoming booking counts; the earliest three are detailed.
+        upcomingCount: 4,
+        upcoming: ['2026-12-14', '2026-12-16', '2026-12-18'].map((day) => ({
+          serviceName: 'Corte',
+          resourceName: 'Ana',
+          startAt: `${day}T13:00:00.000Z`,
+          status: 'CONFIRMED',
+        })),
       },
     });
     expect(read).toHaveBeenCalledWith(scope, {
@@ -207,6 +241,33 @@ describe('authorized agent context composition', () => {
       directory: { services: [], professionals: [] },
     });
     expect(listServices).not.toHaveBeenCalled();
+  });
+
+  it('carries the WhatsApp name and its source as unverified profile data', async () => {
+    const { load, readSenderName, scope } = fixture(ownMessage);
+    readSenderName.mockResolvedValue({ name: 'Nahuel', source: 'PUSH_NAME' });
+    await expect(
+      load(batch, new AbortController().signal),
+    ).resolves.toMatchObject({
+      customer: {
+        fullName: 'Cliente Ficticio',
+        whatsappName: { name: 'Nahuel', source: 'PUSH_NAME' },
+      },
+    });
+    expect(readSenderName).toHaveBeenCalledWith(scope, {
+      tenantId: 'tenant',
+      connectionId: 'connection',
+      conversationId: 'conversation',
+      requesterId: 'requester',
+    });
+  });
+
+  it('still answers when the WhatsApp name cannot be read', async () => {
+    const { load, readSenderName } = fixture(ownMessage);
+    readSenderName.mockRejectedValue(new Error('timeout'));
+    const context = await load(batch, new AbortController().signal);
+    expect(context.kind).toBe('ready');
+    expect(context).not.toHaveProperty('customer.whatsappName');
   });
 
   it('answers without the customer profile when that read fails', async () => {

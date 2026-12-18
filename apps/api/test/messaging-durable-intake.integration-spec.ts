@@ -886,6 +886,163 @@ describe('MSG-05 durable intake, 5s grouping, pg-boss worker & outbound correlat
     ).toHaveLength(2);
   });
 
+  function namedMessage(sender: string, delivery: string, displayName: string) {
+    const base = senderMessage('inst-paused-1', sender, delivery);
+    return {
+      ...base,
+      payload: {
+        ...base.payload,
+        _data: { Info: { PushName: displayName } },
+      },
+    };
+  }
+
+  it('stores the WhatsApp push name as an apodo, never as the CRM name, and never over a saved name', async () => {
+    const sender = '5491155509901@c.us';
+    await postSignedWebhook(
+      connPausedId,
+      webhookSecretPaused,
+      namedMessage(sender, 'NAME-1', 'Ana  Apodo'),
+    ).expect(200);
+    const first = await readSenderLinks(connPausedId, sender);
+    expect(first.identity).toMatchObject({
+      displayName: 'Ana Apodo',
+      displayNameSource: 'PUSH_NAME',
+    });
+    expect(first.customer.fullName).toBeNull();
+
+    await postSignedWebhook(
+      connPausedId,
+      webhookSecretPaused,
+      namedMessage(sender, 'NAME-2', 'Ana Nueva'),
+    ).expect(200);
+    expect(
+      (await readSenderLinks(connPausedId, sender)).identity.displayName,
+    ).toBe('Ana Nueva');
+
+    await dbConn.db
+      .update(channelExternalIdentities)
+      .set({ displayName: 'Ana Agendada', displayNameSource: 'ADDRESS_BOOK' })
+      .where(eq(channelExternalIdentities.id, first.identity.id));
+    await postSignedWebhook(
+      connPausedId,
+      webhookSecretPaused,
+      namedMessage(sender, 'NAME-3', 'Otro Apodo'),
+    ).expect(200);
+    expect(
+      (await readSenderLinks(connPausedId, sender)).identity,
+    ).toMatchObject({
+      displayName: 'Ana Agendada',
+      displayNameSource: 'ADDRESS_BOOK',
+    });
+  });
+
+  it('keeps the saved-name lookup clock apart from push-name writes', async () => {
+    const sender = '5491155509903@c.us';
+    const repo = app.get<ChannelConnectionRepository>(
+      CHANNEL_CONNECTION_REPOSITORY,
+    );
+    const transactions = app.get<TransactionRunner>(TRANSACTION_RUNNER);
+    await dbConn.db
+      .update(channelConnections)
+      .set({ connectionStatus: 'CONNECTED' })
+      .where(eq(channelConnections.id, connActiveId));
+    const staleBefore = () => new Date(Date.now() - 12 * 60 * 60 * 1000);
+    const dueIds = async () =>
+      (await repo.listIdentitiesDueForNameRefresh(staleBefore(), 1000)).map(
+        (c) => c.identityId,
+      );
+
+    await postSignedWebhook(connActiveId, webhookSecretA, {
+      ...namedMessage(sender, 'CLOCK-1', 'Reloj Uno'),
+      session: 'inst-active-1',
+    }).expect(200);
+    const afterFirst = await readSenderLinks(connActiveId, sender);
+    // A fresh push-name write must not hide the sender from the refresh.
+    expect(afterFirst.identity.displayNameUpdatedAt).not.toBeNull();
+    expect(afterFirst.identity.savedNameCheckedAt).toBeNull();
+    expect(await dueIds()).toContain(afterFirst.identity.id);
+
+    await postSignedWebhook(connActiveId, webhookSecretA, {
+      ...namedMessage(sender, 'CLOCK-2', 'Reloj Dos'),
+      session: 'inst-active-1',
+    }).expect(200);
+    const afterSecond = await readSenderLinks(connActiveId, sender);
+    expect(afterSecond.identity.savedNameCheckedAt).toBeNull();
+    expect(await dueIds()).toContain(afterSecond.identity.id);
+
+    const record = (name?: string) =>
+      transactions.runInTenant(tenantA, (scope) =>
+        repo.recordSavedNameLookup(scope, {
+          tenantId: tenantA,
+          identityId: afterSecond.identity.id,
+          ...(name !== undefined ? { name } : {}),
+          now: new Date(),
+        }),
+      );
+    await record('Reloj Agendado');
+    const saved = (await readSenderLinks(connActiveId, sender)).identity;
+    expect(saved).toMatchObject({
+      displayName: 'Reloj Agendado',
+      displayNameSource: 'ADDRESS_BOOK',
+    });
+    expect(saved.savedNameCheckedAt).not.toBeNull();
+    expect(await dueIds()).not.toContain(saved.id);
+
+    // Same name again: only the lookup clock moves.
+    await record('Reloj Agendado');
+    const repeated = (await readSenderLinks(connActiveId, sender)).identity;
+    expect(repeated.displayNameUpdatedAt).toEqual(saved.displayNameUpdatedAt);
+    expect(repeated.savedNameCheckedAt!.getTime()).toBeGreaterThanOrEqual(
+      saved.savedNameCheckedAt!.getTime(),
+    );
+
+    // Not saved: the name is kept and the clock still moves.
+    await record();
+    expect(
+      (await readSenderLinks(connActiveId, sender)).identity.displayName,
+    ).toBe('Reloj Agendado');
+  });
+
+  it('does not store a push name for a customer whose erasure was executed', async () => {
+    const sender = '5491155509902@c.us';
+    const customerId = randomUUID();
+    const identityId = randomUUID();
+    await dbConn.db.insert(customers).values({
+      id: customerId,
+      tenantId: tenantA,
+      deletionStatus: 'EXECUTED',
+      deletionRequestedAt: new Date('2026-01-01T00:00:00Z'),
+      deletionDueAt: new Date('2026-01-31T00:00:00Z'),
+      anonymizedAt: new Date('2026-02-01T00:00:00Z'),
+    });
+    await dbConn.db.insert(channelExternalIdentities).values({
+      id: identityId,
+      tenantId: tenantA,
+      connectionId: connPausedId,
+      externalSenderId: sender,
+      customerId,
+    });
+    await dbConn.db.insert(conversations).values({
+      id: randomUUID(),
+      tenantId: tenantA,
+      connectionId: connPausedId,
+      externalIdentityId: identityId,
+      externalSenderId: sender,
+      customerId,
+    });
+    await postSignedWebhook(
+      connPausedId,
+      webhookSecretPaused,
+      namedMessage(sender, 'NAME-ERASED', 'No Guardar'),
+    ).expect(200);
+    const [identity] = await dbConn.db
+      .select()
+      .from(channelExternalIdentities)
+      .where(eq(channelExternalIdentities.id, identityId));
+    expect(identity?.displayName).toBeNull();
+  });
+
   async function readSenderLinks(connectionId: string, sender: string) {
     const [identity] = await dbConn.db
       .select()

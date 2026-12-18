@@ -393,6 +393,7 @@ describe('MSG-02 architectural import, export and build boundaries', () => {
     '../../src/modules/messaging/application/ports/messaging-transport.port.ts',
     '../../src/modules/messaging/application/ports/messaging-session-lifecycle.port.ts',
     '../../src/modules/messaging/application/ports/messaging-presence.port.ts',
+    '../../src/modules/messaging/application/ports/messaging-contacts.port.ts',
     '../../src/modules/messaging/application/ports/index.ts',
   ];
 
@@ -421,7 +422,7 @@ describe('MSG-02 architectural import, export and build boundaries', () => {
 
       for (const specifier of importSpecifiers) {
         expect(specifier).toMatch(
-          /^\.\/messaging-(transport|session-lifecycle|presence)\.port\.js$/,
+          /^\.\/messaging-(transport|session-lifecycle|presence|contacts)\.port\.js$/,
         );
       }
 

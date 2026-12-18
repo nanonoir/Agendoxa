@@ -21,6 +21,24 @@ const DONE = [
 const MONEY_PROMISE =
   /\b(?:te|se|le|les)\s+(?:vamos a |va a |voy a )?(?:devolv|reintegr|reembols|acredit)|\b(?:devoluci[oó]n|reintegro|reembolso)\s+(?:est[aá]|fue|va|ser[aá])|\b(?:descuento|bonificaci[oó]n) (?:de|del)\b/iu;
 
+/** Internal labels, money promises or excess length: never sendable. */
+export function unsafeWording(text: string): boolean {
+  return (
+    !text ||
+    text.length > MAX_REPLY_CHARS ||
+    INTERNAL.test(text) ||
+    MONEY_PROMISE.test(text)
+  );
+}
+
+/** Phrases that report an operation as done ("quedó confirmado", "cancelé"). */
+export function claimsResult(text: string): string[] {
+  return DONE.flatMap((claim) => {
+    const found = new RegExp(claim.source, `${claim.flags}g`);
+    return [...text.matchAll(found)].map(([match]) => match);
+  });
+}
+
 export type ReplyRejection =
   'empty' | 'too_long' | 'internal' | 'false_result' | 'money' | 'unsupported';
 

@@ -37,7 +37,13 @@ export interface ConversationBatch {
 
 /** Closed set from CON-03. There is no public busy or invalid outcome. */
 export type RuntimeOutcome =
-  | { kind: 'reply_prepared'; draftId: Uuid; sourceMessageIds: Uuid[] }
+  | {
+      kind: 'reply_prepared';
+      draftId: Uuid;
+      sourceMessageIds: Uuid[];
+      /** At most successful catalog reads, with no new offer or dialogue change. */
+      conversational?: true;
+    }
   | { kind: 'handed_off'; summaryId: Uuid }
   | { kind: 'superseded' }
   | { kind: 'failed'; failure: IntegrationFailure };

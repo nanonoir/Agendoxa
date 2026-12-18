@@ -141,7 +141,14 @@ describe('WAHA/GOWS adapters · simulated HTTP integration (MSG-03 I4)', () => {
     });
     const presence = new WahaPresenceAdapter({ config, httpClient });
 
-    return { apiKey, webhookSecret, transport, lifecycle, presence };
+    return {
+      apiKey,
+      webhookSecret,
+      transport,
+      lifecycle,
+      presence,
+      secretResolver,
+    };
   }
 
   it('provisions GOWS session idempotently with storage.messages only, reads status and pulls QR', async () => {
@@ -252,7 +259,7 @@ describe('WAHA/GOWS adapters · simulated HTTP integration (MSG-03 I4)', () => {
       groups: false,
       chats: false,
       labels: false,
-      contacts: false,
+      contacts: true,
     });
     expect(createdBody.config?.ignore).toEqual({
       status: true,
@@ -838,6 +845,65 @@ describe('WAHA/GOWS adapters · simulated HTTP integration (MSG-03 I4)', () => {
     expect(putCount).toBe(1);
     expect(storedWebhookKey).toBe(currentSecret);
   });
+
+  it('bounds a stalled credential read before writing session config', async () => {
+    const mock = await startMockWahaServer((_req, res) =>
+      res.writeHead(404).end(),
+    );
+    openServers.push(mock.server);
+    const { lifecycle, secretResolver } = createHarness(mock.baseUrl);
+    let resolving = false;
+    secretResolver.resolveActiveKey = () => {
+      resolving = true;
+      return new Promise(() => {});
+    };
+    const { tenantId, connectionId, providerInstanceKey } =
+      identityAndAttributionFixtures.activePrimary;
+    await expect(
+      lifecycle.ensureInstance({
+        tenantId,
+        connectionId,
+        providerInstanceKey,
+        webhookCredentialRef: webhookAuthenticationFixtures.primaryCredential,
+        timeoutMs: 250,
+      }),
+    ).resolves.toEqual({ kind: 'failed', failure: { code: 'timeout' } });
+    expect(resolving).toBe(true);
+  });
+
+  it.each([
+    [404, null, 'starting'],
+    ['STARTING', null, 'starting'],
+    ['STOPPED', null, 'not_ready'],
+    ['FAILED', null, 'not_ready'],
+    ['WORKING', null, 'already_connected'],
+    ['SCAN_QR_CODE', 404, 'starting'],
+    ['SCAN_QR_CODE', 422, 'starting'],
+    ['SCAN_QR_CODE', 200, 'starting'],
+    ['SCAN_QR_CODE', 500, 'failed'],
+  ] as const)(
+    'reads session %s and QR %s as %s',
+    async (status, qrStatus, expected) => {
+      const methods: string[] = [];
+      const mock = await startMockWahaServer((req, res) => {
+        methods.push(req.method ?? '');
+        const qr = req.url?.includes('/auth/qr');
+        const code = qr ? (qrStatus ?? 500) : status === 404 ? 404 : 200;
+        res.writeHead(code, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(qr ? { value: '' } : { status }));
+      });
+      openServers.push(mock.server);
+      const { lifecycle } = createHarness(mock.baseUrl);
+      const result = await lifecycle.readQr({
+        ...identityAndAttributionFixtures.activePrimary,
+        timeoutMs: 1500,
+      });
+      expect(result.kind === 'unavailable' ? result.reason : result.kind).toBe(
+        expected,
+      );
+      expect(methods).toEqual(qrStatus ? ['GET', 'GET'] : ['GET']);
+    },
+  );
 
   it('re-hydrates expired WAHA media files on 404 via downloadMedia=true and enforces maxBytes', async () => {
     const primary = identityAndAttributionFixtures.activePrimary;
