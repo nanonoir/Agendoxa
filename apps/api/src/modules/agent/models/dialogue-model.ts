@@ -12,6 +12,7 @@ import type { z } from 'zod';
 import type { ResolvedProfile } from '../runtime/model-profile.js';
 import {
   ModelTransientFailure,
+  type Clarification,
   type ModelInput,
   type ModelPort,
   type ModelTurn,
@@ -36,11 +37,13 @@ import type {
   SlotSelection,
   ToolProposal,
 } from '../tools/contracts.js';
-import { askWhich } from './dialogue-bookings.js';
+import { askWhich, whichQuestion } from './dialogue-bookings.js';
 import {
   askProfessional,
   askService,
+  professionalQuestion,
   serviceCandidates,
+  serviceQuestion,
 } from './dialogue-choices.js';
 import { DIALOGUE_SYSTEM_PROMPT } from './dialogue-prompt.js';
 import {
@@ -108,6 +111,13 @@ const MAX_OFFER = 5;
 const WHICH_ONE = 'No sé a cuál te referís. Tenés estos turnos:';
 const KEEPS_SERVICE =
   'Por este chat puedo cambiar el día y la hora de tu turno, pero no el servicio. Si querés otro servicio, puedo cancelar ese turno y reservar uno nuevo, o pedirlo a una persona del equipo.';
+const KEEPS_SERVICE_FACTS: Clarification = {
+  facts: [
+    'Por este chat se puede cambiar el día y la hora de un turno, pero no el servicio.',
+    'Si quiere otro servicio: cancelar ese turno y reservar uno nuevo, o pedírselo a una persona del equipo.',
+  ],
+  task: 'Explicalo brevemente y preguntale cómo prefiere seguir.',
+};
 /** Longer waits are an exhausted quota, which a person must see. */
 const BUSY_WINDOW_MS = 60_000;
 /** BR-AGT-06: a busy provider is said safely; it is no reason for a takeover. */
@@ -705,6 +715,7 @@ export class DialogueModel implements ModelPort {
         ? {
             kind: 'reply',
             text: askService(candidates),
+            clarify: serviceQuestion(candidates),
             choice: {
               kind: 'service',
               ids: candidates.map(({ id }) => id),
@@ -729,6 +740,7 @@ export class DialogueModel implements ModelPort {
       return {
         kind: 'reply',
         text: askProfessional(options),
+        clarify: professionalQuestion(options),
         choice: {
           kind: 'professional',
           ids: options.map(({ id }) => id),
@@ -801,6 +813,7 @@ export class DialogueModel implements ModelPort {
       return {
         kind: 'reply',
         text: askWhich(kind, listed, input.business!.timezone, WHICH_ONE),
+        clarify: whichQuestion(kind, listed, input.business!.timezone),
       };
     }
     this.selection = { kind, listed, origin: chosen.id };
@@ -815,7 +828,12 @@ export class DialogueModel implements ModelPort {
           name === chosen.serviceName && id !== wanted.slot.serviceId,
       )
     )
-      return { kind: 'reply', text: KEEPS_SERVICE, changing: this.selection };
+      return {
+        kind: 'reply',
+        text: KEEPS_SERVICE,
+        clarify: KEEPS_SERVICE_FACTS,
+        changing: this.selection,
+      };
     return propose({
       name: 'prepareCustomerAction',
       arguments: {

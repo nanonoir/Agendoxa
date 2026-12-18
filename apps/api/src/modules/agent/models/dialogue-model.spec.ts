@@ -1003,6 +1003,12 @@ describe('service and professional questions', () => {
     await expect(ask(context({ directory }))).resolves.toEqual({
       kind: 'reply',
       text: question,
+      // The model words the question from these facts; `text` is the contingency.
+      clarify: {
+        facts: [expect.stringContaining('Perfilado de barba o Corte y barba')],
+        task: expect.any(String),
+        options: ['Perfilado de barba', 'Corte y barba'],
+      },
       choice: asking.choice,
     });
   });

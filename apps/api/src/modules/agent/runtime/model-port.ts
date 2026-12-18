@@ -42,6 +42,8 @@ export type ModelTurn =
       readonly offer?: readonly SlotSelection[];
       /** `text` is the whole message and already names every offered slot. */
       readonly complete?: boolean;
+      /** `text` is the backend's contingency for this question or limit. */
+      readonly clarify?: Clarification;
       readonly preferredTime?: string;
       /** Asked in this reply, so the answer can be resolved by the backend. */
       readonly choice?: PendingChoice;
@@ -61,6 +63,20 @@ export type ModelTurn =
       readonly notice?: ReaskNotice;
     }
   | { readonly kind: 'handoff'; readonly cause: HandoffRequest };
+
+/**
+ * A question or limit the backend settled, for the model to word (DA-04).
+ * The wording may mention only these verified times, local dates and
+ * professionals, and must keep every option by name.
+ */
+export interface Clarification {
+  readonly facts: readonly string[];
+  readonly task: string;
+  readonly times?: readonly string[];
+  readonly dates?: readonly string[];
+  readonly names?: readonly string[];
+  readonly options?: readonly string[];
+}
 
 /** Backend-owned context for one reasoning step. Carries no authority. */
 export interface ModelInput {

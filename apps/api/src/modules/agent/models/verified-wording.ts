@@ -30,6 +30,8 @@ export interface WordingFacts {
   readonly requiredMinutes?: readonly (readonly number[])[];
   /** Backend wording that must reach the customer unchanged. */
   readonly verbatim?: readonly string[];
+  /** Names (services, options) that must appear, in any case or accents. */
+  readonly mentions?: readonly string[];
   readonly question?: boolean;
   /** Result verbs the text may report as done; none by default. */
   readonly results?: readonly ('confirm' | 'cancel' | 'reschedule')[];
@@ -257,6 +259,8 @@ export function checkWording(
 
   for (const required of facts.verbatim ?? [])
     if (!reply.includes(required)) return 'missing_text';
+  for (const mention of facts.mentions ?? [])
+    if (!plain.includes(fold(mention))) return 'missing_text';
   if (facts.question && !reply.includes('?')) return 'missing_question';
 
   const allowed = facts.results ?? [];

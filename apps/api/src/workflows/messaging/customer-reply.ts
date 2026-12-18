@@ -556,6 +556,40 @@ function wordingPlan(
   }
 }
 
+/** A backend question: only its own days, times and names, every option kept. */
+function clarifyPlan(
+  clarify: NonNullable<ReplyDraft['clarify']>,
+  draft: ReplyDraft,
+): WordingPlan {
+  return {
+    facts: clarify.facts,
+    task: clarify.task,
+    check: {
+      ...new Facts(draft).base(),
+      times: clarify.times ?? [],
+      dates: clarify.dates ?? [],
+      names: clarify.names ?? [],
+      mentions: clarify.options ?? [],
+      question: true,
+    },
+  };
+}
+
+/** Why pending terms are shown again, for the model to say first. */
+const REASKED: Record<
+  Exclude<NonNullable<ReplyDraft['notice']>, 'clarify'>,
+  { readonly fact: string; readonly task: string }
+> = {
+  unreadable: {
+    fact: 'El último mensaje del cliente fue un audio, una imagen o un archivo: no podemos escucharlo ni verlo.',
+    task: 'Empezá diciendo en pocas palabras que no podés escuchar audios ni ver archivos y pedí que responda por escrito.',
+  },
+  confirm_again: {
+    fact: 'Antes no pudimos procesar su mensaje; lo pendiente sigue igual y no se hizo ningún cambio.',
+    task: 'Aclará brevemente que sigue pendiente, sin pedir disculpas largas.',
+  },
+};
+
 /**
  * Results are worded by the model (DA-04) from verified facts only, and sent
  * only when every fact in the wording checks out (DA-05). A failed or late
@@ -566,14 +600,25 @@ export async function composeCustomerReply(
   draft?: ReplyDraft,
 ): Promise<CustomerReply> {
   const fallback = writeCustomerReply(outcome, draft);
-  if (!draft?.wording || !outcome || draft.notice || draft.text)
-    return fallback;
-  const plan = wordingPlan(outcome, draft);
+  if (!draft?.wording) return fallback;
+  const { notice } = draft;
+  // A question the backend settled is worded from its facts; a result too,
+  // and a re-presentation with why it is shown again. Anything else carrying
+  // a notice or model text keeps it.
+  const plan =
+    draft.clarify && draft.text && !notice && !draft.offer?.length
+      ? clarifyPlan(draft.clarify, draft)
+      : outcome &&
+          !draft.text &&
+          (!notice || (notice !== 'clarify' && outcome.kind === 'ok'))
+        ? wordingPlan(outcome, draft)
+        : null;
   if (!plan) return fallback;
+  const why = notice && notice !== 'clarify' ? REASKED[notice] : null;
   const text = plainText(
     await draft.wording({
-      facts: plan.facts,
-      task: plan.task,
+      facts: why ? [why.fact, ...plan.facts] : plan.facts,
+      task: why ? `${why.task} ${plan.task}` : plan.task,
       history: draft.context?.messages ?? [],
       ...(draft.context?.business?.name
         ? { business: draft.context.business.name }
@@ -584,7 +629,7 @@ export async function composeCustomerReply(
   // Content-free: which result and why the wording was not used.
   logger.log({
     event: 'agent_wording',
-    tool: outcome.tool,
+    tool: draft.clarify && draft.text ? 'clarify' : outcome?.tool,
     outcome: rejected ? 'fallback' : 'model',
     ...(rejected ? { reason: rejected } : {}),
   });

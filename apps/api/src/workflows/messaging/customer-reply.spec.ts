@@ -1,10 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type {
   ReplyDraft,
   SummaryCause,
 } from '../../modules/agent/runtime/conversation-graph.js';
+import type { ComposeRequest } from '../../modules/agent/runtime/model-port.js';
 import type { DraftToolOutcome } from '../../modules/agent/tools/contracts.js';
-import { handoffOf, HANDOFFS, writeCustomerReply } from './customer-reply.js';
+import {
+  composeCustomerReply,
+  handoffOf,
+  HANDOFFS,
+  writeCustomerReply,
+} from './customer-reply.js';
 
 const ID = '88888888-8888-4888-8888-888888888881';
 const SERVICE = '99999999-9999-4999-8999-999999999991';
@@ -163,6 +169,44 @@ describe('customer reply wording', () => {
   });
 });
 
+describe('backend questions worded by the model', () => {
+  const clarify = {
+    facts: ['Pueden atenderlo: Martín o Laura.'],
+    task: 'Preguntale con quién prefiere.',
+    names: ['Martín', 'Laura'],
+    options: ['Martín', 'Laura'],
+  };
+  const ask = (worded: string) =>
+    composeCustomerReply(
+      null,
+      draft({
+        text: '¿Con quién preferís: Martín o Laura?',
+        clarify,
+        wording: () => Promise.resolve(worded),
+      }),
+    );
+
+  it('sends a natural question that keeps every option', async () => {
+    await expect(
+      ask('Dale. ¿Lo preferís con Martín o con Laura?'),
+    ).resolves.toEqual({
+      text: 'Dale. ¿Lo preferís con Martín o con Laura?',
+      offeredSlots: [],
+    });
+  });
+
+  it.each([
+    ['drops an option', '¿Lo querés con Martín?'],
+    ['invents a time', '¿Con Martín o Laura a las 10?'],
+    ['asks nothing', 'Tenemos a Martín y a Laura.'],
+  ])('keeps the backend question when the wording %s', async (_case, text) => {
+    await expect(ask(text)).resolves.toEqual({
+      text: '¿Con quién preferís: Martín o Laura?',
+      offeredSlots: [],
+    });
+  });
+});
+
 describe('automatic handoff wording', () => {
   it('recovers the typed reason and closing from the stored summary', () => {
     for (const cause of Object.keys(HANDOFFS) as SummaryCause[])
@@ -197,6 +241,20 @@ describe('asking a confirmation again', () => {
     expect(text).toMatch(intro);
     expect(text).toContain('Voy a cancelar tu turno.');
     expect(text.endsWith('¿Lo confirmamos?')).toBe(true);
+  });
+
+  it('lets the model say why it shows the same terms again', async () => {
+    const wording = vi.fn((_request: ComposeRequest) =>
+      Promise.resolve(
+        'No puedo escuchar audios, ¿me lo escribís? Sigue pendiente: voy a cancelar tu turno. ¿Lo confirmamos?',
+      ),
+    );
+    const reply = await composeCustomerReply(
+      prepared,
+      draft({ notice: 'unreadable', wording }),
+    );
+    expect(wording.mock.calls[0]![0].facts[0]).toMatch(/audio/);
+    expect(reply.text).toMatch(/^No puedo escuchar audios/);
   });
 
   it('does not announce a question that could not be asked', () => {

@@ -120,6 +120,21 @@ it('prepares a direct reply without calling the tool', async () => {
   });
 });
 
+it('marks as conversational only a reply that ran no tool', async () => {
+  await expect(
+    runtime({ model: new ScriptedModel() }).execute(replyBatch),
+  ).resolves.toMatchObject({ kind: 'reply_prepared', conversational: true });
+
+  const { tools } = makeTools();
+  const withTool = await runtime({
+    profile: profile('tools'),
+    tools,
+    model: new ScriptedModel(),
+  }).execute(replyBatch);
+  expect(withTool).toMatchObject({ kind: 'reply_prepared' });
+  expect(withTool).not.toHaveProperty('conversational');
+});
+
 it.each(['open', 'expired'] as const)(
   'recovers a normalized checkpoint with an %s deadline',
   async (status) => {

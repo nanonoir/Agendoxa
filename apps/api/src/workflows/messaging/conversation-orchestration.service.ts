@@ -237,7 +237,8 @@ export class ConversationOrchestrationService implements OnModuleInit {
     private readonly confirmations: Pick<
       ConversationConfirmationService,
       'bindDispatchInScope'
-    >,
+    > &
+      Partial<Pick<ConversationConfirmationService, 'hasUndispatchedInScope'>>,
     private readonly notices: Pick<OperationNoticeConnector, 'projectPending'>,
     private readonly deletionRequests?: CustomerDeletionRequestRecorder,
     private readonly now: () => Date = () => new Date(),
@@ -459,6 +460,22 @@ export class ConversationOrchestrationService implements OnModuleInit {
         (conversation.controlMode === 'HUMAN' ||
           `rev-${conversation.controlRevision}` !==
             claimed.authorizationRevision)
+      ) {
+        outcome = { kind: 'superseded' };
+      }
+      // The customer already wrote again: a purely conversational reply (no
+      // tool, offer or consent presentation) would answer an outdated turn and
+      // the next batch sees these messages in its history anyway.
+      if (
+        outcome.kind === 'reply_prepared' &&
+        outcome.conversational &&
+        conversation.inboundGeneration > current.inboundGeneration &&
+        this.confirmations.hasUndispatchedInScope &&
+        !(await this.confirmations.hasUndispatchedInScope(scope, {
+          tenantId: action.tenantId,
+          conversationId: conversation.id,
+          batchId: claimed.runtimeBatch.batchId,
+        }))
       ) {
         outcome = { kind: 'superseded' };
       }
