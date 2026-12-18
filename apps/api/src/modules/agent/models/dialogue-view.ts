@@ -33,6 +33,10 @@ function pendingLines(input: ModelInput): string[] {
   const { hold, change, offered, stage, startAt, serviceId, resource } =
     input.booking;
   const lines: string[] = [];
+  if (stage === 'choosing_slot' && input.booking.preferredTime)
+    lines.push(
+      `Hora preferida sin coincidencia: ${input.booking.preferredTime}. Conservála si pide otro día, salvo corrección.`,
+    );
   if (offered.length > 0)
     lines.push(
       `OPCIONES OFRECIDAS de ${serviceName(input, offered[0]!.serviceId)}: ${offered
@@ -90,6 +94,10 @@ export function renderContext(input: ModelInput): string {
     lines.push(
       `Negocio: ${business.name}. Hoy es ${dayLabel(business.localDate)} y son las ${business.localTime}.`,
       `Fechas: ${upcomingDays(business.localDate)}.`,
+    );
+  if (business?.regularHours?.length)
+    lines.push(
+      `Horario habitual (puede haber excepciones; la búsqueda manda): ${business.regularHours.join('; ')}.`,
     );
   if (customer) {
     const lastVisit = customer.lastVisitAt
@@ -188,7 +196,7 @@ export function renderResult(
         : shown.exact
           ? 'Ahora usá ofrecer_horarios (o reprogramar_turno si está moviendo un turno a un horario que ya pidió).'
           : 'Ahora elegí hasta 5 de estos números y usá ofrecer_horarios (no busques de nuevo el mismo día).';
-      return `${shown.exact ? 'Horarios libres' : 'No hay justo lo pedido; lo más cercano'}: ${list}. Precio $${shown.slots[0]!.price}. ${nextStep}`;
+      return `${shown.exact ? 'Horarios libres' : 'No hay justo lo pedido. Alternativas de más a menos cercanas; priorizá las primeras y explicá que la hora pedida no está disponible, sin inventar por qué'}: ${list}. Precio $${shown.slots[0]!.price}. ${nextStep}`;
     }
     case 'listOwnBookings':
       return outcome.value.items.length

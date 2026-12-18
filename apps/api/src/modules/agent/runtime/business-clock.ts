@@ -1,4 +1,5 @@
 export interface AgentBusinessContext {
+  readonly regularHours?: readonly string[];
   readonly name: string;
   readonly timezone: string;
   readonly localDate: string;

@@ -8,6 +8,7 @@ import {
 } from '../../modules/agent/runtime/history-budget.js';
 import type { CustomerBookingProfileReader } from '../../modules/bookings/contracts/customer-booking-profile.js';
 import type { ActiveServicesReader } from '../../modules/catalog/contracts/active-services-reader.js';
+import type { PublicRegularHoursSource } from '../../modules/catalog/contracts/public-regular-hours.js';
 import type { BookingCatalogNamesReader } from '../../modules/catalog/contracts/booking-catalog-names-reader.js';
 import type { CustomerProfileReader } from '../../modules/customers/contracts/customer-profile-reader.js';
 import type {
@@ -19,6 +20,7 @@ import type { TenantTimezoneReader } from '../../modules/tenants/contracts/tenan
 import type { TransactionRunner } from '../../platform/transactions/transaction-runner.js';
 
 export interface AgentContextFacades {
+  readonly regularHours?: PublicRegularHoursSource;
   readonly transactions: TransactionRunner;
   readonly history: AgentHistoryReader;
   readonly directory: TenantDirectory;
@@ -91,7 +93,7 @@ export function createAgentHistoryLoader(
         : authority.scope.kind === 'RESTRICTED'
           ? authority.scope.resourceIds
           : undefined;
-    const [names, directory, customer] = await Promise.all([
+    const [names, directory, customer, hours] = await Promise.all([
       facades.directory.findNames([tenantId]),
       readDirectory(facades, tenantId, resourceIds),
       // Courtesy data: a failed read must not cost the customer the answer.
@@ -104,17 +106,24 @@ export function createAgentHistoryLoader(
         },
         signal,
       ).catch(() => null),
+      facades.regularHours?.findRegularHours(tenantId).catch(() => []),
     ]);
     signal.throwIfAborted();
     const business = names.find((entry) => entry.tenantId === tenantId);
     return business
       ? {
           ...result,
-          business: toAgentBusinessContext(
-            business.name,
-            loaded.timezone,
-            now(),
-          ),
+          business: {
+            ...toAgentBusinessContext(business.name, loaded.timezone, now()),
+            ...(hours?.length
+              ? {
+                  regularHours: hours.map(
+                    ({ weekday, startTime, endTime }) =>
+                      `${weekday} ${startTime}-${endTime}`,
+                  ),
+                }
+              : {}),
+          },
           directory,
           ...(customer ? { customer } : {}),
         }

@@ -590,11 +590,17 @@ export function compileConversationGraph(
                   candidates: [],
                 }
               : // A question stays open only until the next answer of ours.
-                changing || turn.choice || state.booking.choice
+                changing ||
+                  turn.choice ||
+                  state.booking.choice ||
+                  turn.preferredTime
                 ? {
                     booking: {
                       ...state.booking,
                       choice: turn.choice ?? null,
+                      ...(turn.preferredTime
+                        ? { preferredTime: turn.preferredTime }
+                        : {}),
                       ...(changing
                         ? {
                             change: {
@@ -652,7 +658,13 @@ export function compileConversationGraph(
       if (!refusal && requiresBookingEvidence(proposal.name)) {
         try {
           const proof = await verify(state, context, proposal);
-          decisions.log({event: 'agent_evidence', requestId: context.requestId, tool: proposal.name, proof, messages: batch.context.sourceMessageIds.length});
+          decisions.log({
+            event: 'agent_evidence',
+            requestId: context.requestId,
+            tool: proposal.name,
+            proof,
+            messages: batch.context.sourceMessageIds.length,
+          });
           const late = await stop(state, runtime.context);
           if (late) return late;
           const again = proof === 'unclear' && askAgain(state, proposal);
@@ -810,7 +822,14 @@ export function compileConversationGraph(
           operationId,
           batch.batchId,
         );
-        decisions.log({ event: 'agent_tool_result', requestId, tool: proposal.name, outcome: toolOutcome.kind, reason: refusal?.reason, stage: booking.stage });
+        decisions.log({
+          event: 'agent_tool_result',
+          requestId,
+          tool: proposal.name,
+          outcome: toolOutcome.kind,
+          reason: refusal?.reason,
+          stage: booking.stage,
+        });
         if (
           toolOutcome.kind === 'ok' &&
           isMutation(proposal.name) &&
