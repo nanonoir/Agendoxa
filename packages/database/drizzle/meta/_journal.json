@@ -204,6 +204,13 @@
       "when": 1797040000000,
       "tag": "0028_messaging-permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797583617289,
+      "tag": "0029_msg-contact-names",
+      "breakpoints": true
     }
   ]
 }

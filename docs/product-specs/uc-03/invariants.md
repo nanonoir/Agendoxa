@@ -258,7 +258,7 @@ This is the conceptual `PaymentReview` lifecycle; a directly verified CRM `Payme
 
 | ID | Invariant | Where | Origin |
 |---|---|---|---|
-| INV-CAN-01 | Over WhatsApp, only bookings that sender manages in that tenant, and only within the connection's resource scope, can be consulted or changed. A reschedule also requires the destination resource to be in scope. The attendee's name grants nothing, and a display name grants nothing. CRM authorization does not use connection scope. | UC | BR-CAN-02, BR-CLI-01, BR-CLI-03, BR-CLI-05 |
+| INV-CAN-01 | Over WhatsApp, only bookings that sender manages in that tenant, and only within the connection's resource scope, can be consulted or changed. A reschedule also requires the destination resource to be in scope. The attendee's name grants nothing, and a display name grants nothing, including a WhatsApp push name or saved contact name shown or used to address the person ([BR-CLI-01](business-rules.md)). CRM authorization does not use connection scope. | UC | BR-CAN-02, BR-CLI-01, BR-CLI-03, BR-CLI-05 |
 | INV-CAN-02 | A failed reschedule (unavailable target, unauthorized exception or conflict) leaves the original booking intact. | TX | BR-CAN-08 |
 | INV-CAN-03 | A successful reschedule occupies the new slot and releases the old one **in the same transaction**. | TX | BR-CAN-12 |
 | INV-CAN-04 | After a reschedule, verified payments stay linked to the booking. | TX | BR-CAN-09 |

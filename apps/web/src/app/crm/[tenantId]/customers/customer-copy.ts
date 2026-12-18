@@ -3,9 +3,19 @@ import type {
   CustomerDetail,
   DepositState,
   RestrictionKind,
+  WhatsappContactName,
 } from "@agendoxa/shared";
 
 const DEFAULT_TIMEZONE = "America/Argentina/Buenos_Aires";
+
+const whatsappNameSources = {
+  ADDRESS_BOOK: "agendado",
+  PUSH_NAME: "apodo",
+} as const;
+
+/** "WhatsApp: Nahuel (apodo)". Display only; never a CRM name (BR-CLI-01). */
+export const whatsappNameLabel = ({ name, source }: WhatsappContactName) =>
+  `WhatsApp: ${name} (${whatsappNameSources[source]})`;
 
 export function formatCustomerName(fullName: string | null): string {
   return fullName && fullName.trim().length > 0

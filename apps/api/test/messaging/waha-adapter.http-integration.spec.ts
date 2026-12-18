@@ -252,7 +252,7 @@ describe('WAHA/GOWS adapters · simulated HTTP integration (MSG-03 I4)', () => {
       groups: false,
       chats: false,
       labels: false,
-      contacts: false,
+      contacts: true,
     });
     expect(createdBody.config?.ignore).toEqual({
       status: true,

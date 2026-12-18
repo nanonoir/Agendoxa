@@ -43,6 +43,7 @@ import {
   type WebhookIngressVerificationResult,
 } from '../../src/modules/messaging/application/ports/index.js';
 import { createAuthenticatedWebhookIngress } from '../../src/modules/messaging/adapters/in/webhook/authenticated-webhook-ingress.factory.js';
+import { sanitizeContactDisplayName } from '../../src/modules/messaging/domain/contact-display-name.js';
 
 const DEFAULT_SUPPORTED_MEDIA_MIME_TYPES: readonly RequiredMediaMimeType[] =
   Object.freeze(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
@@ -675,6 +676,11 @@ export class FakeMessagingTransportDouble implements MessagingTransportPort {
               connectionId,
               externalSenderId,
               ...(verifiedPhoneE164 !== undefined ? { verifiedPhoneE164 } : {}),
+              ...(authorship.direction === 'INBOUND' &&
+              authorship.author === 'CUSTOMER' &&
+              sanitizeContactDisplayName(payload.displayName) !== undefined
+                ? { displayName: sanitizeContactDisplayName(payload.displayName)! }
+                : {}),
             },
             direction: authorship.direction,
             author: authorship.author,

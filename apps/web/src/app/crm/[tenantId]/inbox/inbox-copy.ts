@@ -4,13 +4,21 @@ import type {
   MessageItem,
 } from "@agendoxa/shared";
 import type { ConversationFilter } from "@/lib/api/inbox";
+import { whatsappNameLabel } from "../customers/customer-copy";
 
-/** WhatsApp ids are not phone numbers, so only a verified phone is shown. */
+/**
+ * Label of a conversation's contact. The inbox has no CRM name, so the order
+ * is the saved name, the WhatsApp profile name, a verified phone, and last the
+ * sender's last digits. WhatsApp ids are not phone numbers, so only a verified
+ * phone is shown.
+ */
 export function contactName({
+  whatsappName,
   verifiedPhoneE164,
   externalSenderId,
 }: ConversationSummary) {
   return (
+    (whatsappName && whatsappNameLabel(whatsappName)) ??
     verifiedPhoneE164 ??
     `Contacto ···${externalSenderId.split("@")[0]!.slice(-4)}`
   );
@@ -43,8 +51,17 @@ export const controlTones: Record<ControlKind, string> = {
   escalated: "bg-status-hold/15 text-status-hold",
 };
 
-/** Two characters for the avatar: the last digits we can show. */
+/** Two characters for the avatar: the name's initials, else the last digits. */
 export function avatarText(conversation: ConversationSummary) {
+  const { whatsappName } = conversation;
+  if (whatsappName) {
+    const initials = whatsappName.name
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((word) => Array.from(word)[0]?.toUpperCase() ?? "")
+      .join("");
+    if (initials) return initials;
+  }
   return contactName(conversation).replace(/\D/g, "").slice(-2) || "?";
 }
 

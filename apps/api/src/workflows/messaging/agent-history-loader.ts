@@ -68,6 +68,15 @@ export function createAgentHistoryLoader(
           ? {
               messages,
               timezone: await facades.timezones.read(scope, tenantId),
+              // Courtesy data: a failed read must not cost the customer the answer.
+              whatsappName: await facades.history
+                .readSenderDisplayNameInScope(scope, {
+                  tenantId,
+                  connectionId,
+                  conversationId,
+                  requesterId,
+                })
+                .catch(() => null),
             }
           : null;
       },
@@ -135,7 +144,13 @@ export function createAgentHistoryLoader(
               : {}),
           },
           directory,
-          ...(customer ? { customer } : {}),
+          ...(customer
+            ? {
+                customer: loaded.whatsappName
+                  ? { ...customer, whatsappName: loaded.whatsappName }
+                  : customer,
+              }
+            : {}),
         }
       : { kind: 'unusable', reason: 'missing_evidence' };
   };

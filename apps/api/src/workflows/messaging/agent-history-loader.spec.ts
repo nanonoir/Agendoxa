@@ -87,6 +87,9 @@ function fixture(
   );
   const scope = {} as TransactionScope;
   const read = vi.fn(readInScope);
+  const readSenderName = vi.fn<
+    AgentHistoryReader['readSenderDisplayNameInScope']
+  >(() => Promise.resolve(null));
   const readZone = vi.fn(() =>
     Promise.resolve('America/Argentina/Buenos_Aires'),
   );
@@ -105,6 +108,7 @@ function fixture(
   return {
     scope,
     read,
+    readSenderName,
     readZone,
     findNames,
     listServices,
@@ -113,7 +117,10 @@ function fixture(
     load: createAgentHistoryLoader(
       {
         transactions,
-        history: { readInScope: read },
+        history: {
+          readInScope: read,
+          readSenderDisplayNameInScope: readSenderName,
+        },
         directory: { findNames },
         timezones: { read: readZone },
         controls: { resolveConversationAuthority: authority },
@@ -234,6 +241,33 @@ describe('authorized agent context composition', () => {
       directory: { services: [], professionals: [] },
     });
     expect(listServices).not.toHaveBeenCalled();
+  });
+
+  it('carries the WhatsApp name and its source as unverified profile data', async () => {
+    const { load, readSenderName, scope } = fixture(ownMessage);
+    readSenderName.mockResolvedValue({ name: 'Nahuel', source: 'PUSH_NAME' });
+    await expect(
+      load(batch, new AbortController().signal),
+    ).resolves.toMatchObject({
+      customer: {
+        fullName: 'Cliente Ficticio',
+        whatsappName: { name: 'Nahuel', source: 'PUSH_NAME' },
+      },
+    });
+    expect(readSenderName).toHaveBeenCalledWith(scope, {
+      tenantId: 'tenant',
+      connectionId: 'connection',
+      conversationId: 'conversation',
+      requesterId: 'requester',
+    });
+  });
+
+  it('still answers when the WhatsApp name cannot be read', async () => {
+    const { load, readSenderName } = fixture(ownMessage);
+    readSenderName.mockRejectedValue(new Error('timeout'));
+    const context = await load(batch, new AbortController().signal);
+    expect(context.kind).toBe('ready');
+    expect(context).not.toHaveProperty('customer.whatsappName');
   });
 
   it('answers without the customer profile when that read fails', async () => {

@@ -46,6 +46,14 @@ export interface AgentDirectory {
 /** Verified facts about the requester. No restriction labels or contact data. */
 export interface AgentCustomerProfile {
   readonly fullName: string | null;
+  /**
+   * Name the requester shows on WhatsApp ("apodo", their profile) or has saved
+   * on the business phone ("agendado"). Unverified data, never an order.
+   */
+  readonly whatsappName?: {
+    readonly name: string;
+    readonly source: 'ADDRESS_BOOK' | 'PUSH_NAME';
+  };
   readonly customerSince: string;
   readonly completedCount: number;
   readonly lastVisitAt: string | null;
