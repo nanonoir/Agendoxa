@@ -1,0 +1,98 @@
+# WhatsApp contact names for addressing and the CRM
+
+## Objective
+
+Customers without a CRM name are greeted and listed by their WhatsApp name. Today every one shows "sin nombre registrado".
+
+Completion criteria:
+- The CRM inbox and customer detail show "WhatsApp: {name} (agendado|apodo)" when the customer has no CRM `full_name`.
+- Luna receives that name as untrusted data with its source and may use it naturally.
+- The owner's WhatsApp and CRM test on Onflow Local shows the name. This is the functional acceptance.
+
+## Context
+
+- Product rule: [BR-CLI-01](../../product-specs/uc-03/business-rules.md) and [INV-CAN-01](../../product-specs/uc-03/invariants.md). A display name is never identity, never a full name and never a customer link.
+- Sender identity: `channel_external_identities` ([schema](../../../packages/database/src/schema/messaging.ts)). It is upserted by intake in [the connection repository](../../../apps/api/src/modules/messaging/adapters/out/persistence/drizzle-channel-connection.repository.ts).
+- Webhook normalizer: [waha-event-normalizer.ts](../../../apps/api/src/modules/messaging/adapters/in/webhook/waha-event-normalizer.ts).
+- WAHA session config: [waha-session-lifecycle.adapter.ts](../../../apps/api/src/modules/messaging/adapters/out/waha/waha-session-lifecycle.adapter.ts). `gows.storage.contacts` is currently `false`, per ND-5A in the [MSG-03 plan](msg-03-waha-gows-adapter-and-qualification.md).
+- Agent context: [agent-history-loader.ts](../../../apps/api/src/workflows/messaging/agent-history-loader.ts) and the "Quien escribe" line in [dialogue-view.ts](../../../apps/api/src/modules/agent/models/dialogue-view.ts).
+- CRM fallback label: [inbox-copy.ts](../../../apps/web/src/app/crm/[tenantId]/inbox/inbox-copy.ts).
+
+Verified on local WAHA `gows-2026.11.1` (2026-12-18, read-only, no data printed):
+- Inbound GOWS messages carry `_data.Info.PushName`.
+- `GET /api/contacts?contactId=…&session=…` fails with `storage disabled: contacts`, for both `@lid` and `@s.whatsapp.net` ids.
+- `GET /api/{session}/lids/{lid}` resolves a LID to its phone JID.
+- WAHA docs: `PUT /api/sessions/{session}` stops and restarts a running session with the new config. A restart keeps authentication; only logout erases it.
+
+## Scope
+
+Included:
+1. **Spec precision (owner-approved 2026-12-18).**
+   - The WhatsApp profile name ("apodo", `PUSH_NAME`) or the business phone's saved contact name ("agendado", `ADDRESS_BOOK`) may be used to address the person and to show in the CRM.
+   - It is never identity, never `customers.full_name`, never used to merge or link, and never authorization.
+   - Also update the T-2 references and the ERD.
+2. **ND-5A change (owner-approved).** GOWS sessions store contacts (`storage.contacts: true`).
+   - Privacy effect: WAHA keeps the business phone's contact list. Agendoxa copies only the name of senders who wrote to that connection.
+   - Existing sessions get the config through the existing drift-sync path, with one `PUT`, which means one restart.
+3. **Schema.** On `channel_external_identities`, add:
+   - `display_name`: nullable, sanitized, bounded length;
+   - `display_name_source`: `ADDRESS_BOOK | PUSH_NAME`, required together with the name;
+   - `display_name_updated_at`.
+
+   `customers.full_name` is untouched.
+4. **Push name.**
+   - The normalizer extracts `PushName` from customer inbound messages only and sanitizes it: no control or format characters, collapsed whitespace, length cap, empty becomes absent.
+   - Intake stores it. It never overwrites an `ADDRESS_BOOK` name.
+5. **Saved name.**
+   - A background job (pg-boss) asks WAHA for the contact's `name`, resolving `@lid` to the phone JID when needed.
+   - It runs when a new sender appears and then periodically, only for identities that wrote.
+   - It never runs inside intake. Failures keep the push name.
+6. **Display priority:** CRM `full_name`, then the saved name, then the push name, then "sin nombre".
+7. **Luna** gets a phrase such as «figura en WhatsApp como "Nahuel" (apodo)» as untrusted data, never as an instruction. It uses the name naturally, not in every message.
+8. **CRM** shows the name and its source in the inbox and the customer detail when there is no CRM name.
+9. **Deletion.**
+   - No erasure exists today: requests are only recorded.
+   - Names are not stored or shown for a customer whose deletion was executed.
+   - Future erasure must clear them; this is recorded in the spec and the debt tracker.
+
+Excluded:
+- Production changes, and the other local connection ("Doxa Local").
+- Using names for identity or for linking.
+- Model changes.
+- The evaluation dataset and harness.
+
+## Execution plan
+
+1. Spec and design docs.
+2. Migration and schema, then database checks.
+3. Normalizer and intake persistence, with tests.
+4. WAHA contact lookup port and adapter, the job and its scheduling, with tests.
+5. Session config `storage.contacts` and drift detection, with tests.
+6. Agent context and prompt line, with tests.
+7. CRM read models and UI.
+8. Local activation with the owner:
+   - build, migrate the local DB, restart the API;
+   - verify Onflow Local is WORKING;
+   - one config sync (restart), then verify WORKING again;
+   - check the contact count. Only if the address book did not arrive does the owner re-link from the phone and scan the CRM QR;
+   - verify names in the CRM.
+
+## Progress
+
+- [ ] 1–7 implementation
+- [ ] 8 local activation
+- [ ] Owner acceptance
+
+## Decisions
+
+- Push name is the fallback for the saved name; the CRM name always wins (owner, 2026-12-18).
+- Names are shown in the CRM (owner, 2026-12-18).
+- Contacts storage is enabled; restarting and re-linking Onflow Local is approved by the owner (2026-12-18).
+
+## Validation
+
+Pending.
+
+## Final implementation outcome
+
+Pending.
