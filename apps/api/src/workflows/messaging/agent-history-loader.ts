@@ -1,4 +1,8 @@
-import { toAgentBusinessContext } from '../../modules/agent/runtime/business-clock.js';
+import {
+  describeOpening,
+  regularOpenings,
+  toAgentBusinessContext,
+} from '../../modules/agent/runtime/business-clock.js';
 import type { HistoryLoader } from '../../modules/agent/runtime/conversation-graph.js';
 import {
   budgetHistory,
@@ -116,12 +120,13 @@ export function createAgentHistoryLoader(
           business: {
             ...toAgentBusinessContext(business.name, loaded.timezone, now()),
             ...(hours?.length
-              ? {
-                  regularHours: hours.map(
-                    ({ weekday, startTime, endTime }) =>
-                      `${weekday} ${startTime}-${endTime}`,
-                  ),
-                }
+              ? (() => {
+                  const openings = regularOpenings(hours);
+                  return {
+                    openings,
+                    regularHours: openings.map(describeOpening),
+                  };
+                })()
               : {}),
           },
           directory,

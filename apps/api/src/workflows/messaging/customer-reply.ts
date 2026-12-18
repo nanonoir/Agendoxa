@@ -1,16 +1,25 @@
-// Customer-facing wording. Results, options, terms and confirmations are always
-// written here from owner data; the model may only contribute free wording.
+// Customer-facing wording. The model words results and options from verified
+// facts; the backend checks those facts and keeps a safe contingency text for
+// when the model is unavailable, late or wrong.
 
+import { Logger } from '@nestjs/common';
 import { MAX_MANAGEABLE_BOOKING_CHOICES } from '../../modules/agent/runtime/booking-change-dialogue.js';
+import { plainText } from '../../modules/agent/models/reply-guard.js';
 import {
-  plainText,
-  rejectReply,
-} from '../../modules/agent/models/reply-guard.js';
+  backendDates,
+  backendTimes,
+  checkWording,
+  policyMinutes,
+  type WordingFacts,
+} from '../../modules/agent/models/verified-wording.js';
 import type {
   ReplyDraft,
   SummaryCause,
 } from '../../modules/agent/runtime/conversation-graph.js';
-import { toLocalMoment } from '../../modules/agent/runtime/local-time.js';
+import {
+  addDays,
+  toLocalMoment,
+} from '../../modules/agent/runtime/local-time.js';
 import {
   CONFIRMATION_PROMPT as CONFIRM,
   MAX_OFFERED_SLOTS,
@@ -122,30 +131,48 @@ class Writer {
       ({ id }) => id === first.selection.serviceId,
     )?.name;
     const subject = [service, money(first.price)].filter(Boolean).join(', ');
-    const label = ({ selection: { resource, startAt } }: typeof first) => {
-      const name =
-        resource.mode === 'SPECIFIC'
-          ? directory?.professionals.find(
-              ({ id }) => id === resource.resourceId,
-            )?.name
-          : undefined;
-      return `${this.when(startAt)}${name ? ` con ${name}` : ''}`;
+    const who = ({ selection: { resource } }: typeof first) =>
+      resource.mode === 'SPECIFIC'
+        ? directory?.professionals.find(({ id }) => id === resource.resourceId)
+            ?.name
+        : undefined;
+    const dayOf = ({ selection }: typeof first) =>
+      toLocalMoment(selection.startAt, this.timezone ?? 'UTC').day;
+    // Contingency only: the model words offers itself. Read in time order.
+    const ordered = [...items].sort((a, b) =>
+      a.selection.startAt.localeCompare(b.selection.startAt),
+    );
+    const groups = new Map<string, typeof ordered>();
+    for (const item of ordered) {
+      const key = `${dayOf(item)}|${who(item) ?? ''}`;
+      groups.set(key, [...(groups.get(key) ?? []), item]);
+    }
+    const times = (group: typeof ordered) => {
+      const clocks = group.map(({ selection }) =>
+        this.clock(selection.startAt),
+      );
+      return clocks.length < 2
+        ? clocks.join('')
+        : `${clocks.slice(0, -1).join(', ')} o ${clocks.at(-1)}`;
     };
     const lines =
       items.length === 1
         ? [
             ...(intro ? [sentence(intro)] : []),
-            `Tenemos ${label(first)} (${subject}). ¿Te lo guardo?`,
+            `Tenemos lugar el ${this.when(first.selection.startAt)}${who(first) ? ` con ${who(first)}` : ''} (${subject}). ¿Te lo guardo?`,
           ]
         : [
-            intro ? sentence(intro) : 'Tenemos estos turnos libres:',
-            `${subject}:`,
-            ...items.map((item, index) => `${index + 1}. ${label(item)}`),
-            '¿Cuál te queda mejor?',
+            ...(intro ? [sentence(intro)] : []),
+            `Para ${subject} tenemos lugar:`,
+            ...[...groups.values()].map((group) => {
+              const name = who(group[0]!);
+              return `- el ${dayOf(group[0]!)}${name ? ` con ${name}` : ''} a las ${times(group)}`;
+            }),
+            '¿Cuál te sirve?',
           ];
     return {
       text: lines.join('\n'),
-      offeredSlots: projectSlots(items.map(({ selection }) => selection)),
+      offeredSlots: projectSlots(ordered.map(({ selection }) => selection)),
     };
   }
 }
@@ -284,7 +311,13 @@ export function writeCustomerReply(
     const items = [...new Set(draft?.offer?.map(slotKey))].flatMap(
       (key) => available.get(key) ?? [],
     );
-    if (items.length > 0) return write.options(items, draft?.text);
+    // The model's whole offer, already checked against these very slots.
+    if (draft?.complete && draft.text && items.length === draft.offer?.length)
+      return {
+        text: draft.text,
+        offeredSlots: projectSlots(items.map(({ selection }) => selection)),
+      };
+    if (items.length > 0) return write.options(items);
     if (!draft?.text) return write.options(outcome.value.items);
   }
   if (draft?.text) return plain(draft.text);
@@ -300,8 +333,234 @@ export function writeCustomerReply(
   return plain(resultText(outcome, write));
 }
 
-/** Model wording surrounds immutable facts, never the reverse. No customer
- * text, catalog names, identifiers or policies are sent to the wording call. */
+const logger = new Logger('CustomerReply');
+
+interface WordingPlan {
+  readonly facts: readonly string[];
+  readonly task: string;
+  readonly check: WordingFacts;
+}
+
+/** Facts for one wording call, in the tenant's time and language. */
+class Facts {
+  readonly today: string;
+  private readonly timezone: string;
+
+  constructor(private readonly draft: ReplyDraft) {
+    const business = draft.context?.business;
+    this.timezone = business?.timezone ?? 'UTC';
+    this.today = business?.localDate ?? new Date().toISOString().slice(0, 10);
+  }
+
+  moment(instant: string) {
+    const local = toLocalMoment(instant, this.timezone);
+    const relative =
+      local.date === this.today
+        ? 'hoy, '
+        : local.date === addDays(this.today, 1)
+          ? 'mañana, '
+          : '';
+    return { ...local, label: `${relative}${local.day} a las ${local.time}` };
+  }
+
+  get knownNames(): string[] {
+    return (this.draft.context?.directory?.professionals ?? []).map(
+      ({ name }) => name,
+    );
+  }
+
+  professional(slot: SlotSelection): string | undefined {
+    const { resource } = slot;
+    return resource.mode === 'SPECIFIC'
+      ? this.draft.context?.directory?.professionals.find(
+          ({ id }) => id === resource.resourceId,
+        )?.name
+      : undefined;
+  }
+
+  service(serviceId: string): string | undefined {
+    return this.draft.context?.directory?.services.find(
+      ({ id }) => id === serviceId,
+    )?.name;
+  }
+
+  /** Professional names written in backend text. */
+  namesIn(text: string): string[] {
+    return this.knownNames.filter((name) => text.includes(name));
+  }
+
+  base(): Omit<WordingFacts, 'names'> {
+    return {
+      today: this.today,
+      times: [],
+      dates: [],
+      knownNames: this.knownNames,
+      amounts: [],
+    };
+  }
+}
+
+const price = (amount: string) =>
+  Number(amount) === 0 ? 'sin costo' : money(amount);
+
+/** What the model must say for a verified result, and how it is checked. */
+function wordingPlan(
+  outcome: DraftToolOutcome,
+  draft: ReplyDraft,
+): WordingPlan | null {
+  const facts = new Facts(draft);
+  if (outcome.kind === 'refused') {
+    return {
+      facts: [
+        `Resultado: ${refusalText(outcome)}`,
+        'No se hizo ningún cambio.',
+      ],
+      task: 'Explicá ese resultado con tus palabras, sin dar por hecho ningún cambio, y proponé el siguiente paso que corresponda.',
+      check: { ...facts.base(), names: [] },
+    };
+  }
+  switch (outcome.tool) {
+    case 'createHold': {
+      const { booking, terms, holdExpiresAt, payment } = outcome.value;
+      if (payment.kind !== 'NOT_REQUIRED') return null;
+      const when = facts.moment(booking.startAt);
+      const expiry = facts.moment(holdExpiresAt);
+      const duration =
+        (Date.parse(booking.endAt) - Date.parse(booking.startAt)) / 60000;
+      const policies =
+        terms.cancellationPolicy === terms.reschedulePolicy
+          ? [
+              `Cancelación y reprogramación: ${sentence(terms.cancellationPolicy)}`,
+            ]
+          : [
+              `Cancelación: ${sentence(terms.cancellationPolicy)}`,
+              `Reprogramación: ${sentence(terms.reschedulePolicy)}`,
+            ];
+      return {
+        facts: [
+          `Turno guardado temporalmente, todavía SIN confirmar: ${booking.serviceName} con ${booking.resourceName}${booking.attendeeName ? `, para ${booking.attendeeName}` : ''}.`,
+          `Día y hora: ${when.label}.`,
+          `Duración: ${duration} minutos.`,
+          `Precio: ${price(terms.totalPrice)}.`,
+          `Lo guardamos hasta las ${expiry.time}.`,
+          ...policies,
+        ],
+        task: 'Presentá el turno con su día, hora, profesional, duración, precio y las condiciones de cancelación y reprogramación; contá hasta qué hora lo guardamos y terminá preguntando si lo confirmamos. Todavía no está confirmado.',
+        check: {
+          ...facts.base(),
+          times: [when.time, expiry.time],
+          requiredTimes: [when.time],
+          dates: [when.date],
+          requiredDates: [when.date],
+          names: [booking.resourceName],
+          requiredNames: [booking.resourceName],
+          amounts: [terms.totalPrice],
+          requiredAmount: terms.totalPrice,
+          requiredMinutes: [
+            [duration],
+            ...new Map(
+              [terms.cancellationPolicy, terms.reschedulePolicy]
+                .flatMap(policyMinutes)
+                .map((options) => [options.join(), options] as const),
+            ).values(),
+          ],
+          question: true,
+        },
+      };
+    }
+    case 'prepareCustomerAction': {
+      const { summary, lateConsequence } = outcome.value;
+      const times = backendTimes(summary);
+      const dates = backendDates(summary, facts.today);
+      const names = facts.namesIn(summary);
+      const amounts = [...summary.matchAll(/\$\s?(\d[\d.,]*)/g)].map(
+        ([, raw]) => raw ?? '',
+      );
+      return {
+        facts: [
+          `Propuesta pendiente, todavía sin hacer: ${sentence(summary)}`,
+          ...(lateConsequence
+            ? [`Aviso obligatorio, copialo textual: ${lateConsequence.notice}`]
+            : []),
+        ],
+        task: `Mostrá la propuesta pendiente con sus datos y preguntá si la confirma. Nada se hizo todavía.${lateConsequence ? ' Incluí el aviso obligatorio textual y pedí que acepte esa condición.' : ''}`,
+        check: {
+          ...facts.base(),
+          times,
+          requiredTimes: times,
+          dates,
+          requiredDates: dates,
+          names,
+          requiredNames: names,
+          amounts,
+          ...(lateConsequence ? { verbatim: [lateConsequence.notice] } : {}),
+          question: true,
+        },
+      };
+    }
+    case 'confirmHoldWithoutDeposit': {
+      const slot = draft.confirmedSlot;
+      if (!slot || outcome.value.status !== 'CONFIRMED') return null;
+      const when = facts.moment(slot.startAt);
+      const name = facts.professional(slot);
+      const service = facts.service(slot.serviceId);
+      return {
+        facts: [
+          `Turno confirmado${service ? ` de ${service}` : ''}${name ? ` con ${name}` : ''}: ${when.label}.`,
+        ],
+        task: 'Contá con calidez que el turno quedó confirmado, con su día y hora, y despedite brevemente (por ejemplo, que lo esperamos). Sin preguntas.',
+        check: {
+          ...facts.base(),
+          times: [when.time],
+          requiredTimes: [when.time],
+          dates: [when.date],
+          requiredDates: [when.date],
+          names: name ? [name] : [],
+          results: ['confirm'],
+        },
+      };
+    }
+    case 'cancelOwnBooking': {
+      const staff = outcome.value.financialHandling === 'PERSONNEL_REQUIRED';
+      return {
+        facts: [
+          'El turno quedó cancelado.',
+          ...(staff ? ['Lo del pago lo revisa una persona del equipo.'] : []),
+        ],
+        task: `Contá que el turno quedó cancelado${staff ? ' y que lo del pago lo revisa una persona del equipo' : ''}, y ofrecé ayuda si necesita algo más.`,
+        check: { ...facts.base(), names: [], results: ['cancel'] },
+      };
+    }
+    case 'rescheduleOwnBooking': {
+      const { booking } = outcome.value;
+      const when = facts.moment(booking.startAt);
+      return {
+        facts: [
+          `Turno reprogramado: ${booking.serviceName} con ${booking.resourceName}, ${when.label}.`,
+        ],
+        task: 'Contá que el turno quedó para el nuevo día y hora, con quién, y ofrecé ayuda si necesita algo más.',
+        check: {
+          ...facts.base(),
+          times: [when.time],
+          requiredTimes: [when.time],
+          dates: [when.date],
+          requiredDates: [when.date],
+          names: [booking.resourceName],
+          requiredNames: [booking.resourceName],
+          results: ['reschedule'],
+        },
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Results are worded by the model (DA-04) from verified facts only, and sent
+ * only when every fact in the wording checks out (DA-05). A failed or late
+ * wording never repeats the operation: the backend contingency is sent.
+ */
 export async function composeCustomerReply(
   outcome: DraftToolOutcome | null,
   draft?: ReplyDraft,
@@ -309,101 +568,27 @@ export async function composeCustomerReply(
   const fallback = writeCustomerReply(outcome, draft);
   if (!draft?.wording || !outcome || draft.notice || draft.text)
     return fallback;
-  const write = new Writer(draft);
-  const fields = new Map<string, string>();
-  let instruction: string;
-  let question = false;
-  if (outcome.kind === 'refused') {
-    if (
-      outcome.reason !== 'slot_unavailable' &&
-      outcome.reason !== 'hold_expired'
-    )
-      return fallback;
-    fields.set(
-      '[motivo]',
-      outcome.reason === 'hold_expired'
-        ? 'el horario que te guardamos ya venció'
-        : 'ese horario ya no está disponible',
-    );
-    instruction = 'Explicá que [motivo] y preguntá si busca otra opción.';
-    question = true;
-  } else
-    switch (outcome.tool) {
-      case 'createHold': {
-        const { booking, terms, holdExpiresAt, payment } = outcome.value;
-        if (payment.kind !== 'NOT_REQUIRED') return fallback;
-        const duration =
-          (Date.parse(booking.endAt) - Date.parse(booking.startAt)) / 60000;
-        fields.set(
-          '[turno]',
-          `${write.booking(booking)} (${duration} min, ${Number(terms.totalPrice) === 0 ? 'sin costo' : money(terms.totalPrice)})`,
-        );
-        fields.set('[plazo]', `hasta las ${write.clock(holdExpiresAt)}`);
-        fields.set('[condiciones]', write.policies(terms));
-        instruction =
-          'Guardamos temporalmente [turno] [plazo]. Incluí [condiciones] en línea aparte y terminá preguntando si confirma. Todavía NO está confirmado.';
-        question = true;
-        break;
-      }
-      case 'prepareCustomerAction':
-        fields.set('[propuesta]', sentence(outcome.value.summary));
-        instruction =
-          'Mostrá [propuesta] y preguntá si acepta. Nada se hizo todavía.';
-        if (outcome.value.lateConsequence) {
-          fields.set('[aviso]', outcome.value.lateConsequence.notice);
-          instruction +=
-            ' Antes de la pregunta incluí [aviso] y pedí aceptar esa consecuencia.';
-        }
-        question = true;
-        break;
-      case 'confirmHoldWithoutDeposit': {
-        const slot = draft.confirmedSlot;
-        if (!slot || outcome.value.status !== 'CONFIRMED') return fallback;
-        const resource = slot.resource;
-        const name =
-          resource.mode === 'SPECIFIC'
-            ? draft.context?.directory?.professionals.find(
-                (person) => person.id === resource.resourceId,
-              )?.name
-            : undefined;
-        fields.set(
-          '[resultado]',
-          `tu turno quedó confirmado para el ${write.when(slot.startAt)}${name ? ` con ${name}` : ''}`,
-        );
-        instruction =
-          'Comunicá con calidez la confirmación exitosa: [resultado]. Despedite brevemente, sin preguntas.';
-        break;
-      }
-      case 'cancelOwnBooking':
-      case 'rescheduleOwnBooking':
-        fields.set('[resultado]', fallback.text);
-        instruction =
-          'Comunicá [resultado] y ofrecé ayuda si necesita algo más. Sin repetir el resultado.';
-        break;
-      default:
-        return fallback;
-    }
-  const template = plainText(await draft.wording(instruction));
-  if ([...fields.keys()].some((key) => template.split(key).length !== 2))
-    return fallback;
-  const prose = template.replace(/\[[a-z]+\]/g, (key) =>
-    fields.has(key) ? '' : key,
+  const plan = wordingPlan(outcome, draft);
+  if (!plan) return fallback;
+  const text = plainText(
+    await draft.wording({
+      facts: plan.facts,
+      task: plan.task,
+      history: draft.context?.messages ?? [],
+      ...(draft.context?.business?.name
+        ? { business: draft.context.business.name }
+        : {}),
+    }),
   );
-  if (
-    /[\d$[\]]|https?:|@|\b(?:lunes|martes|miércoles|jueves|viernes|sábado|domingo|hoy|mañana|ayer|gratis|seña|cancelad[oa]|confirmad[oa]|reprogramad[oa])\b/iu.test(
-      prose,
-    ) ||
-    rejectReply(prose, '', false) ||
-    (question &&
-      (!template.endsWith('?') ||
-        template.lastIndexOf(']') > template.lastIndexOf('¿'))) ||
-    (!question &&
-      outcome.tool === 'confirmHoldWithoutDeposit' &&
-      template.includes('?'))
-  )
-    return fallback;
-  const text = template.replace(/\[[a-z]+\]/g, (key) => fields.get(key) ?? key);
-  return { text, offeredSlots: [] };
+  const rejected = text ? checkWording(text, plan.check) : 'empty';
+  // Content-free: which result and why the wording was not used.
+  logger.log({
+    event: 'agent_wording',
+    tool: outcome.tool,
+    outcome: rejected ? 'fallback' : 'model',
+    ...(rejected ? { reason: rejected } : {}),
+  });
+  return rejected ? fallback : { text, offeredSlots: [] };
 }
 
 interface Handoff {

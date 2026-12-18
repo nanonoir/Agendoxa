@@ -45,44 +45,45 @@ const draft = (extra: Partial<ReplyDraft> = {}): ReplyDraft =>
   }) as ReplyDraft;
 
 describe('customer reply wording', () => {
-  it('numbers at most five options and reports exactly those', () => {
-    const reply = writeCustomerReply(slots(12, 13, 14, 15, 16, 17), draft());
+  it('lists at most five options in time order as a contingency', () => {
+    const reply = writeCustomerReply(slots(16, 12, 13, 14, 15, 17), draft());
     expect(reply.offeredSlots).toHaveLength(5);
     expect(reply.offeredSlots.map(({ startAt }) => startAt)).toEqual(
       [12, 13, 14, 15, 16].map(at),
     );
-    // Tenant local time, names instead of identifiers.
-    expect(reply.text).toContain('09:00 con Martín');
-    expect(reply.text).toContain('5. ');
-    expect(reply.text).not.toContain('6. ');
+    // Tenant local time, names instead of identifiers, no numbered template.
+    expect(reply.text).toContain(
+      'con Martín a las 09:00, 10:00, 11:00, 12:00 o 13:00',
+    );
+    expect(reply.text).not.toMatch(/^\d\. /m);
     expect(reply.text).not.toContain(ID);
   });
 
-  it('keeps the model wording as an introduction of the chosen slots only', () => {
+  it('sends the model offer as written when it names the chosen slots', () => {
+    const text =
+      'Mañana tenemos a las 10 o a las 9 con Martín. ¿Cuál te sirve?';
     const reply = writeCustomerReply(
       slots(12, 13, 14),
-      draft({ text: 'A la mañana tengo esto', offer: [item(13).selection] }),
+      draft({
+        text,
+        complete: true,
+        offer: [item(13).selection, item(12).selection],
+      }),
     );
-    expect(reply.offeredSlots.map(({ startAt }) => startAt)).toEqual([at(13)]);
-    expect(reply.text).toMatch(/^A la mañana tengo esto\./);
-    expect(reply.text).toContain('¿Te lo guardo?');
+    expect(reply).toEqual({
+      text,
+      offeredSlots: [item(13).selection, item(12).selection],
+    });
   });
 
-  it.each([
-    ['Tengo estos horarios:', 'Tengo estos horarios:'],
-    ['Tengo estos horarios.', 'Tengo estos horarios.'],
-    ['¿Te sirve alguno?', '¿Te sirve alguno?'],
-    ['¡Encontré horarios!', '¡Encontré horarios!'],
-    ['Tengo estos horarios', 'Tengo estos horarios.'],
-  ])('punctuates the slot list introduction "%s"', (text, expected) => {
+  it('falls back to the backend list when the offer is not complete wording', () => {
     const reply = writeCustomerReply(
       slots(12, 13),
-      draft({ text, offer: [item(12).selection, item(13).selection] }),
+      draft({ offer: [item(12).selection, item(13).selection] }),
     );
     expect(reply.offeredSlots).toHaveLength(2);
-    expect(reply.text.split('\n')[0]).toBe(expected);
+    expect(reply.text).toContain('¿Cuál te sirve?');
   });
-
   it('offers nothing when the model only answered with words', () => {
     expect(
       writeCustomerReply(slots(12), draft({ text: 'Abrimos a las 9.' })),

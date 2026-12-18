@@ -26,7 +26,7 @@ export const DIALOGUE_TOOL_SCHEMAS = {
   }),
   ofrecer_horarios: z.strictObject({
     opciones: z.array(z.number().int().min(1)).min(1).max(30),
-    mensaje: z.string().trim().max(400).nullish(),
+    mensaje: z.string().trim().max(900).nullish(),
   }),
   reservar: z.strictObject({
     opcion: z.number().int().min(1),
@@ -106,15 +106,16 @@ export const DIALOGUE_TOOLS = [
   ),
   define(
     'ofrecer_horarios',
-    'Muestra al cliente opciones de la última búsqueda. El sistema arma la lista.',
+    'Ofrece al cliente opciones de la última búsqueda, con tu propio mensaje.',
     {
       opciones: {
         type: 'array',
         items: { type: 'integer' },
-        description: 'Números de la búsqueda, hasta 5, la más cercana primero',
+        description:
+          'Números de la búsqueda, hasta 5, las más cercanas a lo pedido',
       },
       mensaje: optionalTextParam(
-        'Introducción breve. Si no hay coincidencia, explicá la alternativa sin inventar causas ni repetir la lista.',
+        'Mensaje completo para el cliente: nombra la hora de cada opción elegida y termina con una pregunta. Sin listas numeradas ni datos que no estén en la búsqueda o el CONTEXTO.',
       ),
     },
     ['opciones'],

@@ -147,12 +147,23 @@ describe('dialogue model', () => {
   it('offers only slots found in this run, by their number', async () => {
     const { ask, seen } = scripted(
       ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-12' }],
-      ['ofrecer_horarios', { opciones: [102, 999], mensaje: '¿Te sirve?' }],
+      [
+        'ofrecer_horarios',
+        {
+          opciones: [102, 999],
+          mensaje: 'Mañana tenemos a las 11 con Martín. ¿Te sirve?',
+        },
+      ],
     );
     await ask();
     await expect(
       ask(context({ toolCalls: 1, toolOutcome: found(TEN, ELEVEN) })),
-    ).resolves.toEqual({ kind: 'reply', offer: [ELEVEN], text: '¿Te sirve?' });
+    ).resolves.toEqual({
+      kind: 'reply',
+      offer: [ELEVEN],
+      text: 'Mañana tenemos a las 11 con Martín. ¿Te sirve?',
+      complete: true,
+    });
     const result = seen[1]!.messages.at(-1)!.text;
     expect(result).toContain('101) sábado 12/12 10:00 con Martín');
     expect(JSON.stringify(seen)).not.toContain(MARTIN);
@@ -166,7 +177,12 @@ describe('dialogue model', () => {
     await ask();
     await expect(
       ask(context({ toolCalls: 1, toolOutcome: found(TEN, ELEVEN) })),
-    ).resolves.toEqual({ kind: 'reply', offer: [ELEVEN] });
+    ).resolves.toEqual({
+      kind: 'reply',
+      offer: [ELEVEN],
+      text: 'Tengo a las 11:00, ¿te sirve?',
+      complete: true,
+    });
   });
 
   it.each([
@@ -272,16 +288,19 @@ describe('dialogue model', () => {
     },
   );
 
-  it('allows an intro whose times are all offered, in the given order', async () => {
+  it('sends a verified offer in reading order and retries an unverified one', async () => {
     const { ask } = scripted(
       ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-12' }],
       [
         'ofrecer_horarios',
-        { opciones: [102, 101], mensaje: 'Te queda cerca 11:00 o 10:00.' },
+        {
+          opciones: [102, 101],
+          mensaje: 'Mañana te queda a las 11 o a las 10. ¿Cuál preferís?',
+        },
       ],
       [
         'ofrecer_horarios',
-        { opciones: [101], mensaje: 'Tengo a las 11:00, ¿te sirve?' },
+        { opciones: [101], mensaje: 'Tengo a las 11:00 con Sofía, ¿te sirve?' },
       ],
     );
     await ask();
@@ -289,12 +308,15 @@ describe('dialogue model', () => {
     await expect(ask(next)).resolves.toEqual({
       kind: 'reply',
       offer: [ELEVEN, TEN],
-      text: 'Te queda cerca 11:00 o 10:00.',
+      text: 'Mañana te queda a las 11 o a las 10. ¿Cuál preferís?',
+      complete: true,
     });
-    // 11:00 is not among the slots being offered: the intro is dropped.
-    await expect(ask(next)).resolves.toEqual({ kind: 'reply', offer: [TEN] });
+    // 11:00 is not offered and Sofía is not who attends: not sent as written.
+    await expect(ask(next)).rejects.toMatchObject({
+      code: 'malformed_output',
+      options: { fallback: { kind: 'reply', offer: [TEN] } },
+    });
   });
-
   it('never holds a slot the customer has not seen', async () => {
     const { ask } = scripted(
       ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-12' }],

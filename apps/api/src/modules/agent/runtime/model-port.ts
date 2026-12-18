@@ -40,6 +40,8 @@ export type ModelTurn =
       readonly discardPending?: boolean;
       readonly text?: string;
       readonly offer?: readonly SlotSelection[];
+      /** `text` is the whole message and already names every offered slot. */
+      readonly complete?: boolean;
       readonly preferredTime?: string;
       /** Asked in this reply, so the answer can be resolved by the backend. */
       readonly choice?: PendingChoice;
@@ -72,9 +74,21 @@ export interface ModelInput {
   readonly customer?: AgentCustomerProfile;
 }
 
-/** No customer history or executable tools enter the final wording step. */
+/**
+ * The final wording step (DA-04): the same model, no tools, the recent
+ * conversation as untrusted context, and only backend-verified facts.
+ */
+export interface ComposeRequest {
+  /** Verified facts, already in customer-facing Spanish. */
+  readonly facts: readonly string[];
+  /** What the message must communicate. */
+  readonly task: string;
+  readonly history: readonly ModelHistoryMessage[];
+  readonly business?: string;
+}
+
 export type ComposeReply = (
-  instruction: string,
+  request: ComposeRequest,
   signal: AbortSignal,
 ) => Promise<string>;
 

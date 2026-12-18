@@ -24,6 +24,7 @@ import type { BudgetedHistory } from './history-budget.js';
 import type { PreparedChange } from './booking-change-dialogue.js';
 import {
   ModelNotCalled,
+  type ComposeRequest,
   type HandoffRequest,
   type ModelPort,
 } from './model-port.js';
@@ -71,10 +72,12 @@ export type HistoryLoader = (
 /** Model wording plus the authorized context the backend renders it with. */
 export interface ReplyDraft {
   /** Ephemeral: never included in graph state or artifact storage. */
-  readonly wording?: (instruction: string) => Promise<string>;
+  readonly wording?: (request: ComposeRequest) => Promise<string>;
   readonly confirmedSlot?: SlotSelection;
   readonly text?: string;
   readonly offer?: readonly SlotSelection[];
+  /** 	ext already names every offered slot; send it as written. */
+  readonly complete?: boolean;
   readonly notice?: 'clarify' | ReaskNotice;
   readonly context?: Extract<BudgetedHistory, { kind: 'ready' }>;
 }
@@ -369,7 +372,7 @@ export function compileConversationGraph(
     const { serviceId, resource, startAt, stage } = state.booking;
     const wording =
       compose && scratch?.loaded
-        ? async (instruction: string) => {
+        ? async (request: ComposeRequest) => {
             // Reserve time for binding the actual presentation and dispatch.
             const remaining =
               Math.min(
@@ -381,10 +384,10 @@ export function compileConversationGraph(
             if (remaining < 750) return '';
             const signal = AbortSignal.any([
               cancel,
-              AbortSignal.timeout(Math.min(5000, Math.floor(remaining))),
+              AbortSignal.timeout(Math.min(8000, Math.floor(remaining))),
             ]);
             try {
-              return await bounded(signal, () => compose(instruction, signal));
+              return await bounded(signal, () => compose(request, signal));
             } catch {
               // A wording failure cannot invalidate or retry a committed command.
               return '';
@@ -578,6 +581,9 @@ export function compileConversationGraph(
             scratch.reply = {
               ...(turn.text ? { text: turn.text } : {}),
               ...(offer?.length ? { offer } : {}),
+              ...(turn.complete && offer?.length === turn.offer?.length
+                ? { complete: true }
+                : {}),
             };
           const { changing } = turn;
           const prepared = state.booking.change?.pending;
