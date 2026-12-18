@@ -272,6 +272,29 @@ describe('dialogue model', () => {
     },
   );
 
+  it('allows an intro whose times are all offered, in the given order', async () => {
+    const { ask } = scripted(
+      ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-12' }],
+      [
+        'ofrecer_horarios',
+        { opciones: [102, 101], mensaje: 'Te queda cerca 11:00 o 10:00.' },
+      ],
+      [
+        'ofrecer_horarios',
+        { opciones: [101], mensaje: 'Tengo a las 11:00, ¿te sirve?' },
+      ],
+    );
+    await ask();
+    const next = context({ toolCalls: 1, toolOutcome: found(TEN, ELEVEN) });
+    await expect(ask(next)).resolves.toEqual({
+      kind: 'reply',
+      offer: [ELEVEN, TEN],
+      text: 'Te queda cerca 11:00 o 10:00.',
+    });
+    // 11:00 is not among the slots being offered: the intro is dropped.
+    await expect(ask(next)).resolves.toEqual({ kind: 'reply', offer: [TEN] });
+  });
+
   it('never holds a slot the customer has not seen', async () => {
     const { ask } = scripted(
       ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-12' }],
@@ -369,26 +392,23 @@ describe('dialogue model', () => {
       offered: slots,
     });
 
-    it('holds the one offered option the last assistant turn singled out', async () => {
-      const { ask } = scripted(['confirmar']);
-      await expect(
-        ask(
-          context({
-            booking: offered(TEN, ELEVEN),
-            history: [
-              { author: 'CUSTOMER', text: '¿atiende Martín?' },
-              {
-                author: 'AI',
-                text: 'Sí, atiende. ¿Te gustaría reservar a las 11:00?',
-              },
-              { author: 'CUSTOMER', text: 'Si confirmame' },
-            ],
-          }),
-        ),
-      ).resolves.toEqual({
-        kind: 'proposal',
-        proposal: { name: 'createHold', arguments: { slot: ELEVEN } },
-      });
+    it('never holds an offered option: confirming is not choosing', async () => {
+      const { ask } = scripted(['confirmar'], ['confirmar']);
+      for (const slots of [[TEN, ELEVEN], [ELEVEN]])
+        await expect(
+          ask(
+            context({
+              booking: offered(...slots),
+              history: [
+                { author: 'AI', text: 'Tengo a las 11:00. ¿Te sirve?' },
+                { author: 'CUSTOMER', text: 'Si confirmame' },
+              ],
+            }),
+          ),
+        ).resolves.toMatchObject({
+          kind: 'unresolved',
+          reason: 'nothing_to_confirm',
+        });
     });
 
     it('lists the offered options instead of repeating the refusal', async () => {
@@ -675,8 +695,7 @@ describe('dialogue model', () => {
   );
 });
 
-describe('turns settled without the model', () => {
-  // The chat of the failed manual run: Thursday 17/12, tenant time.
+describe('consent and selection are read by the model', () => {
   const NINE = slot('2026-12-17T12:00:00.000Z');
   const TEN_THIRTY = slot('2026-12-17T13:30:00.000Z');
   const offered = {
@@ -684,16 +703,17 @@ describe('turns settled without the model', () => {
     offered: [NINE, TEN_THIRTY],
     offer: { batchId: BATCH, artifactId: CONFIRMATION },
   };
-  const held = {
+  const hold = (payment: 'NOT_REQUIRED' | 'PERSONNEL_REQUIRED') => ({
     ...emptyBookingMemory(),
     hold: {
       batchId: BATCH,
       bookingId: BOOKING,
       confirmationId: CONFIRMATION,
       expiresAt: NINE.startAt,
-      payment: 'NOT_REQUIRED' as const,
+      payment,
     },
-  };
+  });
+  const held = hold('NOT_REQUIRED');
   const changing = (kind: 'CANCEL' | 'RESCHEDULE') => ({
     ...emptyBookingMemory(),
     change: {
@@ -716,71 +736,99 @@ describe('turns settled without the model', () => {
 
   it.each([
     'A las 9 confirmame porfavor',
-    'a las nueve',
-    'el jueves a las 9:00',
-    'La primera, confirmame',
     'opcion 1',
-  ])('holds the offered option named by "%s"', async (text) => {
-    const { ask, seen } = scripted();
-    await expect(
-      ask(context({ booking: offered, history: said(text, '¿Cuál?') })),
-    ).resolves.toEqual({
-      kind: 'proposal',
-      proposal: { name: 'createHold', arguments: { slot: NINE } },
-    });
-    expect(seen).toHaveLength(0);
+    'Sisi',
+    'dale',
+    'confirmo',
+    'no, a las 9 no',
+    'sí pero a las 10:30',
+    'después te confirmo',
+  ])('leaves "%s" to the model, whatever is pending', async (text) => {
+    for (const booking of [offered, held, changing('CANCEL')]) {
+      const { ask, seen } = scripted('¿Me aclarás qué querés hacer?');
+      await expect(
+        ask(context({ booking, history: said(text, '¿Cuál?') })),
+      ).resolves.toEqual({
+        kind: 'reply',
+        text: '¿Me aclarás qué querés hacer?',
+      });
+      expect(seen).toHaveLength(1);
+    }
   });
 
   it.each([
-    'a las 4',
-    'a las 9 para mi hijo',
-    '¿a las 9 atiende Sofía?',
-    'no, a las 9 no',
-    'el viernes a las 9',
-  ])('leaves "%s" to the model', async (text) => {
-    const { ask, seen } = scripted('¿Qué horario querés?');
-    await ask(context({ booking: offered, history: said(text, '¿Cuál?') }));
-    expect(seen).toHaveLength(1);
-  });
-
-  it.each(['Sisi', 'Sí', 'dale', 'confirmo', 'ok', 'de una', 'listo'])(
-    'confirms the held slot on "%s"',
-    async (text) => {
-      const { ask, seen } = scripted();
+    [held, 'confirmHoldWithoutDeposit'],
+    [changing('CANCEL'), 'cancelOwnBooking'],
+    [changing('RESCHEDULE'), 'rescheduleOwnBooking'],
+  ] as const)(
+    "runs what is pending only on the model's explicit confirmar (%#)",
+    async (booking, name) => {
+      const { ask, seen } = scripted(['confirmar']);
       await expect(
-        ask(context({ booking: held, history: said(text) })),
-      ).resolves.toEqual({
-        kind: 'proposal',
-        proposal: {
-          name: 'confirmHoldWithoutDeposit',
-          arguments: { bookingId: BOOKING, confirmationId: CONFIRMATION },
-        },
-      });
-      expect(seen).toHaveLength(0);
+        ask(context({ booking, history: said('sisi') })),
+      ).resolves.toMatchObject({ kind: 'proposal', proposal: { name } });
+      expect(seen).toHaveLength(1);
     },
   );
 
-  it.each([
-    ['CANCEL', 'sí, cancelalo', 'cancelOwnBooking'],
-    ['RESCHEDULE', 'sisi', 'rescheduleOwnBooking'],
-  ] as const)('confirms a pending %s on "%s"', async (kind, text, name) => {
-    const { ask, seen } = scripted();
+  it('does not confirm a hold that needs personnel', async () => {
+    const { ask } = scripted(['confirmar']);
     await expect(
-      ask(context({ booking: changing(kind), history: said(text) })),
-    ).resolves.toMatchObject({ proposal: { name } });
-    expect(seen).toHaveLength(0);
+      ask(context({ booking: hold('PERSONNEL_REQUIRED') })),
+    ).resolves.toMatchObject({
+      kind: 'unresolved',
+      reason: 'nothing_to_confirm',
+    });
+  });
+
+  it('never confirms a hold when an option is chosen', async () => {
+    const { ask } = scripted(['reservar', { opcion: 1 }]);
+    await expect(
+      ask(context({ booking: held, history: said('la primera') })),
+    ).resolves.toMatchObject({
+      kind: 'unresolved',
+      tool: 'createHold',
+      reason: 'option_not_offered',
+    });
+  });
+
+  it('holds the offered option the model names, and nothing else', async () => {
+    const { ask } = scripted(['reservar', { opcion: 2 }]);
+    await expect(
+      ask(context({ booking: offered, history: said('la de las 10:30') })),
+    ).resolves.toEqual({
+      kind: 'proposal',
+      proposal: { name: 'createHold', arguments: { slot: TEN_THIRTY } },
+    });
   });
 
   it.each([held, changing('CANCEL')])(
-    'drops what is pending on a no',
+    'drops what is pending when the model sees a rejection',
     async (booking) => {
-      const { ask, seen } = scripted();
+      const { ask } = scripted([
+        'descartar',
+        { mensaje: 'Listo, lo dejamos así.' },
+      ]);
       await expect(
         ask(context({ booking, history: said('no, mejor no') })),
-      ).resolves.toMatchObject({ kind: 'reply', discardPending: true });
-      expect(seen).toHaveLength(0);
+      ).resolves.toEqual({
+        kind: 'reply',
+        text: 'Listo, lo dejamos así.',
+        discardPending: true,
+      });
     },
   );
+
+  it('hands off exactly as the model decides, with no wording check', async () => {
+    const { ask } = scripted(['derivar', { motivo: 'persona' }]);
+    await expect(
+      ask(
+        context({
+          history: said('dale', 'Si querés, te paso con una persona.'),
+        }),
+      ),
+    ).resolves.toEqual({ kind: 'handoff', cause: 'human_requested' });
+  });
 
   const again = (
     action: Record<string, unknown>,
@@ -792,26 +840,6 @@ describe('turns settled without the model', () => {
   });
   const HOLD_AGAIN = { kind: 'CONFIRM_HOLD', bookingId: BOOKING };
   const CANCEL_AGAIN = { kind: 'CANCEL', bookingId: BOOKING };
-
-  it.each([
-    ['si', held, HOLD_AGAIN],
-    ['no', held, HOLD_AGAIN],
-    ['Si confirmo', changing('CANCEL'), CANCEL_AGAIN],
-  ])(
-    'asks again, without the model or a command, on "%s" after another message',
-    async (text, booking, action) => {
-      const { ask, seen } = scripted();
-      await expect(
-        ask(
-          context({
-            booking,
-            history: said(text, '¿Querés agendar otro servicio?'),
-          }),
-        ),
-      ).resolves.toEqual(again(action, 'confirm_again'));
-      expect(seen).toHaveLength(0);
-    },
-  );
 
   const voiceNote = (before = `Resumen.\n${CONFIRMATION_PROMPT}`) => [
     { author: 'AI' as const, text: before },
@@ -890,72 +918,6 @@ describe('turns settled without the model', () => {
     expect(retry.takeFailure()).toBeNull();
   });
 
-  const thursday = {
-    id: BOOKING,
-    serviceName: 'Corte y barba',
-    resourceName: 'Lucía',
-    startAt: NINE.startAt,
-    endAt: NINE.startAt,
-    status: 'CONFIRMED' as const,
-  };
-  const monday = {
-    ...thursday,
-    id: ACCEPTANCE,
-    startAt: '2026-12-14T14:15:00.000Z',
-  };
-  const listed = (request: string) =>
-    context({
-      toolCalls: 1,
-      history: said(request, '¡Listo!'),
-      booking: {
-        ...emptyBookingMemory(),
-        change: { manageable: [ACCEPTANCE, BOOKING], pending: null },
-      },
-      toolOutcome: {
-        kind: 'ok',
-        tool: 'listOwnBookings',
-        value: { items: [monday, thursday] },
-      },
-    });
-  const start = (request: string) =>
-    context({ history: said(request, '¡Listo!') });
-
-  it('asks the new time of the appointment named by day, with no model call', async () => {
-    const request = 'Quiero reprogramar mi turno del jueves';
-    const { ask, seen } = scripted();
-    await expect(ask(start(request))).resolves.toMatchObject({
-      proposal: { name: 'listOwnBookings' },
-    });
-    await expect(ask(listed(request))).resolves.toMatchObject({
-      kind: 'reply',
-      text: '¿Para qué día y a qué hora querés mover tu turno de Corte y barba con Lucía, jueves 17/12 a las 09:00?',
-    });
-    expect(seen).toHaveLength(0);
-  });
-
-  it('prepares the cancellation of the appointment named by day', async () => {
-    const request = 'Quiero cancelar mi turno del jueves';
-    const { ask, seen } = scripted();
-    await ask(start(request));
-    await expect(ask(listed(request))).resolves.toEqual({
-      kind: 'proposal',
-      proposal: {
-        name: 'prepareCustomerAction',
-        arguments: { action: { kind: 'CANCEL', bookingId: BOOKING } },
-      },
-    });
-    expect(seen).toHaveLength(0);
-  });
-
-  it('asks which one when the request names no appointment', async () => {
-    const request = 'quiero cancelar mi turno';
-    const { ask } = scripted();
-    await ask(start(request));
-    const reply = await ask(listed(request));
-    expect(reply).toMatchObject({ kind: 'reply' });
-    expect(JSON.stringify(reply)).toContain('¿Cuál querés cancelar?');
-  });
-
   it('answers a short rate limit safely instead of handing off', async () => {
     const limited = new ModelTransientFailure('rate_limited', {
       retryAfterMs: 1,
@@ -967,7 +929,7 @@ describe('turns settled without the model', () => {
   });
 });
 
-describe('service, professional and takeover of the second manual run', () => {
+describe('service and professional questions', () => {
   const PERFILADO = '99999999-9999-4999-8999-999999999993';
   const BARBA = '99999999-9999-4999-8999-999999999994';
   const DIEGO = '88888888-8888-4888-8888-888888888883';
@@ -994,10 +956,6 @@ describe('service, professional and takeover of the second manual run', () => {
     offered: [HALF_PAST_TEN, HALF_PAST_ELEVEN],
     offer: { batchId: BATCH, artifactId: CONFIRMATION },
   };
-  const said = (text: string, asked = '¿Cuál te queda mejor?') => [
-    { author: 'AI' as const, text: asked },
-    { author: 'CUSTOMER' as const, text },
-  ];
   const question = '¿Querés Perfilado de barba o Corte y barba?';
   const asking = {
     ...emptyBookingMemory(),
@@ -1028,90 +986,41 @@ describe('service, professional and takeover of the second manual run', () => {
   });
 
   it.each([
-    'Es lo mismo perfilado de barba que barba sos tonto?',
     'perfilado de barba',
-    'el perfilado',
     'la primera',
-  ])(
-    'resumes the same day search from "%s" and lists it with no model',
-    async (text) => {
-      const { ask, seen } = scripted();
-      const input = context({
-        directory,
-        booking: asking,
-        history: said(text, question),
-      });
-      await expect(ask(input)).resolves.toEqual({
-        kind: 'proposal',
-        proposal: {
-          name: 'findFreeSlots',
-          arguments: {
-            serviceId: PERFILADO,
-            resource: { mode: 'ANY' },
-            from: '2026-12-18',
-            to: '2026-12-18',
-          },
-        },
-      });
-      await expect(
-        ask({
-          ...input,
-          toolCalls: 1,
-          toolOutcome: found(HALF_PAST_TEN, HALF_PAST_ELEVEN),
-        }),
-      ).resolves.toEqual({
-        kind: 'reply',
-        offer: [HALF_PAST_TEN, HALF_PAST_ELEVEN],
-      });
-      expect(seen).toHaveLength(0);
-    },
-  );
-
-  it.each(['barba', 'un corte clásico', 'cuánto sale el perfilado?'])(
-    'leaves "%s" to the model',
-    async (text) => {
-      const { ask, seen } = scripted('Te cuento.');
-      await ask(
-        context({
-          directory,
-          booking: asking,
-          history: said(text, question),
-        }),
-      );
-      expect(seen).toHaveLength(1);
-    },
-  );
-
-  it('takes the only offered slot at that time despite the nickname', async () => {
-    const { ask, seen } = scripted();
+    'Es lo mismo perfilado de barba que barba sos tonto?',
+  ])('lets the model read the answer "%s"', async (text) => {
+    const { ask, seen } = scripted([
+      'buscar_horarios',
+      { servicio: 'Perfilado de barba', desde: '2026-12-18' },
+    ]);
     await expect(
       ask(
         context({
           directory,
-          booking: offered,
-          history: said('Agendame el viernes a las 10:30 con tincho'),
+          booking: asking,
+          history: [
+            { author: 'AI', text: question },
+            { author: 'CUSTOMER', text },
+          ],
         }),
       ),
     ).resolves.toEqual({
       kind: 'proposal',
-      proposal: { name: 'createHold', arguments: { slot: HALF_PAST_TEN } },
+      proposal: {
+        name: 'findFreeSlots',
+        arguments: {
+          serviceId: PERFILADO,
+          resource: { mode: 'ANY' },
+          from: '2026-12-18',
+          to: '2026-12-18',
+        },
+      },
     });
-    expect(seen).toHaveLength(0);
-  });
-
-  it('does not take a slot of somebody else the customer named', async () => {
-    const { ask, seen } = scripted('¿Con quién querés?');
-    await ask(
-      context({
-        directory,
-        booking: offered,
-        history: said('a las 10:30 con Diego'),
-      }),
-    );
     expect(seen).toHaveLength(1);
   });
 
-  it('asks who was meant and follows the answer', async () => {
+  it('asks who was meant when the professional is a nickname', async () => {
     const { ask } = scripted([
       'buscar_horarios',
       {
@@ -1121,28 +1030,13 @@ describe('service, professional and takeover of the second manual run', () => {
         profesional: 'tincho',
       },
     ]);
-    const turn = await ask(context({ directory, booking: offered }));
-    expect(turn).toMatchObject({
+    await expect(
+      ask(context({ directory, booking: offered })),
+    ).resolves.toMatchObject({
       kind: 'reply',
       text: '¿Te referís a Martín?',
       choice: { kind: 'professional', ids: [MARTIN] },
     });
-    if (turn.kind !== 'reply') return;
-    for (const text of ['si', 'Tincho es el apodo de Martin te falla?']) {
-      const next = scripted();
-      await expect(
-        next.ask(
-          context({
-            directory,
-            booking: { ...offered, choice: turn.choice },
-            history: said(text, turn.text),
-          }),
-        ),
-      ).resolves.toEqual({
-        kind: 'proposal',
-        proposal: { name: 'createHold', arguments: { slot: HALF_PAST_TEN } },
-      });
-    }
   });
 
   it('lists the team when the name fits nobody in particular', async () => {
@@ -1155,32 +1049,6 @@ describe('service, professional and takeover of the second manual run', () => {
     });
   });
 
-  it.each([
-    'Tincho es el apodo de Martin... te falla?',
-    'sos tonto',
-    'quiero un turno para otra persona',
-    'no quiero hablar con una persona',
-  ])('does not hand off on "%s"', async (text) => {
-    const { ask } = scripted(['derivar', { motivo: 'persona' }]);
-    const turn = await ask(context({ history: said(text) }));
-    expect(turn).toMatchObject({ kind: 'reply' });
-    expect(JSON.stringify(turn)).toContain('Sigamos');
-  });
-
-  it.each([
-    ['Quiero hablar con una persona'],
-    ['pasame con el encargado'],
-    ['necesito un humano'],
-    ['que me atienda alguien'],
-    ['encargado por favor'],
-    ['dale', 'Si querés, te paso con una persona del equipo.'],
-  ])('hands off on the explicit request "%s"', async (text, asked?: string) => {
-    const { ask } = scripted(['derivar', { motivo: 'persona' }]);
-    await expect(ask(context({ history: said(text, asked) }))).resolves.toEqual(
-      { kind: 'handoff', cause: 'human_requested' },
-    );
-  });
-
   it('rewrites the tuteo a model slips in', async () => {
     const { ask } = scripted('¿A qué servicio te refieres? Dime.');
     await expect(ask()).resolves.toEqual({
@@ -1190,8 +1058,8 @@ describe('service, professional and takeover of the second manual run', () => {
   });
 });
 
-// The third manual run: the filtered list showed two Mondays, the numbers were
-// read against all three, and a later yes moved the wrong appointment.
+// The listed appointments are numbered as the customer saw them; the model
+// names one by number and the backend asks whenever that is not enough.
 describe('which appointment to change', () => {
   const booking = (id: string, serviceName: string, startAt: string) => ({
     id,
@@ -1216,156 +1084,95 @@ describe('which appointment to change', () => {
     localDate: '2026-12-14',
     localTime: '08:00',
   };
-  const listing = {
-    kind: 'ok' as const,
-    tool: 'listOwnBookings' as const,
-    value: { items: [FIRST, OTHER, LAST] },
-  };
   type Memory = ModelInput['booking'];
 
-  /** What the graph keeps of a listing and of a reply about it. */
-  const afterRead = (memory: Memory): Memory => ({
-    ...memory,
+  /** What the graph keeps of a listing. */
+  const read = (...items: (typeof FIRST)[]): Memory => ({
+    ...emptyBookingMemory(),
     change: recordChangeDialogue(
-      memory.change!,
+      emptyBookingMemory().change!,
       { name: 'listOwnBookings', arguments: {} },
-      listing,
+      { kind: 'ok', tool: 'listOwnBookings', value: { items } },
       BATCH,
     ),
   });
-  const afterReply = (memory: Memory, turn: ModelTurn): Memory => {
-    if (turn.kind !== 'reply' || !turn.changing) return memory;
-    return {
-      ...memory,
-      change: {
-        ...turn.changing,
-        manageable: turn.changing.listed.map(({ id }) => id),
-        pending: null,
-      },
-    };
-  };
   const input = (
     memory: Memory,
     text: string,
-    asked = '¡Listo!',
     patch: Partial<ModelInput> = {},
   ) =>
     context({
       business,
       booking: memory,
       history: [
-        { author: 'AI', text: asked },
+        { author: 'AI', text: '¡Listo!' },
         { author: 'CUSTOMER', text },
       ],
       ...patch,
     });
-  /** A change request: list, then the backend's own answer. */
-  async function request(memory: Memory, text: string) {
-    const run = scripted();
-    await expect(run.ask(input(memory, text))).resolves.toMatchObject({
-      proposal: { name: 'listOwnBookings' },
-    });
-    const read = afterRead(memory);
-    const turn = await run.ask(
-      input(read, text, '¡Listo!', { toolCalls: 1, toolOutcome: listing }),
-    );
-    expect(run.seen).toHaveLength(0);
-    return { turn, memory: afterReply(read, turn) };
-  }
   const textOf = (turn: ModelTurn) =>
     turn.kind === 'reply' ? (turn.text ?? '') : '';
-  const withPending = (memory: Memory, bookingId: string): Memory => ({
-    ...memory,
-    change: {
-      ...memory.change!,
-      origin: bookingId,
-      pending: {
-        batchId: BATCH,
-        action: { kind: 'RESCHEDULE', bookingId, slot: NEW_TIME },
-        confirmationId: CONFIRMATION,
-        lateAcceptanceId: null,
-      },
+  const cancelOf = (bookingId: string) => ({
+    kind: 'proposal',
+    proposal: {
+      name: 'prepareCustomerAction',
+      arguments: { action: { kind: 'CANCEL', bookingId } },
     },
   });
 
-  it('keeps exactly what it showed and asks which before any new time', async () => {
-    const shown = await request(
-      emptyBookingMemory(),
-      'Quiero cambiar mi turno del lunes',
-    );
-    expect(textOf(shown.turn)).toContain('1. Corte con Martín, lunes 14/12');
-    expect(textOf(shown.turn)).toContain('2. Corte con Martín, lunes 21/12');
-    expect(shown.memory.change).toMatchObject({
-      manageable: [BOOKING, CONFIRMATION],
-      origin: null,
-    });
+  it('reads the list first when none was shown', async () => {
+    const { ask } = scripted(['cancelar_turno', {}], ['ver_mis_turnos']);
+    await expect(
+      ask(input(emptyBookingMemory(), 'quiero cancelar')),
+    ).resolves.toMatchObject({ proposal: { name: 'listOwnBookings' } });
+    await expect(
+      ask(input(emptyBookingMemory(), 'qué turnos tengo')),
+    ).resolves.toMatchObject({ proposal: { name: 'listOwnBookings' } });
+  });
 
-    const run = scripted();
-    const turn = await run.ask(
-      input(shown.memory, 'para el martes 22', textOf(shown.turn)),
+  it('prepares the appointment the model numbers from the list shown', async () => {
+    const { ask } = scripted(['cancelar_turno', { turno: 3 }]);
+    await expect(
+      ask(input(read(FIRST, OTHER, LAST), 'el último')),
+    ).resolves.toEqual(cancelOf(CONFIRMATION));
+  });
+
+  it.each([
+    ['no number', {}],
+    ['a number outside the list', { turno: 7 }],
+  ])('asks which one on %s, never guessing', async (_, args) => {
+    const { ask } = scripted(['cancelar_turno', args]);
+    const turn = await ask(
+      input(read(FIRST, OTHER, LAST), 'cancelame el que te dije'),
     );
-    expect(textOf(turn)).toContain('¿Cuál querés cambiar');
     expect(textOf(turn)).toMatch(/^No sé a cuál te referís\./);
-    expect(run.seen).toHaveLength(0);
-  });
-
-  it('says it did not get which one before listing again', async () => {
-    const shown = await request(emptyBookingMemory(), 'quiero reagendar');
-    const run = scripted();
-    const turn = await run.ask(
-      input(shown.memory, 'El de martincho para el msrtes a la misma hora'),
-    );
-    expect(textOf(turn)).toMatch(/^No sé a cuál te referís\. Tenés/);
-  });
-
-  it('drops the pending change on a new request', async () => {
-    const shown = await request(emptyBookingMemory(), 'quiero reagendar');
-    const again = await request(
-      withPending(shown.memory, ACCEPTANCE),
-      'Nono, quiero reagendar mi turno del lunes',
-    );
-    expect(again.memory.change).toMatchObject({
-      manageable: [BOOKING, CONFIRMATION],
-      origin: null,
-      pending: null,
+    expect(textOf(turn)).toContain('1. Corte con Martín, lunes 14/12');
+    expect(textOf(turn)).toContain('3. Corte con Martín, lunes 21/12');
+    expect(textOf(turn)).toContain('¿Cuál querés cancelar?');
+    expect(turn).toMatchObject({
+      changing: { kind: 'CANCEL', origin: null },
     });
-
-    // A late yes has nothing old left to run.
-    const run = scripted('¿Cuál es?');
-    await expect(
-      run.ask(input(again.memory, 'sí', `Resumen.\n${CONFIRMATION_PROMPT}`)),
-    ).resolves.toMatchObject({ kind: 'reply' });
-    expect(run.seen).toHaveLength(1);
   });
 
-  it('moves the appointment the customer said yes to, at its own time', async () => {
-    const shown = await request(
-      emptyBookingMemory(),
-      'Quiero reagendar mi turno del lunes',
+  it('prepares the only listed appointment without a number', async () => {
+    const { ask } = scripted(['cancelar_turno', {}]);
+    await expect(ask(input(read(FIRST), 'cancelá mi turno'))).resolves.toEqual(
+      cancelOf(BOOKING),
     );
-    const text = 'Si ese al martes 22 mismo horario';
-    const asked =
-      '¿Querés mover tu turno de Corte del lunes 21/12 a las 11:00?';
-    const run = scripted(
-      [
-        'buscar_horarios',
-        { servicio: 'Color', desde: '2026-12-22', hora: '09:00' },
-      ],
-      ['reprogramar_turno', { turno: 1, opcion: 101 }],
+  });
+
+  it('moves the numbered appointment, keeping its service', async () => {
+    const memory = read(FIRST, OTHER, LAST);
+    const { ask } = scripted(
+      ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-22' }],
+      ['reprogramar_turno', { turno: 3, opcion: 101 }],
     );
+    await ask(input(memory, 'el del 21 para el 22'));
     await expect(
-      run.ask(input(shown.memory, text, asked)),
-    ).resolves.toMatchObject({
-      proposal: { name: 'findFreeSlots', arguments: { serviceId: CUT } },
-    });
-    expect(JSON.stringify(run.seen[0]!.messages)).toContain(
-      'TURNO ELEGIDO para cambiar: Corte con Martín, lunes 21/12 a las 11:00',
-    );
-    await expect(
-      run.ask(
-        input(shown.memory, text, asked, {
+      ask(
+        input(memory, 'el del 21 para el 22', {
           toolCalls: 1,
-          toolOutcome: found(slot('2026-12-22T12:00:00.000Z'), NEW_TIME),
+          toolOutcome: found(NEW_TIME),
         }),
       ),
     ).resolves.toEqual({
@@ -1381,83 +1188,58 @@ describe('which appointment to change', () => {
         },
       },
     });
-    // "Mismo horario" searched 11:00, not the 09:00 the model wrote.
-    expect(run.seen[1]!.messages.at(-1)!.text).toContain('11:00');
-    expect(run.seen[1]!.messages.at(-1)!.text).not.toContain('09:00');
   });
 
-  it('asks which when "ese" could be either', async () => {
-    const shown = await request(
-      emptyBookingMemory(),
-      'Quiero reagendar mi turno del lunes',
+  it('does not move an appointment to another service', async () => {
+    const memory = read(FIRST, OTHER, LAST);
+    const { ask } = scripted(
+      ['buscar_horarios', { servicio: 'Corte', desde: '2026-12-22' }],
+      ['reprogramar_turno', { turno: 2, opcion: 101 }],
     );
-    const run = scripted();
-    const turn = await run.ask(
-      input(shown.memory, 'si ese al martes 22', textOf(shown.turn)),
-    );
-    expect(textOf(turn)).toContain('¿Cuál querés cambiar');
-  });
-
-  it.each(['el 2', 'el segundo', 'el del 21', 'el de las 11:00'])(
-    'cancels the appointment "%s" names on the filtered list',
-    async (text) => {
-      const shown = await request(
-        emptyBookingMemory(),
-        'quiero cancelar mi turno del lunes',
-      );
-      const run = scripted();
-      await expect(
-        run.ask(input(shown.memory, text, textOf(shown.turn))),
-      ).resolves.toMatchObject({
-        proposal: {
-          arguments: {
-            action: { kind: 'CANCEL', bookingId: CONFIRMATION },
-          },
-        },
-      });
-      expect(run.seen).toHaveLength(0);
-    },
-  );
-
-  it('never takes the number the model picked', async () => {
-    const shown = await request(
-      emptyBookingMemory(),
-      'quiero cancelar mi turno del lunes',
-    );
-    const run = scripted(['cancelar_turno', { turno: 2 }]);
-    const turn = await run.ask(
-      input(shown.memory, 'cancelame el que te dije', textOf(shown.turn)),
-    );
-    expect(textOf(turn)).toContain('¿Cuál querés cancelar?');
-  });
-
-  it('does not search another service for a reschedule', async () => {
-    const shown = await request(
-      emptyBookingMemory(),
-      'quiero reagendar mi turno del 21',
-    );
-    const run = scripted([
-      'buscar_horarios',
-      { servicio: 'Color con seña', desde: '2026-12-22' },
-    ]);
-    const turn = await run.ask(
-      input(shown.memory, 'mejor que sea color con seña', textOf(shown.turn)),
+    await ask(input(memory, 'el color para el 22'));
+    const turn = await ask(
+      input(memory, 'el color para el 22', {
+        toolCalls: 1,
+        toolOutcome: found(NEW_TIME),
+      }),
     );
     expect(textOf(turn)).toContain('pero no el servicio');
   });
 
-  it('does not confirm when the answer names another time', async () => {
-    const shown = await request(emptyBookingMemory(), 'quiero reagendar');
-    const run = scripted(['confirmar']);
+  it('runs only the change that was prepared, whatever else was said', async () => {
+    const pending = {
+      ...read(FIRST, OTHER, LAST).change!,
+      origin: BOOKING,
+      pending: {
+        batchId: BATCH,
+        action: {
+          kind: 'RESCHEDULE' as const,
+          bookingId: BOOKING,
+          slot: NEW_TIME,
+        },
+        confirmationId: CONFIRMATION,
+        lateAcceptanceId: null,
+      },
+    };
+    const { ask } = scripted(['confirmar']);
     await expect(
-      run.ask(
+      ask(
         input(
-          withPending(shown.memory, BOOKING),
-          'si pero para el miércoles',
-          `Resumen.\n${CONFIRMATION_PROMPT}`,
+          { ...emptyBookingMemory(), change: pending },
+          'si, y también el otro',
         ),
       ),
-    ).resolves.toMatchObject({ kind: 'unresolved' });
+    ).resolves.toEqual({
+      kind: 'proposal',
+      proposal: {
+        name: 'rescheduleOwnBooking',
+        arguments: {
+          bookingId: BOOKING,
+          confirmationId: CONFIRMATION,
+          slot: NEW_TIME,
+        },
+      },
+    });
   });
 });
 

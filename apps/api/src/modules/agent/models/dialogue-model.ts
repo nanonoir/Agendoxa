@@ -10,8 +10,6 @@ import {
 } from '@langchain/core/messages';
 import type { z } from 'zod';
 import type { ResolvedProfile } from '../runtime/model-profile.js';
-import { classifyExplicitConsent } from '../../messaging/index.js';
-import type { ModelHistoryMessage } from '../runtime/history-budget.js';
 import {
   ModelTransientFailure,
   type ModelInput,
@@ -22,10 +20,8 @@ import {
 import {
   listedBookings,
   type ChangeSelection,
-  type ListedBooking,
 } from '../runtime/booking-change-dialogue.js';
 import {
-  CONFIRMATION_PROMPT,
   slotKey,
   UNREADABLE,
   type PendingChoice,
@@ -39,31 +35,12 @@ import type {
   SlotSelection,
   ToolProposal,
 } from '../tools/contracts.js';
-import {
-  askNewTime,
-  askWhich,
-  asksSameTime,
-  identifyBooking,
-  matchingBookings,
-  namesDestination,
-  originPart,
-  refersToBooking,
-} from './dialogue-bookings.js';
+import { askWhich } from './dialogue-bookings.js';
 import {
   askProfessional,
   askService,
-  pickChoice,
   serviceCandidates,
 } from './dialogue-choices.js';
-import {
-  asksForPerson,
-  changeRequest,
-  currentCustomerText,
-  lastAssistantText,
-  namedOffer,
-  plain,
-  type ChangeRequest,
-} from './dialogue-intents.js';
 import { DIALOGUE_SYSTEM_PROMPT } from './dialogue-prompt.js';
 import {
   FOUND_NUMBER_BASE,
@@ -117,10 +94,8 @@ const unresolved = (
 const LIST_BOOKINGS = propose({ name: 'listOwnBookings', arguments: {} });
 const ANYONE = /^(cualquiera|indistinto|el que sea|no importa|quien sea)$/i;
 const HAS_TIME = /\d{1,2}[:.]\d{2}/;
+const CLOCK_TIMES = /\d{1,2}[:.]\d{2}/g;
 const MAX_OFFER = 5;
-const NEW_BOOKING =
-  /\b(?:turno nuevo|nuevo turno|otro turno|reservar|reserva|sacar|agendar)\b/;
-const OFFERS_PERSON = /te paso con (?:una persona|alguien)/i;
 const WHICH_ONE = 'No sé a cuál te referís. Tenés estos turnos:';
 const KEEPS_SERVICE =
   'Por este chat puedo cambiar el día y la hora de tu turno, pero no el servicio. Si querés otro servicio, puedo cancelar ese turno y reservar uno nuevo, o pedirlo a una persona del equipo.';
@@ -160,9 +135,7 @@ export class DialogueModel implements ModelPort {
   private readonly found: FoundSlot[] = [];
   private bookings: readonly CustomerBooking[] | null = null;
   private lastAttempt = -1;
-  private changing: ChangeRequest | null = null;
-  private clarified = false;
-  /** Settled in this run, before the checkpoint knows about it. */
+  /** Asked about in this run, before the checkpoint knows about it. */
   private selection: ChangeSelection | null = null;
 
   constructor(private readonly client: DialogueClient) {}
@@ -232,14 +205,7 @@ export class DialogueModel implements ModelPort {
       : undefined;
     const parsed = schema?.safeParse(toolCall.args ?? {});
     if (!parsed?.success) throw new ModelTransientFailure('malformed_output');
-    const data =
-      name === 'buscar_horarios'
-        ? this.keepingOrigin(
-            parsed.data as unknown as Args<'buscar_horarios'>,
-            input,
-          )
-        : parsed.data;
-    if (!data) return { kind: 'reply', text: KEEPS_SERVICE };
+    const { data } = parsed;
     const turn = this.map(name as DialogueToolName, data, input, messages);
     if (turn.kind === 'proposal' || turn.kind === 'unresolved') {
       const args = data as Record<string, unknown>;
@@ -256,9 +222,9 @@ export class DialogueModel implements ModelPort {
     return turn;
   }
 
-  /** A turn that needs no model: the state and the reply settle it. */
+  /** The only turn that needs no model: nothing was written that can be read. */
   private decided(input: ModelInput): ModelTurn | undefined {
-    const { booking, history, business } = input;
+    const { booking, history } = input;
     // Nothing to read: no model call, no quota, and nothing pending is lost.
     const unanswered = history.slice(
       history.findLastIndex(({ author }) => author !== 'CUSTOMER') + 1,
@@ -275,236 +241,20 @@ export class DialogueModel implements ModelPort {
           ...(booking.choice ? { choice: booking.choice } : {}),
         }
       );
-    if (!business || booking.unresolved) return undefined;
-    if (input.toolCalls === 1)
-      return this.afterListing(input) ?? this.afterClarified(input);
-    if (input.toolCalls !== 0) return undefined;
-    const text = currentCustomerText(history);
-
-    // A new request drops whatever was pending, so it goes before any yes or no.
-    this.changing = changeRequest(text);
-    if (this.changing) return this.recorded('ver_mis_turnos', LIST_BOOKINGS);
-
-    const pending = booking.change?.pending;
-    const command = pending
-      ? pending.action.kind === 'CANCEL'
-        ? 'cancelOwnBooking'
-        : 'rescheduleOwnBooking'
-      : booking.hold?.payment === 'NOT_REQUIRED'
-        ? 'confirmHoldWithoutDeposit'
-        : null;
-    if (command) {
-      const consent = classifyExplicitConsent(text, command);
-      const asked = lastAssistantText(history);
-      // A yes or no counts only as an answer to our own question. Elsewhere it
-      // asks again: it never reaches the model and never runs anything.
-      if (!asked.includes(CONFIRMATION_PROMPT)) {
-        if (consent === 'unclear') return undefined;
-        const chosen = this.resolveChoice(input, text);
-        if (chosen) return chosen;
-        return consent === 'affirmative' && OFFERS_PERSON.test(asked)
-          ? { kind: 'handoff', cause: 'human_requested' }
-          : reask(input, 'confirm_again')!;
-      }
-      if (consent === 'affirmative')
-        return this.recorded('confirmar', this.confirm(input));
-      if (consent === 'negative')
-        return {
-          kind: 'reply',
-          discardPending: true,
-          text: pending
-            ? 'Listo, no hice ningún cambio: tu turno sigue como estaba. ¿Necesitás algo más?'
-            : 'Listo, no lo confirmo: ese horario se libera solo al vencer. ¿Necesitás algo más?',
-        };
-      return undefined;
-    }
-
-    const resolved =
-      this.resolveChoice(input, text) ?? this.answerWhich(input, text);
-    if (resolved) return resolved;
-
-    // While changing a booking, a chosen time is its new time, not a new one.
-    if (booking.offer && !booking.change?.manageable.length) {
-      const [only, ...others] = booking.offered;
-      const slot =
-        only &&
-        others.length === 0 &&
-        classifyExplicitConsent(text, 'confirmHoldWithoutDeposit') ===
-          'affirmative'
-          ? only
-          : namedOffer(
-              text,
-              booking.offered,
-              business.timezone,
-              input.directory?.professionals ?? [],
-            );
-      if (slot)
-        return this.recorded(
-          'reservar',
-          propose({ name: 'createHold', arguments: { slot } }),
-        );
-    }
     return undefined;
   }
 
   private selected(input: ModelInput): ChangeSelection {
     const change = input.booking.change;
-    return (
-      this.selection ?? {
-        kind: change?.kind ?? null,
-        listed: change?.listed ?? [],
-        origin: change?.origin ?? null,
-      }
-    );
-  }
-
-  /** The answer to which appointment, or its new time given before that. */
-  private answerWhich(input: ModelInput, text: string): ModelTurn | undefined {
-    const state = this.selected(input);
-    const { kind, listed } = state;
-    if (!kind || state.origin || listed.length === 0) return undefined;
-    const { timezone } = input.business!;
-    const picked = identifyBooking(
-      originPart(text, kind),
-      listed,
-      lastAssistantText(input.history),
-      input.business!,
-    );
-    if (!picked)
-      return namesDestination(text)
-        ? {
-            kind: 'reply',
-            text: askWhich(kind, listed, timezone, WHICH_ONE),
-            changing: state,
-          }
-        : undefined;
-    this.selection = { kind, listed, origin: picked.id };
-    if (kind === 'CANCEL') return this.cancellation(picked, 0);
-    // With a new time already said, the model searches it.
-    return input.history
-      .slice(-6)
-      .some(
-        (message) =>
-          message.author === 'CUSTOMER' && namesDestination(message.text ?? ''),
-      )
-      ? undefined
-      : { kind: 'reply', text: askNewTime(picked, timezone) };
-  }
-
-  private cancellation(item: ListedBooking, step: number): ModelTurn {
-    return this.recorded(
-      'cancelar_turno',
-      propose({
-        name: 'prepareCustomerAction',
-        arguments: { action: { kind: 'CANCEL', bookingId: item.id } },
-      }),
-      step,
-    );
-  }
-
-  /**
-   * A reschedule keeps the service of the appointment being moved, and "same
-   * time" is its local time. Null when another service was asked for.
-   */
-  private keepingOrigin(
-    args: Args<'buscar_horarios'>,
-    input: ModelInput,
-  ): Args<'buscar_horarios'> | null {
-    const { kind, origin, listed } = this.selected(input);
-    const item = listed.find(({ id }) => id === origin);
-    const text = currentCustomerText(input.history);
-    if (kind !== 'RESCHEDULE' || !item || NEW_BOOKING.test(plain(text)))
-      return args;
-    const said = ` ${plain(text)} `;
-    const [named] = (input.directory?.services ?? [])
-      .filter(({ name }) => said.includes(` ${plain(name)} `))
-      .sort((a, b) => b.name.length - a.name.length);
-    if (named && named.name !== item.serviceName) return null;
-    return {
-      ...args,
-      servicio: item.serviceName,
-      ...(asksSameTime(text)
-        ? {
-            hora: toLocalMoment(item.startAt, input.business!.timezone).time,
-            franja: undefined,
-          }
-        : {}),
+    const kept = this.selection ?? {
+      kind: change?.kind ?? null,
+      listed: change?.listed ?? [],
+      origin: change?.origin ?? null,
     };
-  }
-
-  /** The answer to a service or professional this dialogue asked about. */
-  private resolveChoice(
-    input: ModelInput,
-    text: string,
-  ): ModelTurn | undefined {
-    const { choice } = input.booking;
-    if (!choice || !input.directory) return undefined;
-    const all =
-      choice.kind === 'service'
-        ? input.directory.services
-        : input.directory.professionals;
-    const options = choice.ids.flatMap(
-      (id) => all.find((item) => item.id === id) ?? [],
-    );
-    // Only as an answer to our own question.
-    const asked = lastAssistantText(input.history);
-    if (!options.every(({ name }) => asked.includes(name))) return undefined;
-    const picked = pickChoice(text, options, all);
-    if (!picked) return undefined;
-    const { search } = choice;
-    const serviceId = choice.kind === 'service' ? picked.id : search.serviceId!;
-    const resourceId =
-      choice.kind === 'service' ? search.resourceId : picked.id;
-    const seen = this.offeredAt(input, serviceId, search).filter(
-      ({ resource }) =>
-        resource.mode === 'SPECIFIC' && resource.resourceId === resourceId,
-    );
-    if (
-      choice.kind === 'professional' &&
-      search.time &&
-      seen.length === 1 &&
-      !input.booking.change?.manageable.length
-    )
-      return this.recorded(
-        'reservar',
-        propose({ name: 'createHold', arguments: { slot: seen[0]! } }),
-      );
-    this.clarified = true;
-    this.steps[0] = {
-      name: 'buscar_horarios',
-      args: {
-        servicio: input.directory.services.find(({ id }) => id === serviceId)
-          ?.name,
-        desde: search.from,
-        hasta: search.to,
-      },
-      preference: { part: search.part, time: search.time },
-    };
-    return propose({
-      name: 'findFreeSlots',
-      arguments: {
-        serviceId,
-        resource: resourceId
-          ? { mode: 'SPECIFIC', resourceId }
-          : { mode: 'ANY' },
-        from: search.from,
-        to: search.to,
-      },
-    });
-  }
-
-  /** The clarified search ran: the backend lists it, no model needed. */
-  private afterClarified(input: ModelInput): ModelTurn | undefined {
-    if (
-      !this.clarified ||
-      input.toolOutcome?.kind !== 'ok' ||
-      input.toolOutcome.tool !== 'findFreeSlots'
-    )
-      return undefined;
-    const offer = this.found
-      .slice(0, MAX_OFFER)
-      .map(({ selection }) => selection);
-    return { kind: 'reply', ...(offer.length ? { offer } : {}) };
+    // A list read in this run counts before the checkpoint records it.
+    return kept.listed.length === 0 && this.bookings
+      ? { ...kept, listed: listedBookings(this.bookings) }
+      : kept;
   }
 
   /** Offered slots that fit what a search asks for. */
@@ -523,56 +273,6 @@ export class DialogueModel implements ModelPort {
         (!time || moment.time === time)
       );
     });
-  }
-
-  /** The listing asked for by `decided`: resolve which booking it is. */
-  private afterListing(input: ModelInput): ModelTurn | undefined {
-    const wanted = this.changing;
-    if (
-      !wanted ||
-      input.toolOutcome?.kind !== 'ok' ||
-      input.toolOutcome.tool !== 'listOwnBookings' ||
-      !this.bookings
-    )
-      return undefined;
-    // The backend words an empty list.
-    if (this.bookings.length === 0) return { kind: 'reply' };
-    const { kind } = wanted;
-    const { timezone } = input.business!;
-    const all = listedBookings(this.bookings);
-    const { matches } = matchingBookings(
-      originPart(wanted.text, kind),
-      all,
-      input.business!,
-    );
-    const listed = matches.length > 0 ? matches : all;
-    const only = matches.length === 1 ? matches[0] : undefined;
-    this.selection = { kind, listed, origin: only?.id ?? null };
-    if (only) {
-      if (kind === 'CANCEL') return this.cancellation(only, input.toolCalls);
-      // The request already says the new time: the model searches it.
-      return namesDestination(wanted.text)
-        ? undefined
-        : { kind: 'reply', text: askNewTime(only, timezone) };
-    }
-    return {
-      kind: 'reply',
-      text: askWhich(
-        kind,
-        listed,
-        timezone,
-        matches.length > 0
-          ? 'Tenés estos turnos:'
-          : 'Ese día no tenés turnos. Tenés estos:',
-      ),
-    };
-  }
-
-  /** Keeps the run transcript whole for any later model step. */
-  private recorded(name: string, turn: ModelTurn, step = 0): ModelTurn {
-    if (turn.kind === 'proposal')
-      this.steps[step] = { name, args: {}, preference: {} };
-    return turn;
   }
 
   private firstAvailabilityOffer(input: ModelInput): ModelTurn | undefined {
@@ -762,13 +462,35 @@ export class DialogueModel implements ModelPort {
     messages: readonly BaseMessage[],
   ): ModelTurn {
     const text = plainText(intro ?? '');
+    const shown = slots.slice(0, MAX_OFFER);
     const usable =
-      text && !HAS_TIME.test(text) && !this.rejection(text, input, messages);
+      text &&
+      this.timesVerified(text, shown, input) &&
+      !this.rejection(text, input, messages);
+    // The order given is kept: the nearest option comes first.
     return {
       kind: 'reply',
-      offer: slots.slice(0, MAX_OFFER).map(({ selection }) => selection),
+      offer: shown.map(({ selection }) => selection),
       ...(usable ? { text } : {}),
     };
+  }
+
+  /** Every clock time an intro names is one of the slots being offered. */
+  private timesVerified(
+    text: string,
+    slots: readonly FoundSlot[],
+    input: ModelInput,
+  ): boolean {
+    const { timezone } = input.business!;
+    const offered = new Set(
+      slots.map(
+        ({ selection }) => toLocalMoment(selection.startAt, timezone).time,
+      ),
+    );
+    return (text.match(CLOCK_TIMES) ?? []).every((said) => {
+      const [hour = '', minute = ''] = said.split(/[:.]/);
+      return offered.has(`${hour.padStart(2, '0')}:${minute}`);
+    });
   }
 
   /** The model listed times itself: offer those, so they can be chosen. */
@@ -782,9 +504,10 @@ export class DialogueModel implements ModelPort {
       const { time } = toLocalMoment(selection.startAt, timezone);
       return text.includes(time) || text.includes(time.replace(/^0/, ''));
     });
+    // The backend lists these times itself: prose that repeats them is dropped.
     return this.offer(
       mentioned.length > 0 ? mentioned : this.found,
-      text,
+      HAS_TIME.test(text) ? null : text,
       input,
       messages,
     );
@@ -822,22 +545,25 @@ export class DialogueModel implements ModelPort {
       }
       case 'reservar':
         return this.reserve(data as Args<'reservar'>, input, messages);
-      // The model's `turno` is ignored: only the customer says which one.
+      // `turno` is a number from the list shown to the customer; the change
+      // check still requires it to be one of their authorized bookings.
       case 'cancelar_turno':
-        return this.change(input, 'CANCEL', () => ({ kind: 'CANCEL' }));
+        return this.change(
+          input,
+          'CANCEL',
+          (data as Args<'cancelar_turno'>).turno,
+          () => ({ kind: 'CANCEL' }),
+        );
       case 'reprogramar_turno': {
-        const { opcion } = data as Args<'reprogramar_turno'>;
+        const { opcion, turno } = data as Args<'reprogramar_turno'>;
         const slot = this.slot(opcion, input);
-        return this.change(input, 'RESCHEDULE', () =>
+        return this.change(input, 'RESCHEDULE', turno, () =>
           slot ? { kind: 'RESCHEDULE', slot } : undefined,
         );
       }
+      // The model reads the consent; the graph still verifies its evidence.
       case 'confirmar':
-        // A yes that names another time is not a yes to the pending one.
-        return input.booking.change?.pending?.action.kind === 'RESCHEDULE' &&
-          namesDestination(currentCustomerText(input.history))
-          ? unresolved('prepareCustomerAction', 'option_not_offered')
-          : this.confirm(input);
+        return this.confirm(input);
       case 'descartar': {
         const { mensaje } = data as Args<'descartar'>;
         return this.reply(
@@ -847,30 +573,12 @@ export class DialogueModel implements ModelPort {
           { discardPending: true },
         );
       }
-      case 'derivar': {
-        const cause = HANDOFF_REASONS[(data as Args<'derivar'>).motivo];
-        return cause !== 'human_requested' || this.wantsPerson(input.history)
-          ? { kind: 'handoff', cause }
-          : {
-              kind: 'reply',
-              text: `Perdón si te confundí. Sigamos: ${
-                input.booking.offered.length
-                  ? '¿cuál de los horarios que te mostré te queda mejor?'
-                  : '¿qué turno necesitás?'
-              } Si preferís hablar con alguien del equipo, pedimelo.`,
-            };
-      }
+      case 'derivar':
+        return {
+          kind: 'handoff',
+          cause: HANDOFF_REASONS[(data as Args<'derivar'>).motivo],
+        };
     }
-  }
-
-  /** Explicitly, or by accepting our own offer of one. */
-  private wantsPerson(history: readonly ModelHistoryMessage[]): boolean {
-    const text = currentCustomerText(history);
-    return (
-      asksForPerson(text) ||
-      (OFFERS_PERSON.test(lastAssistantText(history)) &&
-        classifyExplicitConsent(text) === 'affirmative')
-    );
   }
 
   private search(
@@ -950,10 +658,8 @@ export class DialogueModel implements ModelPort {
     messages: readonly BaseMessage[],
   ): ModelTurn {
     const slot = this.slot(opcion, input);
-    if (!slot)
-      return input.booking.offered.length === 0 && input.booking.hold
-        ? this.confirm(input)
-        : unresolved('createHold', 'option_not_offered');
+    // Choosing an option never confirms a hold: that is `confirmar` alone.
+    if (!slot) return unresolved('createHold', 'option_not_offered');
     const offered = input.booking.offered.some(
       (item) => slotKey(item) === slotKey(slot),
     );
@@ -971,9 +677,15 @@ export class DialogueModel implements ModelPort {
     });
   }
 
+  /**
+   * Prepares a change of a listed appointment. The model names it by the number
+   * it was shown (`turno`); with none, only an appointment already settled or
+   * the sole one listed qualifies. Anything else asks, never guesses.
+   */
   private change(
     input: ModelInput,
     kind: 'CANCEL' | 'RESCHEDULE',
+    turno: number | null | undefined,
     action: () =>
       | { kind: 'CANCEL' }
       | { kind: 'RESCHEDULE'; slot: SlotSelection }
@@ -986,38 +698,42 @@ export class DialogueModel implements ModelPort {
       return this.bookings
         ? unresolved('prepareCustomerAction', 'booking_not_selected')
         : LIST_BOOKINGS;
-    const said = originPart(currentCustomerText(input.history), kind);
-    // Once settled, only words about an appointment can move the choice.
-    const named =
-      state.origin && !refersToBooking(said)
-        ? undefined
-        : identifyBooking(
-            said,
-            listed,
-            lastAssistantText(input.history),
-            input.business!,
-          );
-    const bookingId =
-      named?.id ??
-      state.origin ??
-      (listed.length === 1 ? listed[0]!.id : undefined);
-    if (!bookingId) {
+    const settled = listed.find(({ id }) => id === state.origin);
+    const chosen = turno
+      ? listed[turno - 1]
+      : (settled ?? (listed.length === 1 ? listed[0] : undefined));
+    if (!chosen) {
       this.selection = { kind, listed, origin: null };
       return {
         kind: 'reply',
         text: askWhich(kind, listed, input.business!.timezone, WHICH_ONE),
       };
     }
-    this.selection = { kind, listed, origin: bookingId };
+    this.selection = { kind, listed, origin: chosen.id };
     const wanted = action();
     if (!wanted)
       return unresolved('prepareCustomerAction', 'option_not_offered');
+    // A reschedule keeps the service of the appointment being moved.
+    if (
+      wanted.kind === 'RESCHEDULE' &&
+      (input.directory?.services ?? []).some(
+        ({ id, name }) =>
+          name === chosen.serviceName && id !== wanted.slot.serviceId,
+      )
+    )
+      return { kind: 'reply', text: KEEPS_SERVICE, changing: this.selection };
     return propose({
       name: 'prepareCustomerAction',
-      arguments: { action: { ...wanted, bookingId } as CustomerAction },
+      arguments: {
+        action: { ...wanted, bookingId: chosen.id } as CustomerAction,
+      },
     });
   }
 
+  /**
+   * Executes only what the backend itself prepared. It never holds a slot: that
+   * is `reservar`, on an option the customer chose.
+   */
   private confirm(input: ModelInput): ModelTurn {
     const { booking } = input;
     const pending = booking.change?.pending;
@@ -1035,7 +751,7 @@ export class DialogueModel implements ModelPort {
             arguments: { ...common, slot: action.slot },
           });
     }
-    if (booking.hold)
+    if (booking.hold?.payment === 'NOT_REQUIRED')
       return propose({
         name: 'confirmHoldWithoutDeposit',
         arguments: {
@@ -1043,26 +759,6 @@ export class DialogueModel implements ModelPort {
           confirmationId: booking.hold.confirmationId,
         },
       });
-    const [only, ...others] = booking.offered;
-    if (only && others.length === 0)
-      return propose({ name: 'createHold', arguments: { slot: only } });
-    const singled = this.singledOut(input);
-    return singled
-      ? propose({ name: 'createHold', arguments: { slot: singled } })
-      : unresolved('confirmHoldWithoutDeposit', 'nothing_to_confirm');
-  }
-
-  /** The one offered slot whose time the last assistant turn clearly named. */
-  private singledOut({ booking, history, business }: ModelInput) {
-    const last = history.findLast(({ author }) => author !== 'CUSTOMER')?.text;
-    if (!last || !business || booking.offered.length < 2) return undefined;
-    const matches = booking.offered.filter((slot) => {
-      const { time } = toLocalMoment(slot.startAt, business.timezone);
-      return (
-        last.includes(time) ||
-        new RegExp(`\\b${time.replace(/^0/, '')}(?!\\d)`).test(last)
-      );
-    });
-    return matches.length === 1 ? matches[0] : undefined;
+    return unresolved('confirmHoldWithoutDeposit', 'nothing_to_confirm');
   }
 }
