@@ -120,19 +120,65 @@ it('prepares a direct reply without calling the tool', async () => {
   });
 });
 
-it('marks as conversational only a reply that ran no tool', async () => {
+it('marks as conversational a reply that ran no tool or only catalog reads', async () => {
   await expect(
     runtime({ model: new ScriptedModel() }).execute(replyBatch),
   ).resolves.toMatchObject({ kind: 'reply_prepared', conversational: true });
 
+  // A successful catalog read offers nothing and changes no dialogue state.
   const { tools } = makeTools();
-  const withTool = await runtime({
-    profile: profile('tools'),
-    tools,
-    model: new ScriptedModel(),
-  }).execute(replyBatch);
-  expect(withTool).toMatchObject({ kind: 'reply_prepared' });
-  expect(withTool).not.toHaveProperty('conversational');
+  await expect(
+    runtime({
+      profile: profile('tools'),
+      tools,
+      model: new ScriptedModel(),
+    }).execute(replyBatch),
+  ).resolves.toMatchObject({ kind: 'reply_prepared', conversational: true });
+});
+
+it('does not mark as conversational a reply after any other tool sequence', async () => {
+  const { tools } = makeTools();
+  const search = {
+    kind: 'proposal',
+    proposal: {
+      name: 'findFreeSlots',
+      arguments: {
+        serviceId: SERVICE_ID,
+        resource: { mode: 'SPECIFIC', resourceId: RESOURCE_1 },
+        from: '2026-12-10',
+        to: '2026-12-10',
+      },
+    },
+  } as const;
+  const catalog = {
+    kind: 'proposal',
+    proposal: { name: 'listServices', arguments: {} },
+  } as const;
+  const refused = {
+    ...search,
+    proposal: {
+      ...search.proposal,
+      arguments: {
+        ...search.proposal.arguments,
+        resource: { mode: 'SPECIFIC', resourceId: RESOURCE_2 },
+      },
+    },
+  } as const;
+
+  for (const script of [
+    [search],
+    [catalog, search],
+    [search, catalog],
+    [refused],
+  ] as const) {
+    const outcome = await runtime({
+      profile: profile('tools'),
+      tools,
+      model: new ScriptedModel(script),
+    }).execute(replyBatch);
+    expect(outcome).toMatchObject({ kind: 'reply_prepared' });
+    expect(outcome).not.toHaveProperty('conversational');
+  }
 });
 
 it.each(['open', 'expired'] as const)(
@@ -196,7 +242,9 @@ it.each(['open', 'expired'] as const)(
       expect(prepareDraft).not.toHaveBeenCalled();
       return;
     }
-    await expect(replay.resume(replyBatch)).resolves.toMatchObject({
+    const resumed = await replay.resume(replyBatch);
+    expect(resumed).not.toHaveProperty('conversational');
+    expect(resumed).toMatchObject({
       kind: 'reply_prepared',
       draftId: DRAFT_ID,
     });

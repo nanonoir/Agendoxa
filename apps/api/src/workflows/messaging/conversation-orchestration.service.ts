@@ -463,8 +463,8 @@ export class ConversationOrchestrationService implements OnModuleInit {
       ) {
         outcome = { kind: 'superseded' };
       }
-      // The customer already wrote again: a purely conversational reply (no
-      // tool, offer or consent presentation) would answer an outdated turn and
+      // The customer already wrote again: a conversational reply (at most
+      // catalog reads, no offer or consent presentation) is outdated and
       // the next batch sees these messages in its history anyway.
       if (
         outcome.kind === 'reply_prepared' &&

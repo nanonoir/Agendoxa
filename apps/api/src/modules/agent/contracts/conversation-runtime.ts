@@ -41,7 +41,7 @@ export type RuntimeOutcome =
       kind: 'reply_prepared';
       draftId: Uuid;
       sourceMessageIds: Uuid[];
-      /** No tool ran and nothing was offered or presented for consent. */
+      /** At most successful catalog reads, with no new offer or dialogue change. */
       conversational?: true;
     }
   | { kind: 'handed_off'; summaryId: Uuid }

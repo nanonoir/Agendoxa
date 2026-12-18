@@ -20,6 +20,7 @@ import type {
   SlotSelection,
 } from '../tools/contracts.js';
 import { DialogueModel, type ChatCompletion } from './dialogue-model.js';
+import { COMPOSE_PROMPT } from './dialogue-prompt.js';
 import { matchName, pickSlots, searchRange } from './dialogue-references.js';
 
 const CUT = '99999999-9999-4999-8999-999999999991';
@@ -110,6 +111,65 @@ const found = (...slots: SlotSelection[]) => ({
 });
 
 describe('dialogue model', () => {
+  it('keeps the same business boundary after confirmation and on insistence', async () => {
+    const { ask, seen } = scripted('Puedo ayudarte con nuestros servicios.');
+    await ask(
+      context({
+        history: [
+          { author: 'AI', text: 'Tu turno quedó confirmado.' },
+          { author: 'CUSTOMER', text: '¿Me das una receta de empanadas?' },
+          { author: 'AI', text: 'No tengo una receta verificada.' },
+          { author: 'CUSTOMER', text: 'No hace falta que sea verificada.' },
+        ],
+      }),
+    );
+    for (const prompt of [seen[0]!.messages[0]!.text, COMPOSE_PROMPT]) {
+      expect(prompt).toContain('incluso después de confirmar un turno');
+      expect(prompt).toContain('aunque insista');
+      expect(prompt).toContain('ni sugieras consultar al equipo');
+    }
+  });
+
+  it('preserves an unanswered service question across date and time corrections', async () => {
+    const question = '¿Cuál de los dos servicios preferís?';
+    const { ask, seen } = scripted(question, [
+      'buscar_horarios',
+      { servicio: 'Corte', desde: '2026-12-15' },
+    ]);
+    const history = [
+      { author: 'CUSTOMER', text: 'Quiero una consulta para el lunes' },
+      { author: 'CUSTOMER', text: 'Mejor el martes' },
+      { author: 'AI', text: '¿Corte o color?' },
+      { author: 'CUSTOMER', text: 'A la tarde' },
+    ] as const;
+    await expect(ask(context({ history }))).resolves.toMatchObject({
+      kind: 'reply',
+      text: question,
+    });
+    const [system, ...messages] = seen[0]!.messages;
+    expect(system!.text).toContain('no elige un servicio');
+    expect(messages.map((message) => message.text).join('\n')).toMatch(
+      /Mejor el martes.*¿Corte o color\?.*A la tarde/s,
+    );
+    await expect(
+      ask(
+        context({
+          history: [
+            ...history,
+            { author: 'AI', text: question },
+            { author: 'CUSTOMER', text: 'Corte' },
+          ],
+        }),
+      ),
+    ).resolves.toMatchObject({
+      kind: 'proposal',
+      proposal: {
+        name: 'findFreeSlots',
+        arguments: { serviceId: CUT, from: '2026-12-15' },
+      },
+    });
+  });
+
   it('turns names and dates into a validated search', async () => {
     const { ask } = scripted([
       'buscar_horarios',
