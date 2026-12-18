@@ -196,7 +196,7 @@ export function renderResult(
         : shown.exact
           ? 'Ahora usá ofrecer_horarios (o reprogramar_turno si está moviendo un turno a un horario que ya pidió).'
           : 'Ahora elegí hasta 5 de estos números y usá ofrecer_horarios (no busques de nuevo el mismo día).';
-      return `${shown.exact ? 'Horarios libres' : 'No hay justo lo pedido. Alternativas de más a menos cercanas; priorizá las primeras y explicá que la hora pedida no está disponible. Si el horario habitual indicado arriba lo explica, decilo; si no, no inventes el motivo'}: ${list}. Precio $${shown.slots[0]!.price}. ${nextStep}`;
+      return `${shown.exact ? 'Horarios libres' : 'No hay justo lo pedido. Alternativas de más a menos cercanas; elegí las primeras, pero en tu mensaje nombralas de la más temprana a la más tarde, y explicá que la hora pedida no está disponible. Si el horario habitual indicado arriba lo explica, decilo; si no, no inventes el motivo'}: ${list}. Precio $${shown.slots[0]!.price}. ${nextStep}`;
     }
     case 'listOwnBookings':
       return outcome.value.items.length

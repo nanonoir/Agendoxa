@@ -115,7 +115,7 @@ export const DIALOGUE_TOOLS = [
           'Números de la búsqueda, hasta 5, las más cercanas a lo pedido',
       },
       mensaje: optionalTextParam(
-        'Mensaje completo para el cliente: nombra la hora de cada opción elegida y termina con una pregunta. Sin listas numeradas ni datos que no estén en la búsqueda o el CONTEXTO.',
+        'Mensaje completo para el cliente, en nombre del negocio («tenemos»): nombra la hora de cada opción elegida de la más temprana a la más tarde y termina con una pregunta. Solo se ofrecen las horas que nombres. Sin listas numeradas ni datos que no estén en la búsqueda o el CONTEXTO.',
       ),
     },
     ['opciones'],
