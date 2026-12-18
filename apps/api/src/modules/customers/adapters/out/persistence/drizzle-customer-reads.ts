@@ -19,6 +19,8 @@ const customerFields = {
   phone: customers.phone,
   currentRestriction: customerRestrictions.kind,
 };
+// Customers without a name (WhatsApp senders, executed deletions) go last.
+const unnamed = sql<number>`(${customers.fullName} IS NULL)::int`;
 const sortName = sql<string>`lower(coalesce(${customers.fullName}, ''))`;
 const sameCustomer = and(
   eq(customerRestrictions.tenantId, customers.tenantId),
@@ -63,11 +65,11 @@ export class DrizzleCustomerReads implements CustomerReads {
     if (cursor !== undefined) {
       const id = decodeCursor(cursor);
       const [anchor] = await db
-        .select({ name: sortName })
+        .select({ unnamed, name: sortName })
         .from(customers)
         .where(and(filters, eq(customers.id, id)));
       if (!anchor) throw new InvalidCustomerCursorError();
-      after = sql`(${sortName}, ${customers.id}) > (${anchor.name}, ${id})`;
+      after = sql`(${unnamed}, ${sortName}, ${customers.id}) > (${anchor.unnamed}, ${anchor.name}, ${id})`;
     }
 
     const rows = await db
@@ -75,7 +77,7 @@ export class DrizzleCustomerReads implements CustomerReads {
       .from(customers)
       .leftJoin(customerRestrictions, activeRestriction)
       .where(and(filters, after))
-      .orderBy(asc(sortName), asc(customers.id))
+      .orderBy(asc(unnamed), asc(sortName), asc(customers.id))
       .limit(limit + 1);
     const items = rows.slice(0, limit);
     return {
