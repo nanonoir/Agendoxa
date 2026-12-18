@@ -52,7 +52,7 @@ function fixture(
       {
         id: 'corte',
         name: 'Corte',
-        description: null,
+        description: '  Para clientes actuales.  ',
         durationMinutes: 30,
         price: '100.00',
       },
@@ -70,7 +70,19 @@ function fixture(
       lastVisitAt: '2026-11-01T12:00:00.000Z',
       mostFrequentService: { id: 'corte', name: 'Corte' },
       mostFrequentResource: null,
-      upcomingBookings: [],
+      upcomingBookings: [
+        '2026-12-20',
+        '2026-12-14',
+        '2026-12-18',
+        '2026-12-16',
+      ].map((day) => ({
+        id: day,
+        serviceName: 'Corte',
+        resourceName: 'Ana',
+        startAt: `${day}T13:00:00.000Z`,
+        endAt: `${day}T13:30:00.000Z`,
+        status: 'CONFIRMED' as const,
+      })),
     }),
   );
   const scope = {} as TransactionScope;
@@ -150,7 +162,15 @@ describe('authorized agent context composition', () => {
         localTime: '22:20',
       },
       directory: {
-        services: [{ id: 'corte', name: 'Corte' }],
+        services: [
+          {
+            id: 'corte',
+            name: 'Corte',
+            durationMinutes: 30,
+            price: '100.00',
+            description: 'Para clientes actuales.',
+          },
+        ],
         professionals: [
           { id: 'ana', name: 'Prof ana' },
           { id: 'beto', name: 'Prof beto' },
@@ -163,7 +183,14 @@ describe('authorized agent context composition', () => {
         lastVisitAt: '2026-11-01T12:00:00.000Z',
         usualService: 'Corte',
         usualProfessional: null,
-        upcomingCount: 0,
+        // Every upcoming booking counts; the earliest three are detailed.
+        upcomingCount: 4,
+        upcoming: ['2026-12-14', '2026-12-16', '2026-12-18'].map((day) => ({
+          serviceName: 'Corte',
+          resourceName: 'Ana',
+          startAt: `${day}T13:00:00.000Z`,
+          status: 'CONFIRMED',
+        })),
       },
     });
     expect(read).toHaveBeenCalledWith(scope, {

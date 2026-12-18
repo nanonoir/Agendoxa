@@ -48,6 +48,32 @@ Validation:
 
 Pending: the owner's final WhatsApp and CRM acceptance, the functional criterion. Close this plan only after that.
 
+### 2026-12-18: services are chosen, never guessed
+
+In an owner test, the agent booked a non-client into "Reunión de mejora o nuevo alcance" from the word "reunión". It also ignored "¿de qué vamos a hablar?".
+
+Causes:
+- Luna never saw the catalog.
+- The service lookup accepted a partial word.
+- The profile line was ambiguous.
+- The hold wording had no service description.
+
+10. **Luna sees the live catalog.** Each run reads the tenant's active services in the connection's scope: name, duration, price and the business-written description (≤ 300 characters). These are shown as data, not orders. At most 20 are shown; `ver_servicios` covers the rest and now also shows descriptions. Nothing about services is hardcoded.
+11. **The service is never guessed.** `buscar_horarios` runs only on an exact catalog name (case and accents folded); partial word matching still applies to professionals. Otherwise:
+    - several close names produce a question with every option;
+    - anything else returns the catalog and tells Luna to ask, optionally suggesting the best fit from descriptions and the profile.
+
+    The backend still revalidates the service when it executes. Rules about who fits which service (clients vs prospects) belong in tenant descriptions, not in code.
+12. **The profile is explicit.** "Quien escribe" says "contacto nuevo" when there are no completed visits and no upcoming bookings, and lists completed visits. It details up to three upcoming bookings (service, day, time, professional, status).
+13. **A question that comes with a choice is answered.** Hold and confirmation wording now receive the service description as a verified fact, or the fact that there is none. The compose prompt answers a pending customer question only from verified facts, and otherwise says honestly that the detail is unknown. The prompt is now `agt-prompt-11`.
+
+Branch `fix/AGT-04-catalog-context`.
+
+Validation:
+- `vitest run src/modules/agent src/workflows/messaging`: 14 files, 205 tests.
+- Runtime specs `test/agent-runtime`, `agent-booking-graph`, `agent-durable-runtime`, `agent-tools-mutations`: 122 tests.
+- API `lint` and `tsc --noEmit` pass.
+
 ## Implementation Outcome
 
 ### Implemented
