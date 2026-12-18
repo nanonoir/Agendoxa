@@ -26,3 +26,7 @@ Product and design open questions remain in their source documents; this tracker
 | TD-19 | Node module-type warning in web script tests | Node emits `MODULE_TYPELESS_PACKAGE_JSON` when scripts import `public-catalog.ts`. This warning predates the CRM UX work and remains unresolved. | Open; revisit with web script/module configuration work | [CRM UX pilots plan](completed/crm-ux-pilots.md) |
 
 For each concrete unresolved debt item, record a stable identifier, affected area, evidence/impact, current status, and links to relevant work. Preserve entries and mark resolution with its evidence rather than silently deleting history. See [ExecPlan conventions](../PLANS.md).
+# Doxa — deferred local qualification (2026-12-18)
+
+Explicitly accepted by the product owner for the local demo only. Before promotion, the agent team must run the existing 50 scenarios, qualify real Luna separately (the live harness is Groq-only; no harness changes in this delivery), complete regression/integration and concurrency coverage, independent security review, and latency/cost evaluation. Check colloquial, conditional and contradictory consent, stale batches, takeover, retries and actual persisted effects. Local startup and manual WhatsApp acceptance do not establish these guarantees. No production clearance.
+
