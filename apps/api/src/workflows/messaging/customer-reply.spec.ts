@@ -257,6 +257,42 @@ describe('asking a confirmation again', () => {
     expect(reply.text).toMatch(/^No puedo escuchar audios/);
   });
 
+  it('gives the wording the service description, or says there is none', async () => {
+    const confirmed = {
+      kind: 'ok',
+      tool: 'confirmHoldWithoutDeposit',
+      value: { status: 'CONFIRMED' },
+    } as DraftToolOutcome;
+    const wording = vi.fn((_request: ComposeRequest) =>
+      Promise.resolve('Listo, confirmado.'),
+    );
+    const confirmedSlot = item(13).selection;
+    const described = draft({ wording, confirmedSlot });
+    const directory = described.context!.directory!;
+    await composeCustomerReply(confirmed, {
+      ...described,
+      context: {
+        ...described.context!,
+        directory: {
+          ...directory,
+          services: [
+            { id: SERVICE, name: 'Corte', description: 'Lavado incluido' },
+          ],
+        },
+      },
+    } as ReplyDraft);
+    await composeCustomerReply(confirmed, described);
+    const [withDescription, without] = wording.mock.calls.map(
+      ([request]) => request.facts,
+    );
+    expect(withDescription).toContainEqual(
+      expect.stringMatching(/escrita por el negocio.+: Lavado incluido\.$/),
+    );
+    expect(without).toContainEqual(
+      expect.stringContaining('no cargó una descripción'),
+    );
+  });
+
   it('does not announce a question that could not be asked', () => {
     const unreadable = writeCustomerReply(
       gone,

@@ -23,6 +23,11 @@ import type { TenantDirectory } from '../../modules/tenants/contracts/tenant-dir
 import type { TenantTimezoneReader } from '../../modules/tenants/contracts/tenant-timezone-reader.js';
 import type { TransactionRunner } from '../../platform/transactions/transaction-runner.js';
 
+/** Enough to tell the requester's near appointments apart. */
+const MAX_UPCOMING_SHOWN = 3;
+/** Keeps a long staff description from crowding the model's context. */
+const MAX_DESCRIPTION_CHARS = 300;
+
 export interface AgentContextFacades {
   readonly regularHours?: PublicRegularHoursSource;
   readonly transactions: TransactionRunner;
@@ -154,7 +159,17 @@ async function readDirectory(
     resourceIds: allowed,
   });
   return {
-    services: offered.map(({ id, name }) => ({ id, name })),
+    // Read live on every run: only what is active and in scope right now.
+    services: offered.map(
+      ({ id, name, durationMinutes, price, description }) => ({
+        id,
+        name,
+        durationMinutes,
+        price,
+        description:
+          description?.trim().slice(0, MAX_DESCRIPTION_CHARS) || null,
+      }),
+    ),
     professionals: allowed.flatMap((id) => {
       const name = resources.get(id)?.name;
       return name ? [{ id, name }] : [];
@@ -184,6 +199,15 @@ async function readCustomer(
         usualService: bookings.mostFrequentService?.name ?? null,
         usualProfessional: bookings.mostFrequentResource?.name ?? null,
         upcomingCount: bookings.upcomingBookings.length,
+        upcoming: [...bookings.upcomingBookings]
+          .sort((a, b) => a.startAt.localeCompare(b.startAt))
+          .slice(0, MAX_UPCOMING_SHOWN)
+          .map(({ serviceName, resourceName, startAt, status }) => ({
+            serviceName,
+            resourceName,
+            startAt,
+            status,
+          })),
       }
     : null;
 }

@@ -23,15 +23,22 @@ const normalize = (text: string) =>
       (word) => word && !['de', 'con', 'el', 'la', 'un', 'una'].includes(word),
     );
 
+/**
+ * Accents and case aside, an exact name. `partial` also accepts the one name
+ * sharing all its words (a professional's first name); services never use it,
+ * since a loose word ("reunión") must not pick one of them.
+ */
 export function matchName<T extends { readonly name: string }>(
   wanted: string,
   options: readonly T[],
+  { partial = true }: { readonly partial?: boolean } = {},
 ): T | undefined {
   const words = normalize(wanted);
   if (words.length === 0) return undefined;
   const key = words.join(' ');
   const exact = options.filter(({ name }) => normalize(name).join(' ') === key);
   if (exact.length > 0) return exact.length === 1 ? exact[0] : undefined;
+  if (!partial) return undefined;
   const within = (part: readonly string[], whole: readonly string[]) =>
     part.length > 0 && part.every((word) => whole.includes(word));
   const close = options.filter(({ name }) => {

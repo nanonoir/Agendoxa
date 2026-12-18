@@ -384,6 +384,24 @@ class Facts {
     )?.name;
   }
 
+  /**
+   * The business's own description of a service, as a verified fact the
+   * wording may use to answer what the customer asked about it.
+   */
+  about(service: { readonly id?: string; readonly name?: string }): string[] {
+    const description = this.draft.context?.directory?.services.find(
+      ({ id, name }) =>
+        service.id !== undefined ? id === service.id : name === service.name,
+    )?.description;
+    return description
+      ? [
+          `Descripción del servicio escrita por el negocio (usala solo si el cliente preguntó por el servicio): ${sentence(description)}`,
+        ]
+      : [
+          'El negocio no cargó una descripción de este servicio: si el cliente preguntó de qué se trata, no lo sabemos.',
+        ];
+  }
+
   /** Professional names written in backend text. */
   namesIn(text: string): string[] {
     return this.knownNames.filter((name) => text.includes(name));
@@ -444,6 +462,7 @@ function wordingPlan(
           `Precio: ${price(terms.totalPrice)}.`,
           `Lo guardamos hasta las ${expiry.time}.`,
           ...policies,
+          ...facts.about({ name: booking.serviceName }),
         ],
         task: 'Presentá el turno con su día, hora, profesional, duración, precio y las condiciones de cancelación y reprogramación; contá hasta qué hora lo guardamos y terminá preguntando si lo confirmamos. Todavía no está confirmado.',
         check: {
@@ -507,6 +526,7 @@ function wordingPlan(
       return {
         facts: [
           `Turno confirmado${service ? ` de ${service}` : ''}${name ? ` con ${name}` : ''}: ${when.label}.`,
+          ...facts.about({ id: slot.serviceId }),
         ],
         task: 'Contá con calidez que el turno quedó confirmado, con su día y hora, y despedite brevemente (por ejemplo, que lo esperamos). Sin preguntas.',
         check: {

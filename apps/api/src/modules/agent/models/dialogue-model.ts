@@ -720,7 +720,10 @@ export class DialogueModel implements ModelPort {
       part: franja ?? null,
       time: hora ?? null,
     };
-    const service = matchName(servicio, services);
+    // Only the exact catalog name runs a search. Several close names are asked
+    // about; otherwise the model gets the whole catalog back and asks itself,
+    // so a loose word never steers toward one service.
+    const service = matchName(servicio, services, { partial: false });
     if (!service) {
       const candidates = serviceCandidates(servicio, services);
       return candidates.length > 1

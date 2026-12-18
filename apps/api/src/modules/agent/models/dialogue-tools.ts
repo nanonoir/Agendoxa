@@ -92,7 +92,7 @@ export const DIALOGUE_TOOLS = [
     'buscar_horarios',
     'Horarios libres de un servicio entre dos fechas.',
     {
-      servicio: text('Nombre del servicio como lo dijo el cliente'),
+      servicio: text('Nombre exacto de un servicio de Servicios disponibles'),
       desde: text('AAAA-MM-DD'),
       hasta: optionalTextParam('AAAA-MM-DD, igual a desde si es un solo día'),
       profesional: optionalTextParam('Solo si el cliente nombró a alguien'),

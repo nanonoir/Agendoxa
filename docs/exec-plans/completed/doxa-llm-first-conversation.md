@@ -46,13 +46,41 @@ Validation:
   - confirmation;
   - professional clarification.
 
-Pending: the owner's final WhatsApp and CRM acceptance, the functional criterion. Close this plan only after that.
+Owner functional acceptance given on 2026-12-18 after the final WhatsApp and CRM test on the local environment. Recorded in the [Implementation Outcome](#implementation-outcome); the plan is closed with the second pass.
+
+### 2026-12-18: services are chosen, never guessed
+
+In an owner test, the agent booked a non-client into "Reunión de mejora o nuevo alcance" from the word "reunión". It also ignored "¿de qué vamos a hablar?".
+
+Causes:
+- Luna never saw the catalog.
+- The service lookup accepted a partial word.
+- The profile line was ambiguous.
+- The hold wording had no service description.
+
+10. **Luna sees the live catalog.** Each run reads the tenant's active services in the connection's scope: name, duration, price and the business-written description (≤ 300 characters). These are shown as data, not orders. At most 20 are shown; `ver_servicios` covers the rest and now also shows descriptions. Nothing about services is hardcoded.
+11. **The service is never guessed.** `buscar_horarios` runs only on an exact catalog name (case and accents folded); partial word matching still applies to professionals. Otherwise:
+    - several close names produce a question with every option;
+    - anything else returns the catalog and tells Luna to ask, optionally suggesting the best fit from descriptions and the profile.
+
+    The backend still revalidates the service when it executes. Rules about who fits which service (clients vs prospects) belong in tenant descriptions, not in code.
+12. **The profile is explicit.** "Quien escribe" says "contacto nuevo" when there are no completed visits and no upcoming bookings, and lists completed visits. It details up to three upcoming bookings (service, day, time, professional, status).
+13. **A question that comes with a choice is answered.** Hold and confirmation wording now receive the service description as a verified fact, or the fact that there is none. The compose prompt answers a pending customer question only from verified facts, and otherwise says honestly that the detail is unknown. The prompt is now `agt-prompt-11`.
+
+Branch `fix/AGT-04-catalog-context`.
+
+Validation:
+- `vitest run src/modules/agent src/workflows/messaging`: 14 files, 205 tests.
+- Runtime specs `test/agent-runtime`, `agent-booking-graph`, `agent-durable-runtime`, `agent-tools-mutations`: 122 tests.
+- API `lint` and `tsc --noEmit` pass.
 
 ## Implementation Outcome
 
 ### Implemented
 
-Luna Low interpreta el turno completo de WhatsApp: correcciones contextuales, consentimiento explícito sobre la acción presentada y respuestas redactadas solo con resultados verificados. Primera pasada (ver "Reopened" arriba para la segunda). Commits: `dbe553f` (registro documental de la ejecución aprobada), `ec88e36` (consentimiento ligado a lotes completos), `22d8c1f` (decisión de diálogo con referencias numeradas autorizadas), `53e3bde` (composición de resultados sin herramientas y límite de preguntas repetidas), `a395adb` (alternativas ordenadas por preferencia horaria), `39f37c7` (registro de readiness local). Áreas: messaging (consentimiento y lotes), agent (decisión y composición) y el flujo de reservas por WhatsApp. Sin cambios de código después de `39f37c7`. Rama local sin publicar.
+Luna Low interpreta el turno completo de WhatsApp: correcciones contextuales, consentimiento explícito sobre la acción presentada y respuestas redactadas solo con resultados verificados. Primera pasada (ver "Reopened" arriba para la segunda). Commits: `dbe553f` (registro documental de la ejecución aprobada), `ec88e36` (consentimiento ligado a lotes completos), `22d8c1f` (decisión de diálogo con referencias numeradas autorizadas), `53e3bde` (composición de resultados sin herramientas y límite de preguntas repetidas), `a395adb` (alternativas ordenadas por preferencia horaria), `39f37c7` (registro de readiness local). Áreas: messaging (consentimiento y lotes), agent (decisión y composición) y el flujo de reservas por WhatsApp. Primera pasada: sin cambios de código después de `39f37c7`. Rama local sin publicar.
+
+Segunda pasada (ver "Reopened" arriba; decisiones 5–13): Luna redacta ofertas y resultados, y el backend comprueba solo hechos. Las preguntas de backend las redacta Luna con su plantilla como respaldo. Las horas explican los descartes y las alternativas se ordenan de la más temprana a la más tarde. Una respuesta puramente conversacional obsoleta se marca SUPERSEDED (TD-20 parcialmente mitigado). Luna ve el catálogo vivo con descripciones; el servicio nunca se adivina (coincidencia exacta de nombre o pregunta con todas las opciones). El perfil indica "contacto nuevo" y las reservas próximas, y las respuestas a preguntas del cliente solo usan hechos verificados. Prompts `agt-prompt-10` y `agt-prompt-11`. Commits: `3f6eb6d`, `e1f618c`, `dcade2b`, `037b0f8`, `22d3407`, `d9a9cf7` (rama `fix/AGT-04-luna-composition`) y `92c4152` (rama `fix/AGT-04-catalog-context`).
 
 Aceptación manual del propietario (2026-12-18, ~03:20–03:29 ART): WhatsApp real → WAHA local → API local, PostgreSQL aislado, GPT-6 Luna con razonamiento low, prompt `agt-prompt-8`.
 
@@ -68,6 +96,9 @@ Ninguna en el código respecto del diseño. Incidencia de configuración local: 
 ### Validation
 
 - Builds de `shared`, `database` y API correctos (ver Progress).
+- Segunda pasada: `vitest run src/modules/agent src/workflows/messaging` (14 archivos, 205 tests); specs de runtime `test/agent-runtime`, `agent-booking-graph`, `agent-durable-runtime` y `agent-tools-mutations` (122 tests); `lint` y `tsc --noEmit` de la API correctos.
+- Comprobación real aislada con Luna Low (datos sintéticos, sin dataset ni harness): sin descripciones de servicio, Luna preguntó entre los cuatro servicios en lugar de adivinar; con descripciones eligió "Diagnóstico inicial" para un contacto nuevo. La retención respondió "¿de qué vamos a hablar?" de forma honesta sin descripción y desde la descripción cuando existía.
+- Aceptación funcional del propietario (2026-12-18), tras la prueba final de WhatsApp y CRM en el entorno local: se pidió el servicio, la retención y la confirmación usaron hechos verificados, y el cambio 13:15 → 14:00 no produjo doble reserva.
 - Comprobación aislada con Luna Low real: ante una aceptación coloquial eligió `confirmHoldWithoutDeposit` (sin reserva en esa comprobación).
 - Aceptación manual descrita arriba, realizada por el propietario y verificada en PostgreSQL.
 - No ejecutado: revisión independiente (aplazada explícitamente por el propietario), batería de 50 escenarios, regresiones exhaustivas, auditoría de seguridad y mediciones de latencia y coste. Ver [deuda aceptada](../tech-debt-tracker.md#doxa--deferred-local-qualification-2026-12-18).
@@ -75,6 +106,8 @@ Ninguna en el código respecto del diseño. Incidencia de configuración local: 
 
 ### Follow-up
 
-- Lotes de mensajes: una ráfaga separada por más de 5 s puede generar respuestas duplicadas; registrado como TD-20 en el [registro de deuda](../tech-debt-tracker.md). Mitigado en la segunda pasada para respuestas puramente conversacionales (decisión 8).
+- Lotes de mensajes: una ráfaga separada por más de 5 s puede generar respuestas duplicadas; registrado como TD-20 en el [registro de deuda](../tech-debt-tracker.md). Mitigado en la segunda pasada para respuestas puramente conversacionales (decisión 8). Una respuesta posterior a una herramienta de solo lectura (p. ej. `listServices`) no se marca como obsoleta, porque la mitigación cubre solo ejecuciones sin herramientas; observado en la aceptación del propietario.
+- Respuestas fuera de tema: ante la insistencia del cliente, Luna respondió una petición ajena al negocio (una receta en la segunda insistencia). La regla de alcance del prompt es débil y la verificación de respuestas libres comprueba hechos, no tema. Registrado como TD-24.
+- Reserva tras cambio de hora: tras pasar de 13:15 a 14:00, Luna volvió a buscar y ofreció un único hueco en lugar de reservar el 14:00 ya ofrecido. No hubo doble reserva. Registrado como TD-25.
 - Calificación diferida: los puntos de la sección "deferred local qualification" siguen abiertos.
 - Sin autorización de despliegue remoto. La reactivación de la IA en producción y la desconexión del entorno local quedan en manos del propietario tras las pruebas.
