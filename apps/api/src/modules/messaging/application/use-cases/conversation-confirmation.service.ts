@@ -11,7 +11,6 @@ import type {
   IssueConfirmationInput,
   VerifyOfferShownInput,
 } from '../../contracts/confirmation-reply.js';
-import { classifyExplicitConsent } from '../../domain/explicit-consent.js';
 import type {
   ConfirmationChallengePort,
   ConfirmationEvidencePort,
@@ -352,9 +351,9 @@ export class ConversationConfirmationService {
   }
 
   /**
-   * Read-only: the reply is attributable, explicitly affirmative, about the
-   * given target if any and, when the confirmation carries a late consequence,
-   * names that same acceptance.
+   * Read-only: the complete batch is attributable, about the given target if
+   * any and exactly the cited sources. Whether it accepts is the agent's
+   * proposal, not read here. A late consequence must name the same acceptance.
    */
   async verifyReplyInScope(
     scope: TransactionScope,
@@ -366,21 +365,20 @@ export class ConversationConfirmationService {
       return { kind: 'refused', reason: 'action_mismatch' };
     }
 
-    const tenantId = request.tenantId.toLowerCase();
-    const messages = await this.evidence.listBatchMessages(scope, {
-      tenantId,
-      conversationId: request.conversationId.toLowerCase(),
-      batchId: request.batchId.toLowerCase(),
-    });
-    const body = messages.find(
-      (message) => message.id === attribution.replyMessageId,
-    )?.body;
-    if (
-      classifyExplicitConsent(body ?? '', request.command) !== 'affirmative'
-    ) {
-      return { kind: 'refused', reason: 'reply_not_affirmative' };
+    // Acceptance binds the complete batch, never a subset of it.
+    if (request.sourceMessageIds) {
+      const cited = new Set(
+        request.sourceMessageIds.map((id) => id.toLowerCase()),
+      );
+      if (
+        cited.size !== attribution.replyMessageIds.length ||
+        !attribution.replyMessageIds.every((id) => cited.has(id))
+      ) {
+        return { kind: 'refused', reason: 'invalid_batch' };
+      }
     }
 
+    const tenantId = request.tenantId.toLowerCase();
     const record = await this.confirmations.findById(scope, {
       tenantId,
       confirmationId: attribution.challengeId,
@@ -395,6 +393,7 @@ export class ConversationConfirmationService {
     return {
       kind: 'verified',
       replyMessageId: attribution.replyMessageId,
+      replyMessageIds: attribution.replyMessageIds,
       termsFingerprint: attribution.termsFingerprint,
       lateAccepted: record.lateAcceptanceId !== null,
       action: attribution.action,

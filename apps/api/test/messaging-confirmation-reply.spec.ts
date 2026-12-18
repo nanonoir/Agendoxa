@@ -134,11 +134,57 @@ describe('confirmation reply attribution', () => {
         kind: 'attributed',
         challengeId: id(6),
         replyMessageId: id(10),
+        replyMessageIds: [id(10)],
         action: { command: 'cancelOwnBooking', bookingId: id(7) },
         termsFingerprint: 'terms-v1',
       });
     },
   );
+
+  const second = (state: World, change: Partial<ConfirmationBatchMessage>) => {
+    state.messages.push({
+      ...state.messages[0]!,
+      id: id(11),
+      providerMessageId: 'provider-reply-2',
+      receivedAt: at(3),
+      ...change,
+    });
+    state.batch.messageIds.push(id(11));
+  };
+
+  it('attributes the complete ordered batch, whatever it says', async () => {
+    const state = world();
+    second(state, { body: 'No, esperá', quotedProviderMessageId: null });
+    state.messages.reverse();
+    await expect(
+      service(state).attributeInScope(scope, request),
+    ).resolves.toMatchObject({
+      kind: 'attributed',
+      replyMessageId: id(11),
+      replyMessageIds: [id(10), id(11)],
+    });
+  });
+
+  it('attributes two unquoted messages that follow the challenge', async () => {
+    const state = world();
+    reply(state, { quotedProviderMessageId: null });
+    second(state, { quotedProviderMessageId: null });
+    await expect(
+      service(state).attributeInScope(scope, request),
+    ).resolves.toMatchObject({ replyMessageIds: [id(10), id(11)] });
+  });
+
+  it.each([
+    ['quotes something else', { quotedProviderMessageId: 'provider-other' }],
+    ['is media', { contentKind: 'IMAGE' as const }],
+    ['arrives after the deadline', { receivedAt: at(11) }],
+    ['was sent before the challenge', { timelinessInstant: at(0) }],
+  ])('refuses a batch whose second message %s', async (_name, change) => {
+    const state = world();
+    second(state, change);
+    const result = await service(state).attributeInScope(scope, request);
+    expect(result.kind).toBe('refused');
+  });
 
   // As WAHA GOWS stores them: what we send is serialized, a quote is bare.
   const SENT = 'true_100000000000001@lid_3EB0A1B364805D14BC1CE3';
@@ -308,15 +354,6 @@ describe('confirmation reply attribution', () => {
         },
       ],
       [
-        'no quote in a batch of two messages',
-        'reply_not_quoted',
-        (s) => {
-          reply(s, { quotedProviderMessageId: null });
-          s.messages.push({ ...s.messages[0]!, id: id(11) });
-          s.batch.messageIds.push(id(11));
-        },
-      ],
-      [
         'no quote and media instead of text',
         'reply_not_attributable',
         (s) =>
@@ -336,32 +373,7 @@ describe('confirmation reply attribution', () => {
         'reply_not_quoted',
         (s) => reply(s, { quotedProviderMessageId: 'provider-other' }),
       ],
-      [
-        'quote outside the batch',
-        'reply_not_quoted',
-        (s) => (s.batch.messageIds = []),
-      ],
-      [
-        'two quoting replies',
-        'ambiguous_reply',
-        (s) => {
-          s.messages.push({ ...s.messages[0]!, id: id(11), body: 'no' });
-          s.batch.messageIds.push(id(11));
-        },
-      ],
-      [
-        'a quoted reply followed by an unquoted contradiction',
-        'ambiguous_reply',
-        (s) => {
-          s.messages.push({
-            ...s.messages[0]!,
-            id: id(11),
-            body: 'No, esperá',
-            quotedProviderMessageId: null,
-          });
-          s.batch.messageIds.push(id(11));
-        },
-      ],
+      ['empty batch', 'invalid_batch', (s) => (s.batch.messageIds = [])],
       ...(
         [
           ['another tenant', { tenantId: id(99) }],

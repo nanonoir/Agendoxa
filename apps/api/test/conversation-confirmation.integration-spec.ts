@@ -280,6 +280,11 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
       status: 'RUNNING',
       deadlineAt: new Date(at.getTime() + 30_000),
     });
+    // The newest batch is the conversation's current inbound generation.
+    await db
+      .update(conversations)
+      .set({ inboundGeneration: generation })
+      .where(eq(conversations.id, ids.conversationId));
     await db.insert(messages).values({
       id: messageId,
       tenantId: ids.tenantId,
@@ -522,6 +527,7 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
     expect(await verify(request)).toEqual({
       kind: 'verified',
       replyMessageId: request.replyId,
+      replyMessageIds: [request.replyId],
       termsFingerprint: TERMS,
       lateAccepted: false,
       action: shown.input.action,
@@ -765,12 +771,73 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
     expect(await admit(request)).toMatchObject({ replayed: true });
   });
 
-  it('does not accept a refusal as consent', async () => {
+  it('leaves the meaning of the reply to the agent, not to Messaging', async () => {
     const ids = await seed();
     const shown = await present(ids, 'cancelOwnBooking');
     const request = await answer(ids, shown.input, 'no, dejalo');
-    expect(await verify(request)).toEqual(refused('reply_not_affirmative'));
+    expect(await verify(request)).toMatchObject({ kind: 'verified' });
+  });
+
+  it('refuses a stale generation but not a recovery', async () => {
+    const ids = await seed();
+    const shown = await present(ids, 'cancelOwnBooking');
+    const request = await answer(ids, shown.input);
+    const first = await admit(request);
+    expect(first).toMatchObject({ kind: 'admitted', replayed: false });
+
+    const second = await seed();
+    const asked = await present(second, 'cancelOwnBooking');
+    const stale = await answer(second, asked.input);
+    await database.db
+      .update(conversations)
+      .set({ inboundGeneration: 99 })
+      .where(eq(conversations.id, second.conversationId));
+    expect(await admit(stale)).toEqual(refused('control_superseded'));
+    expect((await confirmation(asked.input)).consumedAt).toBeNull();
+
+    await database.db
+      .update(conversations)
+      .set({ inboundGeneration: 99 })
+      .where(eq(conversations.id, ids.conversationId));
+    expect(await admit(request)).toEqual({ ...first, replayed: true });
+  });
+
+  it('binds acceptance to the complete ordered batch', async () => {
+    const ids = await seed();
+    const shown = await present(ids, 'cancelOwnBooking');
+    const request = await answer(ids, shown.input, 'sí');
+    const extraId = randomUUID();
+    const at = new Date(Date.now() + 2_000);
+    await database.db.insert(messages).values({
+      id: extraId,
+      tenantId: ids.tenantId,
+      connectionId: ids.connectionId,
+      conversationId: ids.conversationId,
+      batchId: request.batchId,
+      direction: 'INBOUND',
+      authorKind: 'CUSTOMER',
+      technicalOrigin: 'test',
+      authorshipEvidence: 'test',
+      providerMessageId: `in-${extraId}`,
+      contentKind: 'TEXT',
+      body: 'pero a las 5',
+      receivedAt: at,
+      timelinessInstant: at,
+      timelinessBasis: 'RECEIVED_AT',
+      occurredAt: at,
+    });
+    await database.db
+      .update(conversationBatches)
+      .set({ messageIds: [request.replyId, extraId] })
+      .where(eq(conversationBatches.id, request.batchId));
+
     expect(await admit(request)).toEqual(refused('confirmation_invalid'));
+    const whole = { ...request, sourceMessageIds: [request.replyId, extraId] };
+    expect(await verify(whole)).toMatchObject({
+      kind: 'verified',
+      replyMessageId: extraId,
+      replyMessageIds: [request.replyId, extraId],
+    });
   });
 
   it('refuses expired and superseded confirmations as stale', async () => {

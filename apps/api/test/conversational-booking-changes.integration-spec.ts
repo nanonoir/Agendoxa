@@ -327,6 +327,10 @@ describe('conversational booking changes (PostgreSQL 18)', () => {
       status: 'RUNNING',
       deadlineAt: new Date(at.getTime() + 60_000),
     });
+    await database.db
+      .update(conversations)
+      .set({ inboundGeneration: ids.generation })
+      .where(eq(conversations.id, ids.conversationId));
     await database.db.insert(messages).values({
       id: messageId,
       tenantId: ids.tenantId,

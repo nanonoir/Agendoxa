@@ -108,8 +108,6 @@ describe('booking evidence from Messaging', () => {
 
   it.each([
     ['challenge_expired', 'expired'],
-    ['reply_not_affirmative', 'unclear'],
-    ['ambiguous_reply', 'unclear'],
     ['challenge_not_found', false],
     ['some_future_reason', false],
   ])('maps %s to %s and never to an acceptance', async (reason, expected) => {
