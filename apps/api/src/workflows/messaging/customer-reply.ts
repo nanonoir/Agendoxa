@@ -123,7 +123,7 @@ class Writer {
     const [first] = items;
     if (!first)
       return {
-        text: 'No encontré horarios libres para eso. ¿Probamos con otro día?',
+        text: 'Para eso no tenemos horarios libres. ¿Probamos con otro día?',
         offeredSlots: [],
       };
     const directory = this.draft?.context?.directory;
@@ -215,7 +215,7 @@ function resultText(
     case 'listServices':
       return outcome.value.items.length
         ? [
-            'Estos son los servicios:',
+            'Tenemos estos servicios:',
             ...outcome.value.items
               .slice(0, 10)
               .map(
@@ -231,7 +231,7 @@ function resultText(
         MAX_MANAGEABLE_BOOKING_CHOICES,
       );
       if (items.length === 0)
-        return 'No encontré turnos tuyos que pueda gestionar por acá. ¿Querés reservar uno?';
+        return 'No vemos turnos tuyos para gestionar por acá. ¿Querés reservar uno?';
       const state = {
         CONFIRMED: 'confirmado',
         HOLD: 'falta confirmarlo',

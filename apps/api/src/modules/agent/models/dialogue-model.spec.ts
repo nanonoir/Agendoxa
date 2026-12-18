@@ -300,6 +300,13 @@ describe('dialogue model', () => {
       ],
       [
         'ofrecer_horarios',
+        {
+          opciones: [101, 102],
+          mensaje: 'Mañana tenemos a las 11. ¿Te sirve?',
+        },
+      ],
+      [
+        'ofrecer_horarios',
         { opciones: [101], mensaje: 'Tengo a las 11:00 con Sofía, ¿te sirve?' },
       ],
     );
@@ -309,6 +316,13 @@ describe('dialogue model', () => {
       kind: 'reply',
       offer: [ELEVEN, TEN],
       text: 'Mañana te queda a las 11 o a las 10. ¿Cuál preferís?',
+      complete: true,
+    });
+    // Only what the customer reads is offered.
+    await expect(ask(next)).resolves.toEqual({
+      kind: 'reply',
+      offer: [ELEVEN],
+      text: 'Mañana tenemos a las 11. ¿Te sirve?',
       complete: true,
     });
     // 11:00 is not offered and Sofía is not who attends: not sent as written.
@@ -510,6 +524,24 @@ describe('dialogue model', () => {
       text: 'Hola, ¿qué tal?',
     });
     expect(seen.map(({ isRetry }) => isRetry)).toEqual([false, true]);
+  });
+
+  it('rejects a spoken time the model was never shown', async () => {
+    const history = [
+      { author: 'CUSTOMER' as const, text: '¿Puedo ir a las 17?' },
+    ];
+    const invented = scripted('Atendemos hasta las 14, así que no.');
+    await expect(ask(invented, history)).rejects.toMatchObject({
+      code: 'malformed_output',
+    });
+    const echoed = scripted('A las 17 no tenemos, ¿te busco otro horario?');
+    await expect(ask(echoed, history)).resolves.toMatchObject({
+      kind: 'reply',
+    });
+
+    function ask(run: ReturnType<typeof scripted>, messages: typeof history) {
+      return run.ask(context({ history: messages }));
+    }
   });
 
   it.each([

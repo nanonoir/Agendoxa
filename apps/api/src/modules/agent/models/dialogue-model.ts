@@ -490,14 +490,23 @@ export class DialogueModel implements ModelPort {
     input: ModelInput,
     messages: readonly BaseMessage[],
   ) {
-    return rejectReply(
+    const supported = messages
+      .slice(1)
+      .map(({ text: content }) => content)
+      .join('\n');
+    const rejected = rejectReply(
       text,
-      messages
-        .slice(1)
-        .map(({ text: content }) => content)
-        .join('\n'),
+      supported,
       this.found.length > 0 || input.booking.offered.length > 0,
     );
+    if (rejected) return rejected;
+    // Spoken times too ("hasta las 13"): each must be one the model was shown.
+    const known = new Set(mentionedTimes(supported).flat());
+    return mentionedTimes(text).some(
+      (readings) => !readings.some((time) => known.has(time)),
+    )
+      ? 'unsupported'
+      : null;
   }
 
   /** Wording that fails the check costs the run's retry, then is dropped. */
@@ -539,30 +548,32 @@ export class DialogueModel implements ModelPort {
       ...(this.missedTime ? { preferredTime: this.missedTime } : {}),
     };
     if (!text) return fallback;
-    if (checkWording(text, this.offerFacts(shown, input)))
-      throw new ModelTransientFailure('malformed_output', { fallback });
-    // Options keep the order the customer reads them in.
-    const position = ({ selection }: FoundSlot) => {
-      const said = mentionedTimes(text).findIndex((readings) =>
+    // Only the options the text names are offered, in the order the customer
+    // reads them: nothing unseen can be chosen later.
+    const position = ({ selection }: FoundSlot) =>
+      mentionedTimes(text).findIndex((readings) =>
         readings.includes(toLocalMoment(selection.startAt, timezone).time),
       );
-      return said < 0 ? Infinity : said;
-    };
-    const ordered = [...shown].sort((a, b) => position(a) - position(b));
+    const named = shown
+      .filter((slot) => position(slot) >= 0)
+      .sort((a, b) => position(a) - position(b));
+    if (named.length === 0 || checkWording(text, this.offerFacts(named, input)))
+      throw new ModelTransientFailure('malformed_output', { fallback });
     return {
       ...fallback,
-      offer: ordered.map(({ selection }) => selection),
+      offer: named.map(({ selection }) => selection),
       text,
       complete: true,
     };
   }
 
+  /** Facts for an offer naming `named`, the options the text mentions. */
   private offerFacts(
-    shown: readonly FoundSlot[],
+    named: readonly FoundSlot[],
     input: ModelInput,
   ): WordingFacts {
     const business = input.business!;
-    const moments = shown.map(({ selection }) =>
+    const moments = named.map(({ selection }) =>
       toLocalMoment(selection.startAt, business.timezone),
     );
     const openings = business.openings ?? [];
@@ -575,7 +586,7 @@ export class DialogueModel implements ModelPort {
     )
       dates.push(date);
     const professionals = input.directory?.professionals ?? [];
-    const names = shown.flatMap(({ selection: { resource } }) =>
+    const names = named.flatMap(({ selection: { resource } }) =>
       resource.mode === 'SPECIFIC'
         ? professionals
             .filter(({ id }) => id === resource.resourceId)
@@ -590,13 +601,12 @@ export class DialogueModel implements ModelPort {
         ...(this.missedTime ? [this.missedTime] : []),
         ...openings.flatMap(({ startTime, endTime }) => [startTime, endTime]),
       ],
-      requiredTimes: moments.map(({ time }) => time),
       dates,
       // Options over several days must say which day each one is.
       ...(days.size > 1 ? { requiredDates: [...days] } : {}),
       knownNames: professionals.map(({ name }) => name),
       names,
-      amounts: shown.map(({ price }) => price),
+      amounts: named.map(({ price }) => price),
       question: true,
     };
   }
