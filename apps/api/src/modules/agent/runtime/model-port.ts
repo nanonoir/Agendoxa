@@ -40,6 +40,7 @@ export type ModelTurn =
       readonly discardPending?: boolean;
       readonly text?: string;
       readonly offer?: readonly SlotSelection[];
+      readonly preferredTime?: string;
       /** Asked in this reply, so the answer can be resolved by the backend. */
       readonly choice?: PendingChoice;
       /** The appointments this reply is about; drops any older pending one. */

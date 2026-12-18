@@ -93,7 +93,6 @@ const unresolved = (
 ): ModelTurn => ({ kind: 'unresolved', tool, reason });
 const LIST_BOOKINGS = propose({ name: 'listOwnBookings', arguments: {} });
 const ANYONE = /^(cualquiera|indistinto|el que sea|no importa|quien sea)$/i;
-const HAS_TIME = /\d{1,2}[:.]\d{2}/;
 const CLOCK_TIMES = /\d{1,2}[:.]\d{2}/g;
 const MAX_OFFER = 5;
 const WHICH_ONE = 'No sé a cuál te referís. Tenés estos turnos:';
@@ -133,6 +132,8 @@ function reask(input: ModelInput, notice: ReaskNotice): ModelTurn | null {
 export class DialogueModel implements ModelPort {
   private readonly steps: Step[] = [];
   private readonly found: FoundSlot[] = [];
+  private latestStart = 0;
+  private missedTime: string | null = null;
   private bookings: readonly CustomerBooking[] | null = null;
   private lastAttempt = -1;
   /** Asked about in this run, before the checkpoint knows about it. */
@@ -353,12 +354,17 @@ export class DialogueModel implements ModelPort {
         step.preference,
         input.business!.timezone,
       );
-      shown = { ...picked, first: this.found.length + 1 };
+      this.latestStart = this.found.length;
+      this.missedTime = picked.exact ? null : (step.preference.time ?? null);
+      shown = { ...picked, first: this.latestStart + 1 };
       this.found.push(...picked.slots);
     }
     if (outcome.kind === 'ok' && outcome.tool === 'listOwnBookings')
       this.bookings = outcome.value.items.slice(0, MAX_OFFER);
-    step.result = renderResult(input, outcome, shown);
+    step.result =
+      (shown && this.missedTime
+        ? `Hora solicitada sin disponibilidad: ${this.missedTime}. `
+        : '') + renderResult(input, outcome, shown);
   }
 
   private messages(input: ModelInput): BaseMessage[] {
@@ -446,7 +452,7 @@ export class DialogueModel implements ModelPort {
     const searched =
       input.toolOutcome?.kind === 'ok' &&
       input.toolOutcome.tool === 'findFreeSlots' &&
-      this.found.length > 0;
+      this.found.length > this.latestStart;
     if (searched) return this.offerMentioned(text, input, messages);
     if (this.rejection(text, input, messages))
       throw new ModelTransientFailure('malformed_output', {
@@ -471,11 +477,12 @@ export class DialogueModel implements ModelPort {
     return {
       kind: 'reply',
       offer: shown.map(({ selection }) => selection),
+      ...(this.missedTime ? { preferredTime: this.missedTime } : {}),
       ...(usable ? { text } : {}),
     };
   }
 
-  /** Every clock time an intro names is one of the slots being offered. */
+  /** Allow a verified explanation of a miss, not arbitrary times from chat. */
   private timesVerified(
     text: string,
     slots: readonly FoundSlot[],
@@ -487,6 +494,11 @@ export class DialogueModel implements ModelPort {
         ({ selection }) => toLocalMoment(selection.startAt, timezone).time,
       ),
     );
+    if (this.missedTime) {
+      offered.add(this.missedTime);
+      for (const rule of input.business!.regularHours ?? [])
+        for (const time of rule.match(CLOCK_TIMES) ?? []) offered.add(time);
+    }
     return (text.match(CLOCK_TIMES) ?? []).every((said) => {
       const [hour = '', minute = ''] = said.split(/[:.]/);
       return offered.has(`${hour.padStart(2, '0')}:${minute}`);
@@ -500,20 +512,28 @@ export class DialogueModel implements ModelPort {
     messages: readonly BaseMessage[],
   ): ModelTurn {
     const { timezone } = input.business!;
-    const mentioned = this.found.filter(({ selection }) => {
+    const current = this.found.slice(this.latestStart);
+    const mentioned = current.filter(({ selection }) => {
       const { time } = toLocalMoment(selection.startAt, timezone);
-      return text.includes(time) || text.includes(time.replace(/^0/, ''));
+      return (text.match(CLOCK_TIMES) ?? []).some(
+        (value) => value.replace('.', ':').padStart(5, '0') === time,
+      );
     });
-    // The backend lists these times itself: prose that repeats them is dropped.
+    // Avoid duplicating an enumerated list; retain explanations of a miss.
     return this.offer(
-      mentioned.length > 0 ? mentioned : this.found,
-      HAS_TIME.test(text) ? null : text,
+      mentioned.length > 0 ? mentioned : current,
+      mentioned.length > 1 ? null : text,
       input,
       messages,
     );
   }
 
   private slot(number: number, input: ModelInput): SlotSelection | undefined {
+    if (
+      number > FOUND_NUMBER_BASE &&
+      number <= FOUND_NUMBER_BASE + this.latestStart
+    )
+      return undefined;
     return number > FOUND_NUMBER_BASE
       ? this.found[number - FOUND_NUMBER_BASE - 1]?.selection
       : input.booking.offered[number - 1];
@@ -536,8 +556,10 @@ export class DialogueModel implements ModelPort {
         return this.search(data as Args<'buscar_horarios'>, input);
       case 'ofrecer_horarios': {
         const { opciones, mensaje } = data as Args<'ofrecer_horarios'>;
-        const slots = [...new Set(opciones)].flatMap(
-          (number) => this.found[number - FOUND_NUMBER_BASE - 1] ?? [],
+        const slots = [...new Set(opciones)].flatMap((number) =>
+          number > FOUND_NUMBER_BASE + this.latestStart
+            ? (this.found[number - FOUND_NUMBER_BASE - 1] ?? [])
+            : [],
         );
         return slots.length > 0
           ? this.offer(slots, mensaje, input, messages)

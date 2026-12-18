@@ -79,7 +79,7 @@ const evenly = <T>(items: readonly T[], count: number): T[] =>
       );
 
 /**
- * A readable subset, in time order. `exact` tells whether the preference was
+ * A readable subset, nearest first on a miss. `exact` tells whether the preference was
  * met; otherwise these are the nearest alternatives.
  */
 export function pickSlots(
@@ -103,18 +103,19 @@ export function pickSlots(
       (!time || local.time === time) && (!part || partOf(local.time) === part),
   );
   const exact = wanted.length > 0;
-  let pool = exact ? wanted : unique;
+  const pool = exact ? wanted : unique;
   if (!exact && (time || part)) {
     const target = minutes(
       time ?? { mañana: '10:00', tarde: '16:00', noche: '20:00' }[part!],
     );
-    pool = [...unique]
+    const nearest = [...unique]
       .sort(
         (a, b) =>
           Math.abs(minutes(a.local.time) - target) -
           Math.abs(minutes(b.local.time) - target),
       )
       .slice(0, MAX_SHOWN_SLOTS);
+    return { exact, slots: nearest.map(({ slot }) => slot) };
   }
   const days = new Map<string, typeof pool>();
   for (const entry of pool)

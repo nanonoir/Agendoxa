@@ -84,6 +84,7 @@ export interface PendingChoice {
  */
 export interface BookingMemory {
   readonly evidenceReasks?: number;
+  readonly preferredTime?: string;
   readonly intent: 'none' | 'book';
   readonly stage:
     | 'idle'
