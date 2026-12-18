@@ -47,10 +47,6 @@ export type {
   IssueConfirmationInput,
   VerifyOfferShownInput,
 } from './contracts/confirmation-reply.js';
-export {
-  classifyExplicitConsent,
-  type ExplicitConsent,
-} from './domain/explicit-consent.js';
 export * from './application/ports/channel-connection.repository.js';
 export * from './application/ports/conversations-query.repository.js';
 export * from './application/ports/messaging-audit.port.js';
