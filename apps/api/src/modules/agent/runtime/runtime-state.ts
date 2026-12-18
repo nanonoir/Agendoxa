@@ -462,6 +462,8 @@ export const ConversationState = new StateSchema({
     .custom<readonly SlotSelection[]>(Array.isArray)
     .default(() => []),
   toolCalls: z.number().int().nonnegative().default(0),
+  /** Every tool of this run was a successful catalog read (or none ran). */
+  catalogOnly: z.boolean().default(true),
   handoffCause: z
     .enum([
       'invalid_response',

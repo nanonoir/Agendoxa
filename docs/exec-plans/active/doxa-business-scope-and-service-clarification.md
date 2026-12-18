@@ -1,6 +1,6 @@
 # Doxa: stay within the business and wait for service clarification
 
-**Status:** Awaiting owner approval to implement. Closure requires separate approval after manual acceptance.
+**Status:** Implemented and tested locally on 2026-12-18. Awaiting owner acceptance and explicit approval to close.
 
 ## Objective
 
@@ -34,10 +34,16 @@ Keep GPT-6 Luna with low reasoning. Share one scope instruction across both prom
 ## Progress
 
 - [x] Confirmed incident timing and frozen history; branched from updated `develop` after PRs #342–348 merged.
-- [ ] Owner approval to start. Implementation and runtime validation have not started.
-- [ ] Focused regressions, fixes, synthetic Luna runs, review and local API verification.
+- [x] Owner approved implementation and authorized the manual test through Orca.
+- [x] Focused regressions, fixes, synthetic Luna runs, review and local API verification.
 - [ ] Owner manual acceptance and explicit approval to close.
 
 ## Final implementation outcome
 
-Pending. Record evidence, deviations and remaining debt before archival.
+Local outcome, pending acceptance:
+
+- `agt-prompt-13` shares the business boundary and distinguishes service choice from preferences. The graph tracks successful catalog-only runs; existing TX2 guards decide whether to skip dispatch. No extra inference step.
+- Both new prompt checks failed before the fix. API lint, `tsc --noEmit`, build, changed-file formatting and diff checks passed. Final focused run: 149 tests across dialogue model, runtime, booking graph and supersession. Factory and presence specs also passed in earlier focused runs.
+- Isolated GPT-6 Luna (low), synthetic context, no real tools or dispatch: declined recipe plus two follow-ups after confirmation, answered a legitimate service question, communicated a mixed confirmation without a recipe, asked for service with both burst histories and after a sent question, then proposed a search only after explicit choice.
+- Restarted only the identified local API. Health returned 200; Onflow Local connected with AI enabled. Orca WhatsApp test: declined both recipe attempts without referral. In the original wording replay the correction arrived 298 ms **after** TX2 queued the question; two clarifications, no guessed service or new offer. In a second burst the correction arrived **before** TX2: successful `listServices`, first batch `SUPERSEDED` with no dispatch, one reply using the corrected day and asking for service. No booking mutation. The wording linked the catalog to the requested afternoon without a slot search; it did not verify availability.
+- Independent review passed with a recovery warning after expanded regression coverage. TD-20 remains open: recovered/resumed drafts without proof of safe supersession are still sent, as are protected results. Already queued replies cannot be withdrawn here. TD-24 relies on model adherence, not a deterministic filter. TD-25 unchanged.

@@ -55,6 +55,12 @@ import type { ReaskNotice } from './runtime-state.js';
 
 const decisions = new Logger('AgentDecisions');
 
+/** Reads of the tenant's catalog: they offer nothing and change no state. */
+const CATALOG_READS: ReadonlySet<string> = new Set([
+  'getBusinessInformation',
+  'listServices',
+]);
+
 export type SummaryCause =
   | 'invalid_response'
   | 'context_unusable'
@@ -573,7 +579,11 @@ export function compileConversationGraph(
             reason: turn.reason,
           } as const;
           if (scratch) scratch.outcome = toolOutcome;
-          return { toolOutcome, toolCalls: state.toolCalls + 1 };
+          return {
+            toolOutcome,
+            toolCalls: state.toolCalls + 1,
+            catalogOnly: false,
+          };
         }
         if (turn.kind === 'reply') {
           const known = new Set(
@@ -691,6 +701,7 @@ export function compileConversationGraph(
                 route: 'reply',
                 pendingTool: null,
                 toolOutcome: null,
+                catalogOnly: false,
                 authored: true,
                 booking: discardBookingChoices(state.booking),
                 candidates: [],
@@ -719,6 +730,7 @@ export function compileConversationGraph(
           route: 'reply',
           pendingTool: null,
           candidates: [],
+          catalogOnly: false,
           toolOutcome: { kind: 'refused', tool: proposal.name, ...refusal },
         };
       return {
@@ -864,6 +876,10 @@ export function compileConversationGraph(
               ? { kind: 'ok', tool: toolOutcome.tool }
               : toolOutcome,
           toolCalls,
+          catalogOnly:
+            state.catalogOnly &&
+            toolOutcome.kind === 'ok' &&
+            CATALOG_READS.has(toolOutcome.tool),
           ...(toolOutcome.kind === 'ok' && toolOutcome.tool === 'findFreeSlots'
             ? {
                 candidates: projectSlots(
@@ -1008,6 +1024,7 @@ export function initialConversationState(
     toolOutcome: null,
     candidates: [],
     toolCalls: 0,
+    catalogOnly: true,
     handoffCause: 'invalid_response',
     authored: false,
     providerFailure: null,
@@ -1250,11 +1267,12 @@ export class GraphConversationRuntime implements ConversationBatchExecutor {
           kind: 'reply_prepared',
           draftId: state.artifactId,
           sourceMessageIds: [...batch.context.sourceMessageIds],
-          // Conversation only: no tool ran and the dialogue state (offers,
+          // Conversation only: no tool ran beyond successful catalog reads
+          // (which change nothing) and the dialogue state (offers,
           // open questions, selections) did not move, so a newer message may
           // make this reply obsolete without leaving anything unseen behind.
-          ...(state.toolCalls === 0 &&
-          !state.toolOutcome &&
+          ...(state.catalogOnly &&
+          state.toolOutcome?.kind !== 'refused' &&
           state.booking.offer?.batchId !== batch.batchId &&
           mode === 'new' &&
           canonical(state.booking) ===
