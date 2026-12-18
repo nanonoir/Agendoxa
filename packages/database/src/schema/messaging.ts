@@ -39,6 +39,16 @@ export const channelConnectionStatus = pgEnum('channel_connection_status', [
   'FAILED',
 ]);
 
+/**
+ * Where a sender's display name came from: the business phone's saved contact
+ * name (`ADDRESS_BOOK`, "agendado") or the sender's own WhatsApp profile name
+ * (`PUSH_NAME`, "apodo"). Never identity (BR-CLI-01).
+ */
+export const channelDisplayNameSource = pgEnum('channel_display_name_source', [
+  'ADDRESS_BOOK',
+  'PUSH_NAME',
+]);
+
 export const conversationControlMode = pgEnum('conversation_control_mode', [
   'AI',
   'HUMAN',
@@ -279,6 +289,17 @@ export const channelExternalIdentities = pgTable(
     externalSenderId: text('external_sender_id').notNull(),
     verifiedPhoneE164: text('verified_phone_e164'),
     customerId: uuid('customer_id'),
+    /** Sanitized WhatsApp name for addressing and CRM display only (BR-CLI-01). */
+    displayName: text('display_name'),
+    displayNameSource: channelDisplayNameSource('display_name_source'),
+    /** When the name or its source last changed. Not the lookup clock. */
+    displayNameUpdatedAt: timestamp('display_name_updated_at', {
+      withTimezone: true,
+    }),
+    /** Last saved-name lookup attempt; drives the refresh selection only. */
+    savedNameCheckedAt: timestamp('saved_name_checked_at', {
+      withTimezone: true,
+    }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -313,6 +334,10 @@ export const channelExternalIdentities = pgTable(
     check(
       'channel_external_identities_phone_e164',
       sql`${t.verifiedPhoneE164} IS NULL OR ${t.verifiedPhoneE164} ~ '^[+][1-9][0-9]{1,14}$'`,
+    ),
+    check(
+      'channel_external_identities_display_name_valid',
+      sql`(${t.displayName} IS NULL AND ${t.displayNameSource} IS NULL) OR (${t.displayName} IS NOT NULL AND ${t.displayNameSource} IS NOT NULL AND length(trim(${t.displayName})) > 0 AND length(${t.displayName}) <= 80)`,
     ),
   ],
 );

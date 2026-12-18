@@ -202,6 +202,16 @@ export const conversationControlStateSchema = z.object({
   controlRevision: z.string().min(1),
 });
 
+/**
+ * Name a WhatsApp sender shows (`PUSH_NAME`, "apodo") or has saved on the
+ * business phone (`ADDRESS_BOOK`, "agendado"). Untrusted text for display only:
+ * never identity, a customer full name or a link (BR-CLI-01).
+ */
+export const whatsappContactNameSchema = z.strictObject({
+  name: z.string().min(1).max(80),
+  source: z.enum(["ADDRESS_BOOK", "PUSH_NAME"]),
+});
+
 export const conversationSummarySchema = z.object({
   id: uuidSchema,
   connectionId: uuidSchema,
@@ -210,6 +220,7 @@ export const conversationSummarySchema = z.object({
   connectionStatus: channelConnectionStatusSchema,
   externalSenderId: z.string().min(1),
   verifiedPhoneE164: phoneE164Schema.nullable(),
+  whatsappName: whatsappContactNameSchema.nullable(),
   customerId: uuidSchema.nullable(),
   control: conversationControlStateSchema,
   lastMessageAt: instantSchema.nullable(),
@@ -360,6 +371,7 @@ export type ConversationControlState = z.infer<
   typeof conversationControlStateSchema
 >;
 export type ConversationSummary = z.infer<typeof conversationSummarySchema>;
+export type WhatsappContactName = z.infer<typeof whatsappContactNameSchema>;
 export type ConversationListQuery = z.infer<typeof conversationListQuerySchema>;
 export type ConversationPage = z.infer<typeof conversationPageSchema>;
 export type MessageDirection = z.infer<typeof messageDirectionSchema>;

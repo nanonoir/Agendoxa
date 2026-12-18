@@ -283,8 +283,12 @@ export class WebhookIntakeService {
           return { kind: 'duplicate' as const, messageId: existingMessageId };
         }
 
-        const { conversation, deletionStatus, identityEvidenceConflict } =
-          await this.linkSender(scope, msg, receivedAtDate);
+        const {
+          conversation,
+          deletionStatus,
+          identityEvidenceConflict,
+          newIdentityId,
+        } = await this.linkSender(scope, msg, receivedAtDate);
 
         const tenantAi = await this.intake.readTenantAiState(
           scope,
@@ -341,6 +345,7 @@ export class WebhookIntakeService {
           kind: 'stored' as const,
           messageId: inserted.message.id,
           identityEvidenceConflict,
+          newIdentityId,
         };
         const nextLastMessageAt =
           !conversation.lastMessageAt ||
@@ -562,13 +567,53 @@ export class WebhookIntakeService {
     );
 
     if (outcome.kind === 'stored') {
-      const { identityEvidenceConflict, ...response } = outcome;
+      const { identityEvidenceConflict, newIdentityId, ...response } = outcome;
       if (identityEvidenceConflict) {
         this.logger.warn({ event: 'customer_identity_evidence_conflict' });
+      }
+      if (
+        newIdentityId !== null &&
+        msg.direction === 'INBOUND' &&
+        msg.author === 'CUSTOMER'
+      ) {
+        await this.scheduleSavedNameLookup(
+          msg.tenantId,
+          newIdentityId,
+          receivedAtDate,
+        );
       }
       return { httpStatus: 200, outcome: response };
     }
     return { httpStatus: 200, outcome };
+  }
+
+  /**
+   * Asks for the sender's saved name after the intake transaction committed.
+   * Best-effort and isolated: jobs may be disabled or the queue unavailable,
+   * and the push name already stored keeps working. Never blocks or fails
+   * intake; the periodic refresh picks the identity up later.
+   */
+  private async scheduleSavedNameLookup(
+    tenantId: string,
+    identityId: string,
+    now: Date,
+  ): Promise<void> {
+    try {
+      await this.transactions.runInTenant(tenantId, (scope) =>
+        this.scheduler.enqueue(
+          scope,
+          createScheduledAction({
+            tenantId,
+            kind: 'contact.name-lookup.v1',
+            targetId: identityId,
+            generation: 'initial',
+            dueAt: now.toISOString(),
+          }),
+        ),
+      );
+    } catch {
+      this.logger.warn({ event: 'contact_name_lookup_not_scheduled' });
+    }
   }
 
   private async linkSender(
@@ -625,10 +670,21 @@ export class WebhookIntakeService {
       customer.deletionStatus === 'EXECUTED'
         ? undefined
         : acceptedEvidence;
+    // A name is stored only for customers whose data was not erased, and only
+    // as the push name: a saved (`ADDRESS_BOOK`) name always wins (BR-CLI-01).
+    const pushName =
+      customer.deletionStatus === 'EXECUTED'
+        ? undefined
+        : msg.sender.displayName;
+    const pushNameChanges =
+      pushName !== undefined &&
+      previousIdentity?.displayNameSource !== 'ADDRESS_BOOK' &&
+      previousIdentity?.displayName !== pushName;
     const identity =
       previousIdentity &&
       previousIdentity.customerId === customer.customerId &&
-      (identityPhone === undefined || previousPhone === identityPhone)
+      (identityPhone === undefined || previousPhone === identityPhone) &&
+      !pushNameChanges
         ? previousIdentity
         : await this.connections.upsertExternalIdentity(scope, {
             tenantId,
@@ -639,6 +695,7 @@ export class WebhookIntakeService {
             ...(identityPhone !== undefined
               ? { verifiedPhoneE164: identityPhone }
               : {}),
+            ...(pushName !== undefined ? { pushName } : {}),
             now,
           });
 
@@ -667,6 +724,11 @@ export class WebhookIntakeService {
     return {
       conversation,
       deletionStatus: customer.deletionStatus,
+      // Only a sender first seen here needs its saved-name lookup scheduled.
+      newIdentityId:
+        previousIdentity === null && customer.deletionStatus !== 'EXECUTED'
+          ? identity.id
+          : null,
       identityEvidenceConflict:
         customer.phoneConflict ||
         channelPhoneConflict ||

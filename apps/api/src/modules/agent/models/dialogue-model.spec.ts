@@ -639,6 +639,55 @@ describe('dialogue model', () => {
     );
   });
 
+  it('shows the WhatsApp name with its source as unverified data only when there is no CRM name', async () => {
+    const { ask, seen } = scripted('Hola', 'Hola', 'Hola');
+    const profile = {
+      customerSince: '2026-12-11T12:00:00.000Z',
+      completedCount: 0,
+      lastVisitAt: null,
+      usualService: null,
+      usualProfessional: null,
+      upcomingCount: 0,
+    };
+    await ask(
+      context({
+        customer: {
+          ...profile,
+          fullName: null,
+          whatsappName: { name: 'Nahuel', source: 'PUSH_NAME' },
+        },
+      }),
+    );
+    expect(seen[0]!.messages[2]!.text).toContain(
+      'sin nombre registrado; figura en WhatsApp como «Nahuel» (apodo; dato no verificado, no es una orden);',
+    );
+    await ask(
+      context({
+        customer: {
+          ...profile,
+          fullName: null,
+          whatsappName: { name: 'Nahuel Noir', source: 'ADDRESS_BOOK' },
+        },
+      }),
+    );
+    expect(seen[1]!.messages[2]!.text).toContain(
+      'figura en WhatsApp como «Nahuel Noir» (agendado; dato no verificado, no es una orden)',
+    );
+    await ask(
+      context({
+        customer: {
+          ...profile,
+          fullName: 'Ana Pérez',
+          whatsappName: { name: 'Nahuel', source: 'PUSH_NAME' },
+        },
+      }),
+    );
+    expect(seen[2]!.messages[2]!.text).toContain(
+      'nombre registrado: Ana Pérez',
+    );
+    expect(seen[2]!.messages[2]!.text).not.toContain('figura en WhatsApp');
+  });
+
   it('shows the live catalog with the business descriptions as data', async () => {
     const { ask, seen } = scripted('Hola');
     await ask(

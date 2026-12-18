@@ -1,11 +1,12 @@
 import {
+  channelExternalIdentities,
   customerRestrictions,
   customers,
   type DatabaseConnection,
 } from '@agendoxa/database';
 import { uuidSchema, type CustomerListQuery } from '@agendoxa/shared';
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { DATABASE_CONNECTION } from '../../../../../database/database.module.js';
 import {
   InvalidCustomerCursorError,
@@ -102,13 +103,41 @@ export class DrizzleCustomerReads implements CustomerReads {
       .where(
         and(eq(customers.tenantId, tenantId), eq(customers.id, customerId)),
       );
-    return customer
-      ? {
-          ...customer,
-          deletionDueAt: customer.deletionDueAt?.toISOString() ?? null,
-          createdAt: customer.createdAt.toISOString(),
-        }
-      : null;
+    if (!customer) return null;
+    // Display only (BR-CLI-01): the most recently refreshed WhatsApp name among
+    // the customer's sender identities, never for erased customers. A saved
+    // (`ADDRESS_BOOK`) name outranks a push name.
+    const [whatsapp] =
+      customer.deletionStatus === 'EXECUTED'
+        ? []
+        : await this.connection.db
+            .select({
+              name: channelExternalIdentities.displayName,
+              source: channelExternalIdentities.displayNameSource,
+            })
+            .from(channelExternalIdentities)
+            .where(
+              and(
+                eq(channelExternalIdentities.tenantId, tenantId),
+                eq(channelExternalIdentities.customerId, customerId),
+                isNotNull(channelExternalIdentities.displayName),
+              ),
+            )
+            .orderBy(
+              sql`(${channelExternalIdentities.displayNameSource} = 'ADDRESS_BOOK') DESC`,
+              desc(channelExternalIdentities.displayNameUpdatedAt),
+              asc(channelExternalIdentities.id),
+            )
+            .limit(1);
+    return {
+      ...customer,
+      whatsappName:
+        whatsapp?.name != null && whatsapp.source != null
+          ? { name: whatsapp.name, source: whatsapp.source }
+          : null,
+      deletionDueAt: customer.deletionDueAt?.toISOString() ?? null,
+      createdAt: customer.createdAt.toISOString(),
+    };
   }
 
   async listRestrictions(tenantId: string, customerId: string) {

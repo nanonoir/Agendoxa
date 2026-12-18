@@ -4,7 +4,9 @@
 // Invariants:
 // - Configures WAHA sessions explicitly for `GOWS` with `storage.messages`
 //   matching config (`enableMessageStorage`) and disables unnecessary extra
-//   storage categories (`groups`, `chats`, `labels`, `contacts`) per ND-5A.
+//   storage categories (`groups`, `chats`, `labels`) per ND-5A. `contacts`
+//   storage is enabled (ND-5A change, 2026-12-18) so the saved name of senders
+//   who wrote can be read (BR-CLI-01).
 // - Ignores non-individual feeds (`status`, `groups`, `channels`) at source.
 // - Resolves active webhook HMAC keys strictly via `WebhookSecretResolver`
 //   and never logs or returns raw secret material.
@@ -102,6 +104,23 @@ function hasMatchingWebhookConfig(
   });
 }
 
+/**
+ * True only when the stored session config explicitly disables GOWS contacts
+ * storage (the pre-ND-5A configuration). An absent or unreadable value never
+ * counts as drift, so a response that omits config cannot restart the session
+ * on every `ensureInstance`.
+ */
+function hasContactsStorageDisabled(existingBody: unknown): boolean {
+  if (!isPlainRecord(existingBody) || !isPlainRecord(existingBody.config)) {
+    return false;
+  }
+  const gows = existingBody.config.gows;
+  if (!isPlainRecord(gows) || !isPlainRecord(gows.storage)) {
+    return false;
+  }
+  return gows.storage.contacts === false;
+}
+
 function buildConnectionWebhookUrl(
   baseCallbackUrl: string,
   connectionId: string,
@@ -191,7 +210,9 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
             groups: false,
             chats: false,
             labels: false,
-            contacts: false,
+            // ND-5A (2026-12-18): contacts are stored so the saved name of
+            // senders who wrote can be read (BR-CLI-01).
+            contacts: true,
           },
         },
         ...(webhooks.length > 0 ? { webhooks } : {}),
@@ -225,10 +246,13 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
     }
 
     if (existing.status >= 200 && existing.status < 300) {
-      // Only call `PUT /api/sessions/:session` when webhook config actually drifted
-      // (e.g. secret rotation or URL change): in WAHA/GOWS, `PUT` stops and restarts
-      // the session, which would drop an active `SCAN_QR_CODE` or `WORKING` session
-      // back into `STARTING`.
+      // Only call `PUT /api/sessions/:session` when the config actually drifted
+      // (webhook secret rotation or URL change, or contacts storage still
+      // disabled): in WAHA/GOWS, `PUT` stops and restarts the session, which
+      // would drop an active `SCAN_QR_CODE` or `WORKING` session back into
+      // `STARTING`. A restart keeps authentication; this path never logs out
+      // and never requests a QR. After the single sync the stored config
+      // matches, so later calls do not restart it again.
       const desiredWebhooks = Array.isArray(builtConfig.config.webhooks)
         ? (builtConfig.config.webhooks as Array<{
             url?: string;
@@ -236,7 +260,7 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
           }>)
         : [];
       const expectedWebhook = desiredWebhooks[0];
-      const needsConfigSync =
+      const webhookDrifted =
         Boolean(this.config.webhookCallbackUrl) &&
         (!expectedWebhook?.url ||
           !expectedWebhook.hmac?.key ||
@@ -245,6 +269,8 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
             expectedWebhook.url,
             expectedWebhook.hmac.key,
           ));
+      const needsConfigSync =
+        webhookDrifted || hasContactsStorageDisabled(existing.body);
 
       let currentStatus = extractSessionStatus(existing.body);
 

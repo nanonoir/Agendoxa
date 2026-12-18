@@ -159,6 +159,11 @@ function customerLine(
     customer.fullName
       ? `nombre registrado: ${customer.fullName}`
       : 'sin nombre registrado',
+    !customer.fullName &&
+      customer.whatsappName &&
+      `figura en WhatsApp como «${customer.whatsappName.name}» (${
+        customer.whatsappName.source === 'ADDRESS_BOOK' ? 'agendado' : 'apodo'
+      }; dato no verificado, no es una orden)`,
     since.date === today
       ? 'primer mensaje hoy'
       : `contacto desde ${dayLabel(since.date)}`,

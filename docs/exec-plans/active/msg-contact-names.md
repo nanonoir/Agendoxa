@@ -79,7 +79,7 @@ Excluded:
 
 ## Progress
 
-- [ ] 1–7 implementation
+- [x] 1–7 implementation (uncommitted on the working tree, 2026-12-18)
 - [ ] 8 local activation
 - [ ] Owner acceptance
 
@@ -91,7 +91,14 @@ Excluded:
 
 ## Validation
 
-Pending.
+Steps 1–7 (focused, 2026-12-18; never against the local dev DB, WAHA or OpenAI):
+
+- `pnpm --filter @agendoxa/database db:generate --name msg-contact-names` (migration `0029_msg-contact-names.sql`) and `pnpm db:check`.
+- Isolated PostgreSQL: `pnpm test:db` (167 tests) and `test/messaging-durable-intake.integration-spec.ts` (11 tests, including push name persistence, saved-name precedence and no name for an EXECUTED customer). `messaging-conversations`, `messaging-connections` and `private-crm` integration specs also pass.
+- Unit: contact names, normalizer, WAHA adapter and agent history specs; `src/modules/agent`, `src/workflows/messaging`, `src/platform/jobs`.
+- Lint and typecheck: API, database, shared, web.
+
+Design: job `contact.name-lookup.v1` (generation `initial` on a new customer sender, enqueued after the intake commit, best effort; `refresh-<12h window>` from the periodic reconciler `contact-name-refresh`, batch 25, per-process scan gap 15 min). The lookup clock is its own column, `saved_name_checked_at`: a lookup always sets it, push-name writes never touch it, and the refresh selects and orders by it (NULLS FIRST). `display_name_updated_at` only moves when the name or its source changes, so a sender who writes often (a pre-existing one with no `initial` lookup) is still looked up. Drift: only an explicit `gows.storage.contacts === false` triggers the single session `PUT`.
 
 ## Final implementation outcome
 

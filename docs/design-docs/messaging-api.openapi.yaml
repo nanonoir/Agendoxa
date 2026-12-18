@@ -722,6 +722,7 @@ components:
         - connectionStatus
         - externalSenderId
         - verifiedPhoneE164
+        - whatsappName
         - customerId
         - control
         - lastMessageAt
@@ -736,6 +737,15 @@ components:
           { type: string, enum: [CONNECTED, AWAITING_QR, DISCONNECTED, FAILED] }
         externalSenderId: { type: string }
         verifiedPhoneE164: { type: [string, "null"] }
+        whatsappName:
+          description: Unverified WhatsApp name. Never identity or a customer link (BR-CLI-01).
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [name, source]
+              properties:
+                name: { type: string, maxLength: 80 }
+                source: { type: string, enum: [ADDRESS_BOOK, PUSH_NAME] }
         customerId: { type: [string, "null"], format: uuid }
         control: { $ref: "#/components/schemas/ConversationControlState" }
         lastMessageAt: { type: [string, "null"], format: date-time }
