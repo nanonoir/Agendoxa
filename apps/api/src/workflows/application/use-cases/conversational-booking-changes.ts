@@ -293,7 +293,7 @@ export class ConversationalBookingChanges implements Facade {
           target.agreedPrice,
           target.holdExpiresAt!,
         );
-        summary = `Confirmo tu turno de ${current}`;
+        summary = `Tenés pendiente la reserva de ${current}`;
       } else if (action.kind === 'CANCEL') {
         asked = { command: 'cancelOwnBooking', bookingId: target.id };
         termsFingerprint = cancellationFingerprint(
@@ -302,7 +302,7 @@ export class ConversationalBookingChanges implements Facade {
           target.status,
         );
         late = !hold && this.isLate(now, claim.startAt, target.noticeMinutes);
-        summary = `Voy a cancelar tu turno de ${current}`;
+        summary = `Está pendiente la cancelación de tu turno de ${current}`;
       } else {
         const move = await this.prepareMove(
           scope,
@@ -329,7 +329,7 @@ export class ConversationalBookingChanges implements Facade {
           move.destination.resourceId,
         );
         const price = Number(move.destination.price).toLocaleString('es-AR');
-        summary = `Voy a mover tu turno de ${current}, al ${destination.service} con ${destination.resource}, ${when(new Date(move.destination.startAt))}, por $${price}`;
+        summary = `El cambio pendiente es de ${current} a ${destination.service} con ${destination.resource}, ${when(new Date(move.destination.startAt))}, por $${price}`;
       }
 
       const lateAcceptance = late

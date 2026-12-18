@@ -101,7 +101,7 @@ describe('customer reply wording', () => {
       },
     } as unknown as DraftToolOutcome);
     expect(text).toContain(notice);
-    expect(text).toMatch(/Respondeme sí o no\.$/);
+    expect(text).toMatch(/¿Lo confirmamos\?$/);
     expect(text).not.toContain(ID);
   });
 
@@ -134,7 +134,7 @@ describe('customer reply wording', () => {
     );
     expect(text).toContain('$3.000');
     expect(text).toContain('Todavía no está confirmado');
-    expect(text).not.toContain('¿Lo confirmás?');
+    expect(text).not.toMatch(/¿.*confirm/);
   });
 
   it.each(['customer_restricted', 'constructor', undefined])(
@@ -190,12 +190,12 @@ describe('asking a confirmation again', () => {
 
   it.each([
     ['unreadable', /^Por ahora no puedo escuchar audios.+pendiente|respuesta:/],
-    ['confirm_again', /^Te lo pregunto de nuevo/],
+    ['confirm_again', /^Esto sigue pendiente/],
   ] as const)('says why before the question (%s)', (notice, intro) => {
     const { text } = writeCustomerReply(prepared, draft({ notice }));
     expect(text).toMatch(intro);
     expect(text).toContain('Voy a cancelar tu turno.');
-    expect(text.endsWith('¿Lo confirmás? Respondeme sí o no.')).toBe(true);
+    expect(text.endsWith('¿Lo confirmamos?')).toBe(true);
   });
 
   it('does not announce a question that could not be asked', () => {

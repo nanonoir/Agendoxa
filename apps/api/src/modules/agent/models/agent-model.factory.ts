@@ -3,7 +3,11 @@
 
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
-import type { BaseMessage } from '@langchain/core/messages';
+import {
+  SystemMessage,
+  HumanMessage,
+  type BaseMessage,
+} from '@langchain/core/messages';
 import { costMicroUsd } from '../budget/contracts.js';
 import type { AgentBudgetService } from '../budget/agent-budget.service.js';
 import type { ConversationBatch } from '../contracts/conversation-runtime.js';
@@ -82,6 +86,7 @@ function governedClient(
   provider: ChatProvider,
   batch: ConversationBatch,
   { budget, onCall }: AgentModelDependencies,
+  textOnly = false,
 ): DialogueClient {
   const { tenantId } = batch.context;
   return {
@@ -109,7 +114,11 @@ function governedClient(
           estimatedCostMicroUsd: 0,
           ...rest,
         };
-        logger.log({ event: 'agent_model_call', ...metric });
+        logger.log({
+          event: 'agent_model_call',
+          phase: textOnly ? 'wording' : 'dialogue',
+          ...metric,
+        });
         onCall?.(metric);
       };
       const attempt = await budget.runAttempt(
@@ -119,16 +128,14 @@ function governedClient(
           price: provider.price,
           // The tokenizer is exact for text and approximate for wrapping.
           maxInputTokens: Math.ceil(estimate * 1.15) + 100,
-          maxOutputTokens: MAX_OUTPUT_TOKENS,
+          maxOutputTokens: textOnly ? 384 : MAX_OUTPUT_TOKENS,
           isRetry,
         },
         async ({ maxOutputTokens }) => {
           try {
-            const { completion, usage } = await provider.complete(
-              messages,
-              maxOutputTokens,
-              signal,
-            );
+            const { completion, usage } = textOnly
+              ? await provider.complete(messages, maxOutputTokens, signal, true)
+              : await provider.complete(messages, maxOutputTokens, signal);
             report('succeeded', {
               // Unknown names come from the model: report none of them.
               tool: DIALOGUE_TOOLS.some(
@@ -208,6 +215,25 @@ export function createModelForRun(
     return new RunModelRetry(
       new DialogueModel(governedClient(provider, batch, dependencies)),
       { maxRetries: config.maxRetries },
+      settings.kind === 'openai'
+        ? async (instruction, signal) => {
+            const reply = await governedClient(
+              provider,
+              batch,
+              dependencies,
+              true,
+            ).complete(
+              [
+                new SystemMessage(
+                  'Sos Doxa, recepcionista virtual del negocio. Escribí solo el mensaje de WhatsApp en español rioplatense, breve, cálido y con voseo. Sin saludo inicial, tecnicismos, markdown ni datos adicionales. Usá cada marcador entre corchetes exactamente una vez; se completará después. No agregues nombres, cifras, fechas ni promesas.',
+                ),
+                new HumanMessage(instruction),
+              ],
+              { signal, isRetry: false },
+            );
+            return reply.toolCall ? '' : reply.text;
+          }
+        : undefined,
     );
   };
 }

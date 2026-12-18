@@ -2,6 +2,10 @@
 // written here from owner data; the model may only contribute free wording.
 
 import { MAX_MANAGEABLE_BOOKING_CHOICES } from '../../modules/agent/runtime/booking-change-dialogue.js';
+import {
+  plainText,
+  rejectReply,
+} from '../../modules/agent/models/reply-guard.js';
 import type {
   ReplyDraft,
   SummaryCause,
@@ -91,12 +95,15 @@ class Writer {
     return `${item.serviceName} con ${item.resourceName}, ${this.when(item.startAt)}${attendee}`;
   }
 
-  terms(value: BookingTerms): string {
+  policies(value: BookingTerms): string {
     return [
-      `Precio: ${money(value.totalPrice)}.`,
       `Cancelación: ${sentence(value.cancellationPolicy)}`,
       `Reprogramación: ${sentence(value.reschedulePolicy)}`,
     ].join('\n');
+  }
+
+  terms(value: BookingTerms): string {
+    return `Precio: ${money(value.totalPrice)}.\n${this.policies(value)}`;
   }
 
   options(
@@ -128,10 +135,10 @@ class Writer {
       items.length === 1
         ? [
             ...(intro ? [sentence(intro)] : []),
-            `Tengo ${label(first)} (${subject}). ¿Te lo guardo?`,
+            `Tenemos ${label(first)} (${subject}). ¿Te lo guardo?`,
           ]
         : [
-            intro ? sentence(intro) : 'Estos son los horarios que encontré.',
+            intro ? sentence(intro) : 'Tenemos estos turnos libres:',
             `${subject}:`,
             ...items.map((item, index) => `${index + 1}. ${label(item)}`),
             '¿Cuál te queda mejor?',
@@ -265,15 +272,17 @@ export function writeCustomerReply(
           ? 'Por ahora no puedo escuchar audios ni ver archivos. Esto sigue esperando tu respuesta:'
           : UNREADABLE
         : asked
-          ? 'Te lo pregunto de nuevo para no equivocarme:'
+          ? 'Esto sigue pendiente:'
           : null;
     return intro ? { ...reply, text: `${intro}\n${reply.text}` } : reply;
   }
   const write = new Writer(draft);
   if (outcome?.kind === 'ok' && outcome.tool === 'findFreeSlots') {
-    const chosen = new Set(draft?.offer?.map(slotKey));
-    const items = outcome.value.items.filter(({ selection }) =>
-      chosen.has(slotKey(selection)),
+    const available = new Map(
+      outcome.value.items.map((item) => [slotKey(item.selection), item]),
+    );
+    const items = [...new Set(draft?.offer?.map(slotKey))].flatMap(
+      (key) => available.get(key) ?? [],
     );
     if (items.length > 0) return write.options(items, draft?.text);
     if (!draft?.text) return write.options(outcome.value.items);
@@ -289,6 +298,112 @@ export function writeCustomerReply(
   if (outcome.tool === 'findFreeSlots')
     return write.options(outcome.value.items);
   return plain(resultText(outcome, write));
+}
+
+/** Model wording surrounds immutable facts, never the reverse. No customer
+ * text, catalog names, identifiers or policies are sent to the wording call. */
+export async function composeCustomerReply(
+  outcome: DraftToolOutcome | null,
+  draft?: ReplyDraft,
+): Promise<CustomerReply> {
+  const fallback = writeCustomerReply(outcome, draft);
+  if (!draft?.wording || !outcome || draft.notice || draft.text)
+    return fallback;
+  const write = new Writer(draft);
+  const fields = new Map<string, string>();
+  let instruction: string;
+  let question = false;
+  if (outcome.kind === 'refused') {
+    if (
+      outcome.reason !== 'slot_unavailable' &&
+      outcome.reason !== 'hold_expired'
+    )
+      return fallback;
+    fields.set(
+      '[motivo]',
+      outcome.reason === 'hold_expired'
+        ? 'el horario que te guardamos ya venció'
+        : 'ese horario ya no está disponible',
+    );
+    instruction = 'Explicá que [motivo] y preguntá si busca otra opción.';
+    question = true;
+  } else
+    switch (outcome.tool) {
+      case 'createHold': {
+        const { booking, terms, holdExpiresAt, payment } = outcome.value;
+        if (payment.kind !== 'NOT_REQUIRED') return fallback;
+        const duration =
+          (Date.parse(booking.endAt) - Date.parse(booking.startAt)) / 60000;
+        fields.set(
+          '[turno]',
+          `${write.booking(booking)} (${duration} min, ${Number(terms.totalPrice) === 0 ? 'sin costo' : money(terms.totalPrice)})`,
+        );
+        fields.set('[plazo]', `hasta las ${write.clock(holdExpiresAt)}`);
+        fields.set('[condiciones]', write.policies(terms));
+        instruction =
+          'Guardamos temporalmente [turno] [plazo]. Incluí [condiciones] en línea aparte y terminá preguntando si confirma. Todavía NO está confirmado.';
+        question = true;
+        break;
+      }
+      case 'prepareCustomerAction':
+        fields.set('[propuesta]', sentence(outcome.value.summary));
+        instruction =
+          'Mostrá [propuesta] y preguntá si acepta. Nada se hizo todavía.';
+        if (outcome.value.lateConsequence) {
+          fields.set('[aviso]', outcome.value.lateConsequence.notice);
+          instruction +=
+            ' Antes de la pregunta incluí [aviso] y pedí aceptar esa consecuencia.';
+        }
+        question = true;
+        break;
+      case 'confirmHoldWithoutDeposit': {
+        const slot = draft.confirmedSlot;
+        if (!slot || outcome.value.status !== 'CONFIRMED') return fallback;
+        const resource = slot.resource;
+        const name =
+          resource.mode === 'SPECIFIC'
+            ? draft.context?.directory?.professionals.find(
+                (person) => person.id === resource.resourceId,
+              )?.name
+            : undefined;
+        fields.set(
+          '[resultado]',
+          `tu turno quedó confirmado para el ${write.when(slot.startAt)}${name ? ` con ${name}` : ''}`,
+        );
+        instruction =
+          'Comunicá con calidez la confirmación exitosa: [resultado]. Despedite brevemente, sin preguntas.';
+        break;
+      }
+      case 'cancelOwnBooking':
+      case 'rescheduleOwnBooking':
+        fields.set('[resultado]', fallback.text);
+        instruction =
+          'Comunicá [resultado] y ofrecé ayuda si necesita algo más. Sin repetir el resultado.';
+        break;
+      default:
+        return fallback;
+    }
+  const template = plainText(await draft.wording(instruction));
+  if ([...fields.keys()].some((key) => template.split(key).length !== 2))
+    return fallback;
+  const prose = template.replace(/\[[a-z]+\]/g, (key) =>
+    fields.has(key) ? '' : key,
+  );
+  if (
+    /[\d$[\]]|https?:|@|\b(?:lunes|martes|miércoles|jueves|viernes|sábado|domingo|hoy|mañana|ayer|gratis|seña|cancelad[oa]|confirmad[oa]|reprogramad[oa])\b/iu.test(
+      prose,
+    ) ||
+    rejectReply(prose, '', false) ||
+    (question &&
+      (!template.endsWith('?') ||
+        template.lastIndexOf(']') > template.lastIndexOf('¿'))) ||
+    (!question &&
+      outcome.tool === 'confirmHoldWithoutDeposit' &&
+      template.includes('?'))
+  )
+    return fallback;
+  const text = template.replace(/\[[a-z]+\]/g, (key) => fields.get(key) ?? key);
+  return { text, offeredSlots: [] };
 }
 
 interface Handoff {
