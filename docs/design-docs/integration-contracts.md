@@ -17,6 +17,7 @@ UC-03 owns functional behavior. The ERD owns logical entities and its T-01–T-0
 | Boundary | Owner | Consumer | Operations |
 |---|---|---|---|
 | WhatsApp provider transport and normalization | `messaging` | Webhook composition, CRM conversation commands | Authenticate raw ingress, normalize events, obtain media, send conversational text on an explicit connection, recover conversational status, connection lifecycle. Not the path for MVP internal CRM notices |
+| Optional provider send policy and restriction observations | `messaging` | Grouping, admission, presence, manual and automatic dispatch, session reconciliation | Return neutral admission/submission decisions and restriction evidence. Only adapters interpret provider-specific signals. No policy means no additional pacing; ordinary controls remain. See [ADR-0007](decisions/ADR-0007-waha-reply-pacing-and-restriction.md) and [port design](msg-waha-reply-pacing.md#ports-and-ownership) |
 | Internal CRM operation notices | `notifications` projection, consumed by CRM | Confirmed automatic booking results | One recoverable personnel notice per successful automatic creation, cancellation or reschedule. No WhatsApp send |
 | Conversation runtime | `agent` | Durable batch-ready consumer | Run a bounded conversation batch through authorized tools |
 | Receipt relevance analysis | `agent` outbound adapter | Agent screening worker, through a prepared workflow task | Analyze an authorized image/PDF and return a technical classification |
@@ -114,6 +115,8 @@ Technical provider errors are distinct from business refusals. Tools reuse CON-0
 For explicit confirmation, the backend stores a confirmation reference bound to requester, operation, material input, current conditions and expiry. The runtime maps a recorded customer reply to it. A generated boolean or an old confirmation reference cannot approve new conditions. The original customer message remains attributable.
 
 ### INT-DM-04 — Enqueue through the initiating transaction
+
+For paced connections the grouping transaction records a wait and its durable wake, not a batch. Admission, immutable batch membership and batch-ready enqueue commit together. A deferred submission changes its durable job generation and enqueues in the same scope; the submission reservation commits with the `SUBMITTING` claim. None of these steps delays intake protection (§4.2) or constitutes business-command admission.
 
 Propose pg-boss **12.38.2** as the scheduler baseline. Its versioned documentation supports `fromDrizzle(tx, sql)` with node-postgres. The platform adapter binds enqueue to the same checked-out transaction as the initiating workflow, preserving the opaque scope of MOD-DM-08. Migration/bootstrap privileges and queue-schema setup stay separate from tenant runtime access. [Versioned pg-boss adapter contract](https://github.com/timgit/pg-boss/blob/12.38.2/docs/api/adapters.md)
 
@@ -263,6 +266,8 @@ Evidence and expiry can race. The protocol keeps BR-SEN-16 and BR-SEN-20 without
 
 ### 4.3 Sending and status recovery
 
+Under [ADR-0007](decisions/ADR-0007-waha-reply-pacing-and-restriction.md), a submission can report a neutral connection signal independently of `SendOutcome`. `PROVIDER_RESTRICTED` blocks all sends, presence and new runs on the connection, including manual sends, without proving rejection of an in-flight request. All connection writers use the [restriction reducer](msg-waha-reply-pacing.md#a--restriction-state-machine). Manual replies bypass the automatic queue but participate in the same atomic send reservation; count confirmed native activity once at its actual time. Follow the [final submission checks](msg-waha-reply-pacing.md#bc--final-submission-boundary) after every delay. A timing deferral before claim is not a submission, retry or permanent suppression.
+
 ```typescript
 interface SendTextCommand {
   tenantId: UUID;
@@ -400,7 +405,9 @@ Identity is tenant plus `operationId`. Replay, a WhatsApp outage and suppression
 
 ### INT-DM-06 — Persist batches and revalidate resumed work
 
-`messaging` persists each message before batching. A grouping job uses the latest incoming-message generation and `lastReceivedAt + 5 seconds`; an obsolete job does nothing. It atomically records a neutral `conversation.batch-ready.v1` action. The `agent` consumer reads that action through the messaging facade. Only one live run may claim a conversation batch. Its processing cursor, ordered source-message IDs, stable operation identities and routing generation survive restart.
+`messaging` persists each message before batching. A grouping job uses the latest incoming-message generation and `lastReceivedAt + 5 seconds`; an obsolete job does nothing. Without a pacing policy grouping proceeds directly to batch creation. Otherwise [pre-generation admission](msg-waha-reply-pacing.md#b--admission-before-generation) keeps eligible messages unbatched in one durable wait per tenant, connection and conversation. Further ingress preserves position. Human intervention discards waiting eligibility; handback cannot restore it. A provider restriction alone retains eligible ingress. Require exact control revision equality.
+
+On admission, atomically create the batch and record a neutral `conversation.batch-ready.v1` action. The `agent` consumer reads that action through the messaging facade. Only one live run may claim a conversation batch. Its processing cursor, ordered source-message IDs, stable operation identities and routing generation survive restart. The runtime budget starts at effective claim. The workflow obtains urgency and validity from the business owner; waiting cannot extend expiry. New input before submission supersedes ordinary drafts and prioritizes regeneration; offers and confirmations require fresh validity, never an expired send.
 
 ```typescript
 interface ConversationBatch {
@@ -815,6 +822,7 @@ type JobKind =
   | 'notification.dispatch.v1' | 'notification.status-recovery.v1'
   | 'invitation.dispatch.v1'
   | 'conversation.group.v1' | 'conversation.batch-ready.v1' | 'conversation.ai-return.v1'
+  | 'conversation.pacing-wake.v1' | 'conversation.reply-dispatch.v1' | 'conversation.status-recovery.v1'
   | 'evidence.screen.v1' | 'evidence.screening-timeout.v1'
   | 'customer.deletion-execute.v1' | 'asset.deletion-execute.v1';
 ```
@@ -828,6 +836,8 @@ type JobKind =
 | Notification dispatch/status recovery | `notifications` / `messaging` transport | Deferred external notices, including the customer notices retained for future deposit flows in §4.3; not active as independent WhatsApp sends in the MVP. Not a §4.4 CRM notice or a conversational reply. Recheck audience, consent, lifecycle, slot and validity; reversal resend notices recheck trusted correction cause and current eligibility, never request a receipt from the payer for valid-payment reassignment; confirmed failure (`rejected` or definitive post-acceptance `FAILED`) vs `unknown` outcome |
 | Invitation dispatch | `workflows` / `notifications` and `bookings` | Deferred G-4 waitlist rule, not an MVP WhatsApp activation. Persist outcome plus second-confirmed-failure advancement or its durable intent together; no priority extension or entry removal |
 | Group / batch-ready | `messaging` producer; `agent` consumes batch-ready | Latest message generation and five-second quiet window; original unprocessed IDs; live run/routing authorization. Do not emit batch-ready for ingress received during human handoff. Those IDs stay stored and are not a backlog when handoff ends |
+| Pacing wake | `messaging` / connection | Recheck durable wake generation, due time, candidate and controls under §5. Advance a wake when earlier eligible work arrives. Do not rely on scheduler ordering |
+| Reply dispatch / status recovery | `messaging` / dispatch | Recheck job generation and earliest submission, authorization, freshness, validity and reservation (§4.3); recover uncertain attempts without resubmission |
 | AI return | `messaging` | Persisted deadline from the last confirmed human reply. Connection preset is 15, 30 or 60 minutes, default 30. Recheck generation, global AI, connection AI and that the takeover is still timed. An indefinite takeover has no converting return. A late job does not lift an extended, indefinite or other block |
 | Screening | `agent` / workflow-managed evidence state | Same intake/generation, authorized asset and remaining analysis budget; for timely-sent evidence after deadline-based release the result feeds the BR-SEN-20 re-block decision (§4.2) |
 | Screening timeout | `workflows` / evidence participants | Current pending generation at cutoff; commit technical-failure routing without Gemini; for BR-SEN-20 evidence a technical failure qualifies for the re-block decision |
@@ -835,6 +845,8 @@ type JobKind =
 | Asset deletion execution | `assets`, with owner authorization | Current tombstone/authorization and all protected references |
 
 Proposed infrastructure policy for safe, idempotent database-only handlers is five retries with exponential backoff from one second, capped at 30 seconds, then visible failed work plus periodic owner reconciliation. These are technical retry settings, not additional business time. Handler runtime is bounded. Queue defaults cannot delete the only recoverable business intention. Due-state reconciliation runs on startup and every 60 seconds as an initial operational proposal, with capacity measurement before production.
+
+Messaging reconciliation covers overdue waits, admitted work not running, orphan `READY` batches and due dispatches. Reconcile connected **and** restricted connections through the observation capability to detect missed signals and explicit recovery. See [recovery and visibility](msg-waha-reply-pacing.md#recovery-and-visibility).
 
 External-send jobs override blind infrastructure retries. Once a dispatch is admitted, worker failure enters status recovery using the existing attempt. A redelivered job reads the persisted attempt: if it may have been submitted, the outcome is `unknown` and the job runs `recoverStatus` without submitting another provider request. Conversational recovery never creates a second customer-visible reply. The single business retry after a confirmed failure (explicit `rejected`, or definitive post-acceptance `FAILED` per §4.3) applies only to a deferred external notice or to a deposit customer notice already specified there. It does not apply to a conversational reply or to §4.4. Internal CRM notices are not external-send jobs and are not a `JobKind` in this catalog. A delayed valid external action runs after current-state rechecks; an expired opportunity is suppressed. Screening timeout/recovery preserves its original cutoff and routes conservatively. Messaging does not delegate ordering or idempotency to pg-boss.
 

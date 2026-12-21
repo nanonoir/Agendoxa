@@ -52,3 +52,4 @@ Agregar cada ADR integrado en orden numérico, con enlace, estado y sucesor si c
 | [ADR-0004](./ADR-0004-drizzle-orm-in-api-adapters.md) | Import Drizzle operators from `drizzle-orm` in API adapters | Proposed | — |
 | [ADR-0005](./ADR-0005-adopt-pg-boss-for-durable-jobs.md) | Adopt pg-boss for durable jobs | Accepted | - |
 | [ADR-0006](./ADR-0006-cloudflare-tunnel-edge.md) | Serve Agendoxa through a dedicated Cloudflare Tunnel with same-origin routing | Proposed | - |
+| [ADR-0007](./ADR-0007-waha-reply-pacing-and-restriction.md) | Isolate reply pacing and restriction detection behind a provider-neutral boundary | Accepted | - |
