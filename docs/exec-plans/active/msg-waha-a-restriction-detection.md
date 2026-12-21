@@ -1,7 +1,7 @@
-# MSG Â· WAHA restriction detection and notice (delivery A)
+# MSG · WAHA restriction detection and notice (delivery A)
 
-> **Status:** Active â€” planned, not started (2026-12-21). **Branch:** task branch from `origin/develop` (to be created at implementation start). **Issue:** [#354](https://github.com/nanonoir/Agendoxa/issues/354).
-> **Order:** first of three deliveries (A â†’ [B](msg-waha-b-reply-pacing.md) â†’ [C](msg-waha-c-similar-replies.md)).
+> **Status:** Active — planned, not started (2026-12-21). **Branch:** task branch from `origin/develop` (to be created at implementation start). **Issue:** [#354](https://github.com/nanonoir/Agendoxa/issues/354).
+> **Order:** first of three deliveries (A → [B](msg-waha-b-reply-pacing.md) → [C](msg-waha-c-similar-replies.md)).
 
 ## Objective
 
@@ -11,16 +11,16 @@ Completion is observable when:
 
 - Replaying the 2026-12-18 incident payloads (timelock `RESTRICT_ALL_COMPANIONS` followed by logout) leaves the connection restricted with `requires_relink`, blocks sends and presence, and records one `SYSTEM` audit event.
 - No later webhook, poll, QR request (`already_connected` or challenge) or generic `WORKING` clears the restriction; a confirmed new pairing does.
-- Without logout, only an explicit end signal clears it, with the "La restricciÃ³n terminÃ³" notice and slow start initialized.
-- Settings â€º WhatsApp shows the alert, informational end time and the conditional QR action; old and new CRM readers tolerate the new error.
+- Without logout, only an explicit end signal clears it, with the "La restricción terminó" notice and slow start initialized.
+- Settings › WhatsApp shows the alert, informational end time and the conditional QR action; old and new CRM readers tolerate the new error.
 
 ## Context
 
 - Incident: production demo of 2026-12-18 (single WAHA GOWS connection); WhatsApp applied Reachout Timelock `RESTRICT_ALL_COMPANIONS` for about 6 h and logged the device out 0.3 s later. The API ignored the signal. Evidence is kept on the VPS under `/root/incidente-wa-1218` (root only; contains personal data, never commit it).
-- Behavior: [UC-03 BR-CH-08â€“13, BR-AUD-01](../../product-specs/uc-03/business-rules.md), [INV-MSG-11, EJ-70â€“72](../../product-specs/uc-03/invariants.md), [UC-02 CU-18 A7](../../product-specs/uc-02/use-cases.md).
-- Design: [ADR-0007](../../design-docs/decisions/ADR-0007-waha-reply-pacing-and-restriction.md), [technical design Â§A, recovery, deployment](../../design-docs/msg-waha-reply-pacing.md), [CON-03](../../design-docs/integration-contracts.md), [messaging port reference](../../references/messaging-port-reference.md).
+- Behavior: [UC-03 BR-CH-08–13, BR-AUD-01](../../product-specs/uc-03/business-rules.md), [INV-MSG-11, EJ-70–72](../../product-specs/uc-03/invariants.md), [UC-02 CU-18 A7](../../product-specs/uc-02/use-cases.md).
+- Design: [ADR-0007](../../design-docs/decisions/ADR-0007-waha-reply-pacing-and-restriction.md), [technical design §A, recovery, deployment](../../design-docs/msg-waha-reply-pacing.md), [CON-03](../../design-docs/integration-contracts.md), [messaging port reference](../../references/messaging-port-reference.md).
 - Current gaps found during investigation:
-  - `waha-event-normalizer.ts` maps `WORKING â†’ CONNECTED` and drops `reachoutTimelock` / `messageCapping`.
+  - `waha-event-normalizer.ts` maps `WORKING → CONNECTED` and drops `reachoutTimelock` / `messageCapping`.
   - `webhook-intake.service.ts` connection branch always writes `error: null`; `updateConnectionStatus` is unconditional.
   - `toConnectionError` in `drizzle-channel-connection.repository.ts` collapses unknown codes to `null`.
   - `packages/shared` error literal accepts only `PROVIDER_UNAVAILABLE`; `apps/web` parses the list strictly (`whatsapp-settings.ts`, `whatsapp-contract.mjs`), so a new code breaks the whole settings list.
@@ -77,13 +77,13 @@ Completion is observable when:
 
 - [x] Incident investigated and evidence preserved (2026-12-19).
 - [x] Specs, ADR-0007 and technical design written (2026-12-21).
-- [ ] Steps 1â€“12.
+- [ ] Steps 1–12.
 
 ## Decisions
 
 - Restriction is the connection error `PROVIDER_RESTRICTED`, not a new status; it blocks automatic and manual sends and presence (owner, 2026-12-21).
-- Logged out â†’ relink with QR; cleared only by a confirmed new pairing. Not logged out â†’ auto-recover only on explicit provider confirmation, with CRM notice and slow start; never by clock (owner, 2026-12-21).
-- Messages received during a restriction enter the queue with slow start; those waiting over 15 min show "Requiere atenciÃ³n" (owner, 2026-12-21). Until B ships, they stay unbatched and are not drained automatically.
+- Logged out → relink with QR; cleared only by a confirmed new pairing. Not logged out → auto-recover only on explicit provider confirmation, with CRM notice and slow start; never by clock (owner, 2026-12-21).
+- Messages received during a restriction enter the queue with slow start; those waiting over 15 min show "Requiere atención" (owner, 2026-12-21). Until B ships, they stay unbatched and are not drained automatically.
 - `CAPPED` blocks first contacts only and warns in the CRM (owner, 2026-12-21).
 - Durable rationale: [ADR-0007](../../design-docs/decisions/ADR-0007-waha-reply-pacing-and-restriction.md).
 

@@ -1,7 +1,7 @@
-# MSG Â· WAHA similar-reply delay and personalized greeting (delivery C)
+# MSG · WAHA similar-reply delay and personalized greeting (delivery C)
 
-> **Status:** Active â€” planned, not started (2026-12-21). **Branch:** task branch from `origin/develop` after [B](msg-waha-b-reply-pacing.md) is integrated. **Issue:** [#356](https://github.com/nanonoir/Agendoxa/issues/356).
-> **Order:** third of three deliveries ([A](msg-waha-a-restriction-detection.md) â†’ B â†’ C).
+> **Status:** Active — planned, not started (2026-12-21). **Branch:** task branch from `origin/develop` after [B](msg-waha-b-reply-pacing.md) is integrated. **Issue:** [#356](https://github.com/nanonoir/Agendoxa/issues/356).
+> **Order:** third of three deliveries ([A](msg-waha-a-restriction-detection.md) → B → C).
 
 ## Objective
 
@@ -9,7 +9,7 @@ Reduce identical automatic replies on the same number: add one extra wait before
 
 Completion is observable when:
 
-- An automatic reply whose normalized word set overlaps 85% or more with any of the last 20 accepted automatic replies of the same connection in the previous hour gets one sampled 30â€“60 s extra delay, persisted once per dispatch (zero recorded for a negative check).
+- An automatic reply whose normalized word set overlaps 85% or more with any of the last 20 accepted automatic replies of the same connection in the previous hour gets one sampled 30–60 s extra delay, persisted once per dispatch (zero recorded for a negative check).
 - Similar replies are never rewritten or rejected; restarts reuse the persisted delay.
 - Greetings use a known display name as untrusted presentation data; without a name the greeting falls back cleanly.
 - No reply body, word set or contact data appears in logs or metrics.
@@ -17,7 +17,7 @@ Completion is observable when:
 ## Context
 
 - Behavior: [UC-03 BR-AGT-16](../../product-specs/uc-03/business-rules.md) (similar replies and greeting).
-- Design: [technical design Â§B/C](../../design-docs/msg-waha-reply-pacing.md), [ADR-0007](../../design-docs/decisions/ADR-0007-waha-reply-pacing-and-restriction.md).
+- Design: [technical design §B/C](../../design-docs/msg-waha-reply-pacing.md), [ADR-0007](../../design-docs/decisions/ADR-0007-waha-reply-pacing-and-restriction.md).
 - Origin: in the 2026-12-18 incident, 9 of 10 new contacts sent the same prefilled text, producing near-identical replies.
 - Reply bodies are stored in `outbound_dispatches.body`; there is no index by connection and time yet.
 
@@ -54,7 +54,7 @@ Completion is observable when:
 ## Progress
 
 - [x] Specs, ADR-0007 and technical design written (2026-12-21).
-- [ ] Steps 1â€“6.
+- [ ] Steps 1–6.
 
 ## Decisions
 
