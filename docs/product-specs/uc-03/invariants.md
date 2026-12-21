@@ -373,6 +373,14 @@ This is the conceptual `PaymentReview` lifecycle; a directly verified CRM `Payme
 | INV-MSG-08 | An unreported transfer is not detected by the system or a reason for the AI to initiate a message. A customer report follows the booking lookup and evidence flow in BR-SEN-17; only personnel verify the transfer. | UC | BR-SEN-17; product-owner agreement 2026-11-12 |
 | INV-MSG-09 | While the ambiguity policy is active, an unidentified origin suspends automatic communication in a state distinct from human takeover. Only an authorized review or handback releases it. A deadline taken from the ambiguous event does not. Deactivating the policy removes only those ambiguity blocks: human takeovers remain, suppressed responses are not revived, and no other control is lifted. | UC | BR-HND-07 |
 | INV-MSG-10 | A backend command admitted before takeover may finish and be recovered with the same identity, and the takeover does not undo it. A live graph is not that admission and does not authorize a new mutation during the takeover. A suppressed WhatsApp reply does not make the command failed or cancelled. | UC + TX | BR-HND-02, BR-AGT-06 |
+| INV-MSG-11 | While a number is under provider restriction, no automatic or manual send, “seen” or “typing” indication, or new AI turn occurs on it. A restriction is cleared only by a confirmed new pairing (device logged out) or an explicit provider confirmation that it ended (device not logged out), never by a clock, a generic status update or a QR request. The AI then resumes with the slow start. Applies to unofficial-provider connections only. | UC | BR-CH-09–12, BR-AGT-10 |
+| INV-MSG-12 | Nothing is sent to a customer while their conversation waits for its turn. Per number: at most 3 immediate starts per 60 s (1 during slow start), at most 20 new contacts started per rolling 60 minutes, and the spacing of BR-AGT-09. An expired offer or confirmation is never sent. Manual replies are never queued. | UC | BR-AGT-07–09, BR-AGT-12, BR-AGT-14 |
+
+**EJ-70 · Incident replay.** Given one connection and 10 new contacts writing within 35 s, when the AI answers, then at most 3 start immediately, the rest are queued and spaced 20–40 s apart, no customer receives anything while waiting, and a conversation waiting over 15 minutes shows “Requiere atención” with “Responder yo”.
+
+**EJ-71 · Restriction with logout.** Given a restriction followed by device logout, when time passes beyond the announced end, then the number stays blocked and the CRM asks to relink. Requesting a QR does not clear the alert; a confirmed new pairing does, and the AI resumes with the slow start.
+
+**EJ-72 · Restriction without logout.** Given a restriction with a known end time and no logout, when that time passes without provider confirmation, then sending stays stopped. On explicit confirmation the CRM shows “La restricción terminó” and automatic replies resume with the slow start. Messages received meanwhile were queued.
 
 **EJ-40 · Duplicate webhook.** Given an incoming message already processed, when the provider delivers the same event identity on that connection again, then it is stored once and the AI answers once. A repeated HTTP request with different identity is not this case. An event that cannot be distinguished from a retired binding is not routed.
 
@@ -437,6 +445,7 @@ The target architecture v1.2 §13 lists nine outcomes that must be verified.
 | 6. A requester cannot change another sender's bookings, or a booking outside the connection's resource scope, even with a matching attendee name | INV-CAN-01 | EJ-22 |
 | 7. Privileged operations restricted; post-close correction Admin-only with immutable history | INV-CAJA-02, INV-CAJA-05, INV-PAY-06 | EJ-21, EJ-38 |
 | 8. Takeover suppresses new automatic replies; temporary return respects the other controls | INV-MSG-04, INV-MSG-05, INV-MSG-09, INV-MSG-10 | EJ-41, EJ-42, EJ-43, EJ-65, EJ-66, EJ-67, EJ-68 |
+| 8b. Provider restriction stops all sends; reply pacing never sends while waiting | INV-MSG-11, INV-MSG-12 | EJ-70, EJ-71, EJ-72 |
 | 9. CRM and core work with the provider or AI down; independent installation | BR-CH-06, INV-NOT-03, INV-NOT-09 | EJ-46, EJ-69 (independent installation: operations, outside UC-03) |
 
 ## 14. Invariants That Depend on Pending Decisions

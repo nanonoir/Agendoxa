@@ -774,6 +774,7 @@ Staff/Admin book on behalf of the customer **without the 10-minute conversationa
 - **A4 — Payment under review when the AI resumes:** The AI never verifies or approves it.
 - **A5 — Messaging outage:** CRM operations continue. The outage is not a pause or a retirement.
 - **A6 — Return:** Messages received during the takeover stay context and do not start an execution. Suppressed replies are not sent.
+- **A7 — Waiting for the AI:** A conversation waiting its pacing turn shows “En espera de Doxa · N min”; after 15 minutes it shows “Requiere atención” and moves up with “Responder yo” ([BR-AGT-15](../uc-03/business-rules.md#13-ai-agent-agt-and-human-handoff-hnd)). Taking over while waiting discards the waiting messages.
 
 #### Outcome / Postconditions
 - **Success:** Handoff without a new automatic reply overlapping the human. An admitted command can still complete, and a successful automatic result still has its internal notice.
@@ -911,6 +912,7 @@ Configuration includes preference-order/resource rotation, booking lead time (de
 - **A4 — Number or provider instance already active or paused:** Rejected *(proposal)*, including another connection of the same tenant. An owner with two businesses needs two numbers. A retired connection does not hold the number.
 - **A5 — Connection retired:** The number and instance are freed, history is retained, and later events for that connection are not processed. An event that cannot be distinguished from this retired binding is not routed onto a new connection.
 - **A6 — Resource scope:** A limited connection may consult, create, cancel and reschedule only for its resources. A reschedule checks the current resource and the destination. CRM booking authority does not use this scope.
+- **A7 — Provider restriction:** For an unofficial-provider connection, Settings › WhatsApp connections shows the restriction alert and its end time when known. All sends stop on that number. If the device was logged out, the CRM offers relinking by QR and the alert clears only after a confirmed new pairing. Otherwise it clears only on explicit provider confirmation, with the notice “La restricción terminó”. A message-cap warning for new contacts appears separately. Rules: [BR-CH-09–13](../uc-03/business-rules.md#1-channels-ch).
 
 #### Outcome / Postconditions
 - **Success:** One or more validated connections for the tenant, each with a visible status and an explicit scope.

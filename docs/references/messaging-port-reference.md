@@ -25,6 +25,7 @@ Neither port is exported from `@agendoxa/shared` (not an HTTP API contract).
 
 - **`MessagingTransportPort`** (`MESSAGING_TRANSPORT_PORT`): mandatory core for every adapter (`verifyWebhookIngress`, `normalizeEvent`, `sendText`, `readMessageMedia`, `recoverStatus`, `capabilities`).
 - **`MessagingSessionLifecyclePort`** (`MESSAGING_SESSION_LIFECYCLE_PORT`): optional server-only port (`ensureInstance`, `readConnection`, `readQr`) implemented only by adapters declaring `capabilities.sessionLifecycle === 'qr_managed'` (e.g., WAHA/GOWS). Provider-managed adapters (YCloud, Meta Cloud API) declare `'provider_managed'` and never implement fictional QR operations.
+- **`ReplyPacingPolicy`** (planned, [ADR-0007](../design-docs/decisions/ADR-0007-waha-reply-pacing-and-restriction.md)): optional, pure send policy bound only for providers that need reply pacing (WAHA). It decides admission before generation and the earliest submission instant; it performs no I/O, sleeping or scheduling. Without a binding, dispatch proceeds after ordinary grouping and authorization. Restriction, capping and recovery evidence reach `messaging` as provider-neutral connection observations; provider payloads and numeric errors stay in the adapter. Details: [WAHA reply pacing design](../design-docs/msg-waha-reply-pacing.md).
 
 ### Raw-body webhook authentication before normalization (`D4`)
 

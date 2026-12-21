@@ -238,7 +238,7 @@ Minimum operational workflows:
 - Individual chats support text/images and PDF transfer evidence; only explicit inability permits text-only transfer reporting. Voice notes and WhatsApp groups remain excluded.
 - WhatsApp output in this MVP is a conversational reply. Independent reminders, hold notices and waitlist offers keep their UC-03 rules and are not sent. No cold outreach or mass marketing.
 - A planning assumption of approximately **600–800 monthly reminders per business** may be used only if those deferred notices are later activated. This is **not** an official WhatsApp quota or safety guarantee, and it does not activate them.
-- The integration is unofficial and subject to disconnection, service changes or account restrictions. Do not claim that typing simulations or message randomization can eliminate these risks. Changing provider later does not promise that sessions, external ids or history move with it; prior thread history is kept.
+- The integration is unofficial and subject to disconnection, service changes or account restrictions. Do not claim that typing simulations or message randomization can eliminate these risks. Reply pacing and restriction handling lower the risk and do not guarantee anything ([BR-CH-08–13](./uc-03/business-rules.md#1-channels-ch), [BR-AGT-07–17](./uc-03/business-rules.md#13-ai-agent-agt-and-human-handoff-hnd)). Changing provider later does not promise that sessions, external ids or history move with it; prior thread history is kept.
 - The pilot business is informed about these limitations. The CRM and the booking core remain usable if WhatsApp becomes unavailable.
 
 ### 8.2 Incoming Conversation and Authorized Actions
