@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-21
 - **Level:** 3 (global)
-- **Agreement:** Team approval and product-owner decisions communicated on 2026-12-21. The participant and vote record link required by [DOC-03 §6](../governance.md#6-acuerdos-y-desacuerdos) remains to be attached; no individual votes are inferred.
+- **Agreement:** The team approved the direction unanimously in a poll on Saturday 2026-12-19 (record communicated by the product owner on 2026-12-21; [DOC-03 §6](../governance.md#6-acuerdos-y-desacuerdos)). Product-owner decisions on the detailed rules were agreed on 2026-12-21. Tracking: [#354](https://github.com/nanonoir/Agendoxa/issues/354), [#355](https://github.com/nanonoir/Agendoxa/issues/355), [#356](https://github.com/nanonoir/Agendoxa/issues/356).
 - **References:** [ADR-0002](ADR-0002-whatsapp-provider-strategy.md), [ADR-0003](ADR-0003-whatsapp-connections-and-handoff.md), [ADR-0005](ADR-0005-adopt-pg-boss-for-durable-jobs.md), [CON-03](../integration-contracts.md), [technical design](../msg-waha-reply-pacing.md).
 
 ## Context
