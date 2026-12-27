@@ -244,12 +244,7 @@ export class ReplyPacingService {
           batch.deadlineAt &&
           batch.deadlineAt <= now
         ) {
-          await this.intake.updateBatchStatus(
-            scope,
-            target.tenantId,
-            batch.id,
-            { status: 'SUPERSEDED', now },
-          );
+          await this.supersedeExpiredInScope(scope, batch, now);
           return;
         }
         await this.scheduler.enqueue(
@@ -264,6 +259,31 @@ export class ReplyPacingService {
         );
       });
     }
+  }
+
+  /**
+   * The conversation was busy with this batch, so its wait could not be served:
+   * wake the queue. Lock order: conversation first, pacing row last.
+   */
+  private async supersedeExpiredInScope(
+    scope: TransactionScope,
+    batch: ConversationBatchRecord,
+    now: Date,
+  ): Promise<void> {
+    const { tenantId, connectionId, conversationId } = batch;
+    await this.intake.findConversationForUpdate(
+      scope,
+      tenantId,
+      conversationId,
+    );
+    // A claim may have won the conversation lock.
+    const current = await this.intake.findBatchById(scope, tenantId, batch.id);
+    if (current?.status !== 'READY' || current.startedAt) return;
+    await this.intake.updateBatchStatus(scope, tenantId, batch.id, {
+      status: 'SUPERSEDED',
+      now,
+    });
+    await this.wakeInScope(scope, { tenantId, connectionId }, now);
   }
 
   private async applyUrgency(

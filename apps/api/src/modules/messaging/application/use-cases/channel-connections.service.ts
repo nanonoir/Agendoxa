@@ -41,6 +41,7 @@ import {
   ConnectionObservationService,
   signalsOf,
 } from './connection-observation.service.js';
+import { isReconnectBlocked } from './connection-restriction.reducer.js';
 
 export const MESSAGING_PERMISSIONS = {
   CONNECTIONS_READ: 'messaging.connections.read',
@@ -77,6 +78,7 @@ export function toChannelConnectionDto(
     ambiguitySuspensionEnabled: record.ambiguitySuspensionEnabled,
     restrictedAt: record.restriction.restrictedAt?.toISOString() ?? null,
     restrictedUntil: record.restriction.restrictedUntil?.toISOString() ?? null,
+    bannedUntil: record.restriction.bannedUntil?.toISOString() ?? null,
     requiresRelink: record.restriction.requiresRelink,
     restrictionEndedAt:
       record.restriction.restrictionEndedAt?.toISOString() ?? null,
@@ -500,6 +502,9 @@ export class ChannelConnectionsService {
           throw new ChannelConnectionStateError('connection_state_changed');
         }
 
+        // Syncing the new secret restarts the WhatsApp session.
+        if (existing.lifecycle === 'ACTIVE') this.assertNotBanned(existing);
+
         const result = await this.repository.rotateWebhookCredential(
           scope,
           context.tenantId,
@@ -577,6 +582,8 @@ export class ChannelConnectionsService {
     if (connection.status === 'CONNECTED') {
       throw new ChannelConnectionStateError('connection_already_connected');
     }
+    // Before any provider call: this flow starts or restarts the session.
+    this.assertNotBanned(connection);
     if (!this.sessionLifecycle) {
       throw new ProviderUnavailableError('provider_unavailable');
     }
@@ -638,6 +645,8 @@ export class ChannelConnectionsService {
         if (current.status === 'CONNECTED') {
           throw new ChannelConnectionStateError('connection_already_connected');
         }
+        // A ban reported while the QR was being read hides it.
+        this.assertNotBanned(current);
         const timestamp = this.now();
         const key = {
           tenantId: connection.tenantId,
@@ -687,6 +696,16 @@ export class ChannelConnectionsService {
     if (verdict instanceof Error) throw verdict;
     const { qrData, observedAt, expiresAt } = verdict.challenge;
     return { qrData, observedAt, expiresAt: expiresAt ?? null };
+  }
+
+  /** Nothing may restart or reconnect a session during a temporary ban. */
+  private assertNotBanned(connection: ChannelConnectionRecord): void {
+    if (isReconnectBlocked(connection.restriction, this.now())) {
+      throw new ChannelConnectionStateError(
+        'connection_temporarily_banned',
+        'WhatsApp temporarily restricted this number; reconnect it after the reported end',
+      );
+    }
   }
 
   /** Public landing links projection (WEB-01, BR-CH-02). */

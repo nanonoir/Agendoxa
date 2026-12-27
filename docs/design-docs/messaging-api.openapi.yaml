@@ -648,6 +648,14 @@ components:
           type: [string, "null"]
           format: date-time
           description: Informational provider end; never lifts the restriction.
+        bannedUntil:
+          type: [string, "null"]
+          format: date-time
+          description: >-
+            Reported end of a temporary WhatsApp ban. Until then the QR request
+            and the webhook secret rotation of an active connection answer 409
+            `connection_temporarily_banned`; passing it never lifts the
+            restriction.
         requiresRelink:
           type: boolean
           description: Logged out; only a confirmed new QR pairing clears it.

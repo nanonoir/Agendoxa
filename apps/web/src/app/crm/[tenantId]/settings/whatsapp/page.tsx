@@ -93,7 +93,8 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
   const { aiActive, aiEnabled, connections, resources } = data;
   // Only restriction instants need the business time zone.
   const timeZone = connections.some(
-    (item) => item.restrictedUntil || item.restrictionEndedAt,
+    (item) =>
+      item.restrictedUntil || item.bannedUntil || item.restrictionEndedAt,
   )
     ? await getInboxTimeZone(tenantId)
     : undefined;

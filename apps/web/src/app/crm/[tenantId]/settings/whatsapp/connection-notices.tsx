@@ -1,5 +1,6 @@
 import { CrmAlert } from "@/components/crm-alert";
 import {
+  reconnectBlocked,
   recoveryNotice,
   type WhatsAppConnection,
 } from "@/lib/api/whatsapp-contract.mjs";
@@ -20,11 +21,14 @@ export function ConnectionNotices({
     lifecycle,
     status,
     restrictedUntil,
+    bannedUntil,
     requiresRelink,
     newContactsCapped,
     warning,
   } = connection;
   const restricted = error === "PROVIDER_RESTRICTED";
+  // Until a temporary ban ends, the only thing to say is when to reconnect.
+  const blockedUntil = reconnectBlocked(connection) ? bannedUntil : null;
   const recovery = recoveryNotice(connection, tenantAiActive);
   const when = (instant: string) =>
     new Intl.DateTimeFormat("es-AR", {
@@ -37,13 +41,18 @@ export function ConnectionNotices({
       {restricted && (
         <CrmAlert title="WhatsApp restringió las respuestas automáticas temporalmente">
           <p>Tampoco se pueden enviar mensajes manuales.</p>
-          {!requiresRelink && restrictedUntil && (
+          {!bannedUntil && !requiresRelink && restrictedUntil && (
             <p>
               Fin estimado:{" "}
               <time dateTime={restrictedUntil}>{when(restrictedUntil)}</time>
             </p>
           )}
-          {requiresRelink ? (
+          {blockedUntil ? (
+            <p>
+              Vas a poder reconectar el número desde el{" "}
+              <time dateTime={blockedUntil}>{when(blockedUntil)}</time>.
+            </p>
+          ) : requiresRelink ? (
             <p>
               {lifecycle === "PAUSED"
                 ? "Para volver a usar el número, reanudá la conexión y escaneá un QR nuevo."

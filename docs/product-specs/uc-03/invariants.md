@@ -382,6 +382,8 @@ This is the conceptual `PaymentReview` lifecycle; a directly verified CRM `Payme
 
 **EJ-72 · Restriction without logout.** Given a restriction with a known end time and no logout, when that time passes without provider confirmation, then sending stays stopped. On explicit confirmation the CRM shows “Las respuestas automáticas ya están habilitadas” (copy: product-owner decision 2026-12-27) and automatic replies resume with the slow start. Messages received meanwhile were queued.
 
+**EJ-73 · Temporary ban.** Given WhatsApp bans a number for a reported time, then sending stays stopped, and until that time the CRM offers no QR and the API rejects the request. When the time passes, only the QR action appears. The restriction is lifted once the number is connected again and WhatsApp confirms it is not restricted, and automatic replies resume with the slow start.
+
 **EJ-40 · Duplicate webhook.** Given an incoming message already processed, when the provider delivers the same event identity on that connection again, then it is stored once and the AI answers once. A repeated HTTP request with different identity is not this case. An event that cannot be distinguished from a retired binding is not routed.
 
 **EJ-41 · Takeover.** Given a conversation taken over by Staff at 10:00, when the customer writes at 10:05, then no new automatic reply is submitted and the message stays as context. No execution starts from that message. A command the backend had already admitted may still finish; its WhatsApp reply is suppressed if not yet submitted, and a successful automatic result still has its internal notice.
@@ -445,7 +447,7 @@ The target architecture v1.2 §13 lists nine outcomes that must be verified.
 | 6. A requester cannot change another sender's bookings, or a booking outside the connection's resource scope, even with a matching attendee name | INV-CAN-01 | EJ-22 |
 | 7. Privileged operations restricted; post-close correction Admin-only with immutable history | INV-CAJA-02, INV-CAJA-05, INV-PAY-06 | EJ-21, EJ-38 |
 | 8. Takeover suppresses new automatic replies; temporary return respects the other controls | INV-MSG-04, INV-MSG-05, INV-MSG-09, INV-MSG-10 | EJ-41, EJ-42, EJ-43, EJ-65, EJ-66, EJ-67, EJ-68 |
-| 8b. Provider restriction stops all sends; reply pacing never sends while waiting | INV-MSG-11, INV-MSG-12 | EJ-70, EJ-71, EJ-72 |
+| 8b. Provider restriction stops all sends; reply pacing never sends while waiting | INV-MSG-11, INV-MSG-12 | EJ-70, EJ-71, EJ-72, EJ-73 |
 | 9. CRM and core work with the provider or AI down; independent installation | BR-CH-06, INV-NOT-03, INV-NOT-09 | EJ-46, EJ-69 (independent installation: operations, outside UC-03) |
 
 ## 14. Invariants That Depend on Pending Decisions

@@ -160,6 +160,12 @@ export const channelConnections = pgTable(
     restrictedAt: timestamp('restricted_at', { withTimezone: true }),
     /** Informational provider end; never clears the restriction by itself. */
     restrictedUntil: timestamp('restricted_until', { withTimezone: true }),
+    /**
+     * Reported end of a temporary ban; the session is not restarted before it.
+     * Deliberately outside the consistency check: a previous API that releases
+     * a restriction does not write this column.
+     */
+    bannedUntil: timestamp('banned_until', { withTimezone: true }),
     /** Logged out during the episode: only a confirmed new pairing clears it. */
     requiresRelink: boolean('requires_relink').notNull().default(false),
     /** Instant of the logout that latched `requires_relink`. */

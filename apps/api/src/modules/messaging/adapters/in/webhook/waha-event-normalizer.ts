@@ -726,7 +726,9 @@ export function normalizeWahaEvent(
 
     const rawStatus = nonEmptyString(payload.status)?.toUpperCase();
     const mappedState = mapWahaSessionStatus(rawStatus);
-    const signals = parseWahaSessionSignals(payload, rawStatus);
+    const observedAt =
+      parseWahaEnvelopeTimestamp(envelope.timestamp) ?? ingress.receivedAt;
+    const signals = parseWahaSessionSignals(payload, rawStatus, observedAt);
     const hasSignals = Object.keys(signals).length > 0;
     // An unmapped status without any restriction/cap/logout evidence stays
     // unsupported; with evidence it is still observed, but cannot move status.
@@ -737,9 +739,6 @@ export function normalizeWahaEvent(
         providerEventName,
       };
     }
-
-    const observedAt =
-      parseWahaEnvelopeTimestamp(envelope.timestamp) ?? ingress.receivedAt;
 
     return {
       kind: 'normalized',

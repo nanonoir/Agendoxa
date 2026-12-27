@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { NO_RESTRICTION } from '../ports/channel-connection.repository.js';
 import {
+  isReconnectBlocked,
   reduceConnectionObservation,
   type ConnectionSnapshot,
   type ObservationInput,
@@ -417,4 +418,105 @@ describe('reduceConnectionObservation', () => {
       }
     },
   );
+});
+
+describe('slow start on a link or relink without restriction (BR-AGT-10)', () => {
+  const starting = (current: ConnectionSnapshot, ms: number) =>
+    observe(current, ms, { status: 'DISCONNECTED' });
+  const unlinkedDevice: ConnectionSnapshot = {
+    ...connected,
+    status: 'DISCONNECTED',
+  };
+
+  it('keeps the pending link through the QR and starting statuses', () => {
+    let state = issueQr(unlinkedDevice, 0).next;
+    state = scanQr(state, 1_000).next;
+    state = starting(state, 2_000).next;
+    const { result } = working(state, 3_000);
+    expect(result.status).toBe('CONNECTED');
+    expect(result.restriction.slowStartUntil).not.toBeNull();
+  });
+
+  it('starts slow when only the QR status webhook saw the unlinked device', () => {
+    const scanned = scanQr(unlinkedDevice, 0).next;
+    const { result } = working(starting(scanned, 1_000).next, 2_000);
+    expect(result.restriction.slowStartUntil).not.toBeNull();
+  });
+
+  it('gives no slow start to an ordinary reconnect', () => {
+    const dropped = starting(connected, 0).next;
+    const { result } = working(dropped, 1_000);
+    expect(result.restriction.slowStartUntil).toBeNull();
+  });
+
+  it('ignores a QR status older than the confirmed link', () => {
+    const dropped = starting(connected, 0).next;
+    const stale = observe(dropped, 1_000, {
+      status: 'DISCONNECTED',
+      signals: { pairing: 'unlinked' },
+      observedAt: at(-2 * HOUR),
+    }).next;
+    const { result } = working(stale, 2_000);
+    expect(result.restriction.slowStartUntil).toBeNull();
+  });
+});
+
+describe('temporary ban (BR-CH-09)', () => {
+  const ban = (
+    current: ConnectionSnapshot,
+    ms: number,
+    temporaryBan: { endsAt?: string } = { endsAt: at(HOUR).toISOString() },
+  ) =>
+    observe(current, ms, {
+      status: 'DISCONNECTED',
+      signals: { restriction: 'active', temporaryBan },
+    });
+
+  it('restricts and blocks reconnection until the reported end only', () => {
+    const { result } = ban(connected, 0);
+    expect(result.error).toBe('PROVIDER_RESTRICTED');
+    expect(result.restriction.requiresRelink).toBe(false);
+    expect(result.restriction.restrictedUntil).toBeNull();
+    expect(result.restriction.bannedUntil).toEqual(at(HOUR));
+    expect(result.transitions).toEqual([
+      { kind: 'restricted', requiresRelink: false },
+    ]);
+    expect(isReconnectBlocked(result.restriction, at(HOUR - 1))).toBe(true);
+    expect(isReconnectBlocked(result.restriction, at(HOUR))).toBe(false);
+  });
+
+  it('leaves the QR available when no end is known', () => {
+    const { result } = ban(connected, 0, {});
+    expect(result.error).toBe('PROVIDER_RESTRICTED');
+    expect(isReconnectBlocked(result.restriction, at(0))).toBe(false);
+  });
+
+  it('keeps a known end through later statements without one', () => {
+    const state = ban(ban(connected, 0).next, 1_000, {}).next;
+    expect(state.restriction.bannedUntil).toEqual(at(HOUR));
+  });
+
+  it('joins an open episode without a second transition', () => {
+    const { result } = ban(timelock().next, 1_000);
+    expect(result.transitions).toEqual([]);
+    expect(result.restriction.bannedUntil).toEqual(at(HOUR));
+  });
+
+  it('is not lifted by the clock, a QR request or a reconnection', () => {
+    let state = ban(connected, 0).next;
+    state = working(state, 2 * HOUR).next;
+    expect(state.status).toBe('CONNECTED');
+    expect(state.error).toBe('PROVIDER_RESTRICTED');
+  });
+
+  it('ends on a live read of the reconnected number, without a timelock', () => {
+    const state = working(ban(connected, 0).next, 2 * HOUR).next;
+    const { result } = freshEnd(state, 2 * HOUR + 60_000, {
+      status: 'CONNECTED',
+    });
+    expect(result.error).toBeNull();
+    expect(result.restriction.bannedUntil).toBeNull();
+    expect(result.restriction.slowStartUntil).not.toBeNull();
+    expect(result.holdBacklog).toBe(true);
+  });
 });

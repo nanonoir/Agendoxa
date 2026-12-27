@@ -578,6 +578,44 @@ describe(
       expect(startedNames()).toEqual(['a']);
     });
 
+    it('wakes the queue after superseding an expired batch from before it', async () => {
+      const target = await line();
+      const a = await chat(target, 'a');
+      // A turn grouped before the queue existed, never claimed and out of budget.
+      const batchId = randomUUID();
+      await database.db.insert(conversationBatches).values({
+        id: batchId,
+        tenantId: target.tenantId,
+        connectionId: target.connectionId,
+        conversationId: a.conversationId,
+        inboundGeneration: 0,
+        controlRevision: 'rev-0',
+        messageIds: [],
+        deadlineAt: new Date(T0 - 60_000),
+        updatedAt: new Date(T0 - 60_000),
+      });
+      await arrive(a);
+      clock = T0 + 5_000;
+      await worker.handleConversationGroup(jobs.shift()!);
+      // The queue found the conversation busy and is not due for a long time.
+      await database.db
+        .update(connectionPacing)
+        .set({ wakeDueAt: new Date(T0 + 600_000) })
+        .where(eq(connectionPacing.connectionId, target.connectionId));
+      jobs = [];
+
+      clock = T0 + 40_000;
+      await pacing.reconcileDue();
+      await pump(41);
+
+      expect(await batches(target)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: batchId, status: 'SUPERSEDED' }),
+        ]),
+      );
+      expect(startedNames()).toEqual(['a']);
+    });
+
     describe('lost jobs and restart', () => {
       const restart = async (second: number) => {
         jobs = [];

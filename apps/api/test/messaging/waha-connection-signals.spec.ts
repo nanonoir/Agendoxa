@@ -72,7 +72,37 @@ describe('WAHA connection signals', () => {
     expect(signalsOf(wahaSessionStatus.loggedOut)).toEqual({ loggedOut: true });
   });
 
-  it.each(['streamReplaced', 'connectFailure', 'temporaryBan'] as const)(
+  it('dates the end of a temporary ban from the event and its nanoseconds', () => {
+    const { temporaryBan } = wahaSessionStatus;
+    expect(
+      parseWahaSessionSignals(
+        temporaryBan,
+        temporaryBan.status,
+        '2026-01-10T12:00:00.000Z',
+      ),
+    ).toEqual({
+      restriction: 'active',
+      temporaryBan: { endsAt: '2026-01-10T13:00:00.000Z' },
+    });
+  });
+
+  it.each([
+    ['is missing', undefined],
+    ['is zero', 0],
+    ['would be under a second, so not nanoseconds', 3_600_000],
+    ['is text', '1h0m0s'],
+    ['is out of range', 1e300],
+  ])('leaves the end of a ban unknown when Expire %s', (_case, Expire) => {
+    expect(
+      parseWahaSessionSignals(
+        { data: { reason: { event: 'TemporaryBan', Code: 101, Expire } } },
+        'FAILED',
+        '2026-01-10T12:00:00.000Z',
+      ),
+    ).toEqual({ restriction: 'active', temporaryBan: {} });
+  });
+
+  it.each(['streamReplaced', 'connectFailure'] as const)(
     'takes %s as neither a logout nor a restriction',
     (name) => {
       expect(signalsOf(wahaSessionStatus[name])).toEqual({});

@@ -43,6 +43,9 @@ export function signalsOf(observation: ConnectionSignals): ConnectionSignals {
     ...(observation.restrictionEndsAt !== undefined
       ? { restrictionEndsAt: observation.restrictionEndsAt }
       : {}),
+    ...(observation.temporaryBan !== undefined
+      ? { temporaryBan: observation.temporaryBan }
+      : {}),
     ...(observation.loggedOut !== undefined
       ? { loggedOut: observation.loggedOut }
       : {}),
@@ -162,7 +165,9 @@ export class ConnectionObservationService {
           actorKind: 'SYSTEM',
           metadata: {
             requiresRelink: transition.requiresRelink,
-            endKnown: result.restriction.restrictedUntil !== null,
+            endKnown:
+              (result.restriction.bannedUntil ??
+                result.restriction.restrictedUntil) !== null,
           },
           occurredAt: now,
         });

@@ -67,6 +67,11 @@ export const channelConnectionSchema = z.object({
   restrictedAt: instantSchema.nullable().optional(),
   /** Informational provider end of the restriction; never a recovery promise. */
   restrictedUntil: instantSchema.nullable().optional(),
+  /**
+   * Reported end of a temporary ban. The QR request is rejected until then;
+   * passing it never lifts the restriction.
+   */
+  bannedUntil: instantSchema.nullable().optional(),
   /** The device was logged out: only a new QR pairing clears the restriction. */
   requiresRelink: z.boolean().optional(),
   /** When the last restriction ended on provider evidence (recovery notice). */

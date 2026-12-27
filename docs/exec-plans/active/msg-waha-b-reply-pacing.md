@@ -113,6 +113,7 @@ Decisions of the B1 review fixes (2026-12-27):
 - A start is immediate only if the allowance was free when the conversation was queued and no spaced start happened since. A queued start respects the gap of every earlier start, not only of the last one.
 - A conversation under ambiguity suspension keeps its turn, because the suspension blocks communication and not business authority (ADR-0003, CON-03 §5). The turn is not recorded as a start, takes no new-contact slot and shows no seen or typing. A provider cap still holds it. Lifting the suspension starts nothing (BR-HND-07): a wait left from before is discarded and its messages stay as context.
 - A first link starts slow whichever observation reports it, including the QR request. A number that was connected before and was not waiting for a QR is an ordinary reconnect.
+- Follow-up (2026-12-27): an unlinked device stays `AWAITING_QR` through the starting statuses, so a relink without restriction also starts slow. Superseding an expired pre-queue batch locks the conversation first and then wakes the queue.
 - The recovery notice needs an `ACTIVE` and `CONNECTED` number with the business and connection AI on. The line about pending messages is hidden while new contacts are capped. The web does not know whether messages are actually pending; that data arrives with the B2 inbox contract.
 
 Design adjustments from the second review are recorded in the [technical design](../../design-docs/msg-waha-reply-pacing.md).
@@ -158,6 +159,12 @@ B1 review fixes (2026-12-27):
 - PostgreSQL, API (messaging, admission, confirmation, jobs): 133 pass, 2 skipped. The queue suite now has 28 cases, including one where `conversation.pacing-wake.v1` reschedules itself through the real pg-boss scheduler.
 - Checked against the old code: the new tests for the queued gap, first-link slow start, suspended turns and both wakes after a superseded batch fail there. The pg-boss case fails when a wake reuses its generation.
 - Not run: any WhatsApp acceptance, and a browser check of the settings notices.
+
+Live check of B1 on the local WAHA (2026-12-27, real WhatsApp messages from a second account, before the temporary ban change):
+
+- Three quick messages produced one admission, one batch of three sources and one `DELIVERED` reply.
+- Restriction set by hand in the local database: the next message got no reply. A real `/timelock` read released it and the held message was admitted and answered 7 s later, with slow start set.
+- The queue spacing between several contacts was not exercised live, only in tests.
 
 ## Final implementation outcome
 

@@ -1,0 +1,1 @@
+ALTER TABLE "channel_connections" ADD COLUMN "banned_until" timestamp with time zone;

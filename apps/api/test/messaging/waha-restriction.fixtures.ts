@@ -53,7 +53,11 @@ export const wahaSessionStatus = {
   loggedOut: failed('LoggedOut', { OnConnect: false, Reason: 401 }),
   streamReplaced: failed('StreamReplaced'),
   connectFailure: failed('ConnectFailure', { Reason: 503, Message: '' }),
-  temporaryBan: failed('TemporaryBan', { Code: 101, Expire: 3_600_000 }),
+  /** `Expire` is a Go `time.Duration` in JSON: nanoseconds, here one hour. */
+  temporaryBan: failed('TemporaryBan', {
+    Code: 101,
+    Expire: 3_600_000_000_000,
+  }),
   scanQr: sessionStatus('SCAN_QR_CODE'),
   passkeyRequired: sessionStatus('PASSKEY_REQUIRED', {
     challenge: 'synthetic',

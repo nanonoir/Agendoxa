@@ -529,7 +529,11 @@ describe('messaging restriction (PostgreSQL 18)', () => {
       timelock: unknown;
       capping: unknown;
       me: Record<string, unknown> | null;
+      /** A banned device keeps them: a restart reconnects without a QR. */
+      credentials?: boolean;
     };
+    /** `start` and `restart` calls received. */
+    let restarts = 0;
     /** WAHA pushes a changed timelock state before it answers the read. */
     let onTimelockRead: (() => Promise<void>) | null = null;
 
@@ -540,7 +544,10 @@ describe('messaging restriction (PostgreSQL 18)', () => {
         // As the pinned version: /start ignores a session that is still
         // registered, and FAILED ones are; /restart rebuilds it.
         if (req.method === 'POST' && url.endsWith('/restart') && own) {
-          waha = { ...waha, status: 'SCAN_QR_CODE', me: null };
+          restarts += 1;
+          waha = waha.credentials
+            ? { ...waha, status: 'WORKING' }
+            : { ...waha, status: 'SCAN_QR_CODE', me: null };
         }
         const body = !own
           ? { status: 'WORKING' }
@@ -575,7 +582,7 @@ describe('messaging restriction (PostgreSQL 18)', () => {
         runner,
         { require: () => Promise.resolve() } as never,
         connections,
-        {} as never,
+        { encrypt: () => 'synthetic' } as never,
         audit,
         lifecycle,
         intake,
@@ -774,6 +781,59 @@ describe('messaging restriction (PostgreSQL 18)', () => {
       await webhook(wahaSessionStatus.scanQr);
       await webhook(wahaSessionStatus.working);
       expect((await row()).lastErrorCode).toBeNull();
+    });
+
+    it('never restarts a temporarily banned number before the reported end', async () => {
+      const context = { tenantId: tenantA } as never;
+      const before = await auditActions();
+      const banned = { reason: 'connection_temporarily_banned' };
+      waha.status = 'FAILED';
+      waha.credentials = true;
+      restarts = 0;
+      await webhook(wahaSessionStatus.temporaryBan);
+      // A redelivery and a pass add no episode.
+      await webhook(wahaSessionStatus.temporaryBan);
+      await poll();
+      expect(await row()).toMatchObject({
+        connectionStatus: 'DISCONNECTED',
+        lastErrorCode: 'PROVIDER_RESTRICTED',
+        requiresRelink: false,
+        restrictedUntil: null,
+      });
+      expect((await row()).bannedUntil!.getTime()).toBeGreaterThan(
+        Date.now() + 3_500_000,
+      );
+      await expect(requestQr()).rejects.toMatchObject(banned);
+      await expect(
+        service.rotateWebhookSecret(context, connA),
+      ).rejects.toMatchObject(banned);
+      expect(restarts).toBe(0);
+
+      // Time passes: only the QR action comes back.
+      await database.pool.query(
+        `UPDATE channel_connections SET banned_until = now() - interval '1 second'
+         WHERE id = $1`,
+        [connA],
+      );
+      await poll();
+      expect((await row()).lastErrorCode).toBe('PROVIDER_RESTRICTED');
+      await expect(requestQr()).rejects.toMatchObject({
+        reason: 'connection_already_connected',
+      });
+      expect(restarts).toBe(1);
+      expect((await row()).lastErrorCode).toBe('PROVIDER_RESTRICTED');
+
+      // Even with every webhook lost, the pass finds it connected again and
+      // the live read of an account without timelock ends the episode.
+      await poll();
+      const released = await row();
+      expect(released).toMatchObject({
+        connectionStatus: 'CONNECTED',
+        lastErrorCode: null,
+        bannedUntil: null,
+      });
+      expect(released.slowStartUntil).not.toBeNull();
+      expect((await auditActions()).length - before.length).toBe(2);
     });
 
     it('clears a cap from the live read, not from the cached session', async () => {

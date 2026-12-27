@@ -46,6 +46,8 @@ function writeError(error: unknown) {
         // The API also answers qr_expired while WhatsApp is still preparing the session.
         "El QR todavía no está listo o ya venció. Volvé a solicitarlo en unos segundos.",
       );
+    if (reason === "connection_temporarily_banned")
+      return failure("Todavía no se puede reconectar este número.");
     if (error.status === 409)
       return failure("El estado de la conexión cambió. Recargá la pantalla.");
     if (error.status === 400)

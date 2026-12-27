@@ -79,6 +79,7 @@ function toConnectionError(value: string | null): ConnectionErrorCode | null {
 function toRestrictionState(row: {
   readonly restrictedAt: Date | null;
   readonly restrictedUntil: Date | null;
+  readonly bannedUntil: Date | null;
   readonly requiresRelink: boolean;
   readonly loggedOutAt: Date | null;
   readonly restrictionRevision: number;
@@ -91,6 +92,7 @@ function toRestrictionState(row: {
   return {
     restrictedAt: row.restrictedAt,
     restrictedUntil: row.restrictedUntil,
+    bannedUntil: row.bannedUntil,
     requiresRelink: row.requiresRelink,
     loggedOutAt: row.loggedOutAt,
     restrictionRevision: row.restrictionRevision,
@@ -522,6 +524,7 @@ export class DrizzleChannelConnectionRepository
       lastErrorCode: next.error,
       restrictedAt: r.restrictedAt,
       restrictedUntil: r.restrictedUntil,
+      bannedUntil: r.bannedUntil,
       requiresRelink: r.requiresRelink,
       loggedOutAt: r.loggedOutAt,
       restrictionRevision: r.restrictionRevision,

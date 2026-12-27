@@ -79,6 +79,37 @@ function parseMessageCapping(raw: unknown): ConnectionSignals {
   return { cap, warning };
 }
 
+/**
+ * `data.reason` of the `FAILED` status that WAHA emits for a temporary ban:
+ * `{ event: 'TemporaryBan', Code, Expire }`. `Expire` is the time left as a Go
+ * `time.Duration` serialized by `encoding/json`, so integer nanoseconds
+ * (whatsmeow builds it from the whole seconds WhatsApp sends, 0 when missing).
+ * Anything else, or less than a second, leaves the end unknown.
+ */
+function parseTemporaryBan(
+  data: unknown,
+  observedAt: UtcInstant | undefined,
+): ConnectionSignals {
+  if (!isPlainRecord(data) || !isPlainRecord(data.reason)) return {};
+  const { event, Expire } = data.reason;
+  if (event !== 'TemporaryBan') return {};
+  const endsAt =
+    observedAt !== undefined &&
+    typeof Expire === 'number' &&
+    Expire >= NANOSECONDS_PER_SECOND
+      ? new Date(Date.parse(observedAt) + Expire / 1_000_000)
+      : undefined;
+  return {
+    restriction: 'active',
+    temporaryBan:
+      endsAt !== undefined && !Number.isNaN(endsAt.getTime())
+        ? { endsAt: endsAt.toISOString() }
+        : {},
+  };
+}
+
+const NANOSECONDS_PER_SECOND = 1_000_000_000;
+
 const LOGOUT_MARKER = /logged?[_\s-]?out|logout|device[_\s-]?removed/i;
 
 /**
@@ -122,11 +153,13 @@ export function pairingFromWahaStatus(
 /**
  * Signals from a WAHA session object, either the `session.status` webhook
  * payload (`status`, `data`, `me`) or `GET /api/sessions/{s}`
- * (`status`, `me`).
+ * (`status`, `me`). `observedAt` dates the event: a ban states the time left,
+ * so without it the end stays unknown.
  */
 export function parseWahaSessionSignals(
   payload: Record<string, unknown>,
   status: string | undefined,
+  observedAt?: UtcInstant,
 ): ConnectionSignals {
   const sources: Array<Record<string, unknown>> = [];
   for (const candidate of [payload.data, payload.me, payload]) {
@@ -146,6 +179,8 @@ export function parseWahaSessionSignals(
     }
   }
 
+  const ban =
+    status === 'FAILED' ? parseTemporaryBan(payload.data, observedAt) : {};
   const pairing = pairingFromWahaStatus(status);
   // Only statements about the current state count. The `statuses` history is
   // not scanned: an old logout there would turn a later ordinary disconnection
@@ -157,6 +192,7 @@ export function parseWahaSessionSignals(
 
   return {
     ...timelock,
+    ...ban,
     ...capping,
     ...(pairing !== 'unknown' ? { pairing } : {}),
     ...(loggedOut ? { loggedOut: true } : {}),
