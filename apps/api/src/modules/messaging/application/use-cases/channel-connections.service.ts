@@ -674,7 +674,9 @@ export class ChannelConnectionsService {
             await this.observations.applyInScope(scope, key, {
               source: 'qr_flow',
               status: 'AWAITING_QR',
-              signals: {},
+              // The provider only issues a challenge for an unlinked device.
+              // This keeps the proof when the status webhook is lost.
+              signals: { pairing: 'unlinked' },
               observedAt: timestamp,
             });
             return outcome;

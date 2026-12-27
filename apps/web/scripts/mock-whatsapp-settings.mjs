@@ -77,12 +77,18 @@ const editor = {
   challenges: new Map(),
 };
 // Optional demo of delivery A notices on the general connection:
-// MOCK_WHATSAPP_RESTRICTION=relink|active|ended|capped
+// MOCK_WHATSAPP_RESTRICTION=relink|disconnected|active|ended|capped
 const restrictionDemos = {
   relink: {
     status: "DISCONNECTED",
     error: "PROVIDER_RESTRICTED",
     requiresRelink: true,
+  },
+  // The logout notice was lost: WhatsApp only shows the session as down.
+  disconnected: {
+    status: "DISCONNECTED",
+    error: "PROVIDER_RESTRICTED",
+    requiresRelink: false,
   },
   active: { error: "PROVIDER_RESTRICTED", requiresRelink: false },
   ended: { restrictionEndedAt: new Date().toISOString() },
@@ -179,12 +185,14 @@ function operate(response, demo, connection, operation) {
         return conflict(response, "connection_state_changed");
       const expiresAt = new Date(Date.now() + 60_000).toISOString();
       demo.challenges.set(id, expiresAt);
-      // Asking for a QR never clears a restriction.
+      // Asking for a QR never clears a restriction; an issued QR proves that the
+      // number has to be linked again.
+      const restricted = connection.error === "PROVIDER_RESTRICTED";
       demo.connections.set(id, {
         ...connection,
         status: "AWAITING_QR",
-        error:
-          connection.error === "PROVIDER_RESTRICTED" ? connection.error : null,
+        error: restricted ? connection.error : null,
+        ...(restricted && { requiresRelink: true }),
       });
       return send(response, 200, { imageBase64: demoQr, expiresAt });
     }

@@ -36,7 +36,7 @@ import {
   parseWahaProviderTimestamp,
 } from '../../in/webhook/waha-event-normalizer.js';
 import { WahaWebhookVerifier } from '../../in/webhook/waha-webhook-verifier.js';
-import { isWahaRestrictionSendStatus } from './waha-connection-signals.js';
+import { isWahaRestrictionSendError } from './waha-connection-signals.js';
 import {
   isSafeWahaMediaFilename,
   isSafeWahaSessionName,
@@ -275,7 +275,7 @@ export class WahaMessagingTransportAdapter implements MessagingTransportPort {
     // 463/475: the provider reports a restriction. The numeric error alone does
     // not prove the message was not submitted, so the outcome stays `unknown`
     // (status recovery, never a resend) and the signal travels alongside it.
-    if (isWahaRestrictionSendStatus(response.status)) {
+    if (isWahaRestrictionSendError(response.status, response.body)) {
       return {
         kind: 'unknown',
         correlationRef: command.correlationRef,

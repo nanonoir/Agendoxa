@@ -86,6 +86,19 @@ export function isWhatsAppConnection(value) {
   );
 }
 
+/**
+ * Any number that is not connected can ask for a QR, restricted or not: after a
+ * lost logout notice that request is the only way back. It never lifts the
+ * restriction by itself.
+ * @param {Pick<WhatsAppConnection, "lifecycle" | "status" | "requiresRelink">} connection
+ */
+export function canRequestPairing({ lifecycle, status, requiresRelink }) {
+  return (
+    lifecycle === "ACTIVE" &&
+    (status !== "CONNECTED" || requiresRelink === true)
+  );
+}
+
 /** @param {unknown} value @returns {value is DemoQr} */
 export function isDemoQr(value) {
   return (

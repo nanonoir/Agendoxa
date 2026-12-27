@@ -5,6 +5,8 @@
 import { randomUUID } from 'node:crypto';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,17 +27,41 @@ import {
 import { asc, eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+import { createAuthenticatedWebhookIngress } from '../src/modules/messaging/adapters/in/webhook/authenticated-webhook-ingress.factory.js';
+import { normalizeWahaEvent } from '../src/modules/messaging/adapters/in/webhook/waha-event-normalizer.js';
 import { DrizzleChannelConnectionRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-channel-connection.repository.js';
 import { DrizzleMessagingAuditWriter } from '../src/modules/messaging/adapters/out/persistence/drizzle-messaging-audit.writer.js';
 import { DrizzleMessagingIntakeRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-messaging-intake.repository.js';
 import {
+  InMemoryWebhookSecretResolver,
+  validateWahaAdapterConfig,
+} from '../src/modules/messaging/adapters/out/waha/waha-config.js';
+import { WahaHttpClient } from '../src/modules/messaging/adapters/out/waha/waha-http.client.js';
+import { WAHA_PROVIDER_ID } from '../src/modules/messaging/adapters/out/waha/waha-pinning.js';
+import { WahaSessionLifecycleAdapter } from '../src/modules/messaging/adapters/out/waha/waha-session-lifecycle.adapter.js';
+import { ChannelConnectionsService } from '../src/modules/messaging/application/use-cases/channel-connections.service.js';
+import {
   ConnectionObservationService,
+  observationInput,
   type ConnectionKey,
 } from '../src/modules/messaging/application/use-cases/connection-observation.service.js';
+import { MessagingWorkerService } from '../src/modules/messaging/application/use-cases/messaging-worker.service.js';
 import { OutboundDispatchService } from '../src/modules/messaging/application/use-cases/outbound-dispatch.service.js';
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
 import { DrizzleTransactionRunner } from '../src/platform/transactions/drizzle-transaction-runner.js';
+import {
+  wahaSessionStatus,
+  wahaTimelock,
+} from './messaging/waha-restriction.fixtures.js';
 
 const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
@@ -189,9 +215,10 @@ describe('messaging restriction (PostgreSQL 18)', () => {
       signals: { restriction: 'active' },
       observedAt,
     });
+  /** Only a fresh provider read may end an episode. */
   const end = () =>
     observations.apply(keyA, {
-      source: 'webhook',
+      source: 'poll',
       status: 'CONNECTED',
       signals: { restriction: 'ended' },
       observedAt: new Date(),
@@ -491,5 +518,253 @@ describe('messaging restriction (PostgreSQL 18)', () => {
         intake.isReplyContactKnown(scope, tenantA, connA, target.identityId),
       ),
     ).resolves.toBe(true);
+  });
+
+  describe('against a simulated WAHA session', () => {
+    let server: Server;
+    let service: ChannelConnectionsService;
+    let worker: MessagingWorkerService;
+    let waha: {
+      status: string;
+      timelock: unknown;
+      capping: unknown;
+      me: Record<string, unknown> | null;
+    };
+
+    beforeAll(async () => {
+      server = createServer((req, res) => {
+        const url = req.url ?? '';
+        const own = url.includes('inst-1');
+        // As the pinned version: /start ignores a session that is still
+        // registered, and FAILED ones are; /restart rebuilds it.
+        if (req.method === 'POST' && url.endsWith('/restart') && own) {
+          waha = { ...waha, status: 'SCAN_QR_CODE', me: null };
+        }
+        const body = !own
+          ? { status: 'WORKING' }
+          : url.endsWith('/timelock')
+            ? waha.timelock
+            : url.endsWith('/capping')
+              ? waha.capping
+              : url.includes('/auth/qr')
+                ? { value: '2@synthetic' }
+                : { status: waha.status, me: waha.me };
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(body));
+      });
+      await new Promise<void>((resolve) =>
+        server.listen(0, '127.0.0.1', resolve),
+      );
+      const config = validateWahaAdapterConfig({
+        baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+        apiKey: 'waha-outbound-integration-key',
+      });
+      const lifecycle = new WahaSessionLifecycleAdapter({
+        config,
+        httpClient: new WahaHttpClient({ config }),
+        secretResolver: new InMemoryWebhookSecretResolver([]),
+      });
+      const audit = new DrizzleMessagingAuditWriter();
+      service = new ChannelConnectionsService(
+        runner,
+        { require: () => Promise.resolve() } as never,
+        connections,
+        {} as never,
+        audit,
+        lifecycle,
+        intake,
+      );
+      worker = new MessagingWorkerService(
+        null,
+        runner,
+        intake,
+        scheduler as never,
+        outbound().service,
+        audit,
+        undefined,
+        lifecycle,
+        connections,
+        observations,
+      );
+    });
+
+    afterAll(async () => {
+      await new Promise((resolve) => server.close(resolve));
+    });
+
+    beforeEach(async () => {
+      waha = {
+        status: 'WORKING',
+        timelock: wahaTimelock.inactive,
+        capping: { cappingStatus: 'NONE' },
+        me: null,
+      };
+      await poll();
+      expect(await row()).toMatchObject({
+        connectionStatus: 'CONNECTED',
+        lastErrorCode: null,
+      });
+    });
+
+    /** Instants have millisecond precision: keep consecutive facts apart. */
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+    /** A 60 s reconciliation pass. */
+    async function poll() {
+      await tick();
+      await worker.reconcileConnectionObservations();
+    }
+
+    /** A `session.status` webhook through the real normalizer. */
+    async function webhook(
+      payload: Record<string, unknown>,
+      timestamp = Date.now(),
+    ) {
+      const normalized = normalizeWahaEvent(
+        createAuthenticatedWebhookIngress({
+          provider: WAHA_PROVIDER_ID,
+          assignment: {
+            status: 'active',
+            tenantId: tenantA,
+            connectionId: connA,
+            providerInstanceKey: 'inst-1',
+          },
+          receivedAt: new Date().toISOString(),
+          parsedPayload: {
+            event: 'session.status',
+            session: 'inst-1',
+            timestamp,
+            payload,
+          },
+          authenticationKind: 'cryptographic_signature',
+        }),
+      );
+      if (
+        normalized.kind !== 'normalized' ||
+        normalized.event.kind !== 'connection'
+      ) {
+        throw new Error('expected a connection event');
+      }
+      await observations.apply(
+        keyA,
+        observationInput(normalized.event.observation, 'webhook'),
+      );
+      await tick();
+    }
+
+    const requestQr = () =>
+      service.requestQrChallenge({ tenantId: tenantA } as never, connA);
+
+    it('keeps the restriction when the WAHA timer expires, until WhatsApp confirms', async () => {
+      await webhook(wahaSessionStatus.timelockActive);
+      waha.timelock = wahaTimelock.active;
+      await webhook(wahaSessionStatus.timelockTimerExpired);
+      waha.me = { reachoutTimelock: wahaTimelock.inactive };
+      await poll();
+      expect((await row()).lastErrorCode).toBe('PROVIDER_RESTRICTED');
+
+      waha.timelock = wahaTimelock.inactive;
+      await poll();
+      expect(await row()).toMatchObject({
+        lastErrorCode: null,
+        connectionStatus: 'CONNECTED',
+      });
+    });
+
+    it.each([
+      ['a lost logout', []],
+      ['a replaced stream', [wahaSessionStatus.streamReplaced]],
+      ['a connect failure', [wahaSessionStatus.connectFailure]],
+    ])(
+      'recovers from %s: QR request, relink latch, confirmed pairing',
+      async (_name, events) => {
+        await webhook(wahaSessionStatus.timelockActive);
+        waha.status = 'FAILED';
+        waha.me = { reachoutTimelock: wahaTimelock.active };
+        for (const event of events) await webhook(event);
+        await poll();
+        // Settings offers the QR from here: restricted and not connected.
+        expect(await row()).toMatchObject({
+          connectionStatus: 'DISCONNECTED',
+          lastErrorCode: 'PROVIDER_RESTRICTED',
+          requiresRelink: false,
+        });
+
+        // The `SCAN_QR_CODE` webhook never arrives: the challenge is the proof.
+        await expect(requestQr()).resolves.toMatchObject({
+          qrData: '2@synthetic',
+        });
+        expect(await row()).toMatchObject({
+          connectionStatus: 'AWAITING_QR',
+          lastErrorCode: 'PROVIDER_RESTRICTED',
+          requiresRelink: true,
+        });
+        await poll();
+        expect((await row()).lastErrorCode).toBe('PROVIDER_RESTRICTED');
+
+        const { pairingGeneration } = await row();
+        waha.status = 'WORKING';
+        await tick();
+        await webhook(wahaSessionStatus.working);
+        expect(await row()).toMatchObject({
+          connectionStatus: 'CONNECTED',
+          lastErrorCode: null,
+          requiresRelink: false,
+          pairingGeneration: pairingGeneration + 1,
+        });
+      },
+    );
+
+    it('recovers when the logout is delivered before the timelock', async () => {
+      const at = Date.now();
+      waha.status = 'FAILED';
+      waha.me = { reachoutTimelock: wahaTimelock.active };
+      await webhook(wahaSessionStatus.loggedOut, at + 1);
+      await webhook(wahaSessionStatus.timelockActive, at);
+      await poll();
+      expect(await row()).toMatchObject({
+        connectionStatus: 'DISCONNECTED',
+        lastErrorCode: 'PROVIDER_RESTRICTED',
+      });
+      await requestQr();
+      waha.status = 'WORKING';
+      await poll();
+      expect((await row()).lastErrorCode).toBeNull();
+    });
+
+    it('does not take a WORKING after the logout as a new pairing', async () => {
+      await webhook(wahaSessionStatus.timelockActive);
+      await tick();
+      await webhook(wahaSessionStatus.loggedOut);
+      await webhook(wahaSessionStatus.working);
+      await poll();
+      expect(await row()).toMatchObject({
+        connectionStatus: 'DISCONNECTED',
+        lastErrorCode: 'PROVIDER_RESTRICTED',
+        requiresRelink: true,
+      });
+      // The real relink still clears it.
+      await webhook(wahaSessionStatus.scanQr);
+      await webhook(wahaSessionStatus.working);
+      expect((await row()).lastErrorCode).toBeNull();
+    });
+
+    it('clears a cap from the live read, not from the cached session', async () => {
+      const capped = { cappingStatus: 'CAPPED' };
+      waha.me = { messageCapping: capped };
+      waha.capping = capped;
+      await poll();
+      await poll();
+      expect((await row()).newContactsCapped).toBe(true);
+      waha.capping = { cappingStatus: 'NONE' };
+      await poll();
+      expect((await row()).newContactsCapped).toBe(false);
+    });
+
+    it('keeps a healthy number connected on an unreadable session', async () => {
+      waha.status = 'NEW_STATUS';
+      await poll();
+      expect((await row()).connectionStatus).toBe('CONNECTED');
+    });
   });
 });

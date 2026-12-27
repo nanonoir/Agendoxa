@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { handleMockWhatsAppSettings } from "./mock-whatsapp-settings.mjs";
-import { isWhatsAppConnection } from "../src/lib/api/whatsapp-contract.mjs";
+import {
+  canRequestPairing,
+  isWhatsAppConnection,
+} from "../src/lib/api/whatsapp-contract.mjs";
 
 test("WhatsApp settings isolate the QR and keep connection lifecycle separate from global AI", async (t) => {
   const server = createServer(handleMockWhatsAppSettings);
@@ -129,4 +132,47 @@ test("the connection reader accepts payloads from before and after restrictions"
   );
   assert.ok(!isWhatsAppConnection({ ...legacy, error: "OTHER" }));
   assert.ok(!isWhatsAppConnection({ ...legacy, warning: "THIRD" }));
+});
+
+test("a restricted number that is not connected can always ask for a QR", async (t) => {
+  for (const [state, expected] of [
+    [{ status: "DISCONNECTED", requiresRelink: false }, true],
+    [{ status: "FAILED", requiresRelink: false }, true],
+    [{ status: "AWAITING_QR", requiresRelink: true }, true],
+    [{ status: "CONNECTED", requiresRelink: false }, false],
+  ]) {
+    const connection = { lifecycle: "ACTIVE", ...state };
+    assert.equal(canRequestPairing(connection), expected);
+    assert.equal(
+      canRequestPairing({ ...connection, lifecycle: "PAUSED" }),
+      false,
+    );
+  }
+
+  process.env.MOCK_WHATSAPP_RESTRICTION = "disconnected";
+  t.after(() => delete process.env.MOCK_WHATSAPP_RESTRICTION);
+  const demo = await import("./mock-whatsapp-settings.mjs?disconnected");
+  const server = createServer(demo.handleMockWhatsAppSettings);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const id = "00000000-0000-4000-8000-000000001084";
+  const path =
+    "http://127.0.0.1:" +
+    server.address().port +
+    "/api/v1/tenants/00000000-0000-4000-8000-000000001080/channel-connections";
+  const read = async () =>
+    (await (await fetch(path)).json()).items.find((item) => item.id === id);
+
+  assert.ok(canRequestPairing(await read()));
+  assert.equal(
+    (await fetch(path + "/" + id + "/qr", { method: "POST" })).status,
+    200,
+  );
+  const pending = await read();
+  assert.equal(pending.error, "PROVIDER_RESTRICTED");
+  assert.equal(pending.requiresRelink, true);
+  await fetch(path + "/" + id + "/demo-link", { method: "POST" });
+  const linked = await read();
+  assert.equal(linked.error, null);
+  assert.equal(linked.status, "CONNECTED");
 });

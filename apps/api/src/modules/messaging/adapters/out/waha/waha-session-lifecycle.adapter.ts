@@ -25,6 +25,7 @@ import type {
   UtcInstant,
 } from '../../../application/ports/index.js';
 import {
+  parseWahaCappingResponse,
   parseWahaSessionSignals,
   parseWahaTimelockResponse,
 } from './waha-connection-signals.js';
@@ -58,10 +59,23 @@ function extractSessionStatus(body: unknown): string | undefined {
   return nonEmptyString(body.status)?.toUpperCase();
 }
 
+/** `undefined` for a missing or unknown status: it says nothing about the link. */
 function mapSessionStatusToConnectionState(
   status: string | undefined,
-): ConnectionState {
-  return status === 'WORKING' ? 'CONNECTED' : 'DISCONNECTED';
+): ConnectionState | undefined {
+  switch (status) {
+    case 'WORKING':
+      return 'CONNECTED';
+    case 'STOPPED':
+    case 'STARTING':
+    case 'SCAN_QR_CODE':
+    case 'PASSKEY_REQUIRED':
+    case 'PASSKEY_CONFIRMATION_REQUIRED':
+    case 'FAILED':
+      return 'DISCONNECTED';
+    default:
+      return undefined;
+  }
 }
 
 function secretsMatch(a: string, b: string): boolean {
@@ -350,9 +364,12 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       }
 
       if (currentStatus === 'STOPPED' || currentStatus === 'FAILED') {
+        // WAHA keeps a FAILED session registered as running, so `/start` is a
+        // no-op for it: only `/restart` rebuilds it. Neither logs out.
+        const operation = currentStatus === 'FAILED' ? 'restart' : 'start';
         const started = await this.callWithin(deadlineAtMs, {
           method: 'POST',
-          path: `/api/sessions/${encodeURIComponent(session)}/start`,
+          path: `/api/sessions/${encodeURIComponent(session)}/${operation}`,
         });
         if (started.kind === 'network_error') {
           return { kind: 'failed', failure: started.failure };
@@ -468,27 +485,29 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
     }
 
     const status = extractSessionStatus(response.body);
-    const signals: ConnectionSignals = {
-      ...parseWahaSessionSignals(
-        isPlainRecord(response.body) ? response.body : {},
-        status,
-      ),
-    };
+    const state = mapSessionStatusToConnectionState(status);
+    let signals: ConnectionSignals = parseWahaSessionSignals(
+      isPlainRecord(response.body) ? response.body : {},
+      status,
+    );
 
-    // A working session whose object carries no timelock state: ask the
-    // dedicated read. A failure is "unknown", never "ended".
-    if (status === 'WORKING' && signals.restriction === undefined) {
-      const timelock = await this.httpClient.requestJson({
-        method: 'GET',
-        path: `/api/sessions/${encodeURIComponent(session)}/timelock`,
-      });
-      if (
-        timelock.kind === 'http' &&
-        timelock.status >= 200 &&
-        timelock.status < 300
-      ) {
-        Object.assign(signals, parseWahaTimelockResponse(timelock.body));
+    // `me` only carries WAHA's cached state. The dedicated reads query WhatsApp
+    // and win over it; they need a working session. A failed read adds nothing.
+    if (status === 'WORKING') {
+      const none: ConnectionSignals = {};
+      const [timelock, capping] = await Promise.all([
+        command.verifyRestriction
+          ? this.readFresh(session, 'timelock', parseWahaTimelockResponse)
+          : none,
+        command.verifyCap
+          ? this.readFresh(session, 'capping', parseWahaCappingResponse)
+          : none,
+      ]);
+      if (timelock.restriction !== undefined) {
+        const { restrictionEndsAt: _cachedEnd, ...rest } = signals;
+        signals = { ...rest, ...timelock };
       }
+      signals = { ...signals, ...capping };
     }
 
     return {
@@ -497,11 +516,29 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
         tenantId: command.tenantId,
         connectionId: command.connectionId,
         providerInstanceKey: session,
-        state: mapSessionStatusToConnectionState(status),
+        state: state ?? 'DISCONNECTED',
+        ...(state === undefined ? { stateUnknown: true } : {}),
         observedAt,
         ...signals,
       },
     };
+  }
+
+  /** A dedicated live read; any failure is "unknown", never an end. */
+  private async readFresh(
+    session: string,
+    resource: 'timelock' | 'capping',
+    parse: (body: unknown) => ConnectionSignals,
+  ): Promise<ConnectionSignals> {
+    const response = await this.httpClient.requestJson({
+      method: 'GET',
+      path: `/api/sessions/${encodeURIComponent(session)}/${resource}`,
+    });
+    return response.kind === 'http' &&
+      response.status >= 200 &&
+      response.status < 300
+      ? parse(response.body)
+      : {};
   }
 
   async readQr(command: ReadQrCommand): Promise<ReadQrResult> {

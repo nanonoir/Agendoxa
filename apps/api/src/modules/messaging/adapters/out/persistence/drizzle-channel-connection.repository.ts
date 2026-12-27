@@ -559,6 +559,8 @@ export class DrizzleChannelConnectionRepository
       readonly connectionId: string;
       readonly providerInstanceKey: string;
       readonly restrictionRevision: number;
+      readonly restricted: boolean;
+      readonly newContactsCapped: boolean;
     }>
   > {
     const rows = await this.db
@@ -567,6 +569,8 @@ export class DrizzleChannelConnectionRepository
         connectionId: channelConnections.id,
         providerInstanceKey: channelConnections.providerInstanceKey,
         restrictionRevision: channelConnections.restrictionRevision,
+        restrictedAt: channelConnections.restrictedAt,
+        newContactsCapped: channelConnections.newContactsCapped,
       })
       .from(channelConnections)
       .where(
@@ -580,7 +584,10 @@ export class DrizzleChannelConnectionRepository
       )
       .orderBy(asc(channelConnections.updatedAt), asc(channelConnections.id))
       .limit(limit);
-    return rows;
+    return rows.map(({ restrictedAt, ...row }) => ({
+      ...row,
+      restricted: restrictedAt !== null,
+    }));
   }
 
   async rotateWebhookCredential(

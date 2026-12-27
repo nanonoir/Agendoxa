@@ -1,6 +1,6 @@
 # MSG · WAHA restriction detection and notice (delivery A)
 
-> **Status:** Active — implemented, pending independent review and live qualification (2026-12-27). **Branch:** `feat/354-waha-restriction-detection`. **Issue:** [#354](https://github.com/nanonoir/Agendoxa/issues/354).
+> **Status:** Active — implemented, review findings fixed, pending re-review and live qualification (2026-12-27). **Branch:** `feat/354-waha-restriction-detection`. **Issue:** [#354](https://github.com/nanonoir/Agendoxa/issues/354).
 > **Order:** first of three deliveries (A → [B](msg-waha-b-reply-pacing.md) → [C](msg-waha-c-similar-replies.md)).
 
 ## Objective
@@ -56,6 +56,7 @@ Completion is observable when:
 **Unresolved**
 
 - WAHA evidence for explicit end, cap release and new pairing must be qualified on the pinned deployment; without proof the restriction stays blocked.
+- **Owner decision needed: `TemporaryBan`.** WAHA reports a temporary WhatsApp ban as `FAILED` with `data.reason.event: "TemporaryBan"` (code and duration). Today it shows as an ordinary disconnection: no restriction alert, and the QR request restarts the session during the ban. Decide whether it counts as a provider restriction (BR-CH-09) and what ends it.
 - DOC-03 approval record link for ADR-0007 is pending.
 
 ## Execution plan
@@ -79,6 +80,7 @@ Completion is observable when:
 - [x] Specs, ADR-0007 and technical design written (2026-12-21).
 - [x] Steps 1–10: branch, neutral observation and WAHA parsing, 463/475 signal, migration 0030, reducer, blocking, reconciliation, audit, contract, OpenAPI and web notices (2026-12-27).
 - [x] Step 11, automated checks (see Validation).
+- [x] Independent review findings fixed: end evidence, QR recovery, HTTP 500 send errors, pairing proof, cap read, polling volume and unknown status (2026-12-27).
 - [ ] Step 11, live qualification of recovery evidence on the local WAHA profile.
 - [ ] Step 12: review and plan closure.
 
@@ -88,9 +90,13 @@ Completion is observable when:
 - Logged out → relink with QR; cleared only by a confirmed new pairing. Not logged out → auto-recover only on explicit provider confirmation, with CRM notice and slow start; never by clock (owner, 2026-12-21).
 - Messages received during a restriction enter the queue with slow start; those waiting over 15 min show "Requiere atención" (owner, 2026-12-21). Until B ships, they stay unbatched and are not drained automatically.
 - `CAPPED` blocks first contacts only and warns in the CRM (owner, 2026-12-21).
-- Fixtures are synthetic; the VPS incident evidence was not used (step 2).
+- Fixtures use synthetic values in the payload shapes of the pinned WAHA source; the VPS incident evidence was not used (step 2).
 - Audit actions are stored as `messaging.connection_restricted` and `messaging.connection_restriction_ended`, once per episode.
-- Logout evidence comes from the current payload only (`data`, `reason`, or `SCAN_QR_CODE`). The `statuses` history is not scanned, so an old logout cannot latch a later ordinary disconnection.
+- Only a fresh `/timelock` read ends a restriction. WAHA's own timer produces the pushed and cached `isActive: false`, so those are ignored; recovery takes up to one 60 s pass.
+- Healthy connections are not polled for restriction: the read reaches WhatsApp, so it runs once per connection at startup and then only while restricted. The cap read runs only while capped.
+- Settings offers the QR to every restricted connection that is not connected, not only after a detected logout. The request restarts a `FAILED` session (`/restart`; WAHA ignores `/start` for it) and never clears the restriction.
+- A new pairing needs the device to have been seen unlinked after the logout: a QR or passkey status, or a challenge issued by our QR flow. It is stored as `AWAITING_QR` while the relink is pending, so migration 0030 did not change. Device identity is not compared: that would need a new column.
+- Logout evidence comes from the current payload only (`data`, `reason`, `SCAN_QR_CODE` or a passkey status). The `statuses` history is not scanned, so an old logout cannot latch a later ordinary disconnection.
 - While relink is pending, no unproven `WORKING` marks the connection connected; otherwise a late event would hide the real new pairing.
 - Until B ships, backlog retained during a restriction is excluded from automatic replies when the restriction is released.
 - Acceptance proven later (acks, status recovery) also makes a contact known for the cap.
@@ -99,15 +105,30 @@ Completion is observable when:
 - Release order still applies: deploy the tolerant web before the API emits the new error.
 - Durable rationale: [ADR-0007](../../design-docs/decisions/ADR-0007-waha-reply-pacing-and-restriction.md).
 
+## Release and rollback
+
+- Deploy the tolerant web before the API emits the new error.
+- **Do not roll back the API while a connection is restricted.** The previous API writes `last_error_code = null` on every status webhook. On a restricted row that violates `channel_connections_restriction_consistent`: the webhook fails and the status is not updated. That API also does not block sends on the restricted number.
+- Before a rollback, look for rows with `restricted_at IS NOT NULL`. Wait for their release, or pause those connections and keep them paused until the new API is back. Do not drop the check or clear the columns by hand: that erases the restriction.
+- Migration 0030 is additive and stays in place on rollback.
+
 ## Validation
 
-Run on 2026-12-27, all passing unless stated:
+Run on 2026-12-27 before the review, all passing unless stated:
 
 - API: `lint`, `typecheck`; messaging unit, conformance and `src/workflows/messaging` specs (309 tests), including reducer incident replay, WAHA signal parsing, 463/475, presence gating and reconciliation isolation and timeout.
 - PostgreSQL: `test/messaging-*` integration specs, 46 passed, including `messaging-restriction.integration-spec.ts` (backfill from pre-0030 data, constraints, tenant isolation, poll vs webhook, audit dedupe, blocked sends, cap, backlog).
 - Shared: `typecheck`, `build`. Database: `lint`, `typecheck`, `build`, `pnpm db:check`.
 - Web: `lint`, `typecheck`, `node --test scripts/mock-whatsapp-settings.test.mjs` (old and new reader payloads).
 - `pnpm format:check`, `git diff --check`.
+
+After the review fixes (2026-12-27), all passing:
+
+- API: `lint`, `typecheck`; messaging unit, conformance and `src/workflows/messaging` specs (344 tests).
+- PostgreSQL: `test/messaging-*` integration specs, 54 passed. `messaging-restriction.integration-spec.ts` runs the real adapter against a simulated WAHA session: timer expiry, lost and early logout, replaced stream, connect failure, QR request, relink and cap release.
+- Web: `lint`, `tsc --noEmit` (without `next typegen`: no route changed), `node --test scripts/mock-whatsapp-settings.test.mjs`.
+- `pnpm format:check`, `git diff --check`. Shared and database packages were not touched.
+- Each finding's old behavior was put back temporarily; the new tests failed every time.
 
 Not run:
 
@@ -116,9 +137,13 @@ Not run:
 
 Pending live qualification (without evidence the restriction stays blocked):
 
-- Whether the pinned WAHA reports 463/475 as the HTTP status of the send (only that form is detected).
-- The shape of the logout event, the explicit end (`/timelock` `isActive: false`), cap release and new pairing.
-- A logout that leaves the session stopped without a logout statement, or arrives before the timelock event, latches relink only once `SCAN_QR_CODE` is observed.
+- The shapes below come from the WAHA source, not from a live restriction: HTTP 500 send error with 463/475, `LoggedOut` event, `/timelock` and `/capping` answers, and the QR after `/restart`.
+- Whether `/timelock` answers `isActive: false` only when WhatsApp says so: WAHA also reports `false` if the answer omits the field.
+
+Known limits:
+
+- A logout that is lost or arrives before the timelock event latches relink only once the QR state is observed; Settings offers the QR meanwhile.
+- If the number is relinked outside Agendoxa and both the QR webhook and the 60 s poll miss it, the restriction stays. Unlink the device on the phone and link it again from Settings.
 
 ## Final implementation outcome
 

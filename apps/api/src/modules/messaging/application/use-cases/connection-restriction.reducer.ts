@@ -8,10 +8,13 @@
 //
 // Invariants:
 // - A restriction starts only on explicit `active` evidence.
-// - A restriction ends only on positive evidence: an explicit provider end when
-//   the device was never logged out, or a confirmed NEW pairing after a logout.
-//   Elapsed time, absent fields, unavailable reads, bare `WORKING`, QR requests
-//   and unrelated errors never clear it.
+// - A restriction ends only on positive evidence: an explicit provider end from
+//   a fresh read (`poll`) when the device was never logged out, or a confirmed
+//   NEW pairing after a logout. Elapsed time, pushed or cached end statements,
+//   absent fields, unavailable reads, bare `WORKING`, QR requests and unrelated
+//   errors never clear it.
+// - A pairing is new only if the device was seen unlinked after the logout. That
+//   observation is kept as `AWAITING_QR` while the relink is pending.
 // - A stale observation (a poll that started before a later write, or that was
 //   read against an older restriction revision) changes nothing.
 // - An explicit end never touches a separate provider cap.
@@ -31,7 +34,10 @@ export type ObservationSource =
   | 'webhook'
   /** Periodic or startup session read. */
   | 'poll'
-  /** QR request flow (`already_connected` or a challenge): never clears. */
+  /**
+   * QR request flow (`already_connected` or a challenge): never clears. An
+   * issued challenge does prove that the device is unlinked.
+   */
   | 'qr_flow'
   /** Restriction signal carried alongside a send outcome. */
   | 'send_signal';
@@ -86,6 +92,10 @@ export interface ReductionResult {
 
 function earlier(a: Date, b: Date): Date {
   return a.getTime() <= b.getTime() ? a : b;
+}
+
+function later(a: Date, b: Date | null): Date {
+  return b !== null && b.getTime() > a.getTime() ? b : a;
 }
 
 function sameInstant(a: Date | null, b: Date | null): boolean {
@@ -167,11 +177,21 @@ export function reduceConnectionObservation(
       : undefined;
 
   let status: ChannelConnectionStatus = statusFromInput ?? current.status;
-  const statusBefore = current.status;
+  // The device was already seen unlinked while this relink was pending.
+  const pairingPending = r.requiresRelink && current.status === 'AWAITING_QR';
 
   // --- Restriction evidence ------------------------------------------------
+  // A QR or logout event older than the last confirmed connection or logout
+  // belongs to an earlier pairing.
+  const pairingBoundary = Math.max(
+    current.lastConnectedAt?.getTime() ?? 0,
+    r.loggedOutAt?.getTime() ?? 0,
+  );
+  const currentPairing = observedAt.getTime() >= pairingBoundary;
+  const unlinked = signals.pairing === 'unlinked' && currentPairing;
   const logoutEvidence =
-    signals.loggedOut === true || signals.pairing === 'unlinked';
+    unlinked || (signals.loggedOut === true && currentPairing);
+  let activeEvidence = false;
 
   if (signals.restriction === 'active') {
     const endsAt = signals.restrictionEndsAt
@@ -183,6 +203,7 @@ export function reduceConnectionObservation(
       r.restrictionEndedAt !== null &&
       observedAt.getTime() <= r.restrictionEndedAt.getTime();
     if (!staleActive) {
+      activeEvidence = true;
       if (r.restrictedAt === null) {
         next = {
           ...next,
@@ -210,18 +231,20 @@ export function reduceConnectionObservation(
     } else {
       transitions.push({ kind: 'relink_required' });
     }
+  } else if (next.requiresRelink && unlinked && !pairingPending) {
+    // The new pairing can only come after the device was seen unlinked.
+    next = { ...next, loggedOutAt: later(observedAt, next.loggedOutAt) };
   }
 
   // --- New pairing (clears the relink latch) ---------------------------------
   let relinked = false;
   if (
     canClear &&
-    next.requiresRelink &&
+    pairingPending &&
     signals.pairing === 'linked' &&
     input.status === 'CONNECTED' &&
     next.loggedOutAt !== null &&
-    observedAt.getTime() > next.loggedOutAt.getTime() &&
-    statusBefore !== 'CONNECTED'
+    observedAt.getTime() > next.loggedOutAt.getTime()
   ) {
     next = {
       ...next,
@@ -232,11 +255,15 @@ export function reduceConnectionObservation(
     relinked = true;
   }
 
-  // A logged-out device is not connected until the new pairing is confirmed: a
-  // late or unproven `WORKING` must neither show it connected nor hide the
-  // later real pairing behind an already `CONNECTED` status.
-  if (next.requiresRelink && status === 'CONNECTED') {
-    status = current.status === 'CONNECTED' ? 'DISCONNECTED' : current.status;
+  // A logged-out device is not connected until the new pairing is confirmed.
+  // Once seen unlinked it stays `AWAITING_QR`: a restart or an expired QR in
+  // between must not lose the proof the later pairing needs.
+  if (next.requiresRelink) {
+    if (unlinked || pairingPending) {
+      status = 'AWAITING_QR';
+    } else if (status === 'CONNECTED' || status === 'AWAITING_QR') {
+      status = current.status === 'FAILED' ? 'FAILED' : 'DISCONNECTED';
+    }
   }
 
   // --- Explicit end (never logged out) or release after a relink -----------
@@ -246,6 +273,7 @@ export function reduceConnectionObservation(
     !next.requiresRelink &&
     signals.restriction !== 'active' &&
     ((signals.restriction === 'ended' &&
+      input.source === 'poll' &&
       observedAt.getTime() >= next.restrictedAt.getTime()) ||
       relinked)
   ) {
@@ -310,6 +338,8 @@ export function reduceConnectionObservation(
     restrictionChanged ||
     statusChanged ||
     errorChanged ||
+    // Repeated active evidence must still outdate a read already in flight.
+    (activeEvidence && input.source !== 'poll') ||
     (statusFromInput !== undefined && input.source !== 'poll');
 
   return {

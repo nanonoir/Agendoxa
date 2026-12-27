@@ -20,7 +20,10 @@ import {
   whatsappMockEnabled,
   type WhatsAppAccess,
 } from "@/lib/api/whatsapp-settings";
-import type { WhatsAppConnection } from "@/lib/api/whatsapp-contract.mjs";
+import {
+  canRequestPairing,
+  type WhatsAppConnection,
+} from "@/lib/api/whatsapp-contract.mjs";
 import { updateWhatsAppSettings } from "./whatsapp-actions";
 import {
   ConnectionForm,
@@ -237,10 +240,7 @@ function ConnectionCard({
 }) {
   const { id, label, number, scope, lifecycle, status, error } = connection;
   const restricted = error === "PROVIDER_RESTRICTED";
-  // A restricted number only takes a QR when WhatsApp logged it out.
-  const canPair =
-    lifecycle === "ACTIVE" &&
-    (restricted ? connection.requiresRelink : status !== "CONNECTED");
+  const canPair = canRequestPairing(connection);
   const selectedResources =
     scope.kind === "RESOURCES"
       ? scope.resourceIds.map(

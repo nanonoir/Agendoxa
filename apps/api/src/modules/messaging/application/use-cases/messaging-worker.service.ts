@@ -62,6 +62,9 @@ export class MessagingWorkerService
 
   private readonly logger = new Logger(MessagingWorkerService.name);
 
+  /** The startup pass verifies every connection once; later passes do not. */
+  private startupObserved = false;
+
   onModuleInit(): void {
     if (!this.worker) {
       return;
@@ -429,6 +432,9 @@ export class MessagingWorkerService
    * connection is isolated, and a failed or unavailable read changes nothing
    * (absence of evidence never clears a restriction). Results feed the same
    * reducer as authenticated webhooks. Never relinks automatically.
+   *
+   * The restriction and cap reads query WhatsApp itself, so healthy connections
+   * get the restriction read only in the startup pass.
    */
   async reconcileConnectionObservations(): Promise<void> {
     const { sessionLifecycle, connections, observations } = this;
@@ -444,6 +450,8 @@ export class MessagingWorkerService
       this.logger.warn({ event: 'connection_observation_list_failed' });
       return;
     }
+    const startup = !this.startupObserved;
+    this.startupObserved = true;
 
     for (
       let offset = 0;
@@ -463,6 +471,8 @@ export class MessagingWorkerService
                 tenantId: target.tenantId,
                 connectionId: target.connectionId,
                 providerInstanceKey: target.providerInstanceKey,
+                verifyRestriction: startup || target.restricted,
+                verifyCap: target.newContactsCapped,
               }),
               new Promise<null>((resolve) => {
                 timer = setTimeout(

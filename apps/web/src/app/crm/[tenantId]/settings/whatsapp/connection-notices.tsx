@@ -18,6 +18,7 @@ export function ConnectionNotices({
   const {
     error,
     lifecycle,
+    status,
     restrictedUntil,
     requiresRelink,
     restrictionEndedAt,
@@ -50,6 +51,13 @@ export function ConnectionNotices({
                 : "WhatsApp también cerró la sesión. Volvé a vincular el número con un QR nuevo."
               : "Se reanuda solo cuando WhatsApp confirme que terminó."}
           </p>
+          {!requiresRelink && status !== "CONNECTED" && (
+            <p>
+              {lifecycle === "PAUSED"
+                ? "Además, el número está desconectado. Reanudá la conexión para poder reconectarlo."
+                : "Además, el número está desconectado. Pedí un QR para reconectarlo: si WhatsApp cerró la sesión, vas a tener que vincularlo de nuevo. Pedir el QR no levanta la restricción."}
+            </p>
+          )}
         </CrmAlert>
       )}
       {newContactsCapped ? (

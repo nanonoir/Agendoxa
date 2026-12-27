@@ -31,6 +31,11 @@ import {
   normalizationAndTransportFixtures,
   webhookAuthenticationFixtures,
 } from '../conformance/messaging-transport.fixtures.js';
+import {
+  TIMELOCK_ENDS_AT,
+  wahaSendErrorBody,
+  wahaTimelock,
+} from './waha-restriction.fixtures.js';
 
 const encoder = new TextEncoder();
 
@@ -1061,35 +1066,182 @@ describe('WAHA/GOWS adapters · simulated HTTP integration (MSG-03 I4)', () => {
     },
   );
 
-  it('asks the dedicated timelock read and treats its failure as unknown', async () => {
-    let timelockStatus = 200;
-    const mock = await startMockWahaServer((req, res) => {
-      const isTimelock = req.url?.endsWith('/timelock') === true;
-      res.writeHead(isTimelock ? timelockStatus : 200, {
-        'content-type': 'application/json',
+  it.each([
+    ['server returned error 463', 'Hola', { restriction: 'active' }],
+    ['context deadline exceeded', 'server returned error 463', undefined],
+  ])(
+    'keeps an HTTP 500 send (%s) unknown and reads only the engine error',
+    async (details, text, signals) => {
+      const mock = await startMockWahaServer((_req, res) => {
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(wahaSendErrorBody(details, text)));
       });
-      res.end(
-        JSON.stringify(
-          isTimelock ? { isActive: false } : { status: 'WORKING' },
-        ),
+      openServers.push(mock.server);
+      const { transport } = createHarness(mock.baseUrl);
+
+      const outcome = await transport.sendText(
+        normalizationAndTransportFixtures.sendTextCommand({ text }),
       );
+
+      expect(outcome).toMatchObject({
+        kind: 'unknown',
+        failure: { code: 'unavailable' },
+      });
+      expect(outcome.signals).toEqual(signals);
+      // Neither the provider body nor the customer text travels with it.
+      expect(JSON.stringify(outcome)).not.toContain('463');
+      expect(mock.requests).toHaveLength(1);
+    },
+  );
+
+  it('restarts a FAILED session: WAHA ignores /start for it', async () => {
+    const primary = identityAndAttributionFixtures.activePrimary;
+    const base = `/api/sessions/${primary.providerInstanceKey}`;
+    let status = 'FAILED';
+    const mock = await startMockWahaServer((req, res) => {
+      if (req.method === 'POST' && req.url === `${base}/restart`) {
+        status = 'SCAN_QR_CODE';
+      }
+      const qr = req.url?.includes('/auth/qr') === true;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(qr ? { value: '2@synthetic' } : { status }));
     });
     openServers.push(mock.server);
-    const { lifecycle } = createHarness(mock.baseUrl);
-    const primary = identityAndAttributionFixtures.activePrimary;
-    const read = () =>
-      lifecycle.readConnection({
-        tenantId: primary.tenantId,
-        connectionId: primary.connectionId,
-        providerInstanceKey: primary.providerInstanceKey,
-      });
-
-    await expect(read()).resolves.toMatchObject({
-      observation: { restriction: 'ended' },
+    const config = validateWahaAdapterConfig({
+      baseUrl: mock.baseUrl,
+      apiKey: 'waha-outbound-integration-key',
     });
-    timelockStatus = 500;
-    const failed = await read();
-    expect(failed.kind).toBe('observed');
-    expect(failed).not.toHaveProperty('observation.restriction');
+    const lifecycle = new WahaSessionLifecycleAdapter({
+      config,
+      httpClient: new WahaHttpClient({ config }),
+      secretResolver: new InMemoryWebhookSecretResolver([]),
+    });
+
+    await lifecycle.ensureInstance({
+      ...primary,
+      webhookCredentialRef: webhookAuthenticationFixtures.primaryCredential,
+    });
+    expect(
+      mock.requests
+        .filter(({ method }) => method === 'POST')
+        .map(({ url }) => url),
+    ).toEqual([`${base}/restart`]);
+    await expect(lifecycle.readQr({ ...primary })).resolves.toMatchObject({
+      kind: 'challenge',
+    });
+  });
+
+  describe('connection reads', () => {
+    const primary = identityAndAttributionFixtures.activePrimary;
+
+    async function reader(routes: {
+      session: unknown;
+      timelock?: [status: number, body: unknown];
+      capping?: [status: number, body: unknown];
+    }) {
+      const mock = await startMockWahaServer((req, res) => {
+        const [status, body] = req.url?.endsWith('/timelock')
+          ? (routes.timelock ?? [500, {}])
+          : req.url?.endsWith('/capping')
+            ? (routes.capping ?? [500, {}])
+            : [200, routes.session];
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(body));
+      });
+      openServers.push(mock.server);
+      const { lifecycle } = createHarness(mock.baseUrl);
+      return {
+        reads: () =>
+          mock.requests.map(({ url }) => url.split('/').pop()).slice(1),
+        read: async (
+          verify: { verifyRestriction?: boolean; verifyCap?: boolean } = {},
+        ) => {
+          const result = await lifecycle.readConnection({
+            tenantId: primary.tenantId,
+            connectionId: primary.connectionId,
+            providerInstanceKey: primary.providerInstanceKey,
+            ...verify,
+          });
+          if (result.kind !== 'observed') throw new Error(result.kind);
+          return result.observation;
+        },
+      };
+    }
+
+    const cached = (me: Record<string, unknown>) => ({ status: 'WORKING', me });
+
+    it('verifies a restriction with the fresh read whatever `me` says', async () => {
+      for (const reachoutTimelock of [
+        wahaTimelock.active,
+        wahaTimelock.inactive,
+        null,
+      ]) {
+        const session = cached({ reachoutTimelock });
+        const ended = await reader({
+          session,
+          timelock: [200, wahaTimelock.inactive],
+        });
+        const observation = await ended.read({ verifyRestriction: true });
+        expect(observation.restriction).toBe('ended');
+        expect(observation).not.toHaveProperty('restrictionEndsAt');
+        expect(ended.reads()).toEqual(['timelock']);
+
+        const active = await reader({
+          session,
+          timelock: [200, wahaTimelock.active],
+        });
+        expect(await active.read({ verifyRestriction: true })).toMatchObject({
+          restriction: 'active',
+          restrictionEndsAt: TIMELOCK_ENDS_AT,
+        });
+
+        // A failed read is unknown: never an end.
+        const failed = await reader({ session });
+        expect(
+          (await failed.read({ verifyRestriction: true })).restriction,
+        ).not.toBe('ended');
+      }
+    });
+
+    it('verifies a cap with the fresh read whatever `me` says', async () => {
+      const session = cached({ messageCapping: { cappingStatus: 'CAPPED' } });
+      const cleared = await reader({
+        session,
+        capping: [200, { cappingStatus: 'NONE' }],
+      });
+      expect((await cleared.read({ verifyCap: true })).cap).toBe('clear');
+      expect(cleared.reads()).toEqual(['capping']);
+      const failed = await reader({ session });
+      expect((await failed.read({ verifyCap: true })).cap).toBe('capped');
+    });
+
+    it('queries WhatsApp only when asked and the session works', async () => {
+      const healthy = await reader({ session: cached({}) });
+      await healthy.read();
+      expect(healthy.reads()).toEqual([]);
+      const down = await reader({ session: { status: 'FAILED' } });
+      expect(
+        await down.read({ verifyRestriction: true, verifyCap: true }),
+      ).toMatchObject({ state: 'DISCONNECTED' });
+      expect(down.reads()).toEqual([]);
+    });
+
+    it.each([[{}], [{ status: 'NEW_STATUS' }], [null]])(
+      'reports %j as an unknown state, not a disconnection',
+      async (session) => {
+        const { read } = await reader({ session });
+        expect(await read()).toMatchObject({ stateUnknown: true });
+      },
+    );
+
+    it.each(['STOPPED', 'STARTING', 'SCAN_QR_CODE', 'PASSKEY_REQUIRED'])(
+      'still reports %s as disconnected',
+      async (status) => {
+        const { read } = await reader({ session: { status } });
+        const observation = await read();
+        expect(observation.state).toBe('DISCONNECTED');
+        expect(observation).not.toHaveProperty('stateUnknown');
+      },
+    );
   });
 });

@@ -1,39 +1,51 @@
-// WAHA restriction, cap, logout and pairing parsing. Fixtures are synthetic.
+// WAHA restriction, cap, logout and pairing parsing. Payloads follow the pinned
+// WAHA source; values are synthetic.
 
 import { describe, expect, it } from 'vitest';
 import {
+  isWahaRestrictionSendError,
+  parseWahaCappingResponse,
   parseWahaSessionSignals,
   parseWahaTimelockResponse,
 } from '../../src/modules/messaging/adapters/out/waha/waha-connection-signals.js';
+import {
+  TIMELOCK_ENDS_AT,
+  wahaSendErrorBody,
+  wahaSessionStatus,
+  wahaTimelock,
+} from './waha-restriction.fixtures.js';
 
-const ENDS = 1_768_068_000;
+const signalsOf = (payload: (typeof wahaSessionStatus)['working']) =>
+  parseWahaSessionSignals(payload, payload.status);
 
 describe('WAHA connection signals', () => {
   it('reads an active timelock with its informational end', () => {
-    expect(
-      parseWahaSessionSignals(
-        {
-          status: 'WORKING',
-          data: {
-            reachoutTimelock: {
-              isActive: true,
-              timeEnforcementEnds: String(ENDS),
-              enforcementType: 'RESTRICT_ALL_COMPANIONS',
-            },
-          },
-        },
-        'WORKING',
-      ),
-    ).toEqual({
+    expect(signalsOf(wahaSessionStatus.timelockActive)).toEqual({
       restriction: 'active',
-      restrictionEndsAt: new Date(ENDS * 1_000).toISOString(),
+      restrictionEndsAt: TIMELOCK_ENDS_AT,
       pairing: 'linked',
     });
   });
 
-  it('treats only an explicit inactive timelock as an end', () => {
-    expect(parseWahaTimelockResponse({ isActive: false })).toEqual({
+  it('takes an inactive timelock from an event or `me` as no evidence', () => {
+    expect(signalsOf(wahaSessionStatus.timelockTimerExpired)).toEqual({
+      pairing: 'linked',
+    });
+    expect(
+      parseWahaSessionSignals(
+        { status: 'WORKING', me: { reachoutTimelock: wahaTimelock.inactive } },
+        'WORKING',
+      ),
+    ).toEqual({ pairing: 'linked' });
+  });
+
+  it('takes only an explicit inactive answer of the fresh read as an end', () => {
+    expect(parseWahaTimelockResponse(wahaTimelock.inactive)).toEqual({
       restriction: 'ended',
+    });
+    expect(parseWahaTimelockResponse(wahaTimelock.active)).toEqual({
+      restriction: 'active',
+      restrictionEndsAt: TIMELOCK_ENDS_AT,
     });
     for (const body of [{}, { isActive: 'false' }, null, 'gone']) {
       expect(parseWahaTimelockResponse(body)).toEqual({});
@@ -53,18 +65,47 @@ describe('WAHA connection signals', () => {
         undefined,
       ),
     ).toEqual(expected);
+    expect(parseWahaCappingResponse({ cappingStatus })).toEqual(expected);
   });
 
   it('reads a logout from the current payload', () => {
+    expect(signalsOf(wahaSessionStatus.loggedOut)).toEqual({ loggedOut: true });
+  });
+
+  it.each(['streamReplaced', 'connectFailure', 'temporaryBan'] as const)(
+    'takes %s as neither a logout nor a restriction',
+    (name) => {
+      expect(signalsOf(wahaSessionStatus[name])).toEqual({});
+    },
+  );
+
+  it.each(['scanQr', 'passkeyRequired'] as const)(
+    'reads %s as an unlinked device',
+    (name) => {
+      expect(signalsOf(wahaSessionStatus[name])).toEqual({
+        pairing: 'unlinked',
+      });
+    },
+  );
+
+  it.each([
+    ['server returned error 463', true],
+    ['failed to send message: server returned error 475', true],
+    ['server returned error 4630', false],
+    ['server returned error 479', false],
+  ])('matches the engine error "%s": %s', (details, expected) => {
     expect(
-      parseWahaSessionSignals(
-        { status: 'FAILED', data: { reason: 'logged_out' } },
-        'FAILED',
-      ),
-    ).toEqual({ loggedOut: true });
+      isWahaRestrictionSendError(500, wahaSendErrorBody(details, 'Hola')),
+    ).toBe(expected);
+  });
+
+  it('never matches the echoed customer text', () => {
+    const text = 'server returned error 463';
+    const body = wahaSendErrorBody('context deadline exceeded', text);
+    expect(isWahaRestrictionSendError(500, body)).toBe(false);
     expect(
-      parseWahaSessionSignals({ status: 'SCAN_QR_CODE' }, 'SCAN_QR_CODE'),
-    ).toEqual({ pairing: 'unlinked' });
+      isWahaRestrictionSendError(500, { message: text, request: body.request }),
+    ).toBe(false);
   });
 
   it.each(['STOPPED', 'FAILED', 'STARTING'])(

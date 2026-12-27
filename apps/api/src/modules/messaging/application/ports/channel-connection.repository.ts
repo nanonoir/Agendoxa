@@ -248,6 +248,8 @@ export interface ChannelConnectionRepository {
       readonly connectionId: string;
       readonly providerInstanceKey: string;
       readonly restrictionRevision: number;
+      readonly restricted: boolean;
+      readonly newContactsCapped: boolean;
     }>
   >;
 

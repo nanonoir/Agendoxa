@@ -34,15 +34,14 @@ function unixSecondsToInstant(value: unknown): UtcInstant | undefined {
 }
 
 /**
- * `reachoutTimelock`: `isActive` must be an explicit boolean. `false` is the
- * provider's explicit end statement; anything else is no evidence.
+ * `reachoutTimelock` as carried by `session.status` and `me`. Only an explicit
+ * `isActive: true` is evidence. `false` proves nothing here: WAHA's tracker
+ * flips it with a local timer at `timeEnforcementEnds` and re-emits `WORKING`,
+ * with the same shape as a real provider end.
  */
 function parseReachoutTimelock(raw: unknown): ConnectionSignals {
-  if (!isPlainRecord(raw) || typeof raw.isActive !== 'boolean') {
+  if (!isPlainRecord(raw) || raw.isActive !== true) {
     return {};
-  }
-  if (!raw.isActive) {
-    return { restriction: 'ended' };
   }
   const endsAt = unixSecondsToInstant(raw.timeEnforcementEnds);
   return {
@@ -104,12 +103,20 @@ function containsLogoutMarker(value: unknown, depth = 0): boolean {
   return false;
 }
 
+/** WAHA only asks for a QR or a passkey when the device has no credentials. */
 export function pairingFromWahaStatus(
   status: string | undefined,
 ): PairingEvidence {
-  if (status === 'WORKING') return 'linked';
-  if (status === 'SCAN_QR_CODE') return 'unlinked';
-  return 'unknown';
+  switch (status) {
+    case 'WORKING':
+      return 'linked';
+    case 'SCAN_QR_CODE':
+    case 'PASSKEY_REQUIRED':
+    case 'PASSKEY_CONFIRMATION_REQUIRED':
+      return 'unlinked';
+    default:
+      return 'unknown';
+  }
 }
 
 /**
@@ -156,12 +163,40 @@ export function parseWahaSessionSignals(
   };
 }
 
-/** Signals from `GET /api/sessions/{s}/timelock`. */
+/**
+ * Signals from `GET /api/sessions/{s}/timelock`, which queries WhatsApp. It is
+ * the only WAHA source whose explicit `isActive: false` ends a restriction.
+ */
 export function parseWahaTimelockResponse(body: unknown): ConnectionSignals {
-  return parseReachoutTimelock(body);
+  return isPlainRecord(body) && body.isActive === false
+    ? { restriction: 'ended' }
+    : parseReachoutTimelock(body);
 }
 
-/** WAHA numeric send errors that carry a restriction signal (463, 475). */
-export function isWahaRestrictionSendStatus(status: number): boolean {
-  return status === 463 || status === 475;
+/** Signals from `GET /api/sessions/{s}/capping`, which queries WhatsApp. */
+export function parseWahaCappingResponse(body: unknown): ConnectionSignals {
+  return parseMessageCapping(body);
+}
+
+const RESTRICTION_SEND_ERROR = /\bserver returned error (?:463|475)\b/i;
+
+/**
+ * Restriction signal (463, 475) of a failed send. The pinned GOWS engine
+ * answers HTTP 500 and states the code only in the serialized `exception`.
+ * Nothing else is matched: `request.body` echoes the customer text.
+ */
+export function isWahaRestrictionSendError(
+  status: number,
+  body: unknown,
+): boolean {
+  if (status === 463 || status === 475) {
+    return true;
+  }
+  if (!isPlainRecord(body) || !isPlainRecord(body.exception)) {
+    return false;
+  }
+  const { message, details } = body.exception;
+  return [message, details].some(
+    (text) => typeof text === 'string' && RESTRICTION_SEND_ERROR.test(text),
+  );
 }

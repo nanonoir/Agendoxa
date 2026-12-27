@@ -52,17 +52,50 @@ const timelock = (ms = 0, current = connected) =>
     },
   });
 
-/** Incident: timelock active, device logged out 0.3 s later. */
+/** Incident: timelock active, device logged out 0.3 s later (WAHA `FAILED`). */
 const incident = () =>
   observe(timelock().next, 300, {
     status: 'DISCONNECTED',
-    signals: { pairing: 'unlinked', loggedOut: true },
+    signals: { loggedOut: true },
   });
 
-const relink = (current: ConnectionSnapshot, ms: number) =>
+/** `SCAN_QR_CODE`, seen by webhook or poll. */
+const scanQr = (current: ConnectionSnapshot, ms: number) =>
   observe(current, ms, {
+    status: 'DISCONNECTED',
+    signals: { pairing: 'unlinked' },
+  });
+
+/** A challenge issued by our own QR request. */
+const issueQr = (current: ConnectionSnapshot, ms: number) =>
+  observe(current, ms, {
+    source: 'qr_flow',
+    status: 'AWAITING_QR',
+    signals: { pairing: 'unlinked' },
+  });
+
+/** Exactly what the adapter reports for `WORKING`, new pairing or not. */
+const working = (
+  current: ConnectionSnapshot,
+  ms: number,
+  source: 'webhook' | 'poll' = 'webhook',
+) =>
+  observe(current, ms, {
+    source,
     status: 'CONNECTED',
     signals: { pairing: 'linked' },
+  });
+
+/** A fresh provider read stating the end. */
+const freshEnd = (
+  current: ConnectionSnapshot,
+  ms: number,
+  input: Partial<ObservationInput> = {},
+) =>
+  observe(current, ms, {
+    source: 'poll',
+    signals: { restriction: 'ended' },
+    ...input,
   });
 
 describe('reduceConnectionObservation', () => {
@@ -79,10 +112,21 @@ describe('reduceConnectionObservation', () => {
   });
 
   it.each<[string, Partial<ObservationInput>]>([
-    ['a generic WORKING', { status: 'CONNECTED' }],
+    [
+      'a generic WORKING webhook',
+      { status: 'CONNECTED', signals: { pairing: 'linked' } },
+    ],
+    [
+      'a generic WORKING poll',
+      { source: 'poll', status: 'CONNECTED', signals: { pairing: 'linked' } },
+    ],
     [
       'a later explicit end',
-      { status: 'DISCONNECTED', signals: { restriction: 'ended' } },
+      {
+        source: 'poll',
+        status: 'CONNECTED',
+        signals: { pairing: 'linked', restriction: 'ended' },
+      },
     ],
     [
       'a QR request already_connected',
@@ -92,7 +136,6 @@ describe('reduceConnectionObservation', () => {
         signals: { pairing: 'linked' },
       },
     ],
-    ['a QR challenge', { source: 'qr_flow', status: 'AWAITING_QR' }],
     ['missing fields', {}],
     [
       'a poll long after the announced end',
@@ -107,8 +150,22 @@ describe('reduceConnectionObservation', () => {
     expect(result.transitions).toEqual([]);
   });
 
-  it('clears on a confirmed new pairing and starts slow', () => {
-    const { result } = relink(incident().next, HOUR);
+  it('does not clear on a QR challenge alone', () => {
+    const { result } = issueQr(incident().next, HOUR);
+    expect(result).toMatchObject({
+      status: 'AWAITING_QR',
+      error: 'PROVIDER_RESTRICTED',
+      transitions: [],
+    });
+  });
+
+  it.each([
+    ['the QR status', scanQr],
+    ['our own challenge when the QR webhook is lost', issueQr],
+  ])('clears on a confirmed new pairing after %s', (_name, unlinked) => {
+    const pending = unlinked(incident().next, HOUR - 60_000);
+    expect(pending.result.status).toBe('AWAITING_QR');
+    const { result } = working(pending.next, HOUR);
     expect(result).toMatchObject({
       status: 'CONNECTED',
       error: null,
@@ -124,28 +181,76 @@ describe('reduceConnectionObservation', () => {
     });
   });
 
-  it('ignores a pre-logout WORKING delivered late and still accepts the real relink', () => {
-    const late = observe(incident().next, 1_000, {
-      status: 'CONNECTED',
-      signals: { pairing: 'linked' },
+  it('keeps the unlinked proof through a restart before the pairing', () => {
+    let current = scanQr(incident().next, HOUR).next;
+    for (const status of ['DISCONNECTED', 'FAILED'] as const) {
+      current = observe(current, HOUR + 1_000, { status }).next;
+      expect(current.status).toBe('AWAITING_QR');
+    }
+    expect(
+      working(current, HOUR + 60_000, 'poll').result.restriction.restrictedAt,
+    ).toBeNull();
+  });
+
+  it('recovers a lost logout: the QR latches the relink and the pairing clears', () => {
+    const lost = observe(timelock().next, 1_000, { status: 'DISCONNECTED' });
+    expect(lost.next.restriction.requiresRelink).toBe(false);
+    for (const unlinked of [scanQr, issueQr]) {
+      const pending = unlinked(lost.next, HOUR);
+      expect(pending.result).toMatchObject({
+        status: 'AWAITING_QR',
+        error: 'PROVIDER_RESTRICTED',
+        restriction: { requiresRelink: true },
+        transitions: [{ kind: 'relink_required' }],
+      });
+      expect(working(pending.next, HOUR + 60_000).result).toMatchObject({
+        status: 'CONNECTED',
+        error: null,
+      });
+    }
+  });
+
+  it('ignores WORKING older than the unlinked state', () => {
+    const pending = scanQr(incident().next, HOUR);
+    for (const observedAt of [at(100), at(HOUR - 1)]) {
+      const late = observe(pending.next, HOUR + 1_000, {
+        status: 'CONNECTED',
+        signals: { pairing: 'linked' },
+        observedAt,
+      });
+      expect(late.result.status).toBe('AWAITING_QR');
+      expect(late.result.error).toBe('PROVIDER_RESTRICTED');
+    }
+  });
+
+  it('ignores a QR status left over from an earlier pairing', () => {
+    // Before the restriction, and between the restriction and the logout.
+    const before = observe(timelock().next, 1_000, {
+      status: 'DISCONNECTED',
+      signals: { pairing: 'unlinked' },
+      observedAt: at(-1_000),
+    });
+    expect(before.result.restriction.requiresRelink).toBe(false);
+    const between = observe(incident().next, 1_000, {
+      status: 'DISCONNECTED',
+      signals: { pairing: 'unlinked' },
       observedAt: at(100),
     });
-    expect(late.result.status).toBe('DISCONNECTED');
-    expect(late.result.restriction.requiresRelink).toBe(true);
-    expect(relink(late.next, HOUR).result.restriction.restrictedAt).toBeNull();
+    expect(between.result.status).toBe('DISCONNECTED');
+    expect(working(between.next, HOUR).result.restriction.requiresRelink).toBe(
+      true,
+    );
   });
 
   it('keeps the restriction after relink while the provider still reports it', () => {
-    const relinked = observe(incident().next, HOUR, {
+    const pending = scanQr(incident().next, HOUR - 60_000);
+    const relinked = observe(pending.next, HOUR, {
       status: 'CONNECTED',
       signals: { pairing: 'linked', restriction: 'active' },
     });
     expect(relinked.result.restriction.requiresRelink).toBe(false);
     expect(relinked.result.error).toBe('PROVIDER_RESTRICTED');
-    const ended = observe(relinked.next, 2 * HOUR, {
-      signals: { restriction: 'ended' },
-    });
-    expect(ended.result.error).toBeNull();
+    expect(freshEnd(relinked.next, 2 * HOUR).result.error).toBeNull();
   });
 
   it.each<[string, Partial<ObservationInput>]>([
@@ -160,15 +265,51 @@ describe('reduceConnectionObservation', () => {
 
   it('clears on an explicit end without logout, keeping the connection status', () => {
     const lost = observe(timelock().next, 1_000, { status: 'DISCONNECTED' });
-    const { result } = observe(lost.next, HOUR, {
-      signals: { restriction: 'ended' },
-    });
+    const { result } = freshEnd(lost.next, HOUR);
     expect(result).toMatchObject({
       status: 'DISCONNECTED',
       error: null,
       transitions: [{ kind: 'restriction_ended', reason: 'provider_end' }],
     });
     expect(result.restriction.slowStartUntil).toEqual(at(HOUR + 60_000));
+  });
+
+  it.each(['webhook', 'qr_flow', 'send_signal'] as const)(
+    'never ends an episode from a %s',
+    (source) => {
+      const { result } = freshEnd(timelock().next, HOUR, { source });
+      expect(result.error).toBe('PROVIDER_RESTRICTED');
+      expect(result.transitions).toEqual([]);
+    },
+  );
+
+  it.each<[string, Partial<ObservationInput>]>([
+    ['a repeated webhook', { signals: { restriction: 'active' } }],
+    [
+      'a send signal',
+      { source: 'send_signal', signals: { restriction: 'active' } },
+    ],
+  ])('does not let a read in flight clear newer %s', (_name, input) => {
+    const first = timelock().next;
+    const newer = observe(first, 2_000, input).next;
+    const { result } = freshEnd(newer, 3_000, {
+      observedAt: at(1_000),
+      expectedRevision: first.restriction.restrictionRevision,
+    });
+    expect(result).toMatchObject({ stale: true, error: 'PROVIDER_RESTRICTED' });
+    // The next read starts after that evidence and may end the episode.
+    expect(freshEnd(newer, 60_000).result.error).toBeNull();
+  });
+
+  it('orders active evidence delivered after an end by its own instant', () => {
+    const ended = freshEnd(timelock().next, HOUR).next;
+    const deliver = (ms: number) =>
+      observe(ended, HOUR + 5_000, {
+        signals: { restriction: 'active' },
+        observedAt: at(ms),
+      }).result.error;
+    expect(deliver(HOUR - 1)).toBeNull();
+    expect(deliver(HOUR + 1)).toBe('PROVIDER_RESTRICTED');
   });
 
   it('ignores a stale poll, by revision or by read start', () => {
@@ -228,9 +369,7 @@ describe('reduceConnectionObservation', () => {
     const capped = observe(timelock().next, 1_000, {
       signals: { cap: 'capped', warning: 'none' },
     });
-    const { result } = observe(capped.next, 2_000, {
-      signals: { restriction: 'ended' },
-    });
+    const { result } = freshEnd(capped.next, 2_000);
     expect(result.restriction.newContactsCapped).toBe(true);
     expect(result.error).toBeNull();
   });
