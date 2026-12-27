@@ -239,6 +239,13 @@
       "when": 1798366375205,
       "tag": "0033_msg-waha-send-pacing",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798396114064,
+      "tag": "0034_msg-waha-similar-replies",
+      "breakpoints": true
     }
   ]
 }

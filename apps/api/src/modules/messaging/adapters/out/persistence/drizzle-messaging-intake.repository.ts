@@ -123,6 +123,8 @@ function mapDispatch(
     notBefore: row.notBefore,
     replyPurpose: row.replyPurpose as ReplyPurpose | null,
     validityRef: row.validityRef as ReplyValidity | null,
+    similarityCheckedAt: row.similarityCheckedAt,
+    extraDelayMs: row.extraDelayMs,
   };
 }
 

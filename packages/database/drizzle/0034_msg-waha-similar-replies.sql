@@ -1,0 +1,4 @@
+ALTER TABLE "outbound_dispatches" ADD COLUMN "similarity_checked_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "outbound_dispatches" ADD COLUMN "extra_delay_ms" integer;--> statement-breakpoint
+CREATE INDEX "outbound_dispatches_recent_replies_idx" ON "outbound_dispatches" USING btree ("tenant_id","connection_id","submitted_at") WHERE "outbound_dispatches"."source_kind" = 'AI_REPLY' AND "outbound_dispatches"."dispatch_status" IN ('ACCEPTED', 'DELIVERED', 'READ');--> statement-breakpoint
+ALTER TABLE "outbound_dispatches" ADD CONSTRAINT "outbound_dispatches_similarity_valid" CHECK (("outbound_dispatches"."similarity_checked_at" IS NULL) = ("outbound_dispatches"."extra_delay_ms" IS NULL) AND ("outbound_dispatches"."extra_delay_ms" IS NULL OR "outbound_dispatches"."extra_delay_ms" >= 0));

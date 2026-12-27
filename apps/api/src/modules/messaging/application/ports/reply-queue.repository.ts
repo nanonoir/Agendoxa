@@ -237,6 +237,22 @@ export interface ReplyQueueRepository {
     attemptId: string,
   ): Promise<void>;
   /** The presented challenge, only while it can still be answered. */
+  /**
+   * Bodies of the automatic replies of the number that the provider accepted
+   * after `since`, newest first. Only for the similarity comparison: never log.
+   */
+  listRecentReplyBodies(
+    scope: TransactionScope,
+    ref: ConnectionRef,
+    since: Date,
+    limit: number,
+  ): Promise<string[]>;
+  recordSimilarityCheck(
+    scope: TransactionScope,
+    tenantId: string,
+    dispatchId: string,
+    check: { readonly checkedAt: Date; readonly extraDelayMs: number },
+  ): Promise<void>;
   findLiveConfirmation(
     scope: TransactionScope,
     tenantId: string,

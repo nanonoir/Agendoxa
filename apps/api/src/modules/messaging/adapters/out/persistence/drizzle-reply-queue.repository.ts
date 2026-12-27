@@ -606,6 +606,53 @@ export class DrizzleReplyQueueRepository implements ReplyQueueRepository {
       );
   }
 
+  async listRecentReplyBodies(
+    scope: TransactionScope,
+    ref: ConnectionRef,
+    since: Date,
+    limit: number,
+  ): Promise<string[]> {
+    const rows = await tenantTransactionOf(scope, ref.tenantId)
+      .select({ body: outboundDispatches.body })
+      .from(outboundDispatches)
+      .where(
+        and(
+          eq(outboundDispatches.tenantId, ref.tenantId),
+          eq(outboundDispatches.connectionId, ref.connectionId),
+          eq(outboundDispatches.sourceKind, 'AI_REPLY'),
+          inArray(outboundDispatches.dispatchStatus, [
+            'ACCEPTED',
+            'DELIVERED',
+            'READ',
+          ]),
+          gt(outboundDispatches.submittedAt, since),
+        ),
+      )
+      .orderBy(desc(outboundDispatches.submittedAt))
+      .limit(limit);
+    return rows.map((row) => row.body);
+  }
+
+  async recordSimilarityCheck(
+    scope: TransactionScope,
+    tenantId: string,
+    dispatchId: string,
+    check: { readonly checkedAt: Date; readonly extraDelayMs: number },
+  ): Promise<void> {
+    await tenantTransactionOf(scope, tenantId)
+      .update(outboundDispatches)
+      .set({
+        similarityCheckedAt: check.checkedAt,
+        extraDelayMs: check.extraDelayMs,
+      })
+      .where(
+        and(
+          eq(outboundDispatches.tenantId, tenantId),
+          eq(outboundDispatches.id, dispatchId),
+        ),
+      );
+  }
+
   async findLiveConfirmation(
     scope: TransactionScope,
     tenantId: string,

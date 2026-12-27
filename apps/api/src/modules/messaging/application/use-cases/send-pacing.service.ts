@@ -198,9 +198,17 @@ export class SendPacingService {
         conversation.externalIdentityId,
       );
       const record = await this.queue.lockPacing(scope, ref, now);
+      // A reschedule overwrites `notBefore`, so the extra wait of a similar
+      // reply is read from its own record.
+      const heldUntil = dispatch.similarityCheckedAt
+        ? dispatch.similarityCheckedAt.getTime() + (dispatch.extraDelayMs ?? 0)
+        : 0;
       const decision = this.policy.submit({
         now,
-        notBefore: dispatch.notBefore,
+        notBefore:
+          heldUntil > (dispatch.notBefore?.getTime() ?? 0)
+            ? new Date(heldUntil)
+            : dispatch.notBefore,
         nextSendAt: record.nextSendAt,
         externalIdentityId: conversation.externalIdentityId,
         known,
@@ -214,6 +222,15 @@ export class SendPacingService {
         deferred(await this.defer(scope, dispatch, decision.until, now));
         return { kind: 'defer' };
       }
+      // Once per dispatch, at the first instant it could go out.
+      if (!dispatch.similarityCheckedAt) {
+        const extraDelayMs = await this.checkSimilarity(scope, dispatch, now);
+        if (extraDelayMs > 0) {
+          const until = new Date(now.getTime() + extraDelayMs);
+          deferred(await this.defer(scope, dispatch, until, now));
+          return { kind: 'defer' };
+        }
+      }
       await this.reserve(scope, dispatch, conversation, {
         known,
         gapMs: decision.gapMs,
@@ -222,6 +239,34 @@ export class SendPacingService {
       });
       return { kind: 'send' };
     };
+  }
+
+  /**
+   * Compares with the recent automatic replies of the number, under its pacing
+   * lock, and records the outcome. The bodies never leave this method.
+   */
+  private async checkSimilarity(
+    scope: TransactionScope,
+    dispatch: OutboundDispatchRecord,
+    now: Date,
+  ): Promise<number> {
+    const { count, windowMs } = this.policy.similarity;
+    const extraDelayMs = this.policy.similarityDelayMs(
+      dispatch.body,
+      await this.queue.listRecentReplyBodies(
+        scope,
+        refOf(dispatch),
+        new Date(now.getTime() - windowMs),
+        count,
+      ),
+    );
+    await this.queue.recordSimilarityCheck(
+      scope,
+      dispatch.tenantId,
+      dispatch.id,
+      { checkedAt: now, extraDelayMs },
+    );
+    return extraDelayMs;
   }
 
   /** A CRM reply goes out at once and pushes the automatic ones back. */

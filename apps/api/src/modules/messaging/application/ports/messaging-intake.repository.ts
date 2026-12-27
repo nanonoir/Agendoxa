@@ -124,6 +124,9 @@ export interface OutboundDispatchRecord {
   /** Null outside paced AI replies. */
   readonly replyPurpose: ReplyPurpose | null;
   readonly validityRef: ReplyValidity | null;
+  /** Set once by the similar-reply check of a paced automatic reply. */
+  readonly similarityCheckedAt: Date | null;
+  readonly extraDelayMs: number | null;
 }
 
 /** Paced send decision taken inside the claim transaction. */

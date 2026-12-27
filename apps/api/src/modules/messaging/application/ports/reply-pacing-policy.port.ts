@@ -88,6 +88,16 @@ export interface ReplyPacingPolicy {
   submit(input: PacingSubmissionInput): PacingSubmissionDecision;
   /** Spacing to reserve after a send that does not wait (manual, native). */
   gapMs(known: boolean): number;
+  /** Automatic replies a new one is compared with (BR-AGT-16). */
+  readonly similarity: {
+    readonly count: number;
+    readonly windowMs: number;
+  };
+  /**
+   * Extra wait of a reply nearly identical to one of `recent`, sampled once;
+   * zero when none is. The text is never changed or refused.
+   */
+  similarityDelayMs(text: string, recent: readonly string[]): number;
   /** Remaining typing time of a reply, after what generating it took. */
   typingDelayMs(characters: number, generationMs: number): number;
 }
