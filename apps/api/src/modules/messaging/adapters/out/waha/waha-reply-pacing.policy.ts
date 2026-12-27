@@ -10,6 +10,7 @@ import type {
   PacingSubmissionInput,
   ReplyPacingPolicy,
 } from '../../../application/ports/reply-pacing-policy.port.js';
+import { isNearDuplicate } from '../../../domain/reply-similarity.js';
 
 const DEFAULTS = {
   BURST: 3,
@@ -27,6 +28,11 @@ const DEFAULTS = {
   TYPING_MS_PER_CHAR: 60,
   TYPING_MIN_MS: 3000,
   TYPING_MAX_MS: 12_000,
+  SIMILARITY_COUNT: 20,
+  SIMILARITY_WINDOW_MINUTES: 60,
+  SIMILARITY_PERCENT: 85,
+  EXTRA_MIN_SECONDS: 30,
+  EXTRA_MAX_SECONDS: 60,
 } as const;
 
 export type WahaPacingConfig = {
@@ -38,6 +44,7 @@ const RANGES = [
   ['KNOWN_GAP_MIN_SECONDS', 'KNOWN_GAP_MAX_SECONDS'],
   ['SLOW_START_BURST', 'BURST'],
   ['TYPING_MIN_MS', 'TYPING_MAX_MS'],
+  ['EXTRA_MIN_SECONDS', 'EXTRA_MAX_SECONDS'],
 ] as const;
 
 /** Positive integers and ordered ranges; anything else stops the startup. */
@@ -59,6 +66,9 @@ export function readWahaPacingConfig(
       throw new Error(`WAHA_PACING_${min} must not exceed WAHA_PACING_${max}`);
     }
   }
+  if (config.SIMILARITY_PERCENT! > 100) {
+    throw new Error('WAHA_PACING_SIMILARITY_PERCENT must not exceed 100');
+  }
   return config as WahaPacingConfig;
 }
 
@@ -72,6 +82,7 @@ export class WahaReplyPacingPolicy implements ReplyPacingPolicy {
   readonly historyWindowMs: number;
   readonly slowStartMs: number;
   readonly attentionAfterMs: number;
+  readonly similarity: ReplyPacingPolicy['similarity'];
 
   constructor(
     private readonly config: WahaPacingConfig = readWahaPacingConfig({}),
@@ -79,6 +90,10 @@ export class WahaReplyPacingPolicy implements ReplyPacingPolicy {
   ) {
     this.slowStartMs = config.SLOW_START_SECONDS * 1000;
     this.attentionAfterMs = config.ATTENTION_MINUTES * 60_000;
+    this.similarity = {
+      count: config.SIMILARITY_COUNT,
+      windowMs: config.SIMILARITY_WINDOW_MINUTES * 60_000,
+    };
     this.historyWindowMs = Math.max(
       config.BURST_WINDOW_SECONDS * 1000,
       config.NEW_WINDOW_MINUTES * 60_000,
@@ -167,7 +182,20 @@ export class WahaReplyPacingPolicy implements ReplyPacingPolicy {
     const [min, max] = known
       ? [config.KNOWN_GAP_MIN_SECONDS, config.KNOWN_GAP_MAX_SECONDS]
       : [config.NEW_GAP_MIN_SECONDS, config.NEW_GAP_MAX_SECONDS];
-    return Math.round((min + this.random() * (max - min)) * 1000);
+    return this.sampleMs(min, max);
+  }
+
+  similarityDelayMs(text: string, recent: readonly string[]): number {
+    const { config } = this;
+    return isNearDuplicate(text, recent, config.SIMILARITY_PERCENT)
+      ? this.sampleMs(config.EXTRA_MIN_SECONDS, config.EXTRA_MAX_SECONDS)
+      : 0;
+  }
+
+  private sampleMs(minSeconds: number, maxSeconds: number): number {
+    return Math.round(
+      (minSeconds + this.random() * (maxSeconds - minSeconds)) * 1000,
+    );
   }
 
   typingDelayMs(characters: number, generationMs: number): number {

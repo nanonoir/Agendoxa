@@ -772,6 +772,12 @@ export const outboundDispatches = pgTable(
     validityRef: jsonb('validity_ref'),
     /** Time from the claim of the turn to the prepared reply. */
     generationMs: integer('generation_ms'),
+    /** Similar-reply check, done once at the first otherwise eligible send. */
+    similarityCheckedAt: timestamp('similarity_checked_at', {
+      withTimezone: true,
+    }),
+    /** Extra wait sampled by that check; zero is a negative check. */
+    extraDelayMs: integer('extra_delay_ms'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -788,6 +794,10 @@ export const outboundDispatches = pgTable(
       'outbound_dispatches_send_counters',
       sql`${t.sendGeneration} >= 0 AND (${t.generationMs} IS NULL OR ${t.generationMs} >= 0)`,
     ),
+    check(
+      'outbound_dispatches_similarity_valid',
+      sql`(${t.similarityCheckedAt} IS NULL) = (${t.extraDelayMs} IS NULL) AND (${t.extraDelayMs} IS NULL OR ${t.extraDelayMs} >= 0)`,
+    ),
     unique('outbound_dispatches_tenant_id_id_key').on(t.tenantId, t.id),
     uniqueIndex('outbound_dispatches_conn_provider_msg_key')
       .on(t.connectionId, t.providerMessageId)
@@ -800,6 +810,11 @@ export const outboundDispatches = pgTable(
       t.conversationId,
       t.createdAt,
     ),
+    index('outbound_dispatches_recent_replies_idx')
+      .on(t.tenantId, t.connectionId, t.submittedAt)
+      .where(
+        sql`${t.sourceKind} = 'AI_REPLY' AND ${t.dispatchStatus} IN ('ACCEPTED', 'DELIVERED', 'READ')`,
+      ),
     index('outbound_dispatches_status_idx').on(
       t.tenantId,
       t.dispatchStatus,

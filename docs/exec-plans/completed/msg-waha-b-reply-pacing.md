@@ -1,7 +1,7 @@
 # MSG · WAHA reply pacing and queue (delivery B)
 
 > **Status:** Completed — B1 (queue and admission) and B2 (paced sends and inbox) implemented on their branches; independent reviews passed after fixes (2026-12-27). Not merged or deployed. Open items are tracked in the [debt tracker](../tech-debt-tracker.md) (TD-30 to TD-34). **Branches:** `feat/355-waha-pacing-queue` (B1, PR #359) and `feat/355-waha-send-pacing` (B2), chained on [A](msg-waha-a-restriction-detection.md) (PR #358). **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
-> **Order:** second of three deliveries (A → B → [C](../active/msg-waha-c-similar-replies.md)).
+> **Order:** second of three deliveries (A → B → [C](msg-waha-c-similar-replies.md)).
 
 ## Objective
 
@@ -43,7 +43,7 @@ Completion is observable when:
 
 **Excluded**
 
-- Similar-reply delay and greeting ([C](../active/msg-waha-c-similar-replies.md)); per-connection settings; official Cloud API.
+- Similar-reply delay and greeting ([C](msg-waha-c-similar-replies.md)); per-connection settings; official Cloud API.
 
 **Dependencies**
 
@@ -242,4 +242,4 @@ Live check of B2 on the local WAHA (2026-12-27, real WhatsApp messages from a se
 - [TD-34](../tech-debt-tracker.md): `connection_reply_activity` is never pruned.
 - Update the technical design text with the B2 review decisions once the owner confirms them (TD-30).
 - Real-restriction qualification remains TD-27 from [delivery A](msg-waha-a-restriction-detection.md#follow-up).
-- Delivery [C](../active/msg-waha-c-similar-replies.md) remains planned and not implemented.
+- Delivery [C](msg-waha-c-similar-replies.md) was implemented after this closure, on `feat/356-waha-similar-replies`; see its outcome.

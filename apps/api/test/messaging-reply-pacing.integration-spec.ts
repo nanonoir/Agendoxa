@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { Logger } from '@nestjs/common';
 import {
   bookings,
   channelConnections,
@@ -2640,6 +2641,300 @@ describe(
         expect(await query(true)).toEqual([undefined]);
       });
 
+      describe('similar replies', () => {
+        const TEXT = 'Hola, ¿en qué podemos ayudarte?';
+        const HOUR = 3_600_000;
+
+        /** An automatic (or manual) reply submitted `ago` ms ago. */
+        async function sent(
+          target: Line,
+          body: string,
+          ago: number,
+          sourceKind: 'AI_REPLY' | 'CRM_MANUAL' = 'AI_REPLY',
+          dispatchStatus:
+            'ACCEPTED' | 'READ' | 'UNKNOWN' | 'SUBMITTING' = 'ACCEPTED',
+        ) {
+          const customer = await chat(target, randomUUID(), { known: true });
+          await database.db.insert(outboundDispatches).values({
+            tenantId: target.tenantId,
+            connectionId: target.connectionId,
+            conversationId: customer.conversationId,
+            sourceKind,
+            ...(sourceKind === 'CRM_MANUAL' && {
+              authorMembershipId: membershipA,
+            }),
+            recipientExternalId: `${customer.name}@lid`,
+            body,
+            attemptId: randomUUID(),
+            correlationRef: randomUUID(),
+            authorizationRevision: 'rev-0',
+            dispatchStatus,
+            submittedAt: new Date(clock - ago),
+          });
+        }
+
+        const dispatchOf = async (target: Line, id: string) =>
+          (await dispatches(target)).find((d) => d.id === id);
+
+        /** The reply prepared for `name`, claimed once it is otherwise due. */
+        async function claimed(target: Line, name = 'a', text = TEXT) {
+          reply ??= { text };
+          const customer = await chat(target, name, { known: true });
+          await arrive(customer);
+          await pump(seconds() + 9);
+          const [dispatch] = (await dispatches(target)).filter(
+            (d) => d.conversationId === customer.conversationId,
+          );
+          return { customer, dispatch: dispatch! };
+        }
+
+        it('waits once, and keeps the same delay across a restart', async () => {
+          const target = await line();
+          await sent(target, TEXT, 60_000);
+          const { dispatch } = await claimed(target);
+
+          // Due at 8 s; the middle of 30 to 60 s is added from there.
+          expect(dispatch).toMatchObject({
+            dispatchStatus: 'PENDING_SEND',
+            similarityCheckedAt: new Date(T0 + 8_000),
+            extraDelayMs: 45_000,
+          });
+          boot();
+          // A job that runs early only waits again, with the same record.
+          await outbound.executeDispatch(target.tenantId, dispatch.id);
+          await pump(52);
+          expect(sends).toEqual([]);
+          await pump(200);
+
+          expect(sends).toMatchObject([{ name: 'a', at: 53, text: TEXT }]);
+          expect(await dispatchOf(target, dispatch.id)).toMatchObject({
+            dispatchStatus: 'ACCEPTED',
+            similarityCheckedAt: new Date(T0 + 8_000),
+            extraDelayMs: 45_000,
+          });
+        });
+
+        it('records a negative check as zero and sends on time', async () => {
+          const target = await line();
+          await sent(target, 'Te esperamos el viernes a las 10', 60_000);
+          const { dispatch } = await claimed(target);
+
+          expect(sends).toMatchObject([{ at: 8 }]);
+          expect(dispatch).toMatchObject({
+            similarityCheckedAt: new Date(T0 + 8_000),
+            extraDelayMs: 0,
+          });
+        });
+
+        it('delays the second of two similar drafts prepared together', async () => {
+          reply = { text: TEXT };
+          const target = await line();
+          await arrive(await chat(target, 'a', { known: true }));
+          await arrive(await chat(target, 'b', { known: true }));
+          await pump(5);
+          await pump(300);
+
+          expect(sends).toHaveLength(2);
+          expect(sends[1]!.at - sends[0]!.at).toBeGreaterThanOrEqual(45);
+          expect(
+            (await dispatches(target))
+              .map((d) => d.extraDelayMs)
+              .toSorted((a, b) => a! - b!),
+          ).toEqual([0, 45_000]);
+        });
+
+        it('compares with the last twenty replies only', async () => {
+          const target = await line();
+          await sent(target, TEXT, 30 * 60_000);
+          for (let i = 0; i < 20; i += 1) {
+            await sent(target, `otra respuesta ${i}`, 10_000 + i);
+          }
+          await claimed(target);
+          expect(sends).toHaveLength(1);
+
+          const within = await line();
+          await sent(within, TEXT, 30 * 60_000);
+          for (let i = 0; i < 19; i += 1) {
+            await sent(within, `otra respuesta ${i}`, 10_000 + i);
+          }
+          const { dispatch } = await claimed(within, 'within');
+          expect(dispatch.extraDelayMs).toBe(45_000);
+        });
+
+        it('compares with the previous hour only', async () => {
+          const target = await line();
+          // Both ages counted from the check at 8 s.
+          await sent(target, TEXT, HOUR - 8_000);
+          expect((await claimed(target)).dispatch.extraDelayMs).toBe(0);
+
+          const within = await line();
+          await sent(within, TEXT, HOUR - 60_000, 'AI_REPLY', 'READ');
+          expect((await claimed(within, 'within')).dispatch.extraDelayMs).toBe(
+            45_000,
+          );
+        });
+
+        it('compares with a reply the provider has not answered yet', async () => {
+          const target = await line();
+          await sent(target, TEXT, 3_000, 'AI_REPLY', 'SUBMITTING');
+          expect((await claimed(target)).dispatch).toMatchObject({
+            dispatchStatus: 'PENDING_SEND',
+            extraDelayMs: 45_000,
+          });
+        });
+
+        it('keeps one window and one limit with replies in flight', async () => {
+          const old = await line();
+          await sent(old, TEXT, HOUR - 8_000, 'AI_REPLY', 'SUBMITTING');
+          expect((await claimed(old)).dispatch.extraDelayMs).toBe(0);
+
+          for (const [others, extraDelayMs] of [
+            [20, 0],
+            [19, 45_000],
+          ] as const) {
+            const target = await line();
+            await sent(target, TEXT, 60_000, 'AI_REPLY', 'SUBMITTING');
+            for (let i = 0; i < others; i += 1) {
+              await sent(target, `otra respuesta ${i}`, 10_000 + i);
+            }
+            expect(
+              (await claimed(target, `n${others}`)).dispatch.extraDelayMs,
+            ).toBe(extraDelayMs);
+          }
+        });
+
+        it('lets a different reply of the number go out meanwhile', async () => {
+          const target = await line();
+          await sent(target, TEXT, 60_000);
+          const { dispatch } = await claimed(target);
+          expect(dispatch.extraDelayMs).toBe(45_000);
+
+          reply = { text: 'Te esperamos el viernes a las 10' };
+          await arrive(await chat(target, 'b', { known: true }));
+          await pump(40);
+          expect(sends).toMatchObject([{ name: 'b' }]);
+
+          // The held one still goes out when its own wait ends.
+          await pump(200);
+          expect(sends).toMatchObject([
+            { name: 'b' },
+            { name: 'a', at: 53, text: TEXT },
+          ]);
+        });
+
+        it('ignores other numbers, tenants, manual and unproven replies', async () => {
+          await sent(
+            await line(tenantA),
+            TEXT,
+            60_000,
+            'AI_REPLY',
+            'SUBMITTING',
+          );
+          await sent(await line(tenantA), TEXT, 60_000);
+          await sent(await line(tenantB), TEXT, 60_000);
+          const target = await line(tenantA);
+          await sent(target, TEXT, 60_000, 'CRM_MANUAL');
+          await sent(target, TEXT, 60_000, 'AI_REPLY', 'UNKNOWN');
+
+          expect((await claimed(target)).dispatch.extraDelayMs).toBe(0);
+        });
+
+        it('neither delays nor checks a manual reply', async () => {
+          const target = await line();
+          await sent(target, 'manual', 60_000);
+          const customer = await chat(target, 'm', { known: true });
+          await manual(target, customer);
+
+          expect(sends).toMatchObject([{ at: 0, text: 'manual' }]);
+          expect(
+            (await dispatches(target)).find(
+              (d) => d.conversationId === customer.conversationId,
+            ),
+          ).toMatchObject({
+            similarityCheckedAt: null,
+            extraDelayMs: null,
+          });
+        });
+
+        it('drops an offer that stopped holding during the extra wait', async () => {
+          verdict = true;
+          boot();
+          const target = await line();
+          await sent(target, TEXT, 60_000);
+          reply = {
+            text: TEXT,
+            validity: {
+              kind: 'offer',
+              slots: [
+                {
+                  serviceId: randomUUID(),
+                  resource: { mode: 'ANY' },
+                  startAt: new Date(T0 + 30_000).toISOString(),
+                },
+              ],
+            },
+          };
+          const { dispatch } = await claimed(target);
+          expect(dispatch.extraDelayMs).toBe(45_000);
+          reply = { text: 'Ese horario ya pasó' };
+          await pump(300);
+
+          expect(sends.map((s) => s.text)).toEqual(['Ese horario ya pasó']);
+          expect(await dispatchOf(target, dispatch.id)).toMatchObject({
+            dispatchStatus: 'SUPPRESSED',
+            suppressionReason: 'offer_expired',
+          });
+        });
+
+        it('regenerates when the customer writes during the extra wait', async () => {
+          const target = await line();
+          await sent(target, TEXT, 60_000);
+          const { customer } = await claimed(target);
+          reply = { text: 'Claro, decime qué día' };
+          await arrive(customer);
+          await pump(300);
+
+          expect(sends.map((s) => s.text)).toEqual(['Claro, decime qué día']);
+        });
+
+        it('never writes a reply body to the logs or the jobs', async () => {
+          const lines: unknown[] = [];
+          const spies = [
+            ...(['log', 'warn', 'error', 'debug', 'verbose'] as const).map(
+              (level) =>
+                vi
+                  .spyOn(Logger.prototype, level)
+                  .mockImplementation((...args: unknown[]) => {
+                    lines.push(args);
+                  }),
+            ),
+            ...(['log', 'info', 'warn', 'error', 'debug'] as const).map(
+              (level) =>
+                vi.spyOn(console, level).mockImplementation((...args) => {
+                  lines.push(args);
+                }),
+            ),
+            ...[process.stdout, process.stderr].map((stream) =>
+              vi.spyOn(stream, 'write').mockImplementation((chunk) => {
+                lines.push(String(chunk));
+                return true;
+              }),
+            ),
+          ];
+          try {
+            const target = await line();
+            await sent(target, TEXT, 60_000);
+            await claimed(target);
+            await pump(200);
+          } finally {
+            for (const spy of spies) spy.mockRestore();
+          }
+
+          expect(sends).toHaveLength(1);
+          expect(JSON.stringify([lines, jobs])).not.toContain('ayudarte');
+        });
+      });
+
       it('reschedules an early send through the real pg-boss scheduler', async () => {
         await migrateJobsSchema(isolatedUrl.toString(), 'pgboss');
         const config = readPgBossRuntimeConfig({
@@ -2655,6 +2950,9 @@ describe(
           readWahaPacingConfig({
             WAHA_PACING_NEW_GAP_MIN_SECONDS: '1',
             WAHA_PACING_NEW_GAP_MAX_SECONDS: '1',
+            // Both replies say the same: the second also waits for it.
+            WAHA_PACING_EXTRA_MIN_SECONDS: '1',
+            WAHA_PACING_EXTRA_MAX_SECONDS: '1',
           }),
         );
         const sentTimes: number[] = [];

@@ -26,6 +26,7 @@ import {
   min,
   sql,
 } from 'drizzle-orm';
+import { unionAll } from 'drizzle-orm/pg-core';
 import { tenantTransactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import type { ConfirmationAction } from '../../../contracts/confirmation-reply.js';
@@ -602,6 +603,67 @@ export class DrizzleReplyQueueRepository implements ReplyQueueRepository {
           eq(connectionReplyActivity.tenantId, tenantId),
           eq(connectionReplyActivity.attemptId, attemptId),
           eq(connectionReplyActivity.kind, 'SUBMISSION'),
+        ),
+      );
+  }
+
+  async listRecentReplyBodies(
+    scope: TransactionScope,
+    ref: ConnectionRef,
+    since: Date,
+    limit: number,
+  ): Promise<string[]> {
+    const tx = tenantTransactionOf(scope, ref.tenantId);
+    const newest = (
+      statuses: ReadonlyArray<'SUBMITTING' | 'ACCEPTED' | 'DELIVERED' | 'READ'>,
+    ) =>
+      tx
+        .select({
+          body: outboundDispatches.body,
+          submittedAt: outboundDispatches.submittedAt,
+        })
+        .from(outboundDispatches)
+        .where(
+          and(
+            eq(outboundDispatches.tenantId, ref.tenantId),
+            eq(outboundDispatches.connectionId, ref.connectionId),
+            eq(outboundDispatches.sourceKind, 'AI_REPLY'),
+            inArray(outboundDispatches.dispatchStatus, [...statuses]),
+            gt(outboundDispatches.submittedAt, since),
+          ),
+        )
+        .orderBy(desc(outboundDispatches.submittedAt))
+        .limit(limit);
+    // Apart, so that each part uses its own index. One statement, so that a
+    // reply accepted meanwhile is neither missed nor counted twice.
+    const recent = unionAll(
+      newest(['ACCEPTED', 'DELIVERED', 'READ']),
+      newest(['SUBMITTING']),
+    ).as('recent');
+    const rows = await tx
+      .select({ body: recent.body })
+      .from(recent)
+      .orderBy(desc(recent.submittedAt))
+      .limit(limit);
+    return rows.map((row) => row.body);
+  }
+
+  async recordSimilarityCheck(
+    scope: TransactionScope,
+    tenantId: string,
+    dispatchId: string,
+    check: { readonly checkedAt: Date; readonly extraDelayMs: number },
+  ): Promise<void> {
+    await tenantTransactionOf(scope, tenantId)
+      .update(outboundDispatches)
+      .set({
+        similarityCheckedAt: check.checkedAt,
+        extraDelayMs: check.extraDelayMs,
+      })
+      .where(
+        and(
+          eq(outboundDispatches.tenantId, tenantId),
+          eq(outboundDispatches.id, dispatchId),
         ),
       );
   }

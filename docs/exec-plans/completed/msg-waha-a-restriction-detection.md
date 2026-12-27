@@ -1,7 +1,7 @@
 # MSG · WAHA restriction detection and notice (delivery A)
 
 > **Status:** Completed — implemented, independent review passed after fixes, local WAHA check done (2026-12-27). Open items are tracked in the [debt tracker](../tech-debt-tracker.md) (TD-26 to TD-29). **Branch:** `feat/354-waha-restriction-detection`. **Issue:** [#354](https://github.com/nanonoir/Agendoxa/issues/354).
-> **Order:** first of three deliveries (A → [B](msg-waha-b-reply-pacing.md) → [C](../active/msg-waha-c-similar-replies.md)).
+> **Order:** first of three deliveries (A → [B](msg-waha-b-reply-pacing.md) → [C](msg-waha-c-similar-replies.md)).
 
 ## Objective
 
@@ -45,7 +45,7 @@ Completion is observable when:
 
 **Excluded**
 
-- Reply pacing, queue, typing minimum, inbox wait notices ([B](msg-waha-b-reply-pacing.md)); similar replies ([C](../active/msg-waha-c-similar-replies.md)).
+- Reply pacing, queue, typing minimum, inbox wait notices ([B](msg-waha-b-reply-pacing.md)); similar replies ([C](msg-waha-c-similar-replies.md)).
 - Automatic relink, rerouting, resending, per-connection settings, official Cloud API work.
 
 **Dependencies**
@@ -200,4 +200,4 @@ Main areas: `apps/api` messaging ports, WAHA adapters, reducer, workflows, Drizz
 - [TD-28](../tech-debt-tracker.md): watch 463 per contact in the pilot.
 - [TD-29](../tech-debt-tracker.md): relinking the number outside Agendoxa.
 - Pending DOC-03 approval record link for ADR-0007.
-- Deliveries [B](msg-waha-b-reply-pacing.md) and [C](../active/msg-waha-c-similar-replies.md) remain planned and not implemented.
+- Deliveries [B](msg-waha-b-reply-pacing.md) and [C](msg-waha-c-similar-replies.md) remained planned at this closure; B and C were implemented later, on their branches.
