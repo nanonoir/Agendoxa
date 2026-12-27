@@ -3,6 +3,10 @@
 // Plain TypeScript only: zero NestJS or Drizzle imports.
 
 import type {
+  ReplyPurpose,
+  ReplyValidity,
+} from '../../contracts/reply-validity.js';
+import type {
   ChannelConnectionStatus,
   ChannelLifecycle,
   ConversationControlMode,
@@ -114,7 +118,23 @@ export interface OutboundDispatchRecord {
   readonly lastStatusAt: Date | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+  /** Paced reschedules so far; identifies the current send job. */
+  readonly sendGeneration: number;
+  readonly notBefore: Date | null;
+  /** Null outside paced AI replies. */
+  readonly replyPurpose: ReplyPurpose | null;
+  readonly validityRef: ReplyValidity | null;
 }
+
+/** Paced send decision taken inside the claim transaction. */
+export type SubmissionGate = (input: {
+  readonly dispatch: OutboundDispatchRecord;
+  readonly conversation: ConversationRowState;
+}) => Promise<
+  | { readonly kind: 'send' }
+  | { readonly kind: 'defer' }
+  | { readonly kind: 'suppress'; readonly reason: string }
+>;
 
 export type ClaimDispatchResult =
   | {
@@ -139,6 +159,11 @@ export type ClaimDispatchResult =
         | 'connection_not_ready'
         | 'connection_restricted'
         | 'new_contacts_capped';
+    }
+  /** Stays `PENDING_SEND`: too early, or the number is restricted. */
+  | {
+      readonly kind: 'deferred';
+      readonly dispatch: OutboundDispatchRecord;
     }
   | { readonly kind: 'not_found' };
 
@@ -372,6 +397,10 @@ export interface MessagingIntakeRepository {
       readonly correlationRef: string;
       readonly authorizationRevision: string;
       readonly idempotencyKey?: string | null;
+      readonly notBefore?: Date | null;
+      readonly replyPurpose?: ReplyPurpose | null;
+      readonly validityRef?: ReplyValidity | null;
+      readonly generationMs?: number | null;
       readonly now: Date;
     },
   ): Promise<OutboundDispatchRecord>;
@@ -399,7 +428,21 @@ export interface MessagingIntakeRepository {
     tenantId: string,
     dispatchId: string,
     now: Date,
+    /** Present on paced numbers only. */
+    gate?: SubmissionGate,
   ): Promise<ClaimDispatchResult>;
+
+  /** Moves the send job of a still unsent dispatch to a new generation. */
+  rescheduleDispatch(
+    scope: TransactionScope,
+    tenantId: string,
+    dispatchId: string,
+    input: {
+      readonly sendGeneration: number;
+      readonly notBefore: Date;
+      readonly now: Date;
+    },
+  ): Promise<void>;
 
   /** TX2: records the transport result after `sendText` returns. */
   recordSubmissionOutcome(

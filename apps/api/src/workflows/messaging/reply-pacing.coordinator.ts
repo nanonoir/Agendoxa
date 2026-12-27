@@ -4,6 +4,8 @@
 
 import type { OnModuleInit } from '@nestjs/common';
 import type { ActiveHoldReader } from '../../modules/bookings/contracts/active-hold-reader.js';
+import type { ReplyValidityVerifier } from '../../modules/messaging/application/ports/reply-validity.port.js';
+import type { SendPacingService } from '../../modules/messaging/application/use-cases/send-pacing.service.js';
 import type { ReplyPacingService } from '../../modules/messaging/application/use-cases/reply-pacing.service.js';
 import {
   SAFE_DB_RETRY_POLICY,
@@ -17,9 +19,12 @@ export class ReplyPacingCoordinator implements OnModuleInit {
     private readonly pacing: ReplyPacingService | null,
     private readonly holds: ActiveHoldReader,
     private readonly now: () => Date = () => new Date(),
+    private readonly sendPacing: SendPacingService | null = null,
+    private readonly validity: ReplyValidityVerifier | null = null,
   ) {}
 
   onModuleInit(): void {
+    if (this.validity) this.sendPacing?.useValidityVerifier(this.validity);
     if (!this.worker || !this.pacing) return;
     this.worker.registerHandler(
       'conversation.pacing-wake.v1',

@@ -111,6 +111,7 @@ import { ConversationAdmissionService } from './application/use-cases/conversati
 import { MessagingWorkerService } from './application/use-cases/messaging-worker.service.js';
 import { OutboundDispatchService } from './application/use-cases/outbound-dispatch.service.js';
 import { ReplyPacingService } from './application/use-cases/reply-pacing.service.js';
+import { SendPacingService } from './application/use-cases/send-pacing.service.js';
 import { WebhookIntakeService } from './application/use-cases/webhook-intake.service.js';
 
 const DEV_ONLY_FALLBACK_CREDENTIALS_KEY =
@@ -239,7 +240,9 @@ function buildOptionalWahaBundle(
     },
     {
       provide: CONVERSATIONS_QUERY_REPOSITORY,
-      useFactory: () => new DrizzleConversationsQueryRepository(),
+      inject: [REPLY_PACING_POLICY],
+      useFactory: (policy: ReplyPacingPolicy | null) =>
+        new DrizzleConversationsQueryRepository(policy),
     },
     {
       provide: MESSAGING_INTAKE_REPOSITORY,
@@ -369,6 +372,35 @@ function buildOptionalWahaBundle(
           : null,
     },
     {
+      provide: SendPacingService,
+      inject: [
+        DATABASE_CONNECTION,
+        TRANSACTION_RUNNER,
+        MESSAGING_INTAKE_REPOSITORY,
+        SCHEDULER_PORT,
+        REPLY_PACING_POLICY,
+        ReplyPacingService,
+      ],
+      useFactory: (
+        connection: DatabaseConnection,
+        transactions: TransactionRunner,
+        intake: MessagingIntakeRepository,
+        scheduler: SchedulerPort,
+        policy: ReplyPacingPolicy | null,
+        pacing: ReplyPacingService | null,
+      ) =>
+        policy && pacing
+          ? new SendPacingService(
+              transactions,
+              intake,
+              new DrizzleReplyQueueRepository(connection.db),
+              scheduler,
+              policy,
+              pacing,
+            )
+          : null,
+    },
+    {
       // The single restriction reducer used by every connection writer.
       provide: ConnectionObservationService,
       inject: [
@@ -440,6 +472,7 @@ function buildOptionalWahaBundle(
         MESSAGING_TRANSPORT_PORT,
         MESSAGING_AUDIT_WRITER,
         ConnectionObservationService,
+        SendPacingService,
       ],
       useFactory: (
         transactions: TransactionRunner,
@@ -450,6 +483,7 @@ function buildOptionalWahaBundle(
         transport: MessagingTransportPort | null,
         audit: MessagingAuditWriter,
         observations: ConnectionObservationService,
+        sendPacing: SendPacingService | null,
       ) =>
         new WebhookIntakeService(
           transactions,
@@ -460,6 +494,8 @@ function buildOptionalWahaBundle(
           transport,
           audit,
           observations,
+          undefined,
+          sendPacing,
         ),
     },
     {
@@ -470,6 +506,8 @@ function buildOptionalWahaBundle(
         SCHEDULER_PORT,
         MESSAGING_TRANSPORT_PORT,
         ConnectionObservationService,
+        SendPacingService,
+        MESSAGING_PRESENCE_PORT,
       ],
       useFactory: (
         transactions: TransactionRunner,
@@ -477,6 +515,8 @@ function buildOptionalWahaBundle(
         scheduler: SchedulerPort,
         transport: MessagingTransportPort | null,
         observations: ConnectionObservationService,
+        sendPacing: SendPacingService | null,
+        presence: MessagingPresencePort | null,
       ) =>
         new OutboundDispatchService(
           transactions,
@@ -485,6 +525,8 @@ function buildOptionalWahaBundle(
           transport,
           undefined,
           observations,
+          sendPacing,
+          presence,
         ),
     },
     {
@@ -560,6 +602,7 @@ function buildOptionalWahaBundle(
         CHANNEL_CONNECTION_REPOSITORY,
         ConnectionObservationService,
         ReplyPacingService,
+        SendPacingService,
       ],
       useFactory: (
         worker: PgBossWorkerService | null,
@@ -572,6 +615,7 @@ function buildOptionalWahaBundle(
         connections: ChannelConnectionRepository,
         observations: ConnectionObservationService,
         pacing: ReplyPacingService | null,
+        sendPacing: SendPacingService | null,
       ) =>
         new MessagingWorkerService(
           worker,
@@ -585,6 +629,7 @@ function buildOptionalWahaBundle(
           connections,
           observations,
           pacing,
+          sendPacing,
         ),
     },
   ],
@@ -599,6 +644,7 @@ function buildOptionalWahaBundle(
     OutboundDispatchService,
     MessagingWorkerService,
     ReplyPacingService,
+    SendPacingService,
     ContactNameService,
     CHANNEL_CONNECTION_REPOSITORY,
     CONVERSATIONS_QUERY_REPOSITORY,

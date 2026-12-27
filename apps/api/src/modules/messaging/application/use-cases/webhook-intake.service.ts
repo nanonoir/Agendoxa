@@ -38,6 +38,8 @@ import {
   type ConnectionObservationService,
 } from './connection-observation.service.js';
 
+import type { SendPacingService } from './send-pacing.service.js';
+
 export const CONVERSATION_DEBOUNCE_WINDOW_MS = 5_000;
 
 export type WebhookHttpResult =
@@ -111,6 +113,7 @@ export class WebhookIntakeService {
     private readonly audit: MessagingAuditWriter,
     private readonly observations: ConnectionObservationService,
     private readonly now: () => Date = () => new Date(),
+    private readonly sendPacing: SendPacingService | null = null,
   ) {}
 
   async handleWahaWebhook(input: {
@@ -347,11 +350,18 @@ export class WebhookIntakeService {
 
         // A confirmed native reply makes the contact "known" for the provider
         // cap (BR-CH-12), whatever the handoff outcome below.
+        let nativeKnown: boolean | null = null;
         if (
           msg.direction === 'OUTBOUND' &&
           msg.author === 'HUMAN' &&
           msg.authorshipEvidence === 'provider_confirmed_native_human'
         ) {
+          nativeKnown = await this.intake.isReplyContactKnown(
+            scope,
+            msg.tenantId,
+            msg.connectionId,
+            conversation.externalIdentityId,
+          );
           await this.intake.recordKnownReplyContact(scope, {
             tenantId: msg.tenantId,
             connectionId: msg.connectionId,
@@ -485,6 +495,17 @@ export class WebhookIntakeService {
             }
           }
 
+          // Spacing counts it at its real instant. Last: the pacing lock.
+          if (nativeKnown !== null) {
+            await this.sendPacing?.recordNativeInScope(scope, {
+              tenantId: msg.tenantId,
+              connectionId: msg.connectionId,
+              externalIdentityId: conversation.externalIdentityId,
+              providerMessageId: msg.providerMessageId,
+              occurredAt: timelinessInstant,
+              known: nativeKnown,
+            });
+          }
           return stored;
         }
 

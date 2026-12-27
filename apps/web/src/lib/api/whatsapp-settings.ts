@@ -89,6 +89,7 @@ const toView = ({
   bannedUntil,
   requiresRelink,
   restrictionEndedAt,
+  hasPendingReplies,
   newContactsCapped,
   warning,
 }: ChannelConnection): WhatsAppConnection => ({
@@ -104,6 +105,7 @@ const toView = ({
   bannedUntil,
   requiresRelink,
   restrictionEndedAt,
+  hasPendingReplies,
   newContactsCapped,
   warning,
 });

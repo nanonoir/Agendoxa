@@ -31,6 +31,17 @@ import {
   ProviderUnavailableError,
 } from '../../domain/messaging-errors.js';
 import type { ConnectionObservationService } from './connection-observation.service.js';
+import type { MessagingPresencePort } from '../ports/messaging-presence.port.js';
+import type { SubmissionGate } from '../ports/messaging-intake.repository.js';
+import type {
+  ReplyPurpose,
+  ReplyValidity,
+} from '../../contracts/reply-validity.js';
+import {
+  sendJobGeneration,
+  type Deferral,
+  type SendPacingService,
+} from './send-pacing.service.js';
 
 const RECOVERY_DELAY_MS = 10_000;
 const UNKNOWN_RECOVERY_MAX_AGE_MS = 24 * 60 * 60 * 1_000;
@@ -42,7 +53,17 @@ export type DispatchExecutionResult =
       readonly dispatch: OutboundDispatchRecord;
       readonly reason: string;
     }
+  /** Not sent yet: it stays pending for a later job or reconciliation. */
+  | { readonly kind: 'deferred'; readonly dispatch: OutboundDispatchRecord }
   | { readonly kind: 'noop' };
+
+/** How a paced reply was prepared. Ignored without a pacing policy. */
+export interface PacedReplyPreparation {
+  /** When the turn was claimed: generating counts as typing. */
+  readonly generationStartedAt: Date;
+  readonly purpose: ReplyPurpose;
+  readonly validity?: ReplyValidity | null;
+}
 
 export class OutboundDispatchService {
   constructor(
@@ -53,6 +74,9 @@ export class OutboundDispatchService {
     private readonly now: () => Date = () => new Date(),
     /** Persists restriction signals that travel with a send outcome. */
     private readonly observations: ConnectionObservationService | null = null,
+    /** Spacing of paced numbers; without it a reply is sent at once. */
+    private readonly sendPacing: SendPacingService | null = null,
+    private readonly presence: MessagingPresencePort | null = null,
   ) {}
 
   /**
@@ -70,12 +94,25 @@ export class OutboundDispatchService {
       readonly text: string;
       readonly authorizationRevision: string;
       readonly now?: Date;
+      readonly paced?: PacedReplyPreparation;
     },
   ): Promise<OutboundDispatchRecord> {
     const now = input.now ?? this.now();
     const dispatchId = randomUUID();
     const attemptId = randomUUID();
     const correlationRef = randomUUID();
+    const paced =
+      this.sendPacing && input.paced
+        ? {
+            ...this.sendPacing.prepare(
+              input.text,
+              input.paced.generationStartedAt,
+              now,
+            ),
+            replyPurpose: input.paced.purpose,
+            validityRef: input.paced.validity ?? null,
+          }
+        : null;
 
     const dispatch = await this.intake.createOutboundDispatch(scope, {
       id: dispatchId,
@@ -90,6 +127,7 @@ export class OutboundDispatchService {
       attemptId,
       correlationRef,
       authorizationRevision: input.authorizationRevision,
+      ...paced,
       now,
     });
 
@@ -100,7 +138,7 @@ export class OutboundDispatchService {
         kind: 'conversation.reply-dispatch.v1',
         targetId: dispatch.id,
         generation: attemptId,
-        dueAt: now.toISOString(),
+        dueAt: (paced?.notBefore ?? now).toISOString(),
       }),
     );
 
@@ -132,18 +170,53 @@ export class OutboundDispatchService {
   async executeDispatch(
     tenantId: string,
     dispatchId: string,
+    /** Of the job running: an older one does nothing. */
+    jobGeneration?: string,
   ): Promise<DispatchExecutionResult> {
+    // An offer or confirmation is asked about again before every attempt, and
+    // outside any transaction.
+    let stillValid = false;
+    let sourceKind: OutboundDispatchRecord['sourceKind'] | null = null;
+    if (this.sendPacing) {
+      const current = await this.transactions.runInTenant(tenantId, (scope) =>
+        this.intake.findOutboundDispatchById(scope, tenantId, dispatchId),
+      );
+      if (!current) return { kind: 'noop' };
+      if (
+        jobGeneration !== undefined &&
+        current.dispatchStatus === 'PENDING_SEND' &&
+        jobGeneration !== sendJobGeneration(current)
+      ) {
+        return { kind: 'noop' };
+      }
+      sourceKind = current.sourceKind;
+      if (current.validityRef && current.dispatchStatus === 'PENDING_SEND') {
+        stillValid = await this.sendPacing.verify(tenantId, dispatchId);
+      }
+    }
     const startNow = this.now();
+    let deferral: Deferral | null = null;
 
     // TX1: Linearization point — recheck controls, suppress permanently or claim SUBMITTING.
     const claim = await this.transactions.runInTenant(
       tenantId,
       async (scope) => {
+        const pacing = this.sendPacing;
+        let gate: SubmissionGate | undefined;
+        if (pacing) {
+          gate =
+            sourceKind === 'CRM_MANUAL'
+              ? pacing.manualGate(scope)
+              : pacing.replyGate(scope, stillValid, (next) => {
+                  deferral = next;
+                });
+        }
         const result = await this.intake.claimDispatchForSubmission(
           scope,
           tenantId,
           dispatchId,
           startNow,
+          gate,
         );
         // The sender is told it failed, so it must not go out later from a
         // recovery job once the connection is back.
@@ -159,10 +232,25 @@ export class OutboundDispatchService {
             now: startNow,
           });
         }
+        // The conversation is free again for its next turn. Last: pacing lock.
+        if (result.kind === 'suppressed') {
+          await pacing?.wakeInScope(scope, {
+            tenantId,
+            connectionId: result.dispatch.connectionId,
+          });
+        }
         return result;
       },
     );
 
+    if (claim.kind === 'deferred') {
+      // A held reply (restriction) shows nothing to the customer.
+      const next = deferral as Deferral | null;
+      if (next?.renewTyping) {
+        this.signalTyping(claim.dispatch, 'startTyping');
+      }
+      return { kind: 'deferred', dispatch: claim.dispatch };
+    }
     if (claim.kind === 'not_found') {
       return { kind: 'noop' };
     }
@@ -170,6 +258,7 @@ export class OutboundDispatchService {
       return { kind: 'completed', dispatch: claim.dispatch };
     }
     if (claim.kind === 'suppressed') {
+      if (this.sendPacing) this.signalTyping(claim.dispatch, 'stopTyping');
       return {
         kind: 'suppressed',
         dispatch: claim.dispatch,
@@ -198,6 +287,13 @@ export class OutboundDispatchService {
             now: failedAt,
           }),
       );
+      await this.transactions.runInTenant(tenantId, async (scope) => {
+        await this.sendPacing?.releaseRejectedInScope(
+          scope,
+          tenantId,
+          claim.dispatch.attemptId,
+        );
+      });
       if (claim.dispatch.sourceKind === 'CRM_MANUAL') {
         throw new ProviderUnavailableError('provider_unavailable');
       }
@@ -254,11 +350,51 @@ export class OutboundDispatchService {
             },
           );
         }
+        if (sendOutcome.kind === 'rejected') {
+          await this.sendPacing?.releaseRejectedInScope(
+            scope,
+            tenantId,
+            claim.dispatch.attemptId,
+          );
+        }
+        // Waits of this conversation can be served now. Last: pacing lock.
+        await this.sendPacing?.wakeInScope(scope, {
+          tenantId,
+          connectionId: claim.dispatch.connectionId,
+        });
         return result;
       },
     );
 
     return { kind: 'completed', dispatch: recorded };
+  }
+
+  /** Best effort and detached: presence never delays or changes a send. */
+  private signalTyping(
+    dispatch: OutboundDispatchRecord,
+    signal: 'startTyping' | 'stopTyping',
+  ): void {
+    const presence = this.presence;
+    if (!presence || dispatch.sourceKind !== 'AI_REPLY') return;
+    void (async () => {
+      const connection = await this.transactions.runInTenant(
+        dispatch.tenantId,
+        (scope) =>
+          this.intake.readConnectionRuntimeControl(
+            scope,
+            dispatch.tenantId,
+            dispatch.connectionId,
+          ),
+      );
+      // Nothing reaches a restricted number (INV-MSG-11).
+      if (!connection || connection.restricted) return;
+      await presence[signal]({
+        tenantId: dispatch.tenantId,
+        connectionId: dispatch.connectionId,
+        providerInstanceKey: connection.providerInstanceKey,
+        chatExternalId: dispatch.recipientExternalId,
+      });
+    })().catch(() => undefined);
   }
 
   private async recordSendOutcome(

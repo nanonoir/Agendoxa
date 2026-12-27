@@ -25,6 +25,10 @@ import {
   type DatabaseConnection,
 } from '@agendoxa/database';
 import type { HandoffPresetMinutes } from '@agendoxa/shared';
+import type {
+  ReplyPurpose,
+  ReplyValidity,
+} from '../../../contracts/reply-validity.js';
 import { tenantTransactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import type {
@@ -38,6 +42,7 @@ import type {
   InsertMessageOutcome,
   MessagingIntakeRepository,
   OutboundDispatchRecord,
+  SubmissionGate,
   TenantAiState,
 } from '../../../application/ports/messaging-intake.repository.js';
 import type {
@@ -114,6 +119,10 @@ function mapDispatch(
     lastStatusAt: row.lastStatusAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    sendGeneration: row.sendGeneration,
+    notBefore: row.notBefore,
+    replyPurpose: row.replyPurpose as ReplyPurpose | null,
+    validityRef: row.validityRef as ReplyValidity | null,
   };
 }
 
@@ -148,15 +157,16 @@ function isTenantAiActive(state: TenantAiState, now: Date): boolean {
   if (!state.aiEnabled) {
     return false;
   }
-  if (state.aiDisabledUntil && state.aiDisabledUntil.getTime() > now.getTime()) {
+  if (
+    state.aiDisabledUntil &&
+    state.aiDisabledUntil.getTime() > now.getTime()
+  ) {
     return false;
   }
   return true;
 }
 
-export class DrizzleMessagingIntakeRepository
-  implements MessagingIntakeRepository
-{
+export class DrizzleMessagingIntakeRepository implements MessagingIntakeRepository {
   constructor(private readonly db: DatabaseConnection['db']) {}
 
   async readTenantAiState(
@@ -209,9 +219,10 @@ export class DrizzleMessagingIntakeRepository
     scope: TransactionScope,
     tenantId: string,
     connectionId: string,
+    lock?: 'share',
   ) {
     const tx = tenantTransactionOf(scope, tenantId);
-    const rows = await tx
+    const query = tx
       .select({
         id: channelConnections.id,
         providerInstanceKey: channelConnections.providerInstanceKey,
@@ -232,6 +243,7 @@ export class DrizzleMessagingIntakeRepository
         ),
       )
       .limit(1);
+    const rows = await (lock ? query.for(lock) : query);
     const row = rows[0];
     if (!row) {
       return null;
@@ -501,12 +513,7 @@ export class DrizzleMessagingIntakeRepository
       readonly conversationId: string;
       readonly direction: 'INBOUND' | 'OUTBOUND';
       readonly authorKind:
-        | 'CUSTOMER'
-        | 'AI'
-        | 'HUMAN'
-        | 'AMBIGUOUS'
-        | 'UNRESOLVED'
-        | 'SYSTEM';
+        'CUSTOMER' | 'AI' | 'HUMAN' | 'AMBIGUOUS' | 'UNRESOLVED' | 'SYSTEM';
       readonly technicalOrigin: string;
       readonly authorshipEvidence: string;
       readonly authorMembershipId?: string | null;
@@ -628,8 +635,10 @@ export class DrizzleMessagingIntakeRepository
       updatedAt: patch.now,
     };
     if (patch.customerId !== undefined) updates.customerId = patch.customerId;
-    if (patch.controlMode !== undefined) updates.controlMode = patch.controlMode;
-    if (patch.handoffKind !== undefined) updates.handoffKind = patch.handoffKind;
+    if (patch.controlMode !== undefined)
+      updates.controlMode = patch.controlMode;
+    if (patch.handoffKind !== undefined)
+      updates.handoffKind = patch.handoffKind;
     if (patch.handoffExpiresAt !== undefined)
       updates.handoffExpiresAt = patch.handoffExpiresAt;
     if (patch.handoffGeneration !== undefined)
@@ -821,6 +830,25 @@ export class DrizzleMessagingIntakeRepository
             : undefined,
         ),
       );
+    // Turning automation off for a number or the business also drops the paced
+    // replies held by a restriction, so turning it on never revives them. A row
+    // being claimed right now is skipped: its claim rechecks the controls.
+    if (!input.conversationId) {
+      await tx.execute(sql`
+        UPDATE outbound_dispatches SET dispatch_status = 'SUPPRESSED',
+          suppression_reason = 'automatic_replies_disabled',
+          last_status_at = now(), updated_at = now()
+        WHERE id IN (
+          SELECT id FROM outbound_dispatches
+          WHERE tenant_id = ${input.tenantId}
+            AND dispatch_status = 'PENDING_SEND'
+            AND source_kind = 'AI_REPLY'
+            AND reply_purpose IS NOT NULL
+            ${input.connectionId ? sql`AND connection_id = ${input.connectionId}` : sql``}
+          FOR UPDATE SKIP LOCKED
+        )
+      `);
+    }
     const conditions = [
       eq(messages.tenantId, input.tenantId),
       eq(messages.eligibleForAi, true),
@@ -867,7 +895,8 @@ export class DrizzleMessagingIntakeRepository
     if (patch.draftId !== undefined) updates.draftId = patch.draftId;
     if (patch.draftText !== undefined) updates.draftText = patch.draftText;
     if (patch.summaryId !== undefined) updates.summaryId = patch.summaryId;
-    if (patch.failureCode !== undefined) updates.failureCode = patch.failureCode;
+    if (patch.failureCode !== undefined)
+      updates.failureCode = patch.failureCode;
 
     await tx
       .update(conversationBatches)
@@ -897,6 +926,10 @@ export class DrizzleMessagingIntakeRepository
       readonly correlationRef: string;
       readonly authorizationRevision: string;
       readonly idempotencyKey?: string | null;
+      readonly notBefore?: Date | null;
+      readonly replyPurpose?: ReplyPurpose | null;
+      readonly validityRef?: ReplyValidity | null;
+      readonly generationMs?: number | null;
       readonly now: Date;
     },
   ): Promise<OutboundDispatchRecord> {
@@ -919,6 +952,10 @@ export class DrizzleMessagingIntakeRepository
         authorizationRevision: input.authorizationRevision,
         dispatchStatus: 'PENDING_SEND',
         idempotencyKey: input.idempotencyKey ?? null,
+        notBefore: input.notBefore ?? null,
+        replyPurpose: input.replyPurpose ?? null,
+        validityRef: input.validityRef ?? null,
+        generationMs: input.generationMs ?? null,
         createdAt: input.now,
         updatedAt: input.now,
       })
@@ -972,6 +1009,7 @@ export class DrizzleMessagingIntakeRepository
     tenantId: string,
     dispatchId: string,
     now: Date,
+    gate?: SubmissionGate,
   ): Promise<ClaimDispatchResult> {
     const tx = tenantTransactionOf(scope, tenantId);
     const rows = await tx
@@ -997,15 +1035,17 @@ export class DrizzleMessagingIntakeRepository
       };
     }
 
-    const conn = await this.readConnectionRuntimeControl(
-      scope,
-      tenantId,
-      dispatch.connectionId,
-    );
+    // Conversation first, then the connection (paced: share lock), pacing last.
     const conv = await this.findConversationForUpdate(
       scope,
       tenantId,
       dispatch.conversationId,
+    );
+    const conn = await this.readConnectionRuntimeControl(
+      scope,
+      tenantId,
+      dispatch.connectionId,
+      gate ? 'share' : undefined,
     );
     if (!conn || !conv) {
       return { kind: 'not_found' };
@@ -1041,13 +1081,16 @@ export class DrizzleMessagingIntakeRepository
       // AI_REPLY: recheck ALL independent controls at the dispatch boundary (ADR-0003).
       const tenantAi = await this.readTenantAiState(scope, tenantId);
       let suppressionReason: string | null = null;
+      // A paced reply survives a temporary restriction and is rechecked when
+      // the number is released; every other control stays permanent.
+      const held = gate !== undefined && conn.restricted;
       if (conn.lifecycle === 'RETIRED') {
         suppressionReason = 'connection_retired';
       } else if (conn.lifecycle === 'PAUSED') {
         suppressionReason = 'connection_paused';
-      } else if (conn.restricted) {
+      } else if (conn.restricted && !held) {
         suppressionReason = 'connection_restricted';
-      } else if (conn.status !== 'CONNECTED') {
+      } else if (conn.status !== 'CONNECTED' && !held) {
         suppressionReason = 'connection_not_ready';
       } else if (blockedAsFirstContact) {
         suppressionReason = 'new_contacts_capped';
@@ -1062,26 +1105,28 @@ export class DrizzleMessagingIntakeRepository
         suppressionReason = 'human_handoff';
       } else if (conv.ambiguitySuspended) {
         suppressionReason = 'ambiguity_suspended';
-      } else if (`rev-${conv.controlRevision}` !== dispatch.authorizationRevision) {
+      } else if (
+        `rev-${conv.controlRevision}` !== dispatch.authorizationRevision
+      ) {
         suppressionReason = 'stale_control_revision';
       }
 
       if (suppressionReason !== null) {
-        const suppressed = await tx
-          .update(outboundDispatches)
-          .set({
-            dispatchStatus: 'SUPPRESSED',
-            suppressionReason,
-            lastStatusAt: now,
-            updatedAt: now,
-          })
-          .where(eq(outboundDispatches.id, dispatch.id))
-          .returning();
-        return {
-          kind: 'suppressed',
-          dispatch: mapDispatch(suppressed[0]!),
-          reason: suppressionReason,
-        };
+        return this.suppressDispatch(scope, dispatch, suppressionReason, now);
+      }
+      if (held) return { kind: 'deferred', dispatch: mapDispatch(dispatch) };
+    }
+
+    if (gate) {
+      const verdict = await gate({
+        dispatch: mapDispatch(dispatch),
+        conversation: conv,
+      });
+      if (verdict.kind === 'suppress') {
+        return this.suppressDispatch(scope, dispatch, verdict.reason, now);
+      }
+      if (verdict.kind === 'defer') {
+        return { kind: 'deferred', dispatch: mapDispatch(dispatch) };
       }
     }
 
@@ -1100,6 +1145,55 @@ export class DrizzleMessagingIntakeRepository
       dispatch: mapDispatch(claimed[0]!),
       providerInstanceKey: conn.providerInstanceKey,
     };
+  }
+
+  private async suppressDispatch(
+    scope: TransactionScope,
+    dispatch: typeof outboundDispatches.$inferSelect,
+    reason: string,
+    now: Date,
+  ): Promise<ClaimDispatchResult> {
+    const suppressed = await tenantTransactionOf(scope, dispatch.tenantId)
+      .update(outboundDispatches)
+      .set({
+        dispatchStatus: 'SUPPRESSED',
+        suppressionReason: reason,
+        lastStatusAt: now,
+        updatedAt: now,
+      })
+      .where(eq(outboundDispatches.id, dispatch.id))
+      .returning();
+    return {
+      kind: 'suppressed',
+      dispatch: mapDispatch(suppressed[0]!),
+      reason,
+    };
+  }
+
+  async rescheduleDispatch(
+    scope: TransactionScope,
+    tenantId: string,
+    dispatchId: string,
+    input: {
+      readonly sendGeneration: number;
+      readonly notBefore: Date;
+      readonly now: Date;
+    },
+  ): Promise<void> {
+    await tenantTransactionOf(scope, tenantId)
+      .update(outboundDispatches)
+      .set({
+        sendGeneration: input.sendGeneration,
+        notBefore: input.notBefore,
+        updatedAt: input.now,
+      })
+      .where(
+        and(
+          eq(outboundDispatches.tenantId, tenantId),
+          eq(outboundDispatches.id, dispatchId),
+          eq(outboundDispatches.dispatchStatus, 'PENDING_SEND'),
+        ),
+      );
   }
 
   /**
@@ -1235,7 +1329,10 @@ export class DrizzleMessagingIntakeRepository
         .set({
           dispatchStatus: 'REJECTED',
           rejectionCode: input.outcome.rejectionCode,
-          lastStatusAt: maxDate(dispatch.lastStatusAt, input.outcome.occurredAt),
+          lastStatusAt: maxDate(
+            dispatch.lastStatusAt,
+            input.outcome.occurredAt,
+          ),
           updatedAt: input.now,
         })
         .where(eq(outboundDispatches.id, dispatch.id))
@@ -1249,7 +1346,10 @@ export class DrizzleMessagingIntakeRepository
         .set({
           dispatchStatus: 'FAILED_DEFINITIVE',
           rejectionCode: input.outcome.rejectionCode,
-          lastStatusAt: maxDate(dispatch.lastStatusAt, input.outcome.occurredAt),
+          lastStatusAt: maxDate(
+            dispatch.lastStatusAt,
+            input.outcome.occurredAt,
+          ),
           updatedAt: input.now,
         })
         .where(eq(outboundDispatches.id, dispatch.id))

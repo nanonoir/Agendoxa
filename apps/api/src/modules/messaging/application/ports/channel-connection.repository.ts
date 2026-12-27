@@ -60,6 +60,8 @@ export const NO_RESTRICTION: ConnectionRestrictionState = Object.freeze({
 });
 
 export interface ChannelConnectionRecord {
+  /** Listing only: a paced reply or a wait is still pending. */
+  readonly hasPendingReplies?: boolean;
   readonly id: string;
   readonly tenantId: string;
   readonly label: string;

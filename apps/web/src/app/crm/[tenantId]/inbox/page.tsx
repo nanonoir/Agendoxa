@@ -226,7 +226,7 @@ async function Inbox({ params, searchParams }: Props) {
             </div>
           )}
           <ul className="divide-y divide-border">
-            {page.items.map((conversation) => {
+            {attentionFirst(page.items).map((conversation) => {
               const kind = controlKind(conversation);
               const current = conversation.id === selectedId;
               return (
@@ -261,6 +261,7 @@ async function Inbox({ params, searchParams }: Props) {
                       </span>
                       <span className="flex flex-wrap gap-1 pt-1">
                         <ControlChip kind={kind} />
+                        <WaitingChips pacing={conversation.pacing} />
                         {conversation.control.ambiguitySuspended && (
                           <span className="rounded-full bg-status-no-show/15 px-2 py-0.5 text-xs font-medium text-status-no-show">
                             Requiere revisión
@@ -386,6 +387,35 @@ function Avatar({
     >
       {avatarText(conversation)}
     </span>
+  );
+}
+
+type Pacing = NonNullable<ConversationSummary["pacing"]>;
+
+const waitingLabel = ({ elapsedMinutes }: Pacing) =>
+  `En espera de Doxa · ${elapsedMinutes} min`;
+
+/** Long waits move up within the loaded page; the rest keeps its order. */
+const attentionFirst = (items: ConversationSummary[]) =>
+  items.toSorted(
+    (a, b) =>
+      Number(b.pacing?.requiresAttention ?? false) -
+      Number(a.pacing?.requiresAttention ?? false),
+  );
+
+function WaitingChips({ pacing }: { pacing: Pacing | undefined }) {
+  if (!pacing) return null;
+  return (
+    <>
+      {pacing.requiresAttention && (
+        <span className="rounded-full bg-status-no-show/15 px-2 py-0.5 text-xs font-medium text-status-no-show">
+          Requiere atención
+        </span>
+      )}
+      <span className="rounded-full bg-status-hold/15 px-2 py-0.5 text-xs font-medium text-status-hold">
+        {waitingLabel(pacing)}
+      </span>
+    </>
   );
 }
 
@@ -520,6 +550,28 @@ function Thread({
             )}
           </div>
         </div>
+        {conversation.pacing &&
+          (conversation.pacing.requiresAttention ? (
+            <CrmAlert
+              variant="warning"
+              role="status"
+              title="Requiere atención"
+              actions={
+                access.canHandoff ? (
+                  <ControlForm
+                    action={command("takeover")}
+                    label="Responder yo"
+                  />
+                ) : undefined
+              }
+            >
+              <p>{waitingLabel(conversation.pacing)}</p>
+            </CrmAlert>
+          ) : (
+            <p className="text-xs text-muted">
+              {waitingLabel(conversation.pacing)}
+            </p>
+          ))}
         {control.escalationReason && (
           <CrmAlert variant="info">
             <p>

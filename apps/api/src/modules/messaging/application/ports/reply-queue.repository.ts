@@ -3,7 +3,8 @@
 // return identifiers only and are re-verified inside a tenant transaction.
 
 import type { TransactionScope } from '../../../../platform/transactions/transaction-runner.js';
-import type { PacingStart } from './reply-pacing-policy.port.js';
+import type { ConfirmationAction } from '../../contracts/confirmation-reply.js';
+import type { PacingContact, PacingStart } from './reply-pacing-policy.port.js';
 
 export const REPLY_QUEUE_REPOSITORY = Symbol('REPLY_QUEUE_REPOSITORY');
 
@@ -44,6 +45,27 @@ export interface PacingRecord {
   readonly wakeGeneration: number;
   readonly wakeDueAt: Date | null;
   readonly knownStreak: number;
+  readonly nextSendAt: Date | null;
+}
+
+export interface DueDispatch {
+  readonly tenantId: string;
+  readonly dispatchId: string;
+}
+
+/** A send that counts for spacing and for the first-contact ceiling. */
+export interface ReplySendActivity {
+  readonly tenantId: string;
+  readonly connectionId: string;
+  readonly externalIdentityId: string;
+  readonly kind: 'SUBMISSION' | 'NATIVE';
+  readonly occurredAt: Date;
+  readonly firstContact: boolean;
+  readonly gapMs: number;
+  readonly batchId?: string | null;
+  readonly dispatchId?: string;
+  readonly attemptId?: string;
+  readonly providerMessageId?: string;
 }
 
 export interface ConnectionRef {
@@ -61,6 +83,8 @@ export interface ReplyQueueRepository {
       readonly inboundGeneration: number;
       readonly controlRevision: string;
       readonly quietUntil: Date;
+      /** Serve before the ordinary backlog; never cleared by a later upsert. */
+      readonly regeneration?: boolean;
       readonly now: Date;
     },
   ): Promise<void>;
@@ -116,6 +140,7 @@ export interface ReplyQueueRepository {
       readonly wakeDueAt?: Date | null;
       readonly knownStreak?: number;
       readonly nextStartAt?: Date;
+      readonly nextSendAt?: Date;
       readonly now: Date;
     },
   ): Promise<void>;
@@ -149,6 +174,35 @@ export interface ReplyQueueRepository {
     batchId: string,
   ): Promise<void>;
 
+  /** First contacts actually sent since then; rejected ones do not count. */
+  listFirstContactSends(
+    scope: TransactionScope,
+    ref: ConnectionRef,
+    since: Date,
+  ): Promise<PacingContact[]>;
+  /** False when this attempt or native message was already recorded. */
+  recordSend(
+    scope: TransactionScope,
+    input: ReplySendActivity,
+  ): Promise<boolean>;
+  /** Proven not sent: the attempt releases its first-contact use. */
+  markSendRejected(
+    scope: TransactionScope,
+    tenantId: string,
+    attemptId: string,
+  ): Promise<void>;
+  /** The presented challenge, only while it can still be answered. */
+  findLiveConfirmation(
+    scope: TransactionScope,
+    tenantId: string,
+    confirmationId: string,
+    now: Date,
+  ): Promise<{ readonly action: ConfirmationAction } | null>;
+  /**
+   * Unsent paced replies that are overdue on a number able to send: their job
+   * was lost or a restriction held them.
+   */
+  listDueDispatches(before: Date, limit?: number): Promise<DueDispatch[]>;
   /** Numbers with waits whose wake is absent or overdue. */
   listStalledQueues(
     overdueBefore: Date,

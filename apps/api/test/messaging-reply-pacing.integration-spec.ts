@@ -53,6 +53,13 @@ import {
 } from '../src/modules/messaging/adapters/out/waha/waha-reply-pacing.policy.js';
 import { ConnectionObservationService } from '../src/modules/messaging/application/use-cases/connection-observation.service.js';
 import { HandoffControlsService } from '../src/modules/messaging/application/use-cases/handoff-controls.service.js';
+import { OutboundDispatchService } from '../src/modules/messaging/application/use-cases/outbound-dispatch.service.js';
+import { SendPacingService } from '../src/modules/messaging/application/use-cases/send-pacing.service.js';
+import { DrizzleConversationsQueryRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-conversations-query.repository.js';
+import type { MessagingPresencePort } from '../src/modules/messaging/application/ports/messaging-presence.port.js';
+import type { SendOutcome } from '../src/modules/messaging/application/ports/messaging-transport.port.js';
+import type { ReplyValidity } from '../src/modules/messaging/contracts/reply-validity.js';
+import type { ConversationBatch } from '../src/modules/agent/conversation-runtime.js';
 import { MessagingWorkerService } from '../src/modules/messaging/application/use-cases/messaging-worker.service.js';
 import { ReplyPacingService } from '../src/modules/messaging/application/use-cases/reply-pacing.service.js';
 import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
@@ -144,6 +151,37 @@ describe(
     let coordinator: ReplyPacingCoordinator;
     let observations: ConnectionObservationService;
     let controls: HandoffControlsService;
+    let outbound: OutboundDispatchService;
+    let sendPacing: SendPacingService;
+
+    // Paced sends (B2). The runtime fails by default, so queue cases never send.
+    interface Reply {
+      text: string;
+      conversational?: boolean;
+      validity?: ReplyValidity | null;
+      /** Time spent generating, and what happens meanwhile. */
+      during?: (batch: ConversationBatch) => Promise<void>;
+    }
+    let reply: Reply | null = null;
+    let lastReply: Reply | null = null;
+    let sends: Array<{ name: string; at: number; text: string }> = [];
+    let outcomes: SendOutcome[] = [];
+    let signals: string[] = [];
+    let presence: MessagingPresencePort | null = null;
+    let verdict: boolean | null = null;
+
+    function fakePresence(): MessagingPresencePort {
+      const record = (signal: string) => () => {
+        signals.push(signal);
+        return Promise.resolve({ kind: 'applied' as const });
+      };
+      return {
+        capabilities: {} as never,
+        markRead: record('read'),
+        startTyping: record('start'),
+        stopTyping: record('stop'),
+      };
+    }
 
     /** A fresh set of services, as after an API restart. */
     function boot() {
@@ -163,7 +201,51 @@ describe(
         new WahaReplyPacingPolicy(readWahaPacingConfig({}), () => 0.5),
         now,
       );
-      const outbound = {} as never;
+      const policy = new WahaReplyPacingPolicy(
+        readWahaPacingConfig({}),
+        () => 0.5,
+      );
+      sendPacing = new SendPacingService(
+        runner,
+        intake,
+        queue,
+        scheduler,
+        policy,
+        pacing,
+        now,
+      );
+      if (verdict !== null) {
+        const answer = verdict;
+        sendPacing.useValidityVerifier(() => Promise.resolve(answer));
+      }
+      outbound = new OutboundDispatchService(
+        runner,
+        intake,
+        scheduler,
+        {
+          sendText: (command: {
+            conversationId: string;
+            text: string;
+          }): Promise<SendOutcome> => {
+            sends.push({
+              name: chats.get(command.conversationId)!.name,
+              at: seconds(),
+              text: command.text,
+            });
+            return Promise.resolve(
+              outcomes.shift() ?? {
+                kind: 'accepted',
+                providerMessageId: randomUUID(),
+                acceptedAt: now().toISOString(),
+              },
+            );
+          },
+        } as never,
+        now,
+        null,
+        sendPacing,
+        presence,
+      );
       worker = new MessagingWorkerService(
         null,
         runner,
@@ -176,6 +258,7 @@ describe(
         null,
         null,
         pacing,
+        sendPacing,
       );
       unpacedWorker = new MessagingWorkerService(
         null,
@@ -192,21 +275,38 @@ describe(
         intake,
         scheduler,
         {
-          runBatch: () =>
-            Promise.resolve({
-              kind: 'failed',
-              failure: { code: 'unavailable' },
-            }),
+          runBatch: async (batch: ConversationBatch) => {
+            if (!reply) {
+              return { kind: 'failed', failure: { code: 'unavailable' } };
+            }
+            lastReply = reply;
+            await lastReply.during?.(batch);
+            return {
+              kind: 'reply_prepared',
+              draftId: randomUUID(),
+              sourceMessageIds: [...batch.context.sourceMessageIds],
+              conversational: lastReply.conversational ?? true,
+            };
+          },
         } as never,
         outbound,
         {} as never,
-        { recoverOutcome: () => Promise.resolve(null) } as never,
-        {} as never,
+        {
+          recoverOutcome: () => Promise.resolve(null),
+          resolveReplyText: () => Promise.resolve(lastReply!.text),
+          resolveReplyValidity: () =>
+            Promise.resolve(lastReply!.validity ?? null),
+        } as never,
+        {
+          bindDispatchInScope: () => Promise.resolve(),
+          hasUndispatchedInScope: () => Promise.resolve(false),
+        } as never,
         { projectPending: () => Promise.resolve() } as never,
         undefined,
         now,
-        null,
+        presence,
         pacing,
+        sendPacing,
       );
       coordinator = new ReplyPacingCoordinator(
         null,
@@ -337,6 +437,8 @@ describe(
         await worker.handleConversationGroup(job);
       } else if (job.kind === 'conversation.pacing-wake.v1') {
         await coordinator.handleWake(job);
+      } else if (job.kind === 'conversation.reply-dispatch.v1') {
+        await worker.handleReplyDispatch(job);
       } else if (job.kind === 'conversation.batch-ready.v1') {
         const outcome = await orchestration.handleBatchReady(job);
         if (!outcome) return;
@@ -472,6 +574,13 @@ describe(
       chats = new Map();
       holds = new Map();
       failKind = null;
+      reply = null;
+      lastReply = null;
+      sends = [];
+      outcomes = [];
+      signals = [];
+      presence = null;
+      verdict = null;
       boot();
     });
 
@@ -1319,6 +1428,637 @@ describe(
       expect(await unbatched(a)).toBe(0);
       // Never admitted: no batch, and no turn was spent on it.
       expect(await batches(target)).toEqual([]);
+    });
+
+    describe('paced sends', () => {
+      const dispatches = (target: Line) =>
+        database.db
+          .select()
+          .from(outboundDispatches)
+          .where(eq(outboundDispatches.connectionId, target.connectionId))
+          .orderBy(asc(outboundDispatches.createdAt));
+      const sentTo = () => sends.map((s) => s.name);
+      const sentAt = () => sends.map((s) => s.at);
+
+      /** One customer whose reply is prepared at 5 s and due at 8 s. */
+      async function prepared(
+        name = 'a',
+        answer: Reply = { text: 'Hola' },
+      ): Promise<{ target: Line; customer: Chat }> {
+        reply = answer;
+        const target = await line();
+        const customer = await chat(target, name);
+        await arrive(customer);
+        await pump(5);
+        expect(await dispatches(target)).toMatchObject([
+          { dispatchStatus: 'PENDING_SEND' },
+        ]);
+        return { target, customer };
+      }
+
+      async function manual(target: Line, customer: Chat) {
+        const dispatch = await runner.runInTenant(target.tenantId, (scope) =>
+          intake.createOutboundDispatch(scope, {
+            id: randomUUID(),
+            tenantId: target.tenantId,
+            connectionId: target.connectionId,
+            conversationId: customer.conversationId,
+            sourceKind: 'CRM_MANUAL',
+            authorMembershipId: membershipA,
+            recipientExternalId: `${customer.name}@lid`,
+            body: 'manual',
+            attemptId: randomUUID(),
+            correlationRef: randomUUID(),
+            authorizationRevision: 'rev-0',
+            now: now(),
+          }),
+        );
+        return outbound.executeDispatch(target.tenantId, dispatch.id);
+      }
+
+      it('replays the incident: no two sends closer than the reserved gap', async () => {
+        reply = { text: 'Hola' };
+        const target = await line();
+        for (let i = 0; i < 10; i += 1) {
+          await pump(i * 3.5);
+          await arrive(await chat(target, `c${i}`));
+        }
+        await pump(900);
+
+        expect(sends).toHaveLength(10);
+        expect(new Set(sentTo()).size).toBe(10);
+        const gaps = sentAt()
+          .slice(1)
+          .map((at, index) => at - sentAt()[index]!);
+        expect(Math.min(...gaps)).toBeGreaterThanOrEqual(30);
+        for (const send of sends) {
+          const start = starts.find((s) => s.name === send.name)!;
+          expect(send.at - start.at).toBeGreaterThanOrEqual(3);
+        }
+        const submitted = (await activity(target)).filter(
+          (a) => a.kind === 'SUBMISSION',
+        );
+        expect(submitted).toHaveLength(10);
+        expect(submitted.every((a) => a.firstContact)).toBe(true);
+      });
+
+      it('keeps typing for the length of the reply, less the generation', async () => {
+        const { target } = await prepared('a', {
+          text: 'x'.repeat(100),
+          during: async () => {
+            clock += 2_000;
+          },
+        });
+        expect((await dispatches(target))[0]).toMatchObject({
+          generationMs: 2_000,
+          // 100 characters are 6 s, 2 of them spent generating.
+          notBefore: new Date(T0 + 11_000),
+        });
+        await worker.handleReplyDispatch({
+          ...jobs.find((j) => j.kind === 'conversation.reply-dispatch.v1')!,
+        });
+        expect(sends).toEqual([]);
+
+        jobs = [];
+        clock = T0 + 45_000;
+        await worker.reconcileDue();
+        await pump(60);
+        expect(sends).toHaveLength(1);
+      });
+
+      it('sends a manual reply at once and pushes the automatic one back', async () => {
+        const { target } = await prepared();
+        const other = await chat(target, 'manual');
+        clock = T0 + 7_000;
+        await manual(target, other);
+        await pump(120);
+
+        expect(sentTo()).toEqual(['manual', 'a']);
+        expect(sentAt()).toEqual([7, 37]);
+      });
+
+      it('lets only one of two concurrent claims send', async () => {
+        reply = { text: 'Hola' };
+        const target = await line();
+        await arrive(await chat(target, 'a'));
+        await arrive(await chat(target, 'b'));
+        await pump(5);
+        const [first, second] = await dispatches(target);
+        jobs = [];
+        clock = T0 + 60_000;
+
+        const results = await Promise.all(
+          [first!, second!].map((d) =>
+            outbound.executeDispatch(target.tenantId, d.id),
+          ),
+        );
+
+        expect(results.map((r) => r.kind).sort()).toEqual([
+          'completed',
+          'deferred',
+        ]);
+        await pump(200);
+        expect(sends).toHaveLength(2);
+        expect(sends[1]!.at - sends[0]!.at).toBeGreaterThanOrEqual(30);
+      });
+
+      it('rolls a deferral back when its job cannot be enqueued', async () => {
+        const { target } = await prepared();
+        const [dispatch] = await dispatches(target);
+        failKind = 'conversation.reply-dispatch.v1';
+
+        await expect(
+          outbound.executeDispatch(target.tenantId, dispatch!.id),
+        ).rejects.toThrow('boom');
+        expect(await dispatches(target)).toMatchObject([
+          { dispatchStatus: 'PENDING_SEND', sendGeneration: 0 },
+        ]);
+      });
+
+      it('recovers a lost job after a restart and sends once', async () => {
+        const { target } = await prepared();
+        const lost = jobs.splice(0);
+        boot();
+        clock = T0 + 60_000;
+        await worker.reconcileDue();
+        await worker.reconcileDue();
+        await pump(90);
+        for (const job of lost) await runJob(job);
+
+        expect(sends).toHaveLength(1);
+        expect(await dispatches(target)).toMatchObject([
+          { dispatchStatus: 'ACCEPTED' },
+        ]);
+      });
+
+      it('never submits twice after a restart during the submission', async () => {
+        const { target } = await prepared();
+        outcomes = [{ kind: 'unknown' } as SendOutcome];
+        await pump(20);
+        boot();
+        await database.db
+          .update(outboundDispatches)
+          .set({ needsAttention: false });
+        clock = T0 + 600_000;
+        await worker.reconcileDue();
+        await pump(700);
+
+        expect(sends).toHaveLength(1);
+        expect((await dispatches(target))[0]!.dispatchStatus).toBe('UNKNOWN');
+        // The reservation and the first-contact use stay.
+        expect((await pacingRow(target)).nextSendAt).toEqual(
+          new Date(T0 + 38_000),
+        );
+        expect(
+          (await activity(target)).filter((a) => a.kind === 'SUBMISSION'),
+        ).toMatchObject([{ firstContact: true, outcome: null }]);
+      });
+
+      it('releases the first contact of a refused send', async () => {
+        const { target } = await prepared();
+        outcomes = [
+          { kind: 'rejected', rejection: { code: 'x' } } as SendOutcome,
+        ];
+        await pump(20);
+
+        expect(
+          (await activity(target)).find((a) => a.kind === 'SUBMISSION'),
+        ).toMatchObject({ outcome: 'REJECTED' });
+      });
+
+      describe('restriction', () => {
+        const restrict = (target: Line) =>
+          observations.apply(target, {
+            source: 'webhook',
+            status: 'CONNECTED',
+            signals: { restriction: 'active' },
+            observedAt: now(),
+          });
+        const release = async (target: Line) => {
+          await observations.apply(target, {
+            source: 'poll',
+            status: 'CONNECTED',
+            signals: { restriction: 'ended' },
+            observedAt: now(),
+          });
+          await worker.reconcileDue();
+        };
+
+        it('keeps a reply generated under a restriction and sends it after', async () => {
+          presence = fakePresence();
+          boot();
+          let target!: Line;
+          reply = { text: 'Hola', during: () => restrict(target).then() };
+          target = await line();
+          await arrive(await chat(target, 'a'));
+          await pump(900);
+
+          expect(sends).toEqual([]);
+          expect(await dispatches(target)).toMatchObject([
+            { dispatchStatus: 'PENDING_SEND' },
+          ]);
+          await release(target);
+          await pump(1_000);
+          expect(sends).toHaveLength(1);
+        });
+
+        it('never revives a held reply after the AI was turned off', async () => {
+          const { target } = await prepared();
+          await restrict(target);
+          await pump(30);
+          await runner.runInTenant(target.tenantId, (scope) =>
+            intake.suppressUnbatchedEligibleMessages(scope, {
+              tenantId: target.tenantId,
+              connectionId: target.connectionId,
+            }),
+          );
+          await release(target);
+          await pump(100);
+
+          expect(sends).toEqual([]);
+          expect(await dispatches(target)).toMatchObject([
+            { suppressionReason: 'automatic_replies_disabled' },
+          ]);
+        });
+
+        it('keeps a reply waiting to be sent and drops it if a person took over', async () => {
+          const { target } = await prepared();
+          await restrict(target);
+          await pump(900);
+          expect(sends).toEqual([]);
+
+          await database.db
+            .update(conversations)
+            .set({ controlMode: 'HUMAN', handoffKind: 'INDEFINITE' });
+          await release(target);
+          await pump(1_000);
+
+          expect(sends).toEqual([]);
+          expect(await dispatches(target)).toMatchObject([
+            {
+              dispatchStatus: 'SUPPRESSED',
+              suppressionReason: 'human_handoff',
+            },
+          ]);
+        });
+      });
+
+      it('regenerates a conversational reply when the customer writes first', async () => {
+        const { target, customer } = await prepared('a', { text: 'vieja' });
+        reply = { text: 'nueva' };
+        clock = T0 + 6_000;
+        await arrive(customer);
+        await pump(120);
+
+        expect(sends.map((s) => s.text)).toEqual(['nueva']);
+        expect(await dispatches(target)).toMatchObject([
+          {
+            dispatchStatus: 'SUPPRESSED',
+            suppressionReason: 'superseded_by_customer',
+          },
+          { dispatchStatus: 'ACCEPTED' },
+        ]);
+        expect(await batches(target)).toHaveLength(2);
+      });
+
+      it('regenerates when the customer writes while the reply is generated', async () => {
+        reply = null;
+        const target = await line();
+        const customer = await chat(target, 'a');
+        reply = {
+          text: 'vieja',
+          during: async () => {
+            reply = { text: 'nueva' };
+            await arrive(customer);
+          },
+        };
+        await arrive(customer);
+        await pump(200);
+
+        expect(sends.map((s) => s.text)).toEqual(['nueva']);
+      });
+
+      it('sends a reply that reports an outcome despite a newer message', async () => {
+        const { customer } = await prepared('a', {
+          text: 'confirmado',
+          conversational: false,
+        });
+        reply = null;
+        clock = T0 + 6_000;
+        await arrive(customer);
+        await pump(120);
+
+        expect(sends.map((s) => s.text)).toEqual(['confirmado']);
+      });
+
+      it('starts no new turn while a reply is still to be sent', async () => {
+        const { target, customer } = await prepared('a', {
+          text: 'oferta',
+          conversational: false,
+        });
+        reply = null;
+        await arrive(customer);
+        clock = T0 + 10_000;
+        for (const job of jobs.splice(0)) {
+          if (job.kind === 'conversation.group.v1') await runJob(job);
+          if (job.kind === 'conversation.pacing-wake.v1') await runJob(job);
+        }
+        expect(await batches(target)).toHaveLength(1);
+        expect(await waits(target)).toHaveLength(1);
+      });
+
+      const slot = (startAt: number): ReplyValidity => ({
+        kind: 'offer',
+        slots: [
+          {
+            serviceId: randomUUID(),
+            resource: { mode: 'ANY' },
+            startAt: new Date(startAt).toISOString(),
+          },
+        ],
+      });
+
+      it.each([
+        ['still free', true, 3_600_000, 1],
+        ['no longer free', false, 3_600_000, 0],
+        ['already in the past', true, 6_000, 0],
+        ['without anyone to affirm it', null, 3_600_000, 0],
+      ] as const)(
+        'sends an offer only while it holds: %s',
+        async (_case, answer, startsIn, expected) => {
+          verdict = answer;
+          boot();
+          const { target, customer } = await prepared('a', {
+            text: 'oferta',
+            validity: slot(T0 + startsIn),
+          });
+          reply = null;
+          clock = T0 + 6_000;
+          await arrive(customer);
+          await pump(120);
+
+          expect(sends).toHaveLength(expected);
+          expect((await dispatches(target))[0]!.replyPurpose).toBe('OFFER');
+          if (!expected) {
+            expect((await dispatches(target))[0]!.suppressionReason).toBe(
+              'offer_expired',
+            );
+          }
+        },
+      );
+
+      it.each([
+        ['live', 600_000, 1],
+        ['expired while waiting for its turn', 20_000, 0],
+      ])(
+        'rechecks a confirmation after the delay: %s',
+        async (_case, expiresIn, expected) => {
+          verdict = true;
+          boot();
+          const confirmationId = randomUUID();
+          let target!: Line;
+          let customer!: Chat;
+          reply = {
+            text: 'confirmas?',
+            validity: { kind: 'confirmation', confirmationId },
+            during: async (batch) => {
+              await database.db.insert(conversationConfirmations).values({
+                tenantId: target.tenantId,
+                confirmationId,
+                connectionId: target.connectionId,
+                conversationId: customer.conversationId,
+                requesterId: customer.customerId,
+                batchId: batch.batchId,
+                command: 'cancelOwnBooking',
+                action: {
+                  command: 'cancelOwnBooking',
+                  bookingId: randomUUID(),
+                },
+                termsFingerprint: 'a'.repeat(64),
+                expiresAt: new Date(T0 + expiresIn),
+              });
+            },
+          };
+          target = await line();
+          // A manual send keeps the number busy until 37 s.
+          clock = T0;
+          await manual(target, await chat(target, 'manual'));
+          sends = [];
+          customer = await chat(target, 'a');
+          await arrive(customer);
+          await pump(120);
+
+          expect(sends).toHaveLength(expected);
+          expect((await dispatches(target))[1]!.replyPurpose).toBe(
+            'CONFIRMATION',
+          );
+        },
+      );
+
+      it('counts a phone reply once, at its own time, never moving back', async () => {
+        const target = await line();
+        const customer = await chat(target, 'a');
+        const native = (id: string, at: number) =>
+          runner.runInTenant(target.tenantId, (scope) =>
+            sendPacing.recordNativeInScope(scope, {
+              tenantId: target.tenantId,
+              connectionId: target.connectionId,
+              externalIdentityId: customer.identityId,
+              providerMessageId: id,
+              occurredAt: new Date(T0 + at),
+              known: false,
+            }),
+          );
+        clock = T0 + 10_000;
+        await native('m1', 8_000);
+        await native('m1', 9_000);
+        await native('m0', -600_000);
+
+        expect(await activity(target)).toHaveLength(2);
+        expect((await pacingRow(target)).nextSendAt).toEqual(
+          new Date(T0 + 38_000),
+        );
+      });
+
+      it('enforces the twenty new contacts again at the send', async () => {
+        const { target } = await prepared();
+        for (let i = 0; i < 20; i += 1) {
+          const other = await chat(target, `n${i}`);
+          await database.db.insert(connectionReplyActivity).values({
+            tenantId: target.tenantId,
+            connectionId: target.connectionId,
+            externalIdentityId: other.identityId,
+            kind: 'NATIVE',
+            occurredAt: new Date(T0 - 600_000),
+            firstContact: true,
+            gapMs: 0,
+            providerMessageId: `m${i}`,
+          });
+        }
+        await pump(2_999);
+        expect(sends).toEqual([]);
+        await pump(3_100);
+        expect(sentAt()).toEqual([3_000]);
+      });
+
+      it('does not count a contact twice against the ceiling', async () => {
+        const { target, customer } = await prepared();
+        for (let i = 0; i < 20; i += 1) {
+          const other = i === 0 ? customer : await chat(target, `n${i}`);
+          await database.db.insert(connectionReplyActivity).values({
+            tenantId: target.tenantId,
+            connectionId: target.connectionId,
+            externalIdentityId: other.identityId,
+            kind: 'NATIVE',
+            occurredAt: new Date(T0 - 600_000),
+            firstContact: true,
+            gapMs: 0,
+            providerMessageId: `m${i}`,
+          });
+        }
+        await pump(60);
+        expect(sentAt()).toEqual([8]);
+      });
+
+      it('spaces each number and tenant on its own', async () => {
+        reply = { text: 'Hola' };
+        const lineA = await line(tenantA);
+        const lineB = await line(tenantB);
+        await arrive(await chat(lineA, 'a'));
+        await arrive(await chat(lineB, 'b'));
+        await pump(20);
+
+        expect(sentAt()).toEqual([8, 8]);
+      });
+
+      it('shows the wait in the inbox and asks for attention at 15 minutes', async () => {
+        const { target } = await prepared();
+        const query = (paced: boolean, tenantId = target.tenantId) =>
+          runner.runInTenant(tenantId, async (scope) => {
+            const repository = new DrizzleConversationsQueryRepository(
+              paced ? { attentionAfterMs: 15 * 60_000, now } : null,
+            );
+            const page = await repository.listConversations(scope, tenantId, {
+              limit: 25,
+            });
+            return page.items.map((item) => item.pacing);
+          });
+        await observations.apply(target, {
+          source: 'webhook',
+          status: 'CONNECTED',
+          signals: { restriction: 'active' },
+          observedAt: now(),
+        });
+        const since = new Date(T0 + 5_000).toISOString();
+
+        clock = T0 + 5_000 + 14 * 60_000;
+        expect(await query(true)).toEqual([
+          {
+            waitingSince: since,
+            elapsedMinutes: 14,
+            requiresAttention: false,
+          },
+        ]);
+        clock = T0 + 5_000 + 16 * 60_000;
+        expect(await query(true)).toMatchObject([
+          { elapsedMinutes: 16, requiresAttention: true },
+        ]);
+        expect(await query(false)).toEqual([undefined]);
+        expect(await query(true, tenantB)).toEqual([]);
+
+        await database.db
+          .update(conversations)
+          .set({ controlMode: 'HUMAN', handoffKind: 'INDEFINITE' });
+        expect(await query(true)).toEqual([undefined]);
+      });
+
+      it('reschedules an early send through the real pg-boss scheduler', async () => {
+        await migrateJobsSchema(isolatedUrl.toString(), 'pgboss');
+        const config = readPgBossRuntimeConfig({
+          JOBS_ENABLED: 'true',
+          PGBOSS_POLLING_INTERVAL_SECONDS: '0.5',
+        });
+        const boss = createRuntimePgBoss(isolatedUrl.toString(), config);
+        const jobWorker = new PgBossWorkerService(boss, config, {
+          queues: ['conversation.reply-dispatch.v1'],
+        });
+        const real = new PgBossSchedulerAdapter(boss);
+        const policy = new WahaReplyPacingPolicy(
+          readWahaPacingConfig({
+            WAHA_PACING_NEW_GAP_MIN_SECONDS: '1',
+            WAHA_PACING_NEW_GAP_MAX_SECONDS: '1',
+          }),
+        );
+        const sentTimes: number[] = [];
+        const realOutbound = new OutboundDispatchService(
+          runner,
+          intake,
+          real,
+          {
+            sendText: () => {
+              sentTimes.push(Date.now());
+              return Promise.resolve({
+                kind: 'accepted',
+                providerMessageId: randomUUID(),
+                acceptedAt: new Date().toISOString(),
+              });
+            },
+          } as never,
+          undefined,
+          null,
+          new SendPacingService(
+            runner,
+            intake,
+            queue,
+            real,
+            policy,
+            new ReplyPacingService(runner, intake, queue, real, policy),
+          ),
+        );
+        jobWorker.registerHandler(
+          'conversation.reply-dispatch.v1',
+          async (action) => {
+            await realOutbound.executeDispatch(
+              action.tenantId,
+              action.targetId,
+              action.generation,
+            );
+          },
+        );
+        try {
+          reply = { text: 'Hola' };
+          const target = await line();
+          await arrive(await chat(target, 'a'));
+          await arrive(await chat(target, 'b'));
+          await pump(5);
+          await database.db
+            .update(outboundDispatches)
+            .set({ notBefore: new Date() });
+          await jobWorker.start();
+          for (const dispatch of await dispatches(target)) {
+            await runner.runInTenant(target.tenantId, (scope) =>
+              real.enqueue(
+                scope,
+                createScheduledAction({
+                  tenantId: target.tenantId,
+                  kind: 'conversation.reply-dispatch.v1',
+                  targetId: dispatch.id,
+                  generation: dispatch.attemptId,
+                  dueAt: new Date().toISOString(),
+                }),
+              ),
+            );
+          }
+
+          await vi.waitFor(() => expect(sentTimes).toHaveLength(2), {
+            timeout: 15_000,
+            interval: 100,
+          });
+          expect(sentTimes[1]! - sentTimes[0]!).toBeGreaterThanOrEqual(900);
+        } finally {
+          await jobWorker.stop();
+        }
+      });
     });
   },
 );

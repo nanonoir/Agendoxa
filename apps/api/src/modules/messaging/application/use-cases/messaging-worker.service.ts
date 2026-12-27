@@ -30,6 +30,7 @@ import {
 import { CONVERSATION_DEBOUNCE_WINDOW_MS } from './webhook-intake.service.js';
 import type { OutboundDispatchService } from './outbound-dispatch.service.js';
 import type { ReplyPacingService } from './reply-pacing.service.js';
+import type { SendPacingService } from './send-pacing.service.js';
 
 const CONNECTION_OBSERVATION_LIMIT = 200;
 const CONNECTION_OBSERVATION_CONCURRENCY = 4;
@@ -60,6 +61,7 @@ export class MessagingWorkerService
     private readonly observations: ConnectionObservationService | null = null,
     /** Reply queue of paced numbers; without it grouping creates the batch. */
     private readonly pacing: ReplyPacingService | null = null,
+    private readonly sendPacing: SendPacingService | null = null,
   ) {}
 
   private readonly logger = new Logger(MessagingWorkerService.name);
@@ -197,7 +199,11 @@ export class MessagingWorkerService
   }
 
   async handleReplyDispatch(action: ScheduledAction): Promise<void> {
-    await this.outbound.executeDispatch(action.tenantId, action.targetId);
+    await this.outbound.executeDispatch(
+      action.tenantId,
+      action.targetId,
+      action.generation,
+    );
   }
 
   async handleStatusRecovery(action: ScheduledAction): Promise<void> {
@@ -460,6 +466,7 @@ export class MessagingWorkerService
     }
 
     await this.pacing?.reconcileDue();
+    await this.sendPacing?.reconcileDue();
 
     // Last: provider reads can be slow and must never delay durable recovery.
     await this.reconcileConnectionObservations();

@@ -100,7 +100,10 @@ const restrictionDemos = {
     bannedUntil: new Date(Date.now() + 6 * 3_600_000).toISOString(),
   },
   active: { error: "PROVIDER_RESTRICTED", requiresRelink: false },
-  ended: { restrictionEndedAt: new Date().toISOString() },
+  ended: {
+    restrictionEndedAt: new Date().toISOString(),
+    hasPendingReplies: true,
+  },
   capped: { newContactsCapped: true },
 };
 const restrictionDemo = restrictionDemos[process.env.MOCK_WHATSAPP_RESTRICTION];

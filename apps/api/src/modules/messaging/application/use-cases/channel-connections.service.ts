@@ -83,6 +83,9 @@ export function toChannelConnectionDto(
     restrictionEndedAt:
       record.restriction.restrictionEndedAt?.toISOString() ?? null,
     newContactsCapped: record.restriction.newContactsCapped,
+    ...(record.hasPendingReplies === undefined
+      ? {}
+      : { hasPendingReplies: record.hasPendingReplies }),
     warning: record.restriction.warningCode,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,

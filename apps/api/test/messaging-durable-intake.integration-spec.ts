@@ -19,6 +19,8 @@ import {
   channelConnections,
   channelExternalIdentities,
   conversationBatches,
+  connectionPacing,
+  connectionReplyActivity,
   conversations,
   createDatabase,
   customers,
@@ -656,6 +658,37 @@ describe('MSG-05 durable intake, 5s grouping, pg-boss worker & outbound correlat
     expect(retiredConvs).toHaveLength(0);
   });
 
+  it('counts a replayed native phone reply once for spacing', async () => {
+    const before = await dbConn.db
+      .select()
+      .from(connectionReplyActivity)
+      .where(eq(connectionReplyActivity.kind, 'NATIVE'));
+    const reply = {
+      event: 'message.any',
+      engine: 'GOWS',
+      session: 'inst-active-1',
+      payload: {
+        id: 'true_333344445555@lid_NATIVEPACE1',
+        timestamp: Math.floor(Date.now() / 1000),
+        from: '333344445555@lid',
+        to: null,
+        fromMe: true,
+        source: 'app',
+        body: 'Respondido desde el teléfono',
+      },
+    };
+    await postSignedWebhook(connActiveId, webhookSecretA, reply).expect(200);
+    await postSignedWebhook(connActiveId, webhookSecretA, reply).expect(200);
+
+    const after = await dbConn.db
+      .select()
+      .from(connectionReplyActivity)
+      .where(eq(connectionReplyActivity.kind, 'NATIVE'));
+    expect(after).toHaveLength(before.length + 1);
+    // Later cases send at once.
+    await dbConn.db.update(connectionPacing).set({ nextSendAt: null });
+  });
+
   it('correlates outbound api_echo, applies monotonic acks (ignores late DEVICE after READ), and recovers unknown sends without resending', async () => {
     const convRows = await dbConn.db
       .select()
@@ -748,6 +781,8 @@ describe('MSG-05 durable intake, 5s grouping, pg-boss worker & outbound correlat
       correlationRef: 'pending-corr',
       failure: { code: 'timeout' },
     });
+    // Spacing between automatic sends is covered by the pacing suite.
+    await dbConn.db.update(connectionPacing).set({ nextSendAt: null });
     const d2 = await outbound.enqueueAiReply({
       tenantId: tenantA,
       connectionId: connActiveId,

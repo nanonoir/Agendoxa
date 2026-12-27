@@ -1,6 +1,6 @@
 # MSG · WAHA reply pacing and queue (delivery B)
 
-> **Status:** Active — B1 (queue and admission) implemented and reviewed, with the review findings fixed (2026-12-27); B2 pending. **Branch:** `feat/355-waha-pacing-queue`, chained on [A](../completed/msg-waha-a-restriction-detection.md) (PR #358). **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
+> **Status:** Active — B1 (queue and admission) implemented and reviewed; B2 (paced sends and inbox) implemented, review pending (2026-12-27). **Branches:** `feat/355-waha-pacing-queue` (B1) and `feat/355-waha-send-pacing` (B2), chained on [A](../completed/msg-waha-a-restriction-detection.md) (PR #358). **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
 > **Order:** second of three deliveries (A → B → [C](msg-waha-c-similar-replies.md)).
 
 ## Objective
@@ -51,7 +51,7 @@ Completion is observable when:
 
 **Unresolved**
 
-- WAHA typing auto-expiry and whether bounded renewal is needed (qualify).
+- Nothing blocking. WhatsApp typing expiry rests on third-party evidence; see the B2 decisions.
 
 ## Execution plan
 
@@ -71,17 +71,7 @@ Completion is observable when:
 
 - [x] Specs, ADR-0007 and technical design written (2026-12-21).
 - [x] B1 (2026-12-27): steps 1–5, 8, the claim half of 6, and the B1 part of 9 (lost or overdue wakes, eligible ungrouped input, admitted-not-running, orphan `READY` batches). Migration `0031`; `ReplyPacingPolicy` and WAHA policy; queue, wake and admission; urgency coordinator; release after a restriction through the queue.
-- [ ] B2: rest of steps 6, 7, 9 and 10 (dispatch fields, send reservation, typing minimum, manual and native accounting, regeneration on late messages, inbox display and contract).
-
-### Incomplete until B2 (B1 merges first)
-
-- Spacing applies between turn starts, not between sends: two replies can still be submitted close together, and there is no typing minimum.
-- Manual CRM and native phone sends are not counted in the activity history.
-- An AI reply already being generated or dispatched when a restriction starts is still suppressed permanently; it is not queued again.
-- A customer message arriving after the claim supersedes the turn as before; there is no prioritized regeneration.
-- The 20-new ceiling is enforced at admission only, not rechecked at send.
-- The inbox shows no waiting state; `next_send_at` and the send purposes of the activity table are unused.
-- B2 needs its own migration for the `outbound_dispatches` fields and a submission decision in the policy port.
+- [x] B2 (2026-12-27, implementer): the rest of steps 6, 7, 9 and 10. Migration `0033`; send reservation in the `SUBMITTING` claim; typing minimum and presence; manual and native accounting; regeneration on late messages; validity of offers and confirmations; due-dispatch reconciliation; inbox `pacing`, `hasPendingReplies` and web display. Independent review pending.
 
 ## Decisions
 
@@ -118,7 +108,25 @@ Decisions of the B1 review fixes (2026-12-27):
 
 Design adjustments from the second review are recorded in the [technical design](../../design-docs/msg-waha-reply-pacing.md).
 
+Implementation decisions of B2 (2026-12-27):
+
+- A temporary restriction keeps paced replies `PENDING_SEND`; reconciliation resumes them (up to about 60 s after the release). Turning the AI off for the business or the number, or pausing or retiring it, suppresses them. Handoff, ambiguity suspension, a stale control revision and a disconnection without restriction stay terminal, as before. Unpaced connections are unchanged.
+- A conversation with an unsent automatic reply is busy: no new turn starts before that reply is resolved.
+- Reply purpose: a conversational reply is superseded by a newer customer message and regenerated with priority; offers and confirmations need a live affirmation (authority, free slots, live challenge and booking) after every delay; command results and handoff closings are sent as prepared. Recovered runs count as results.
+- An expired offer or confirmation with no newer message is suppressed (`offer_expired`) and nothing else is sent.
+- Manual CRM sends are never delayed, also over the 20 ceiling, but count in it. A refused send releases its first-contact use; `UNKNOWN` keeps usage and spacing.
+- Typing: WAHA 2026.11.1 (`session.gows.core.ts`, first part of the file read) sends composing and paused presence with no timer of its own. Third-party sources put WhatsApp's own expiry at about 25 s (10 s in another library); no whatsmeow source was found. The typing minimum (at most 12 s) fits. A send held by spacing renews the signal only in its last 20 s, without holding a transaction or a lease.
+- `hasPendingReplies` (connection listing) gates the recovery line about pending messages.
+- The inbox sorts waits needing attention first within the loaded page only. "Responder yo" did not exist in the web: it was added as an indefinite takeover.
+
 ## Release and rollback
+
+Migration 0033 is additive: apply it (`db:migrate`) before starting an API with B2, and leave it in place on rollback. An API with B1 ignores `not_before` and `send_generation`: it sends every `PENDING_SEND` reply without spacing or validity checks, and suppresses the ones it claims under a restriction. Before rolling back to B1 or older, also wait until this is empty, or turn the AI of the number off with the current API still running (that suppresses them):
+
+```sql
+SELECT tenant_id, connection_id, count(*) FROM outbound_dispatches
+WHERE dispatch_status = 'PENDING_SEND' AND source_kind = 'AI_REPLY' GROUP BY 1, 2;
+```
 
 Migration 0031 is additive and stays in place on rollback. The previous API does not read `conversation_reply_waits`: it finds the waiting messages as ungrouped input and, at startup, creates one batch per conversation without pacing. That repeats the burst this delivery prevents. Before rolling back:
 

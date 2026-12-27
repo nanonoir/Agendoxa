@@ -66,18 +66,16 @@ function decodeCursor(raw: string): { readonly ts: Date; readonly id: string } {
   }
 }
 
-function mapDelivery(
-  row: {
-    readonly dispatchId: string | null;
-    readonly dispatchStatus: MessageDeliveryProjection['status'] | null;
-    readonly suppressionReason: string | null;
-    readonly rejectionCode: string | null;
-    readonly needsAttention: boolean | null;
-    readonly deliveryContradiction: boolean | null;
-    readonly submittedAt: Date | null;
-    readonly lastStatusAt: Date | null;
-  },
-): MessageDeliveryProjection | null {
+function mapDelivery(row: {
+  readonly dispatchId: string | null;
+  readonly dispatchStatus: MessageDeliveryProjection['status'] | null;
+  readonly suppressionReason: string | null;
+  readonly rejectionCode: string | null;
+  readonly needsAttention: boolean | null;
+  readonly deliveryContradiction: boolean | null;
+  readonly submittedAt: Date | null;
+  readonly lastStatusAt: Date | null;
+}): MessageDeliveryProjection | null {
   if (!row.dispatchId || !row.dispatchStatus) {
     return null;
   }
@@ -93,9 +91,55 @@ function mapDelivery(
   };
 }
 
-export class DrizzleConversationsQueryRepository
-  implements ConversationsQueryRepository
-{
+/**
+ * When the conversation started to wait for its paced reply: its queue wait,
+ * or the turn whose reply is still to be sent. Only while Doxa attends it.
+ */
+const waitingSince = sql<string | null>`CASE
+  WHEN ${conversations.controlMode} = 'AI' AND NOT ${conversations.ambiguitySuspended}
+  THEN LEAST(
+    (SELECT min(w.queued_at) FROM conversation_reply_waits w
+      WHERE w.tenant_id = ${conversations.tenantId}
+        AND w.conversation_id = ${conversations.id}),
+    (SELECT min(COALESCE(a.queued_at, d.created_at))
+      FROM outbound_dispatches d
+      LEFT JOIN connection_reply_activity a
+        ON a.tenant_id = d.tenant_id
+        AND a.batch_id = d.batch_id
+        AND a.kind = 'ADMISSION'
+      WHERE d.tenant_id = ${conversations.tenantId}
+        AND d.conversation_id = ${conversations.id}
+        AND d.source_kind = 'AI_REPLY'
+        AND d.dispatch_status = 'PENDING_SEND'
+        AND d.reply_purpose IS NOT NULL)
+  )
+END`;
+
+/** Absent without a pacing policy and for conversations that are not waiting. */
+export interface InboxPacingOptions {
+  readonly attentionAfterMs: number;
+  readonly now?: () => Date;
+}
+
+export class DrizzleConversationsQueryRepository implements ConversationsQueryRepository {
+  constructor(private readonly pacing: InboxPacingOptions | null = null) {}
+
+  private pacingOf(since: string | null) {
+    if (!this.pacing || since === null) return {};
+    const start = new Date(since);
+    const elapsed = Math.max(
+      0,
+      (this.pacing.now?.() ?? new Date()).getTime() - start.getTime(),
+    );
+    return {
+      pacing: {
+        waitingSince: start.toISOString(),
+        elapsedMinutes: Math.floor(elapsed / 60_000),
+        requiresAttention: elapsed >= this.pacing.attentionAfterMs,
+      },
+    };
+  }
+
   async listConversations(
     scope: TransactionScope,
     tenantId: string,
@@ -151,6 +195,7 @@ export class DrizzleConversationsQueryRepository
         lastMessageAt: conversations.lastMessageAt,
         createdAt: conversations.createdAt,
         updatedAt: conversations.updatedAt,
+        waitingSince,
       })
       .from(conversations)
       .innerJoin(
@@ -204,6 +249,7 @@ export class DrizzleConversationsQueryRepository
       lastMessageAt: row.lastMessageAt ? row.lastMessageAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
+      ...this.pacingOf(row.waitingSince),
     }));
 
     const last = pageRows[pageRows.length - 1];
@@ -248,6 +294,7 @@ export class DrizzleConversationsQueryRepository
         lastMessageAt: conversations.lastMessageAt,
         createdAt: conversations.createdAt,
         updatedAt: conversations.updatedAt,
+        waitingSince,
       })
       .from(conversations)
       .innerJoin(
@@ -308,6 +355,7 @@ export class DrizzleConversationsQueryRepository
       lastMessageAt: row.lastMessageAt ? row.lastMessageAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
+      ...this.pacingOf(row.waitingSince),
     };
   }
 
@@ -342,10 +390,7 @@ export class DrizzleConversationsQueryRepository
       conditions.push(
         or(
           lt(messages.occurredAt, decoded.ts),
-          and(
-            eq(messages.occurredAt, decoded.ts),
-            lt(messages.id, decoded.id),
-          ),
+          and(eq(messages.occurredAt, decoded.ts), lt(messages.id, decoded.id)),
         )!,
       );
     }

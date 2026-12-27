@@ -163,6 +163,8 @@ import {
 } from './conversation-orchestration.service.js';
 import { MessagingAuthorityAdapter } from './messaging-authority.adapter.js';
 import { ReplyPacingCoordinator } from './reply-pacing.coordinator.js';
+import { createReplyValidityVerifier } from './reply-validity.verifier.js';
+import { SendPacingService } from '../../modules/messaging/application/use-cases/send-pacing.service.js';
 import { CancelBooking } from '../application/use-cases/cancel-booking.js';
 import { ConversationalBookingChanges } from '../application/use-cases/conversational-booking-changes.js';
 import { RescheduleBooking } from '../application/use-cases/reschedule-booking.js';
@@ -573,6 +575,7 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
         CUSTOMER_DELETION_REQUEST_RECORDER,
         MESSAGING_PRESENCE_PORT,
         ReplyPacingService,
+        SendPacingService,
       ],
       useFactory: (
         worker: PgBossWorkerService | null,
@@ -588,6 +591,7 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
         deletionRequests: CustomerDeletionRequestRecorder,
         presence: MessagingPresencePort | null,
         pacing: ReplyPacingService | null,
+        sendPacing: SendPacingService | null,
       ) =>
         new ConversationOrchestrationService(
           worker,
@@ -604,16 +608,37 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
           undefined,
           presence,
           pacing,
+          sendPacing,
         ),
     },
     {
       provide: ReplyPacingCoordinator,
-      inject: [PG_BOSS_WORKER, ReplyPacingService, ACTIVE_HOLD_READER],
+      inject: [
+        PG_BOSS_WORKER,
+        ReplyPacingService,
+        ACTIVE_HOLD_READER,
+        SendPacingService,
+        HandoffControlsService,
+        AVAILABILITY_READER,
+        OWN_BOOKINGS_READER,
+      ],
       useFactory: (
         worker: PgBossWorkerService | null,
         pacing: ReplyPacingService | null,
         holds: ActiveHoldReader,
-      ) => new ReplyPacingCoordinator(worker, pacing, holds),
+        sendPacing: SendPacingService | null,
+        controls: HandoffControlsService,
+        availability: AvailabilityReader,
+        ownBookings: OwnBookingsReader,
+      ) =>
+        new ReplyPacingCoordinator(
+          worker,
+          pacing,
+          holds,
+          undefined,
+          sendPacing,
+          createReplyValidityVerifier(controls, availability, ownBookings),
+        ),
     },
   ],
   exports: [

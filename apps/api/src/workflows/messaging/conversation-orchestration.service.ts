@@ -44,6 +44,11 @@ import type {
 import type { ConversationConfirmationService } from '../../modules/messaging/application/use-cases/conversation-confirmation.service.js';
 import type { HandoffControlsService } from '../../modules/messaging/application/use-cases/handoff-controls.service.js';
 import type { OutboundDispatchService } from '../../modules/messaging/application/use-cases/outbound-dispatch.service.js';
+import type {
+  ReplyPurpose,
+  ReplyValidity,
+} from '../../modules/messaging/contracts/reply-validity.js';
+import type { SendPacingService } from '../../modules/messaging/application/use-cases/send-pacing.service.js';
 import type { ReplyPacingService } from '../../modules/messaging/application/use-cases/reply-pacing.service.js';
 import {
   createScheduledAction,
@@ -79,6 +84,8 @@ export interface DraftTextResolver {
   recoverOutcome(batch: ConversationBatch): Promise<RuntimeOutcome | null>;
   resolveReplyText(ref: BatchArtifactRef): Promise<string | null>;
   resolveSummaryText(ref: BatchArtifactRef): Promise<string | null>;
+  /** What an offer or confirmation draft must still satisfy when sent. */
+  resolveReplyValidity?(ref: BatchArtifactRef): Promise<ReplyValidity | null>;
 }
 
 function artifactAttempt(batch: ConversationBatch) {
@@ -88,6 +95,16 @@ function artifactAttempt(batch: ConversationBatch) {
     batchId: batch.batchId,
     controlRevision: batch.context.controlRevision,
   };
+}
+
+function replyPurposeOf(
+  outcome: Extract<RuntimeOutcome, { kind: 'reply_prepared' }>,
+  validity: ReplyValidity | null,
+): ReplyPurpose {
+  if (validity) {
+    return validity.kind === 'offer' ? 'OFFER' : 'CONFIRMATION';
+  }
+  return outcome.conversational ? 'CONVERSATIONAL' : 'RESULT';
 }
 
 /**
@@ -123,6 +140,12 @@ export class MessagingArtifactStore
         toolOutcome.tool === 'createHold')
         ? toolOutcome.value.confirmationId
         : null;
+    let validity: ReplyValidity | undefined;
+    if (confirmationId) {
+      validity = { kind: 'confirmation', confirmationId };
+    } else if (offeredSlots.length > 0) {
+      validity = { kind: 'offer', slots: offeredSlots };
+    }
     const id = await this.store(
       batch,
       'REPLY_DRAFT',
@@ -139,6 +162,7 @@ export class MessagingArtifactStore
             presentedText: content,
           });
       },
+      validity,
     );
     return id ? { id, offeredSlots } : null;
   }
@@ -170,12 +194,18 @@ export class MessagingArtifactStore
       : { kind: 'handed_off', summaryId: artifact.id };
   }
 
-  resolveReplyText(ref: BatchArtifactRef): Promise<string | null> {
-    return this.read(ref, 'REPLY_DRAFT');
+  async resolveReplyText(ref: BatchArtifactRef): Promise<string | null> {
+    return (await this.read(ref, 'REPLY_DRAFT'))?.content ?? null;
   }
 
-  resolveSummaryText(ref: BatchArtifactRef): Promise<string | null> {
-    return this.read(ref, 'HANDOFF_SUMMARY');
+  async resolveReplyValidity(
+    ref: BatchArtifactRef,
+  ): Promise<ReplyValidity | null> {
+    return (await this.read(ref, 'REPLY_DRAFT'))?.validity ?? null;
+  }
+
+  async resolveSummaryText(ref: BatchArtifactRef): Promise<string | null> {
+    return (await this.read(ref, 'HANDOFF_SUMMARY'))?.content ?? null;
   }
 
   private async store(
@@ -183,6 +213,7 @@ export class MessagingArtifactStore
     kind: ConversationArtifactKind,
     content: string,
     bind?: (scope: TransactionScope, artifactId: string) => Promise<void>,
+    validity?: ReplyValidity,
   ): Promise<string | null> {
     const fingerprint = batchFingerprint(batch);
     return this.transactions.runInTenant(
@@ -193,6 +224,7 @@ export class MessagingArtifactStore
           kind,
           batchFingerprint: fingerprint,
           content,
+          ...(validity ? { validity } : {}),
         });
         if (
           stored.content !== content ||
@@ -208,7 +240,7 @@ export class MessagingArtifactStore
   private async read(
     { batch, artifactId }: BatchArtifactRef,
     kind: ConversationArtifactKind,
-  ): Promise<string | null> {
+  ) {
     const fingerprint = batchFingerprint(batch);
     const found = (await this.list(batch)).find(
       (artifact) =>
@@ -216,7 +248,7 @@ export class MessagingArtifactStore
         artifact.kind === kind &&
         artifact.batchFingerprint === fingerprint,
     );
-    return found?.content ?? null;
+    return found ?? null;
   }
 
   private list(batch: ConversationBatch) {
@@ -247,6 +279,8 @@ export class ConversationOrchestrationService implements OnModuleInit {
     private readonly now: () => Date = () => new Date(),
     private readonly presence: MessagingPresencePort | null = null,
     private readonly pacing: ReplyPacingService | null = null,
+    /** Typing minimum and spacing of the sends of paced numbers. */
+    private readonly sendPacing: SendPacingService | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -447,6 +481,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
     // batch reuses what was already prepared instead of running again.
     let outcome: RuntimeOutcome;
     let artifactText: string | null = null;
+    let validity: ReplyValidity | null = null;
     try {
       outcome =
         (await this.draftResolver.recoverOutcome(claimed.runtimeBatch)) ??
@@ -465,16 +500,25 @@ export class ConversationOrchestrationService implements OnModuleInit {
                 artifactId: outcome.summaryId,
               });
         artifactText = text?.trim() || null;
+        if (outcome.kind === 'reply_prepared') {
+          validity =
+            (await this.draftResolver.resolveReplyValidity?.({
+              batch,
+              artifactId: outcome.draftId,
+            })) ?? null;
+        }
         if (!artifactText)
           outcome = { kind: 'failed', failure: { code: 'unavailable' } };
       }
     } catch {
       outcome = { kind: 'failed', failure: { code: 'unavailable' } };
     } finally {
-      stopPresence();
+      // A paced reply keeps "typing" until it is sent (BR-AGT-11).
+      if (!this.sendPacing) stopPresence();
     }
 
     const doneNow = this.now();
+    let replyQueued = false;
 
     // TX2: Atomically release conversation execution lock, persist batch outcome,
     // enqueue outbound AI reply or human escalation, and drain next READY batch.
@@ -525,6 +569,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
         }))
       ) {
         outcome = { kind: 'superseded' };
+        await this.sendPacing?.requestRegeneration(scope, conversation);
       }
       await this.intake.updateConversationState(
         scope,
@@ -558,7 +603,13 @@ export class ConversationOrchestrationService implements OnModuleInit {
             text: artifactText,
             authorizationRevision: claimed.authorizationRevision,
             now: doneNow,
+            paced: {
+              generationStartedAt: startNow,
+              purpose: replyPurposeOf(outcome, validity),
+              validity,
+            },
           });
+          replyQueued = true;
           await this.confirmations.bindDispatchInScope(scope, {
             tenantId: action.tenantId,
             conversationId: claimed.runtimeBatch.context.conversationId,
@@ -604,7 +655,12 @@ export class ConversationOrchestrationService implements OnModuleInit {
           text: handoff.closing,
           authorizationRevision: `rev-${conversation.controlRevision + 1}`,
           now: doneNow,
+          paced: {
+            generationStartedAt: startNow,
+            purpose: 'HANDOFF_CLOSING',
+          },
         });
+        replyQueued = true;
       } else if (outcome.kind === 'superseded') {
         await this.intake.updateBatchStatus(
           scope,
@@ -654,6 +710,8 @@ export class ConversationOrchestrationService implements OnModuleInit {
         connectionId: claimed.runtimeBatch.context.connectionId,
       });
     });
+
+    if (this.sendPacing && !replyQueued) stopPresence();
 
     // After commit and whatever the outcome: a command may have committed in a
     // run that failed later, or in the one this attempt recovered.

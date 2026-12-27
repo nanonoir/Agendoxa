@@ -1,7 +1,7 @@
 import { instantSchema, uuidSchema } from "@agendoxa/shared";
 
 /** @typedef {{kind: "GENERAL"} | {kind: "RESOURCES", resourceIds: string[]}} ConnectionScope */
-/** @typedef {{id: string, label: string, number: string, scope: ConnectionScope, lifecycle: "ACTIVE" | "PAUSED" | "RETIRED", status: "CONNECTED" | "AWAITING_QR" | "DISCONNECTED" | "FAILED", error: "PROVIDER_UNAVAILABLE" | "PROVIDER_RESTRICTED" | null, aiEnabled?: boolean, restrictedUntil?: string | null, bannedUntil?: string | null, requiresRelink?: boolean, restrictionEndedAt?: string | null, newContactsCapped?: boolean, warning?: "FIRST" | "SECOND" | null}} WhatsAppConnection */
+/** @typedef {{id: string, label: string, number: string, scope: ConnectionScope, lifecycle: "ACTIVE" | "PAUSED" | "RETIRED", status: "CONNECTED" | "AWAITING_QR" | "DISCONNECTED" | "FAILED", error: "PROVIDER_UNAVAILABLE" | "PROVIDER_RESTRICTED" | null, aiEnabled?: boolean, restrictedUntil?: string | null, bannedUntil?: string | null, requiresRelink?: boolean, restrictionEndedAt?: string | null, hasPendingReplies?: boolean, newContactsCapped?: boolean, warning?: "FIRST" | "SECOND" | null}} WhatsAppConnection */
 /** @typedef {{imageBase64: string, expiresAt: string}} DemoQr */
 
 export const connectionLabelLimit = 80;
@@ -81,6 +81,7 @@ export function isWhatsAppConnection(value) {
     isOptionalInstant(value.bannedUntil) &&
     isOptionalBoolean(value.requiresRelink) &&
     isOptionalInstant(value.restrictionEndedAt) &&
+    isOptionalBoolean(value.hasPendingReplies) &&
     isOptionalBoolean(value.newContactsCapped) &&
     (value.warning == null ||
       value.warning === "FIRST" ||
@@ -110,7 +111,14 @@ export function recoveryNotice(connection, tenantAiActive, now = Date.now()) {
     tenantAiActive &&
     !!restrictionEndedAt &&
     now - Date.parse(restrictionEndedAt) < recoveryNoticeMs;
-  return { visible, draining: visible && !connection.newContactsCapped };
+  // Only announced when messages really are pending.
+  return {
+    visible,
+    draining:
+      visible &&
+      !connection.newContactsCapped &&
+      connection.hasPendingReplies === true,
+  };
 }
 
 /**
