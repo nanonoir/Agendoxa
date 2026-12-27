@@ -289,8 +289,12 @@ export function reduceConnectionObservation(
       reason: relinked ? 'new_pairing' : 'provider_end',
     });
     holdBacklog = true;
-  } else if (relinked && next.restrictedAt === null) {
-    // A relink with no restriction still starts slow (BR-CH-10).
+  } else if (
+    next.restrictedAt === null &&
+    (relinked ||
+      (canClear && current.status === 'AWAITING_QR' && status === 'CONNECTED'))
+  ) {
+    // A link or relink with no restriction still starts slow (BR-AGT-10).
     next = { ...next, slowStartUntil: new Date(now.getTime() + slowStartMs) };
   }
 

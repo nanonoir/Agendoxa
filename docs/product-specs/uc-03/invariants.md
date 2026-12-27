@@ -380,7 +380,7 @@ This is the conceptual `PaymentReview` lifecycle; a directly verified CRM `Payme
 
 **EJ-71 · Restriction with logout.** Given a restriction followed by device logout, when time passes beyond the announced end, then the number stays blocked and the CRM asks to relink. Requesting a QR does not clear the alert; a confirmed new pairing does, and the AI resumes with the slow start.
 
-**EJ-72 · Restriction without logout.** Given a restriction with a known end time and no logout, when that time passes without provider confirmation, then sending stays stopped. On explicit confirmation the CRM shows “La restricción terminó” and automatic replies resume with the slow start. Messages received meanwhile were queued.
+**EJ-72 · Restriction without logout.** Given a restriction with a known end time and no logout, when that time passes without provider confirmation, then sending stays stopped. On explicit confirmation the CRM shows “Las respuestas automáticas ya están habilitadas” (copy: product-owner decision 2026-12-27) and automatic replies resume with the slow start. Messages received meanwhile were queued.
 
 **EJ-40 · Duplicate webhook.** Given an incoming message already processed, when the provider delivers the same event identity on that connection again, then it is stored once and the AI answers once. A repeated HTTP request with different identity is not this case. An event that cannot be distinguished from a retired binding is not routed.
 

@@ -13,7 +13,9 @@ export function resolvePendingAgentBatch(
     signal.throwIfAborted();
     const original = await transactions.runInTenant(tenantId, async (scope) => {
       const row = await intake.findBatchById(scope, tenantId, batchId);
-      if (!row || row.conversationId !== conversationId) return undefined;
+      // A batch without a deadline was never claimed: nothing to resume.
+      if (!row?.deadlineAt || row.conversationId !== conversationId)
+        return undefined;
       const conversation = await intake.findConversationForUpdate(
         scope,
         tenantId,

@@ -33,6 +33,7 @@ import type {
   BookingNoShowCounts,
 } from '../../../contracts/booking-reads.js';
 
+import type { ActiveHoldReader } from '../../../contracts/active-hold-reader.js';
 import type { CustomerBookingIndicators } from '../../../contracts/customer-booking-indicators.js';
 import type { OwnBookingsQuery } from '../../../contracts/own-bookings.js';
 
@@ -49,7 +50,8 @@ export class DrizzleBookingReadRepository
   implements
     BookingReadRepository,
     BookingNoShowCounts,
-    CustomerBookingIndicators
+    CustomerBookingIndicators,
+    ActiveHoldReader
 {
   constructor(
     @Inject(DATABASE_CONNECTION)
@@ -154,6 +156,35 @@ export class DrizzleBookingReadRepository
       )
       .orderBy(order(claim.startAt), order(bookings.id))
       .limit(limit);
+  }
+
+  async listActiveHoldExpiries(
+    tenantId: string,
+    customerIds: readonly string[],
+    now: Date,
+  ): Promise<ReadonlyMap<string, Date>> {
+    if (customerIds.length === 0) return new Map();
+    const rows = await this.connection.db
+      .select({
+        customerId: bookings.customerId,
+        expiresAt: bookings.holdExpiresAt,
+      })
+      .from(bookings)
+      .where(
+        and(
+          eq(bookings.tenantId, tenantId),
+          inArray(bookings.customerId, [...customerIds]),
+          eq(bookings.status, 'HOLD'),
+          gt(bookings.holdExpiresAt, now),
+        ),
+      )
+      .orderBy(desc(bookings.holdExpiresAt));
+    // Ordered latest first, so the earliest expiry is the one kept.
+    return new Map(
+      rows.flatMap((row) =>
+        row.expiresAt ? [[row.customerId, row.expiresAt] as const] : [],
+      ),
+    );
   }
 
   async find(tenantId: string, id: string, scope?: TransactionScope) {

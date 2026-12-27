@@ -30,7 +30,6 @@ import {
   services,
   serviceResources,
   slotClaims,
-  channelConnections,
   conversationAdmissions,
   conversationBatches,
   conversationConfirmations,
@@ -218,18 +217,17 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
       phone: null,
       fullName: null,
     });
-    await db.insert(channelConnections).values({
-      id: ids.connectionId,
-      tenantId: ids.tenantId,
-      label: 'Linea de prueba',
-      providerInstanceKey: ids.connectionId,
-      phoneNumber: `+${Date.now()}${Math.floor(Math.random() * 90 + 10)}`,
-      scopeKind: 'GENERAL',
-      connectionStatus: 'CONNECTED',
-      webhookCredentialRef: 'ref-test',
-    });
     // Raw SQL: this seed also runs on the 0023 schema, and a Drizzle insert
     // names every current column, including ones added later.
+    await db.execute(
+      sql`INSERT INTO channel_connections
+            (id, tenant_id, label, provider_instance_key, phone_number,
+             scope_kind, connection_status, webhook_credential_ref)
+          VALUES (${ids.connectionId}, ${ids.tenantId}, 'Linea de prueba',
+            ${ids.connectionId},
+            ${`+${Date.now()}${Math.floor(Math.random() * 90 + 10)}`},
+            'GENERAL', 'CONNECTED', 'ref-test')`,
+    );
     await db.execute(
       sql`INSERT INTO channel_external_identities
             (id, tenant_id, connection_id, external_sender_id, customer_id)
@@ -269,17 +267,16 @@ describe('conversation confirmations (PostgreSQL 18)', () => {
     const db = options.db ?? database.db;
     const messageId = randomUUID();
     const at = options.at ?? new Date(Date.now() + 1_000);
-    await db.insert(conversationBatches).values({
-      id: batchId,
-      tenantId: ids.tenantId,
-      connectionId: ids.connectionId,
-      conversationId: ids.conversationId,
-      inboundGeneration: generation,
-      controlRevision: 'rev-1',
-      messageIds: [messageId],
-      status: 'RUNNING',
-      deadlineAt: new Date(at.getTime() + 30_000),
-    });
+    // Raw SQL for the same reason as in `seed`.
+    await db.execute(
+      sql`INSERT INTO conversation_batches
+            (id, tenant_id, connection_id, conversation_id, inbound_generation,
+             control_revision, message_ids, status, deadline_at)
+          VALUES (${batchId}, ${ids.tenantId}, ${ids.connectionId},
+            ${ids.conversationId}, ${generation}, 'rev-1',
+            ${JSON.stringify([messageId])}::jsonb, 'RUNNING',
+            ${new Date(at.getTime() + 30_000).toISOString()})`,
+    );
     // The newest batch is the conversation's current inbound generation.
     await db
       .update(conversations)

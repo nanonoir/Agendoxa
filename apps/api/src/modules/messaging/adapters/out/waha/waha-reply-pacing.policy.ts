@@ -1,0 +1,167 @@
+// WAHA reply pacing profile (BR-AGT-07–16, design msg-waha "Deployment
+// profile"). Deployment-wide defaults live here; `WAHA_PACING_*` variables are
+// optional overrides, validated at startup and never required.
+
+import type {
+  PacingAdmissionDecision,
+  PacingAdmissionInput,
+  PacingCandidate,
+  ReplyPacingPolicy,
+} from '../../../application/ports/reply-pacing-policy.port.js';
+
+const DEFAULTS = {
+  BURST: 3,
+  BURST_WINDOW_SECONDS: 60,
+  KNOWN_PER_NEW: 3,
+  SLOW_START_BURST: 1,
+  SLOW_START_SECONDS: 60,
+  NEW_GAP_MIN_SECONDS: 20,
+  NEW_GAP_MAX_SECONDS: 40,
+  KNOWN_GAP_MIN_SECONDS: 3,
+  KNOWN_GAP_MAX_SECONDS: 8,
+  NEW_LIMIT: 20,
+  NEW_WINDOW_MINUTES: 60,
+} as const;
+
+export type WahaPacingConfig = {
+  readonly [K in keyof typeof DEFAULTS]: number;
+};
+
+const RANGES = [
+  ['NEW_GAP_MIN_SECONDS', 'NEW_GAP_MAX_SECONDS'],
+  ['KNOWN_GAP_MIN_SECONDS', 'KNOWN_GAP_MAX_SECONDS'],
+  ['SLOW_START_BURST', 'BURST'],
+] as const;
+
+/** Positive integers and ordered ranges; anything else stops the startup. */
+export function readWahaPacingConfig(
+  env: Readonly<Record<string, string | undefined>>,
+): WahaPacingConfig {
+  const config: Record<string, number> = { ...DEFAULTS };
+  for (const key of Object.keys(DEFAULTS)) {
+    const raw = env[`WAHA_PACING_${key}`]?.trim();
+    if (!raw) continue;
+    const value = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      throw new Error(`WAHA_PACING_${key} must be a positive integer`);
+    }
+    config[key] = value;
+  }
+  for (const [min, max] of RANGES) {
+    if (config[min]! > config[max]!) {
+      throw new Error(`WAHA_PACING_${min} must not exceed WAHA_PACING_${max}`);
+    }
+  }
+  return config as WahaPacingConfig;
+}
+
+function byQueue(a: PacingCandidate, b: PacingCandidate): number {
+  return (
+    a.queuedAt.getTime() - b.queuedAt.getTime() || a.id.localeCompare(b.id)
+  );
+}
+
+export class WahaReplyPacingPolicy implements ReplyPacingPolicy {
+  readonly historyWindowMs: number;
+  readonly slowStartMs: number;
+
+  constructor(
+    private readonly config: WahaPacingConfig = readWahaPacingConfig({}),
+    private readonly random: () => number = Math.random,
+  ) {
+    this.slowStartMs = config.SLOW_START_SECONDS * 1000;
+    this.historyWindowMs = Math.max(
+      config.BURST_WINDOW_SECONDS * 1000,
+      config.NEW_WINDOW_MINUTES * 60_000,
+      config.NEW_GAP_MAX_SECONDS * 1000,
+      config.KNOWN_GAP_MAX_SECONDS * 1000,
+    );
+  }
+
+  admit(input: PacingAdmissionInput): PacingAdmissionDecision {
+    const { config } = this;
+    const now = input.now.getTime();
+
+    // First-contact ceiling: distinct new contacts in the rolling window.
+    const newWindowMs = config.NEW_WINDOW_MINUTES * 60_000;
+    const newStarts = input.starts.filter(
+      (s) => s.firstContact && s.occurredAt.getTime() > now - newWindowMs,
+    );
+    const counted = new Set(newStarts.map((s) => s.externalIdentityId));
+    const full = counted.size >= config.NEW_LIMIT;
+    const allowed = input.candidates.filter(
+      (c) =>
+        c.known ||
+        (!input.newContactsCapped &&
+          (!full || counted.has(c.externalIdentityId))),
+    );
+    const candidate = this.choose(allowed, input);
+    if (!candidate) {
+      // Only the rolling ceiling frees itself; a provider cap needs evidence.
+      const waitingForCeiling =
+        full && !input.newContactsCapped && input.candidates.length > 0;
+      return {
+        kind: 'wait',
+        until: waitingForCeiling
+          ? new Date(newStarts[0]!.occurredAt.getTime() + newWindowMs)
+          : null,
+      };
+    }
+
+    const windowMs = config.BURST_WINDOW_SECONDS * 1000;
+    const recent = input.starts.filter(
+      (s) => s.occurredAt.getTime() > now - windowMs,
+    );
+    const burst =
+      input.slowStartUntil && input.slowStartUntil.getTime() > now
+        ? config.SLOW_START_BURST
+        : config.BURST;
+    const last = input.starts.at(-1);
+    // Immediate only while the allowance lasts and the candidate was not
+    // already queued behind a spaced start.
+    const immediate =
+      recent.length < burst &&
+      (recent.length === 0 ||
+        !last ||
+        last.immediate ||
+        candidate.queuedAt.getTime() >= last.occurredAt.getTime());
+    if (!immediate && last) {
+      const next = last.occurredAt.getTime() + last.gapMs;
+      if (now < next) return { kind: 'wait', until: new Date(next) };
+    }
+
+    const [min, max] = candidate.known
+      ? [config.KNOWN_GAP_MIN_SECONDS, config.KNOWN_GAP_MAX_SECONDS]
+      : [config.NEW_GAP_MIN_SECONDS, config.NEW_GAP_MAX_SECONDS];
+    return {
+      kind: 'admit',
+      candidateId: candidate.id,
+      firstContact: !candidate.known,
+      immediate,
+      gapMs: Math.round((min + this.random() * (max - min)) * 1000),
+      knownStreak: candidate.known ? input.knownStreak + 1 : 0,
+    };
+  }
+
+  /**
+   * Live expiries first, then regenerations, then known contacts with one new
+   * after `KNOWN_PER_NEW` of them; first in, first out within each group.
+   */
+  private choose(
+    allowed: readonly PacingCandidate[],
+    input: PacingAdmissionInput,
+  ): PacingCandidate | undefined {
+    const queue = [...allowed].sort(byQueue);
+    const urgent = queue.find(
+      (c) =>
+        c.urgentUntil !== null && c.urgentUntil.getTime() > input.now.getTime(),
+    );
+    if (urgent) return urgent;
+    const regeneration = queue.find((c) => c.regeneration);
+    if (regeneration) return regeneration;
+    const known = queue.find((c) => c.known);
+    const fresh = queue.find((c) => !c.known);
+    if (fresh && input.knownStreak >= this.config.KNOWN_PER_NEW) return fresh;
+    return known ?? fresh;
+  }
+}

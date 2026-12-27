@@ -11,7 +11,7 @@ Completion is observable when:
 
 - Replaying the 2026-12-18 incident payloads (timelock `RESTRICT_ALL_COMPANIONS` followed by logout) leaves the connection restricted with `requires_relink`, blocks sends and presence, and records one `SYSTEM` audit event.
 - No later webhook, poll, QR request (`already_connected` or challenge) or generic `WORKING` clears the restriction; a confirmed new pairing does.
-- Without logout, only an explicit end signal clears it, with the "La restricción terminó" notice and slow start initialized.
+- Without logout, only an explicit end signal clears it, with the "La restricción terminó" notice and slow start initialized. Later product-owner decision (2026-12-27): every mention of that notice in this plan now reads “Las respuestas automáticas ya están habilitadas”, and the restriction notices no longer name Doxa.
 - Settings › WhatsApp shows the alert, informational end time and the conditional QR action; old and new CRM readers tolerate the new error.
 
 ## Context

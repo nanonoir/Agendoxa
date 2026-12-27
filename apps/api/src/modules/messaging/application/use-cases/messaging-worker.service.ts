@@ -29,11 +29,11 @@ import {
 } from './connection-observation.service.js';
 import { CONVERSATION_DEBOUNCE_WINDOW_MS } from './webhook-intake.service.js';
 import type { OutboundDispatchService } from './outbound-dispatch.service.js';
+import type { ReplyPacingService } from './reply-pacing.service.js';
 
 const CONNECTION_OBSERVATION_LIMIT = 200;
 const CONNECTION_OBSERVATION_CONCURRENCY = 4;
 const CONNECTION_OBSERVATION_TIMEOUT_MS = 10_000;
-const DEFAULT_BATCH_DEADLINE_MS = 30_000;
 const STUCK_SUBMITTING_GRACE_MS = 30_000;
 const UNKNOWN_RECOVERY_COOLDOWN_MS = 30_000;
 const STALE_RUNNING_BATCH_MS = 120_000;
@@ -58,6 +58,8 @@ export class MessagingWorkerService
     private readonly sessionLifecycle: MessagingSessionLifecyclePort | null = null,
     private readonly connections: ChannelConnectionRepository | null = null,
     private readonly observations: ConnectionObservationService | null = null,
+    /** Reply queue of paced numbers; without it grouping creates the batch. */
+    private readonly pacing: ReplyPacingService | null = null,
   ) {}
 
   private readonly logger = new Logger(MessagingWorkerService.name);
@@ -132,11 +134,11 @@ export class MessagingWorkerService
         (!tenantAi.aiDisabledUntil ||
           tenantAi.aiDisabledUntil.getTime() <= now.getTime());
 
-      // A provider restriction retains eligible inbound unbatched: no batch is
-      // created and nothing is suppressed here. The restriction reducer holds
-      // the backlog for human attention when the restriction is released, so it
-      // is never drained automatically (BR-CH-10, delivery A without pacing).
-      if (conn?.restricted && conn.lifecycle === 'ACTIVE') {
+      // Without a queue a provider restriction retains eligible inbound
+      // unbatched: nothing is created or suppressed here and the reducer holds
+      // the backlog for human attention at release. A paced number lets it
+      // wait in the queue instead (BR-CH-09, BR-AGT-13).
+      if (!this.pacing && conn?.restricted && conn.lifecycle === 'ACTIVE') {
         return;
       }
 
@@ -157,13 +159,23 @@ export class MessagingWorkerService
         return;
       }
 
+      if (this.pacing) {
+        // The grouping instant keeps customer order, whatever the fetch order.
+        const dueAt = new Date(action.dueAt);
+        await this.pacing.enqueueWaitInScope(
+          scope,
+          conversation,
+          dueAt < now ? dueAt : now,
+        );
+        return;
+      }
+
       const batch = await this.intake.createReadyBatchForGeneration(scope, {
         tenantId: action.tenantId,
         connectionId: conversation.connectionId,
         conversationId: conversation.id,
         expectedGeneration,
         controlRevision: `rev-${conversation.controlRevision}`,
-        deadlineAt: new Date(now.getTime() + DEFAULT_BATCH_DEADLINE_MS),
         now,
       });
 
@@ -404,9 +416,28 @@ export class MessagingWorkerService
     const quietBefore = new Date(
       now.getTime() - CONVERSATION_DEBOUNCE_WINDOW_MS,
     );
-    const dueGroups =
-      await this.intake.listDueUngroupedConversations(quietBefore);
+    const dueGroups = await this.intake.listDueUngroupedConversations(
+      quietBefore,
+      undefined,
+      {
+        paced: this.pacing !== null,
+      },
+    );
     for (const target of dueGroups) {
+      // A paced wait is restored directly: the finished grouping job of the
+      // same generation would deduplicate a new one away.
+      if (this.pacing) {
+        await this.handleConversationGroup(
+          createScheduledAction({
+            tenantId: target.tenantId,
+            kind: 'conversation.group.v1',
+            targetId: target.conversationId,
+            generation: String(target.inboundGeneration),
+            dueAt: target.dueAt.toISOString(),
+          }),
+        );
+        continue;
+      }
       await this.transactions.runInTenant(target.tenantId, async (scope) => {
         await this.scheduler.enqueue(
           scope,
@@ -420,6 +451,8 @@ export class MessagingWorkerService
         );
       });
     }
+
+    await this.pacing?.reconcileDue();
 
     // Last: provider reads can be slow and must never delay durable recovery.
     await this.reconcileConnectionObservations();

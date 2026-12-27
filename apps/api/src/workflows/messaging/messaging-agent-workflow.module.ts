@@ -41,6 +41,10 @@ import {
 import type { CustomerToolExecutor } from '../../modules/agent/tools/contracts.js';
 import { CentralizedCustomerToolExecutor } from '../../modules/agent/tools/customer-tool-executor.js';
 import {
+  ACTIVE_HOLD_READER,
+  type ActiveHoldReader,
+} from '../../modules/bookings/contracts/active-hold-reader.js';
+import {
   AVAILABILITY_READER,
   type AvailabilityReader,
 } from '../../modules/bookings/contracts/availability-reader.js';
@@ -117,6 +121,7 @@ import {
   MESSAGING_PRESENCE_PORT,
   MessagingModule,
   OutboundDispatchService,
+  ReplyPacingService,
   type AgentHistoryReader,
   type ConversationArtifactRepository,
   type MessagingIntakeRepository,
@@ -157,6 +162,7 @@ import {
   type DraftTextResolver,
 } from './conversation-orchestration.service.js';
 import { MessagingAuthorityAdapter } from './messaging-authority.adapter.js';
+import { ReplyPacingCoordinator } from './reply-pacing.coordinator.js';
 import { CancelBooking } from '../application/use-cases/cancel-booking.js';
 import { ConversationalBookingChanges } from '../application/use-cases/conversational-booking-changes.js';
 import { RescheduleBooking } from '../application/use-cases/reschedule-booking.js';
@@ -566,6 +572,7 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
         OperationNoticeConnector,
         CUSTOMER_DELETION_REQUEST_RECORDER,
         MESSAGING_PRESENCE_PORT,
+        ReplyPacingService,
       ],
       useFactory: (
         worker: PgBossWorkerService | null,
@@ -580,6 +587,7 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
         notices: OperationNoticeConnector,
         deletionRequests: CustomerDeletionRequestRecorder,
         presence: MessagingPresencePort | null,
+        pacing: ReplyPacingService | null,
       ) =>
         new ConversationOrchestrationService(
           worker,
@@ -595,7 +603,17 @@ function buildWiredRuntimeHandle(parts: RuntimeParts): RuntimeHandle {
           deletionRequests,
           undefined,
           presence,
+          pacing,
         ),
+    },
+    {
+      provide: ReplyPacingCoordinator,
+      inject: [PG_BOSS_WORKER, ReplyPacingService, ACTIVE_HOLD_READER],
+      useFactory: (
+        worker: PgBossWorkerService | null,
+        pacing: ReplyPacingService | null,
+        holds: ActiveHoldReader,
+      ) => new ReplyPacingCoordinator(worker, pacing, holds),
     },
   ],
   exports: [

@@ -1,0 +1,467 @@
+// PostgreSQL implementation of `ReplyQueueRepository` (design msg-waha §B).
+
+import {
+  channelConnections,
+  connectionPacing,
+  connectionReplyActivity,
+  connectionReplyContacts,
+  conversationBatches,
+  conversationConfirmations,
+  conversationReplyWaits,
+  conversations,
+  messages,
+  type DatabaseConnection,
+} from '@agendoxa/database';
+import { and, asc, eq, gt, inArray, isNull, min, sql } from 'drizzle-orm';
+import { tenantTransactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
+import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
+import type { PacingStart } from '../../../application/ports/reply-pacing-policy.port.js';
+import type {
+  ConnectionRef,
+  PacingRecord,
+  QueueConnectionState,
+  QueuedReply,
+  ReplyQueueRepository,
+  ReplyWaitRecord,
+} from '../../../application/ports/reply-queue.repository.js';
+
+export class DrizzleReplyQueueRepository implements ReplyQueueRepository {
+  constructor(private readonly db: DatabaseConnection['db']) {}
+
+  async upsertWait(
+    scope: TransactionScope,
+    input: Parameters<ReplyQueueRepository['upsertWait']>[1],
+  ): Promise<void> {
+    await tenantTransactionOf(scope, input.tenantId)
+      .insert(conversationReplyWaits)
+      .values({
+        tenantId: input.tenantId,
+        connectionId: input.connectionId,
+        conversationId: input.conversationId,
+        queuedAt: input.queuedAt,
+        inboundGeneration: input.inboundGeneration,
+        controlRevision: input.controlRevision,
+        quietUntil: input.quietUntil,
+        createdAt: input.now,
+        updatedAt: input.now,
+      })
+      .onConflictDoUpdate({
+        target: [
+          conversationReplyWaits.tenantId,
+          conversationReplyWaits.connectionId,
+          conversationReplyWaits.conversationId,
+        ],
+        set: {
+          queuedAt: sql`LEAST(${conversationReplyWaits.queuedAt}, EXCLUDED.queued_at)`,
+          inboundGeneration: input.inboundGeneration,
+          controlRevision: input.controlRevision,
+          quietUntil: input.quietUntil,
+          updatedAt: input.now,
+        },
+      });
+  }
+
+  async findWaitForUpdate(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    conversationId: string,
+  ): Promise<ReplyWaitRecord | null> {
+    const [row] = await tenantTransactionOf(scope, tenantId)
+      .select()
+      .from(conversationReplyWaits)
+      .where(
+        and(
+          eq(conversationReplyWaits.tenantId, tenantId),
+          eq(conversationReplyWaits.connectionId, connectionId),
+          eq(conversationReplyWaits.conversationId, conversationId),
+        ),
+      )
+      .for('update');
+    return row ?? null;
+  }
+
+  async deleteWait(
+    scope: TransactionScope,
+    tenantId: string,
+    waitId: string,
+  ): Promise<void> {
+    await tenantTransactionOf(scope, tenantId)
+      .delete(conversationReplyWaits)
+      .where(
+        and(
+          eq(conversationReplyWaits.tenantId, tenantId),
+          eq(conversationReplyWaits.id, waitId),
+        ),
+      );
+  }
+
+  async hasWaits(
+    scope: TransactionScope,
+    ref: ConnectionRef,
+  ): Promise<boolean> {
+    const rows = await tenantTransactionOf(scope, ref.tenantId)
+      .select({ id: conversationReplyWaits.id })
+      .from(conversationReplyWaits)
+      .where(
+        and(
+          eq(conversationReplyWaits.tenantId, ref.tenantId),
+          eq(conversationReplyWaits.connectionId, ref.connectionId),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  async listQueued(
+    scope: TransactionScope,
+    ref: ConnectionRef,
+  ): Promise<QueuedReply[]> {
+    const rows = await tenantTransactionOf(scope, ref.tenantId)
+      .select({
+        id: conversationReplyWaits.id,
+        conversationId: conversationReplyWaits.conversationId,
+        externalIdentityId: conversations.externalIdentityId,
+        customerId: conversations.customerId,
+        queuedAt: conversationReplyWaits.queuedAt,
+        quietUntil: conversationReplyWaits.quietUntil,
+        urgentUntil: conversationReplyWaits.urgentUntil,
+        regeneration: conversationReplyWaits.regenerationPriority,
+        knownIdentity: connectionReplyContacts.externalIdentityId,
+      })
+      .from(conversationReplyWaits)
+      .innerJoin(
+        conversations,
+        and(
+          eq(conversations.tenantId, conversationReplyWaits.tenantId),
+          eq(conversations.id, conversationReplyWaits.conversationId),
+        ),
+      )
+      .leftJoin(
+        connectionReplyContacts,
+        and(
+          eq(connectionReplyContacts.tenantId, conversations.tenantId),
+          eq(connectionReplyContacts.connectionId, conversations.connectionId),
+          eq(
+            connectionReplyContacts.externalIdentityId,
+            conversations.externalIdentityId,
+          ),
+        ),
+      )
+      .where(
+        and(
+          eq(conversationReplyWaits.tenantId, ref.tenantId),
+          eq(conversationReplyWaits.connectionId, ref.connectionId),
+          // Busy: a run in progress or a turn already admitted.
+          isNull(conversations.activeBatchId),
+          sql`NOT EXISTS (
+            SELECT 1 FROM conversation_batches b
+            WHERE b.tenant_id = ${conversations.tenantId}
+              AND b.conversation_id = ${conversations.id}
+              AND b.status = 'READY'
+          )`,
+          // A newer message whose grouping has not run yet: not quiet.
+          eq(
+            conversationReplyWaits.inboundGeneration,
+            conversations.inboundGeneration,
+          ),
+        ),
+      )
+      .orderBy(
+        asc(conversationReplyWaits.queuedAt),
+        asc(conversationReplyWaits.id),
+      );
+    return rows.map(({ knownIdentity, ...row }) => ({
+      ...row,
+      known: knownIdentity !== null,
+    }));
+  }
+
+  async setUrgency(
+    scope: TransactionScope,
+    ref: ConnectionRef,
+    hints: ReadonlyMap<string, Date | null>,
+  ): Promise<void> {
+    const tx = tenantTransactionOf(scope, ref.tenantId);
+    for (const [conversationId, urgentUntil] of hints) {
+      await tx
+        .update(conversationReplyWaits)
+        .set({ urgentUntil })
+        .where(
+          and(
+            eq(conversationReplyWaits.tenantId, ref.tenantId),
+            eq(conversationReplyWaits.connectionId, ref.connectionId),
+            eq(conversationReplyWaits.conversationId, conversationId),
+          ),
+        );
+    }
+  }
+
+  async listPendingConfirmationExpiries(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationIds: readonly string[],
+    now: Date,
+  ): Promise<ReadonlyMap<string, Date>> {
+    if (conversationIds.length === 0) return new Map();
+    const rows = await tenantTransactionOf(scope, tenantId)
+      .select({
+        conversationId: conversationConfirmations.conversationId,
+        expiresAt: min(conversationConfirmations.expiresAt),
+      })
+      .from(conversationConfirmations)
+      .where(
+        and(
+          eq(conversationConfirmations.tenantId, tenantId),
+          inArray(conversationConfirmations.conversationId, [
+            ...conversationIds,
+          ]),
+          sql`${conversationConfirmations.dispatchId} IS NOT NULL`,
+          isNull(conversationConfirmations.consumedAt),
+          isNull(conversationConfirmations.supersededAt),
+          gt(conversationConfirmations.expiresAt, now),
+        ),
+      )
+      .groupBy(conversationConfirmations.conversationId);
+    return new Map(
+      rows.flatMap((row) =>
+        row.expiresAt
+          ? [[row.conversationId, new Date(row.expiresAt)] as const]
+          : [],
+      ),
+    );
+  }
+
+  async readConnectionState(
+    scope: TransactionScope,
+    ref: ConnectionRef,
+    lock?: 'share',
+  ): Promise<QueueConnectionState | null> {
+    const query = tenantTransactionOf(scope, ref.tenantId)
+      .select({
+        lifecycle: channelConnections.lifecycle,
+        status: channelConnections.connectionStatus,
+        aiEnabled: channelConnections.aiEnabled,
+        restrictedAt: channelConnections.restrictedAt,
+        newContactsCapped: channelConnections.newContactsCapped,
+        slowStartUntil: channelConnections.slowStartUntil,
+      })
+      .from(channelConnections)
+      .where(
+        and(
+          eq(channelConnections.tenantId, ref.tenantId),
+          eq(channelConnections.id, ref.connectionId),
+        ),
+      );
+    const [row] = await (lock ? query.for(lock) : query);
+    if (!row) return null;
+    const { restrictedAt, ...rest } = row;
+    return { ...rest, restricted: restrictedAt !== null };
+  }
+
+  async lockPacing(
+    scope: TransactionScope,
+    ref: ConnectionRef,
+    now: Date,
+  ): Promise<PacingRecord> {
+    const tx = tenantTransactionOf(scope, ref.tenantId);
+    await tx
+      .insert(connectionPacing)
+      .values({
+        tenantId: ref.tenantId,
+        connectionId: ref.connectionId,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoNothing();
+    const [row] = await tx
+      .select()
+      .from(connectionPacing)
+      .where(
+        and(
+          eq(connectionPacing.tenantId, ref.tenantId),
+          eq(connectionPacing.connectionId, ref.connectionId),
+        ),
+      )
+      .for('update');
+    if (!row) throw new Error('Could not persist connection pacing');
+    return row;
+  }
+
+  async readPacing(
+    scope: TransactionScope,
+    ref: ConnectionRef,
+  ): Promise<PacingRecord | null> {
+    const [row] = await tenantTransactionOf(scope, ref.tenantId)
+      .select()
+      .from(connectionPacing)
+      .where(
+        and(
+          eq(connectionPacing.tenantId, ref.tenantId),
+          eq(connectionPacing.connectionId, ref.connectionId),
+        ),
+      );
+    return row ?? null;
+  }
+
+  async updatePacing(
+    scope: TransactionScope,
+    ref: ConnectionRef,
+    patch: Parameters<ReplyQueueRepository['updatePacing']>[2],
+  ): Promise<void> {
+    const { now, ...values } = patch;
+    await tenantTransactionOf(scope, ref.tenantId)
+      .update(connectionPacing)
+      .set({ ...values, updatedAt: now })
+      .where(
+        and(
+          eq(connectionPacing.tenantId, ref.tenantId),
+          eq(connectionPacing.connectionId, ref.connectionId),
+        ),
+      );
+  }
+
+  async listStarts(
+    scope: TransactionScope,
+    ref: ConnectionRef,
+    since: Date,
+  ): Promise<PacingStart[]> {
+    return tenantTransactionOf(scope, ref.tenantId)
+      .select({
+        externalIdentityId: connectionReplyActivity.externalIdentityId,
+        occurredAt: connectionReplyActivity.occurredAt,
+        firstContact: connectionReplyActivity.firstContact,
+        immediate: connectionReplyActivity.immediate,
+        gapMs: connectionReplyActivity.gapMs,
+      })
+      .from(connectionReplyActivity)
+      .where(
+        and(
+          eq(connectionReplyActivity.tenantId, ref.tenantId),
+          eq(connectionReplyActivity.connectionId, ref.connectionId),
+          eq(connectionReplyActivity.kind, 'ADMISSION'),
+          gt(connectionReplyActivity.occurredAt, since),
+        ),
+      )
+      .orderBy(
+        asc(connectionReplyActivity.occurredAt),
+        // Same instant: the spaced start is the latest one.
+        sql`${connectionReplyActivity.immediate} DESC`,
+      );
+  }
+
+  async recordAdmission(
+    scope: TransactionScope,
+    input: Parameters<ReplyQueueRepository['recordAdmission']>[1],
+  ): Promise<void> {
+    await tenantTransactionOf(scope, input.tenantId)
+      .insert(connectionReplyActivity)
+      .values({ ...input, kind: 'ADMISSION' });
+  }
+
+  async deleteAdmission(
+    scope: TransactionScope,
+    tenantId: string,
+    batchId: string,
+  ): Promise<{ readonly queuedAt: Date | null } | null> {
+    const [row] = await tenantTransactionOf(scope, tenantId)
+      .delete(connectionReplyActivity)
+      .where(
+        and(
+          eq(connectionReplyActivity.tenantId, tenantId),
+          eq(connectionReplyActivity.batchId, batchId),
+          eq(connectionReplyActivity.kind, 'ADMISSION'),
+        ),
+      )
+      .returning({ queuedAt: connectionReplyActivity.queuedAt });
+    return row ?? null;
+  }
+
+  async dissolveBatch(
+    scope: TransactionScope,
+    tenantId: string,
+    batchId: string,
+  ): Promise<void> {
+    const tx = tenantTransactionOf(scope, tenantId);
+    await tx
+      .update(messages)
+      .set({ batchId: null })
+      .where(
+        and(eq(messages.tenantId, tenantId), eq(messages.batchId, batchId)),
+      );
+    await tx
+      .delete(conversationBatches)
+      .where(
+        and(
+          eq(conversationBatches.tenantId, tenantId),
+          eq(conversationBatches.id, batchId),
+          isNull(conversationBatches.startedAt),
+        ),
+      );
+  }
+
+  async listStalledQueues(
+    overdueBefore: Date,
+    limit = 100,
+  ): Promise<ConnectionRef[]> {
+    return this.db
+      .selectDistinct({
+        tenantId: conversationReplyWaits.tenantId,
+        connectionId: conversationReplyWaits.connectionId,
+      })
+      .from(conversationReplyWaits)
+      .leftJoin(
+        connectionPacing,
+        and(
+          eq(connectionPacing.tenantId, conversationReplyWaits.tenantId),
+          eq(
+            connectionPacing.connectionId,
+            conversationReplyWaits.connectionId,
+          ),
+        ),
+      )
+      .where(
+        sql`${connectionPacing.wakeDueAt} IS NULL OR ${connectionPacing.wakeDueAt} < ${overdueBefore.toISOString()}::timestamptz`,
+      )
+      .limit(limit);
+  }
+
+  async listUnclaimedReadyBatches(
+    updatedBefore: Date,
+    limit = 50,
+  ): Promise<
+    ReadonlyArray<{ readonly tenantId: string; readonly batchId: string }>
+  > {
+    return this.db
+      .select({
+        tenantId: conversationBatches.tenantId,
+        batchId: conversationBatches.id,
+      })
+      .from(conversationBatches)
+      .innerJoin(
+        conversations,
+        and(
+          eq(conversations.tenantId, conversationBatches.tenantId),
+          eq(conversations.id, conversationBatches.conversationId),
+        ),
+      )
+      .innerJoin(
+        channelConnections,
+        and(
+          eq(channelConnections.tenantId, conversationBatches.tenantId),
+          eq(channelConnections.id, conversationBatches.connectionId),
+        ),
+      )
+      .where(
+        and(
+          eq(conversationBatches.status, 'READY'),
+          sql`${conversationBatches.updatedAt} <= ${updatedBefore.toISOString()}::timestamptz`,
+          isNull(conversations.activeBatchId),
+          // A restricted number only gives back turns it never started.
+          sql`(${channelConnections.restrictedAt} IS NULL OR (${conversationBatches.admissionId} IS NOT NULL AND ${conversationBatches.startedAt} IS NULL))`,
+        ),
+      )
+      .orderBy(asc(conversationBatches.updatedAt))
+      .limit(limit);
+  }
+}

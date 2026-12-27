@@ -82,6 +82,7 @@ import {
 } from '../../../src/modules/messaging/application/ports/index.js';
 import { HandoffControlsService } from '../../../src/modules/messaging/application/use-cases/handoff-controls.service.js';
 import { OutboundDispatchService } from '../../../src/modules/messaging/application/use-cases/outbound-dispatch.service.js';
+import { REPLY_PACING_POLICY } from '../../../src/modules/messaging/application/ports/reply-pacing-policy.port.js';
 import { MessagingWorkerService } from '../../../src/modules/messaging/application/use-cases/messaging-worker.service.js';
 import {
   MESSAGING_INTAKE_REPOSITORY,
@@ -398,6 +399,9 @@ export class ConversationHarness {
       .useValue(cipher)
       .overrideProvider(MESSAGING_TRANSPORT_PORT)
       .useValue(transport)
+      // The evaluation drives turns itself: no reply queue (no pacing policy).
+      .overrideProvider(REPLY_PACING_POLICY)
+      .useValue(null)
       .overrideProvider(SCHEDULER_PORT)
       .useValue(scheduler)
       .overrideProvider(JOB_OBSERVABILITY_PORT)

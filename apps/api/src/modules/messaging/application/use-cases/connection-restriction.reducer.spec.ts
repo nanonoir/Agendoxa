@@ -373,4 +373,22 @@ describe('reduceConnectionObservation', () => {
     expect(result.restriction.newContactsCapped).toBe(true);
     expect(result.error).toBeNull();
   });
+
+  it('starts slow on a first link, never from the QR request itself', () => {
+    const awaiting: ConnectionSnapshot = {
+      ...connected,
+      status: 'AWAITING_QR',
+      lastConnectedAt: null,
+    };
+    expect(working(awaiting, 1_000).result.restriction.slowStartUntil).toEqual(
+      at(61_000),
+    );
+    expect(
+      observe(awaiting, 1_000, { source: 'qr_flow', status: 'CONNECTED' })
+        .result.restriction.slowStartUntil,
+    ).toBeNull();
+    expect(
+      working(connected, 1_000).result.restriction.slowStartUntil,
+    ).toBeNull();
+  });
 });

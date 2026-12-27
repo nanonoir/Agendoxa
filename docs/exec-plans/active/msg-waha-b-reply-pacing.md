@@ -1,6 +1,6 @@
 # MSG · WAHA reply pacing and queue (delivery B)
 
-> **Status:** Active — planned, not started (2026-12-21). **Branch:** task branch from `origin/develop` after [A](../completed/msg-waha-a-restriction-detection.md) is integrated. **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
+> **Status:** Active — B1 (queue and admission) implemented and awaiting review (2026-12-27); B2 pending. **Branch:** `feat/355-waha-pacing-queue`, chained on [A](../completed/msg-waha-a-restriction-detection.md) (PR #358). **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
 > **Order:** second of three deliveries (A → B → [C](msg-waha-c-similar-replies.md)).
 
 ## Objective
@@ -70,7 +70,18 @@ Completion is observable when:
 ## Progress
 
 - [x] Specs, ADR-0007 and technical design written (2026-12-21).
-- [ ] Steps 1–11.
+- [x] B1 (2026-12-27): steps 1–5, 8, the claim half of 6, and the B1 part of 9 (lost or overdue wakes, eligible ungrouped input, admitted-not-running, orphan `READY` batches). Migration `0031`; `ReplyPacingPolicy` and WAHA policy; queue, wake and admission; urgency coordinator; release after a restriction through the queue.
+- [ ] B2: rest of steps 6, 7, 9 and 10 (dispatch fields, send reservation, typing minimum, manual and native accounting, regeneration on late messages, inbox display and contract).
+
+### Incomplete until B2 (B1 merges first)
+
+- Spacing applies between turn starts, not between sends: two replies can still be submitted close together, and there is no typing minimum.
+- Manual CRM and native phone sends are not counted in the activity history.
+- An AI reply already being generated or dispatched when a restriction starts is still suppressed permanently; it is not queued again.
+- A customer message arriving after the claim supersedes the turn as before; there is no prioritized regeneration.
+- The 20-new ceiling is enforced at admission only, not rechecked at send.
+- The inbox shows no waiting state; `next_send_at` and the send purposes of the activity table are unused.
+- B2 needs its own migration for the `outbound_dispatches` fields and a submission decision in the policy port.
 
 ## Decisions
 
@@ -84,6 +95,19 @@ Owner decisions of 2026-12-21:
 - Inbox: "En espera de Doxa · N min", "Requiere atención" after 15 min, existing "Responder yo"; no automatic handoff.
 - Inbox notices ship in B (the design places them with the queue); the spec mapping listed them under C.
 
+Owner decision of 2026-12-27: restriction notices in Settings › WhatsApp and the manual send rejection are short and do not name Doxa; the recovery notice reads “Las respuestas automáticas ya están habilitadas”.
+
+Implementation decisions of B1:
+
+- "Pending confirmation" means a presented, unconsumed, unsuperseded and unexpired Messaging confirmation challenge.
+- An admitted turn that has not started when a restriction, disconnection or cap blocks it is dissolved: its start is refunded and the wait returns with the original position.
+- A number that is not `CONNECTED` blocks its queue; a wait whose control revision changed is discarded like a stale claim.
+- Batches created before the queue keep their deadline; expired never-claimed ones are superseded by reconciliation.
+- Spacing and windows use the injected application clock, not database time (single API instance in the pilot).
+- The single WAHA policy applies to every connection. Activity history is not pruned yet.
+- `WAHA_PACING_TYPING_*`, `ATTENTION_MINUTES` and similarity variables are read by their later deliveries. The env example files were not edited.
+- Deploy runs `jobs:migrate` for the new `conversation.pacing-wake.v1` queue. Rolling back the API requires draining `READY` batches with a null `deadline_at` first.
+
 Design adjustments from the second review are recorded in the [technical design](../../design-docs/msg-waha-reply-pacing.md).
 
 ## Validation
@@ -94,6 +118,14 @@ Planned focused checks (to be recorded with real results):
 - PostgreSQL integration (`pnpm db:test:up`, `pnpm --filter @agendoxa/api test:integration`): two concurrent wakes, manual vs automatic claims, rollback, self-rescheduling with new generations, lost jobs and restart at each claim boundary, cross-tenant isolation, no double debit or resend, no delays without a policy.
 - API/shared/web lint and typecheck; database `db:check`; `verify-privileges.sh` for grants.
 - Manual WhatsApp acceptance on Onflow Local with the owner, never a mass test on the production number.
+
+B1 results (2026-12-27, implementer self-check; independent review pending):
+
+- API and database lint and typecheck, web lint and typecheck, `db:check`, database build, `format:check` and `git diff --check`: pass.
+- Unit, conformance and workflow specs (messaging, bookings, workflows, jobs, module graph): 41 files, 525 tests pass. Web WhatsApp settings mock tests: 3 pass.
+- PostgreSQL, API (messaging, admission, confirmation, conversational booking, live reads, jobs, bookings): 159 pass, 2 skipped, including 22 new queue cases. Database package: 167 pass.
+- Guard removal checked: the queue suite fails without the generation check, the takeover discard, the claim release, the new-contact ceiling, the spacing gap, slow start, the control revision check, either reconciliation repair or the drain at release.
+- Not run: `agent-history` and `agent-runtime` suites (they need `DATABASE_URL_TEST` preset in the shell), `verify-privileges.sh` (the existing grant is `ON ALL TABLES`), any WhatsApp acceptance.
 
 ## Final implementation outcome
 

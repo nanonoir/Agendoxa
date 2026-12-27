@@ -218,6 +218,13 @@
       "when": 1797843150191,
       "tag": "0030_msg-waha-restriction",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798359408395,
+      "tag": "0031_msg-waha-reply-queue",
+      "breakpoints": true
     }
   ]
 }

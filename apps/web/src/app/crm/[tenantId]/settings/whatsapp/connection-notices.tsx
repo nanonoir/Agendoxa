@@ -35,28 +35,28 @@ export function ConnectionNotices({
   return (
     <>
       {restricted && (
-        <CrmAlert title="WhatsApp restringió este número temporalmente">
-          <p>Doxa y los envíos manuales están detenidos en este número.</p>
-          {restrictedUntil && (
+        <CrmAlert title="WhatsApp restringió las respuestas automáticas temporalmente">
+          <p>Tampoco se pueden enviar mensajes manuales.</p>
+          {!requiresRelink && restrictedUntil && (
             <p>
-              Fin informado por WhatsApp:{" "}
-              <time dateTime={restrictedUntil}>{when(restrictedUntil)}</time>{" "}
-              (es orientativo: los envíos no se reanudan por horario)
+              Fin estimado:{" "}
+              <time dateTime={restrictedUntil}>{when(restrictedUntil)}</time>
             </p>
           )}
-          <p>
-            {requiresRelink
-              ? lifecycle === "PAUSED"
-                ? "WhatsApp también cerró la sesión. Reanudá la conexión y volvé a vincular el número con un QR nuevo."
-                : "WhatsApp también cerró la sesión. Volvé a vincular el número con un QR nuevo."
-              : "Se reanuda solo cuando WhatsApp confirme que terminó."}
-          </p>
-          {!requiresRelink && status !== "CONNECTED" && (
+          {requiresRelink ? (
             <p>
               {lifecycle === "PAUSED"
-                ? "Además, el número está desconectado. Reanudá la conexión para poder reconectarlo."
-                : "Además, el número está desconectado. Pedí un QR para reconectarlo: si WhatsApp cerró la sesión, vas a tener que vincularlo de nuevo. Pedir el QR no levanta la restricción."}
+                ? "Para volver a usar el número, reanudá la conexión y escaneá un QR nuevo."
+                : "Para volver a usar el número, escaneá un QR nuevo."}
             </p>
+          ) : (
+            status !== "CONNECTED" && (
+              <p>
+                {lifecycle === "PAUSED"
+                  ? "El número está desconectado: reanudá la conexión para poder reconectarlo."
+                  : "El número está desconectado: pedí un QR para reconectarlo."}
+              </p>
+            )
           )}
         </CrmAlert>
       )}
@@ -79,11 +79,11 @@ export function ConnectionNotices({
         )
       )}
       {!restricted && restrictionEndedAt && isRecent(restrictionEndedAt) && (
-        <CrmAlert variant="success" title="La restricción terminó">
-          <p>
-            Revisá en Mensajes lo recibido durante la restricción: Doxa no lo
-            responde automáticamente.
-          </p>
+        <CrmAlert
+          variant="success"
+          title="Las respuestas automáticas ya están habilitadas"
+        >
+          <p>Los mensajes pendientes se van a responder de a poco.</p>
         </CrmAlert>
       )}
     </>
