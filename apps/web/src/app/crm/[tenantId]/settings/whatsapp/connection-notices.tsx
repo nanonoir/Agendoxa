@@ -40,8 +40,8 @@ export function ConnectionNotices({
           {restrictedUntil && (
             <p>
               Fin informado por WhatsApp:{" "}
-              <time dateTime={restrictedUntil}>{when(restrictedUntil)}</time>.
-              Es orientativo: los envíos no se reanudan por horario.
+              <time dateTime={restrictedUntil}>{when(restrictedUntil)}</time>{" "}
+              (es orientativo: los envíos no se reanudan por horario)
             </p>
           )}
           <p>

@@ -530,6 +530,8 @@ describe('messaging restriction (PostgreSQL 18)', () => {
       capping: unknown;
       me: Record<string, unknown> | null;
     };
+    /** WAHA pushes a changed timelock state before it answers the read. */
+    let onTimelockRead: (() => Promise<void>) | null = null;
 
     beforeAll(async () => {
       server = createServer((req, res) => {
@@ -549,8 +551,12 @@ describe('messaging restriction (PostgreSQL 18)', () => {
               : url.includes('/auth/qr')
                 ? { value: '2@synthetic' }
                 : { status: waha.status, me: waha.me };
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(body));
+        const push =
+          own && url.endsWith('/timelock') ? onTimelockRead?.() : undefined;
+        void Promise.resolve(push).then(() => {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify(body));
+        });
       });
       await new Promise<void>((resolve) =>
         server.listen(0, '127.0.0.1', resolve),
@@ -593,6 +599,7 @@ describe('messaging restriction (PostgreSQL 18)', () => {
     });
 
     beforeEach(async () => {
+      onTimelockRead = null;
       waha = {
         status: 'WORKING',
         timelock: wahaTimelock.inactive,
@@ -664,6 +671,26 @@ describe('messaging restriction (PostgreSQL 18)', () => {
       expect((await row()).lastErrorCode).toBe('PROVIDER_RESTRICTED');
 
       waha.timelock = wahaTimelock.inactive;
+      await poll();
+      expect(await row()).toMatchObject({
+        lastErrorCode: null,
+        connectionStatus: 'CONNECTED',
+      });
+    });
+
+    it('releases on the next pass when the read itself makes WAHA push a webhook', async () => {
+      await webhook(wahaSessionStatus.timelockActive);
+      waha.timelock = wahaTimelock.inactive;
+      let pushes = 0;
+      onTimelockRead = async () => {
+        onTimelockRead = null;
+        pushes += 1;
+        await webhook(wahaSessionStatus.timelockTimerExpired);
+      };
+      await poll();
+      expect(pushes).toBe(1);
+      expect((await row()).lastErrorCode).toBe('PROVIDER_RESTRICTED');
+
       await poll();
       expect(await row()).toMatchObject({
         lastErrorCode: null,

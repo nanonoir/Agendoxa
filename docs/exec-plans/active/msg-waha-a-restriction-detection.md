@@ -92,7 +92,7 @@ Completion is observable when:
 - `CAPPED` blocks first contacts only and warns in the CRM (owner, 2026-12-21).
 - Fixtures use synthetic values in the payload shapes of the pinned WAHA source; the VPS incident evidence was not used (step 2).
 - Audit actions are stored as `messaging.connection_restricted` and `messaging.connection_restriction_ended`, once per episode.
-- Only a fresh `/timelock` read ends a restriction. WAHA's own timer produces the pushed and cached `isActive: false`, so those are ignored; recovery takes up to one 60 s pass.
+- Only a fresh `/timelock` read ends a restriction. WAHA's own timer produces the pushed and cached `isActive: false`, so those are ignored; recovery takes up to two 60 s passes, because the read can make WAHA push a webhook that makes that same pass stale.
 - Healthy connections are not polled for restriction: the read reaches WhatsApp, so it runs once per connection at startup and then only while restricted. The cap read runs only while capped.
 - Settings offers the QR to every restricted connection that is not connected, not only after a detected logout. The request restarts a `FAILED` session (`/restart`; WAHA ignores `/start` for it) and never clears the restriction.
 - A new pairing needs the device to have been seen unlinked after the logout: a QR or passkey status, or a challenge issued by our QR flow. It is stored as `AWAITING_QR` while the relink is pending, so migration 0030 did not change. Device identity is not compared: that would need a new column.
@@ -139,6 +139,15 @@ Pending live qualification (without evidence the restriction stays blocked):
 
 - The shapes below come from the WAHA source, not from a live restriction: HTTP 500 send error with 463/475, `LoggedOut` event, `/timelock` and `/capping` answers, and the QR after `/restart`.
 - Whether `/timelock` answers `isActive: false` only when WhatsApp says so: WAHA also reports `false` if the answer omits the field.
+
+Live check on the local WAHA with the owner's connection (2026-12-27, real WhatsApp messages from a second account):
+
+- With the new code: inbound message answered, dispatch `DELIVERED`, contact recorded as known.
+- Restriction set by hand in the local database: the next customer message got no reply and stayed unbatched; a real `/timelock` read released the restriction and the held message was not answered automatically.
+- Settings showed the restriction, the informational end time, the relink copy and the QR action.
+- The number was not unlinked, by owner decision; relinking is covered only by the simulated session.
+
+Watch in the pilot: if WhatsApp returns 463 for one contact without restricting the account, each case restricts the number until the next live read, with two audit events and the recovery notice.
 
 Known limits:
 
