@@ -4,7 +4,10 @@ import { and, eq } from 'drizzle-orm';
 import { conversationArtifacts } from '@agendoxa/database';
 import { tenantTransactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
-import type { ReplyValidity } from '../../../contracts/reply-validity.js';
+import type {
+  ReplyPurpose,
+  ReplyValidity,
+} from '../../../contracts/reply-validity.js';
 import type {
   ConversationArtifactAttempt,
   ConversationArtifactRecord,
@@ -25,6 +28,9 @@ function mapArtifact(
     batchFingerprint: row.batchFingerprint,
     content: row.content,
     ...(row.validity ? { validity: row.validity as ReplyValidity } : {}),
+    ...(row.replyPurpose
+      ? { replyPurpose: row.replyPurpose as ReplyPurpose }
+      : {}),
   };
 }
 

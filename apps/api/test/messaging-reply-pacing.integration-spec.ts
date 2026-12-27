@@ -14,6 +14,7 @@ import {
   connectionPacing,
   connectionReplyActivity,
   connectionReplyContacts,
+  conversationAdmissions,
   conversationArtifacts,
   conversationBatches,
   conversationConfirmations,
@@ -57,8 +58,15 @@ import { OutboundDispatchService } from '../src/modules/messaging/application/us
 import { SendPacingService } from '../src/modules/messaging/application/use-cases/send-pacing.service.js';
 import { DrizzleConversationsQueryRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-conversations-query.repository.js';
 import type { MessagingPresencePort } from '../src/modules/messaging/application/ports/messaging-presence.port.js';
-import type { SendOutcome } from '../src/modules/messaging/application/ports/messaging-transport.port.js';
-import type { ReplyValidity } from '../src/modules/messaging/contracts/reply-validity.js';
+import type {
+  MessagingTransportPort,
+  SendOutcome,
+  SendTextCommand,
+} from '../src/modules/messaging/application/ports/messaging-transport.port.js';
+import type {
+  ReplyPurpose,
+  ReplyValidity,
+} from '../src/modules/messaging/contracts/reply-validity.js';
 import type { ConversationBatch } from '../src/modules/agent/conversation-runtime.js';
 import { MessagingWorkerService } from '../src/modules/messaging/application/use-cases/messaging-worker.service.js';
 import { ReplyPacingService } from '../src/modules/messaging/application/use-cases/reply-pacing.service.js';
@@ -77,6 +85,7 @@ import { PgBossWorkerService } from '../src/platform/jobs/pg-boss-worker.service
 import { DrizzleTransactionRunner } from '../src/platform/transactions/drizzle-transaction-runner.js';
 import { ConversationOrchestrationService } from '../src/workflows/messaging/conversation-orchestration.service.js';
 import { ReplyPacingCoordinator } from '../src/workflows/messaging/reply-pacing.coordinator.js';
+import { FakeMessagingTransportDouble } from './doubles/messaging-transport.double.js';
 
 const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
@@ -109,6 +118,17 @@ interface Chat extends Line {
   readonly identityId: string;
   readonly customerId: string;
   readonly name: string;
+}
+
+/** The shared double, with the outcome of each send decided by the test. */
+class ScriptedTransport extends FakeMessagingTransportDouble {
+  constructor(private readonly onSend: MessagingTransportPort['sendText']) {
+    super();
+  }
+
+  override sendText(command: SendTextCommand): Promise<SendOutcome> {
+    return this.onSend(command);
+  }
 }
 
 // Each case drives many durable transactions against a real database, which
@@ -157,23 +177,31 @@ describe(
     // Paced sends (B2). The runtime fails by default, so queue cases never send.
     interface Reply {
       text: string;
-      conversational?: boolean;
+      purpose?: ReplyPurpose | null;
       validity?: ReplyValidity | null;
       /** Time spent generating, and what happens meanwhile. */
       during?: (batch: ConversationBatch) => Promise<void>;
     }
+    const purposeOf = ({ purpose, validity }: Reply): ReplyPurpose | null => {
+      if (purpose !== undefined) return purpose;
+      if (!validity) return 'CONVERSATIONAL';
+      return validity.kind === 'offer' ? 'OFFER' : 'CONFIRMATION';
+    };
     let reply: Reply | null = null;
     let lastReply: Reply | null = null;
     let sends: Array<{ name: string; at: number; text: string }> = [];
     let outcomes: SendOutcome[] = [];
     let signals: string[] = [];
+    /** Holds back the next typing renewals until it settles. */
+    let typingGate: Promise<void> | null = null;
     let presence: MessagingPresencePort | null = null;
     let verdict: boolean | null = null;
 
     function fakePresence(): MessagingPresencePort {
-      const record = (signal: string) => () => {
+      const record = (signal: string) => async () => {
+        if (signal === 'start' && typingGate) await typingGate;
         signals.push(signal);
-        return Promise.resolve({ kind: 'applied' as const });
+        return { kind: 'applied' as const };
       };
       return {
         capabilities: {} as never,
@@ -215,32 +243,28 @@ describe(
         now,
       );
       if (verdict !== null) {
-        const answer = verdict;
-        sendPacing.useValidityVerifier(() => Promise.resolve(answer));
+        sendPacing.useValidityVerifier(() => Promise.resolve(verdict === true));
       }
       outbound = new OutboundDispatchService(
         runner,
         intake,
         scheduler,
-        {
-          sendText: (command: {
-            conversationId: string;
-            text: string;
-          }): Promise<SendOutcome> => {
-            sends.push({
-              name: chats.get(command.conversationId)!.name,
-              at: seconds(),
-              text: command.text,
-            });
-            return Promise.resolve(
-              outcomes.shift() ?? {
-                kind: 'accepted',
-                providerMessageId: randomUUID(),
-                acceptedAt: now().toISOString(),
-              },
-            );
-          },
-        } as never,
+        new ScriptedTransport((command) => {
+          sends.push({
+            name: chats.get(command.conversationId)!.name,
+            at: seconds(),
+            text: command.text,
+          });
+          signals.push('send');
+          return Promise.resolve(
+            outcomes.shift() ?? {
+              kind: 'accepted',
+              providerMessageId: randomUUID(),
+              correlationRef: command.correlationRef,
+              acceptedAt: now().toISOString(),
+            },
+          );
+        }),
         now,
         null,
         sendPacing,
@@ -285,7 +309,9 @@ describe(
               kind: 'reply_prepared',
               draftId: randomUUID(),
               sourceMessageIds: [...batch.context.sourceMessageIds],
-              conversational: lastReply.conversational ?? true,
+              ...(purposeOf(lastReply) === 'CONVERSATIONAL' && {
+                conversational: true,
+              }),
             };
           },
         } as never,
@@ -294,8 +320,11 @@ describe(
         {
           recoverOutcome: () => Promise.resolve(null),
           resolveReplyText: () => Promise.resolve(lastReply!.text),
-          resolveReplyValidity: () =>
-            Promise.resolve(lastReply!.validity ?? null),
+          resolveReplyPreparation: () =>
+            Promise.resolve({
+              purpose: purposeOf(lastReply!),
+              validity: lastReply!.validity ?? null,
+            }),
         } as never,
         {
           bindDispatchInScope: () => Promise.resolve(),
@@ -579,6 +608,7 @@ describe(
       sends = [];
       outcomes = [];
       signals = [];
+      typingGate = null;
       presence = null;
       verdict = null;
       boot();
@@ -1437,6 +1467,16 @@ describe(
           .from(outboundDispatches)
           .where(eq(outboundDispatches.connectionId, target.connectionId))
           .orderBy(asc(outboundDispatches.createdAt));
+      const unknownOutcome: SendOutcome = {
+        kind: 'unknown',
+        correlationRef: 'synthetic',
+        failure: { code: 'timeout' },
+      };
+      const rejectedOutcome: SendOutcome = {
+        kind: 'rejected',
+        correlationRef: 'synthetic',
+        rejection: { code: 'invalid_recipient' },
+      };
       const sentTo = () => sends.map((s) => s.name);
       const sentAt = () => sends.map((s) => s.at);
 
@@ -1593,7 +1633,7 @@ describe(
 
       it('never submits twice after a restart during the submission', async () => {
         const { target } = await prepared();
-        outcomes = [{ kind: 'unknown' } as SendOutcome];
+        outcomes = [unknownOutcome];
         await pump(20);
         boot();
         await database.db
@@ -1616,9 +1656,7 @@ describe(
 
       it('releases the first contact of a refused send', async () => {
         const { target } = await prepared();
-        outcomes = [
-          { kind: 'rejected', rejection: { code: 'x' } } as SendOutcome,
-        ];
+        outcomes = [rejectedOutcome];
         await pump(20);
 
         expect(
@@ -1626,24 +1664,24 @@ describe(
         ).toMatchObject({ outcome: 'REJECTED' });
       });
 
-      describe('restriction', () => {
-        const restrict = (target: Line) =>
-          observations.apply(target, {
-            source: 'webhook',
-            status: 'CONNECTED',
-            signals: { restriction: 'active' },
-            observedAt: now(),
-          });
-        const release = async (target: Line) => {
-          await observations.apply(target, {
-            source: 'poll',
-            status: 'CONNECTED',
-            signals: { restriction: 'ended' },
-            observedAt: now(),
-          });
-          await worker.reconcileDue();
-        };
+      const restrict = (target: Line) =>
+        observations.apply(target, {
+          source: 'webhook',
+          status: 'CONNECTED',
+          signals: { restriction: 'active' },
+          observedAt: now(),
+        });
+      const release = async (target: Line) => {
+        await observations.apply(target, {
+          source: 'poll',
+          status: 'CONNECTED',
+          signals: { restriction: 'ended' },
+          observedAt: now(),
+        });
+        await worker.reconcileDue();
+      };
 
+      describe('restriction', () => {
         it('keeps a reply generated under a restriction and sends it after', async () => {
           presence = fakePresence();
           boot();
@@ -1741,7 +1779,7 @@ describe(
       it('sends a reply that reports an outcome despite a newer message', async () => {
         const { customer } = await prepared('a', {
           text: 'confirmado',
-          conversational: false,
+          purpose: 'RESULT',
         });
         reply = null;
         clock = T0 + 6_000;
@@ -1754,7 +1792,7 @@ describe(
       it('starts no new turn while a reply is still to be sent', async () => {
         const { target, customer } = await prepared('a', {
           text: 'oferta',
-          conversational: false,
+          purpose: 'RESULT',
         });
         reply = null;
         await arrive(customer);
@@ -1854,6 +1892,486 @@ describe(
           );
         },
       );
+
+      const setCap = (target: Line, newContactsCapped: boolean) =>
+        database.db
+          .update(channelConnections)
+          .set({ newContactsCapped })
+          .where(eq(channelConnections.id, target.connectionId));
+      const inbox = (target: Line) =>
+        runner.runInTenant(target.tenantId, async (scope) => {
+          const page = await new DrizzleConversationsQueryRepository({
+            attentionAfterMs: 15 * 60_000,
+            now,
+          }).listConversations(scope, target.tenantId, { limit: 25 });
+          return page.items.map((item) => item.pacing);
+        });
+      /** The turn that prepared the latest reply admitted a command. */
+      const admitCommand = async (customer: Chat, batchId: string) => {
+        await database.db.insert(conversationAdmissions).values({
+          tenantId: customer.tenantId,
+          requesterId: customer.customerId,
+          command: 'createHold',
+          operationId: randomUUID(),
+          inputFingerprint: 'a'.repeat(64),
+          connectionId: customer.connectionId,
+          conversationId: customer.conversationId,
+          batchId,
+          sourceMessageIds: [randomUUID()],
+          controlRevision: 'rev-0',
+        });
+      };
+
+      it('holds a prepared first contact while a cap lasts and keeps it waiting', async () => {
+        const { target } = await prepared();
+        await setCap(target, true);
+        await pump(30);
+        for (const second of [100, 200, 300]) {
+          await worker.reconcileDue();
+          await pump(second);
+        }
+        expect(sends).toEqual([]);
+        // Held without being rescheduled over and over.
+        expect(await dispatches(target)).toMatchObject([
+          { dispatchStatus: 'PENDING_SEND', sendGeneration: 0 },
+        ]);
+        expect(await inbox(target)).toMatchObject([
+          { waitingSince: new Date(T0 + 5_000).toISOString() },
+        ]);
+
+        await setCap(target, false);
+        await worker.reconcileDue();
+        await pump(400);
+        expect(sentTo()).toEqual(['a']);
+      });
+
+      it('drops a reply held by a cap when its number disconnects', async () => {
+        const { target } = await prepared();
+        await setCap(target, true);
+        await database.db
+          .update(channelConnections)
+          .set({ connectionStatus: 'DISCONNECTED' })
+          .where(eq(channelConnections.id, target.connectionId));
+        await pump(30);
+        expect(await dispatches(target)).toMatchObject([
+          { suppressionReason: 'connection_not_ready' },
+        ]);
+      });
+
+      it('drops a reply held by a cap when a person takes over', async () => {
+        const { target, customer } = await prepared();
+        await setCap(target, true);
+        await pump(60);
+        await database.db
+          .update(conversations)
+          .set({ controlMode: 'HUMAN', handoffKind: 'INDEFINITE' })
+          .where(eq(conversations.id, customer.conversationId));
+        await setCap(target, false);
+        await worker.reconcileDue();
+        await pump(100);
+
+        expect(sends).toEqual([]);
+        expect(await dispatches(target)).toMatchObject([
+          { suppressionReason: 'human_handoff' },
+        ]);
+      });
+
+      it('keeps the first waiting instant through every regeneration', async () => {
+        const { target, customer } = await prepared('a', { text: 'uno' });
+        for (let i = 0; i < 4; i += 1) {
+          clock += 1_000;
+          await arrive(customer);
+          // Until the next reply is prepared, just before its send.
+          for (let guard = 0; guard < 60; guard += 1) {
+            const pending = (await dispatches(target)).filter(
+              (d) => d.dispatchStatus === 'PENDING_SEND',
+            );
+            if ((await batches(target)).length === i + 2 && pending.length) {
+              break;
+            }
+            await pump(seconds() + 1);
+          }
+          expect(await inbox(target)).toMatchObject([
+            { waitingSince: new Date(T0 + 5_000).toISOString() },
+          ]);
+        }
+        expect(sends).toEqual([]);
+        expect(await batches(target)).toHaveLength(5);
+        await pump(300);
+        expect(sends).toHaveLength(1);
+      });
+
+      it('keeps the waiting instant when a message arrives while generating', async () => {
+        const target = await line();
+        const customer = await chat(target, 'a');
+        reply = {
+          text: 'vieja',
+          during: async () => {
+            clock += 60_000;
+            reply = { text: 'nueva' };
+            await arrive(customer);
+          },
+        };
+        await arrive(customer);
+        await pump(5);
+
+        expect(await waits(target)).toMatchObject([
+          { queuedAt: new Date(T0 + 5_000), regenerationPriority: true },
+        ]);
+      });
+
+      describe('replies from before pacing', () => {
+        const NEW = 'nueva';
+
+        /** An unsent reply as the previous API left it. */
+        async function legacy(): Promise<{ target: Line; customer: Chat }> {
+          const seeded = await prepared('a', { text: 'vieja' });
+          await database.db.update(outboundDispatches).set({
+            replyPurpose: null,
+            validityRef: null,
+            notBefore: null,
+            generationMs: null,
+          });
+          reply = { text: NEW };
+          return seeded;
+        }
+        const texts = () => sends.map((s) => s.text);
+
+        it('answers again when its job was lost', async () => {
+          const { target } = await legacy();
+          jobs = [];
+          clock = T0 + 60_000;
+          await worker.reconcileDue();
+          await pump(200);
+
+          expect(texts()).toEqual([NEW]);
+          expect(await dispatches(target)).toMatchObject([
+            {
+              dispatchStatus: 'SUPPRESSED',
+              suppressionReason: 'unverified_legacy',
+              needsAttention: false,
+            },
+            { dispatchStatus: 'ACCEPTED' },
+          ]);
+        });
+
+        it('answers again when its job is alive', async () => {
+          await legacy();
+          await pump(200);
+          expect(texts()).toEqual([NEW]);
+        });
+
+        it('answers the newer message instead', async () => {
+          const { target, customer } = await legacy();
+          clock = T0 + 6_000;
+          await arrive(customer);
+          await pump(200);
+          expect(texts()).toEqual([NEW]);
+          expect(await batches(target)).toHaveLength(2);
+        });
+
+        it('is resumed after a restriction', async () => {
+          const { target } = await legacy();
+          await restrict(target);
+          await pump(600);
+          expect(await dispatches(target)).toMatchObject([
+            { dispatchStatus: 'PENDING_SEND' },
+          ]);
+          await release(target);
+          await pump(900);
+          expect(texts()).toEqual([NEW]);
+        });
+
+        it('is dropped for good with the AI turned off', async () => {
+          const { target } = await legacy();
+          await runner.runInTenant(target.tenantId, (scope) =>
+            intake.suppressUnbatchedEligibleMessages(scope, {
+              tenantId: target.tenantId,
+            }),
+          );
+          await worker.reconcileDue();
+          await pump(200);
+          expect(sends).toEqual([]);
+          expect(await dispatches(target)).toMatchObject([
+            { suppressionReason: 'automatic_replies_disabled' },
+          ]);
+        });
+
+        it('asks for attention, without repeating the turn, after a command', async () => {
+          const { target, customer } = await legacy();
+          await admitCommand(customer, (await batches(target))[0]!.id);
+          await pump(200);
+
+          expect(sends).toEqual([]);
+          expect(await batches(target)).toHaveLength(1);
+          expect(await dispatches(target)).toMatchObject([
+            { dispatchStatus: 'SUPPRESSED', needsAttention: true },
+          ]);
+          expect(await inbox(target)).toMatchObject([
+            {
+              waitingSince: new Date(T0 + 5_000).toISOString(),
+              requiresAttention: true,
+            },
+          ]);
+
+          // The conversation is not blocked: the next message is answered.
+          await arrive(customer);
+          await pump(400);
+          expect(texts()).toEqual([NEW]);
+        });
+
+        it('never sends the closing of a handoff that a person already has', async () => {
+          const { target, customer } = await legacy();
+          await database.db
+            .update(conversationBatches)
+            .set({ status: 'HANDED_OFF' });
+          await database.db
+            .update(conversations)
+            .set({
+              controlMode: 'HUMAN',
+              handoffKind: 'INDEFINITE',
+              escalationReason: 'REQUESTED',
+            })
+            .where(eq(conversations.id, customer.conversationId));
+          await pump(200);
+
+          expect(sends).toEqual([]);
+          expect(await waits(target)).toEqual([]);
+          expect(await dispatches(target)).toMatchObject([
+            { dispatchStatus: 'SUPPRESSED', needsAttention: false },
+          ]);
+        });
+      });
+
+      describe('an offer that stopped holding without a newer message', () => {
+        const offer = (): Reply => ({
+          text: 'oferta',
+          validity: slot(T0 + 7_200_000),
+        });
+
+        it('is replaced from the same input, with priority and the same wait', async () => {
+          verdict = false;
+          boot();
+          const { target } = await prepared('a', offer());
+          const [before] = await batches(target);
+          reply = { text: 'nueva' };
+          await pump(8);
+          expect(await dispatches(target)).toMatchObject([
+            { suppressionReason: 'offer_expired', needsAttention: false },
+            { dispatchStatus: 'PENDING_SEND' },
+          ]);
+          // Answered at once, and still waiting since the first message.
+          expect(await inbox(target)).toMatchObject([
+            { waitingSince: new Date(T0 + 5_000).toISOString() },
+          ]);
+
+          await pump(200);
+          expect(sends.map((s) => s.text)).toEqual(['nueva']);
+          const after = await batches(target);
+          expect(after).toHaveLength(2);
+          expect(after.find((b) => b.id !== before!.id)!.messageIds).toEqual(
+            before!.messageIds,
+          );
+        });
+
+        it('stops after a few failures in a row and asks for attention', async () => {
+          verdict = false;
+          boot();
+          const { target, customer } = await prepared('a', offer());
+          await pump(800);
+
+          expect(sends).toEqual([]);
+          expect(await batches(target)).toHaveLength(3);
+          expect(await waits(target)).toEqual([]);
+          expect(
+            (await dispatches(target)).map((d) => d.needsAttention),
+          ).toEqual([false, false, true]);
+          expect(await inbox(target)).toMatchObject([
+            {
+              waitingSince: new Date(T0 + 5_000).toISOString(),
+              requiresAttention: true,
+            },
+          ]);
+
+          // A new message starts the count again and clears the mark.
+          verdict = true;
+          await arrive(customer);
+          await pump(1_100);
+          expect(sends).toHaveLength(1);
+          await database.db.insert(messages).values({
+            tenantId: target.tenantId,
+            connectionId: target.connectionId,
+            conversationId: customer.conversationId,
+            direction: 'OUTBOUND',
+            authorKind: 'AI',
+            technicalOrigin: 'test',
+            authorshipEvidence: 'test',
+            contentKind: 'TEXT',
+            receivedAt: now(),
+            timelinessInstant: now(),
+            timelinessBasis: 'RECEIVED_AT',
+            occurredAt: now(),
+          });
+          expect(await inbox(target)).toEqual([undefined]);
+        });
+
+        it('is never run again after its turn admitted a command', async () => {
+          verdict = false;
+          boot();
+          const { target, customer } = await prepared('a', offer());
+          await admitCommand(customer, (await batches(target))[0]!.id);
+          await pump(200);
+
+          expect(sends).toEqual([]);
+          expect(await batches(target)).toHaveLength(1);
+          expect(await dispatches(target)).toMatchObject([
+            { suppressionReason: 'offer_expired', needsAttention: true },
+          ]);
+        });
+
+        it('leaves the mark when a person takes the conversation', async () => {
+          verdict = false;
+          boot();
+          const { target, customer } = await prepared('a', offer());
+          await admitCommand(customer, (await batches(target))[0]!.id);
+          await pump(200);
+          await database.db
+            .update(conversations)
+            .set({ controlRevision: 2 })
+            .where(eq(conversations.id, customer.conversationId));
+          expect(await inbox(target)).toEqual([undefined]);
+        });
+      });
+
+      describe('typing', () => {
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+
+        it.each([
+          ['refused', rejectedOutcome],
+          ['uncertain', unknownOutcome],
+        ])('stops after a %s send', async (_case, outcome) => {
+          presence = fakePresence();
+          boot();
+          await prepared();
+          await settle();
+          outcomes = [outcome];
+          await pump(20);
+          await settle();
+          expect(signals.slice(-2)).toEqual(['send', 'stop']);
+        });
+
+        it('stops when the provider call fails', async () => {
+          presence = fakePresence();
+          boot();
+          await prepared();
+          await settle();
+          outcomes = [
+            // The double throws while reading it.
+            new Proxy({} as SendOutcome, {
+              get: (_target, key) => {
+                if (key === 'then') throw new Error('socket closed');
+                return undefined;
+              },
+            }),
+          ];
+          await pump(20);
+          await settle();
+          expect(signals.slice(-2)).toEqual(['send', 'stop']);
+        });
+
+        it('never lands a late renewal after the message', async () => {
+          presence = fakePresence();
+          boot();
+          const { target } = await prepared();
+          await settle();
+          const [dispatch] = await dispatches(target);
+          // Early: held back and renewed, but the provider is slow.
+          let release!: () => void;
+          typingGate = new Promise((resolve) => (release = resolve));
+          clock = T0 + 6_000;
+          signals = [];
+          await outbound.executeDispatch(target.tenantId, dispatch!.id);
+          await settle();
+          clock = T0 + 30_000;
+          const sending = outbound.executeDispatch(
+            target.tenantId,
+            dispatch!.id,
+          );
+          await settle();
+          expect(signals).toEqual([]);
+          release();
+          await sending;
+          await settle();
+          expect(signals).toEqual(['start', 'send']);
+        });
+      });
+
+      it('lists the conversations that need attention first, across pages', async () => {
+        const target = await line();
+        const ids: string[] = [];
+        // c0 is the oldest; c0 and c3 have waited longer than the limit.
+        for (let i = 0; i < 6; i += 1) {
+          const entry = await chat(target, `c${i}`);
+          ids.push(entry.conversationId);
+          await database.db
+            .update(conversations)
+            .set({ lastMessageAt: new Date(T0 + i * 1_000) })
+            .where(eq(conversations.id, entry.conversationId));
+          const waited = { 0: 20, 3: 16, 4: 14 }[i];
+          if (waited) {
+            await database.db.insert(conversationReplyWaits).values({
+              tenantId: target.tenantId,
+              connectionId: target.connectionId,
+              conversationId: entry.conversationId,
+              queuedAt: new Date(T0 - waited * 60_000),
+              inboundGeneration: 0,
+              controlRevision: 'rev-0',
+              quietUntil: new Date(T0),
+            });
+          }
+        }
+        const page = (paced: boolean, cursor?: string) =>
+          runner.runInTenant(target.tenantId, (scope) =>
+            new DrizzleConversationsQueryRepository(
+              paced ? { attentionAfterMs: 15 * 60_000, now } : null,
+            ).listConversations(scope, target.tenantId, {
+              limit: 2,
+              ...(cursor && { cursor }),
+            }),
+          );
+        const walk = async (paced: boolean, onPage?: () => void) => {
+          const seen: string[] = [];
+          let cursor: string | undefined;
+          do {
+            const result = await page(paced, cursor);
+            seen.push(...result.items.map((i) => `c${ids.indexOf(i.id)}`));
+            cursor = result.nextCursor ?? undefined;
+            onPage?.();
+          } while (cursor);
+          return seen;
+        };
+
+        expect(await walk(true)).toEqual(['c3', 'c0', 'c5', 'c4', 'c2', 'c1']);
+        // c4 crosses the limit between pages: nothing is repeated or skipped.
+        expect(
+          await walk(true, () => {
+            clock += 120_000;
+          }),
+        ).toEqual(['c3', 'c0', 'c5', 'c4', 'c2', 'c1']);
+        expect(await walk(true)).toEqual(['c4', 'c3', 'c0', 'c5', 'c2', 'c1']);
+        expect(await walk(false)).toEqual(['c5', 'c4', 'c3', 'c2', 'c1', 'c0']);
+
+        // A cursor from before this order still works, after the first group.
+        const old = Buffer.from(
+          JSON.stringify({
+            ts: new Date(T0 + 2_000).toISOString(),
+            id: ids[2],
+          }),
+        ).toString('base64url');
+        expect((await page(true, old)).items.map((i) => i.id)).toEqual([
+          ids[1],
+        ]);
+      });
 
       it('counts a phone reply once, at its own time, never moving back', async () => {
         const target = await line();
@@ -1994,16 +2512,15 @@ describe(
           runner,
           intake,
           real,
-          {
-            sendText: () => {
-              sentTimes.push(Date.now());
-              return Promise.resolve({
-                kind: 'accepted',
-                providerMessageId: randomUUID(),
-                acceptedAt: new Date().toISOString(),
-              });
-            },
-          } as never,
+          new ScriptedTransport((command) => {
+            sentTimes.push(Date.now());
+            return Promise.resolve({
+              kind: 'accepted',
+              providerMessageId: randomUUID(),
+              correlationRef: command.correlationRef,
+              acceptedAt: new Date().toISOString(),
+            });
+          }),
           undefined,
           null,
           new SendPacingService(

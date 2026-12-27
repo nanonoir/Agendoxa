@@ -133,7 +133,12 @@ export type SubmissionGate = (input: {
 }) => Promise<
   | { readonly kind: 'send' }
   | { readonly kind: 'defer' }
-  | { readonly kind: 'suppress'; readonly reason: string }
+  | {
+      readonly kind: 'suppress';
+      readonly reason: string;
+      /** Nothing else will answer the customer: a person must look. */
+      readonly needsAttention?: boolean;
+    }
 >;
 
 export type ClaimDispatchResult =

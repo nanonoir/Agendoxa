@@ -167,6 +167,37 @@ export interface ReplyQueueRepository {
     tenantId: string,
     batchId: string,
   ): Promise<{ readonly queuedAt: Date | null } | null>;
+  /**
+   * When the conversation of this turn started to wait: its place in the queue,
+   * or the creation of a turn that never queued.
+   */
+  findTurnQueuedAt(
+    scope: TransactionScope,
+    tenantId: string,
+    batchId: string,
+  ): Promise<Date | null>;
+  /**
+   * Leaves the messages of a finished turn unbatched, to answer them again. The
+   * batch stays as history. False when there is nothing to answer.
+   */
+  reopenBatchMessages(
+    scope: TransactionScope,
+    tenantId: string,
+    batchId: string,
+  ): Promise<boolean>;
+  /** Whether the turn admitted a command, which must never be repeated. */
+  hasAdmittedCommand(
+    scope: TransactionScope,
+    tenantId: string,
+    batchId: string,
+  ): Promise<boolean>;
+  /** Replies suppressed for these reasons since the last customer message. */
+  countSuppressedReplies(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+    reasons: readonly string[],
+  ): Promise<number>;
   /** Returns a never-started batch's messages to the unbatched state. */
   dissolveBatch(
     scope: TransactionScope,
@@ -199,8 +230,9 @@ export interface ReplyQueueRepository {
     now: Date,
   ): Promise<{ readonly action: ConfirmationAction } | null>;
   /**
-   * Unsent paced replies that are overdue on a number able to send: their job
-   * was lost or a restriction held them.
+   * Unsent automatic replies that are overdue on a number able to send them:
+   * their job was lost, or a restriction or a provider cap held them. Replies
+   * from before pacing are included, to be resolved instead of sent.
    */
   listDueDispatches(before: Date, limit?: number): Promise<DueDispatch[]>;
   /** Numbers with waits whose wake is absent or overdue. */

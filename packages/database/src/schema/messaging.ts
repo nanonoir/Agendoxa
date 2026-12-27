@@ -614,11 +614,17 @@ export const conversationArtifacts = pgTable(
     content: text('content').notNull(),
     /** Validity reference of an offer or confirmation draft. */
     validity: jsonb('validity'),
+    /** Null on summaries and on drafts prepared before paced sends. */
+    replyPurpose: text('reply_purpose'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (t) => [
+    check(
+      'conversation_artifacts_reply_purpose_valid',
+      sql`${t.replyPurpose} IS NULL OR ${t.replyPurpose} IN ('CONVERSATIONAL', 'OFFER', 'CONFIRMATION', 'RESULT')`,
+    ),
     unique('conversation_artifacts_tenant_conv_batch_id_key').on(
       t.tenantId,
       t.conversationId,

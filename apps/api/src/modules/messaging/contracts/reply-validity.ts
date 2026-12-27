@@ -19,6 +19,6 @@ export type ReplyPurpose =
   | 'CONVERSATIONAL'
   | 'OFFER'
   | 'CONFIRMATION'
-  /** Reports an outcome: a newer message never discards or replays it. */
+  /** Reports a completed command: a newer message never discards it. */
   | 'RESULT'
   | 'HANDOFF_CLOSING';

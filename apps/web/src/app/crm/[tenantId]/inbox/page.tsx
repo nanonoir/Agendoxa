@@ -226,7 +226,7 @@ async function Inbox({ params, searchParams }: Props) {
             </div>
           )}
           <ul className="divide-y divide-border">
-            {attentionFirst(page.items).map((conversation) => {
+            {page.items.map((conversation) => {
               const kind = controlKind(conversation);
               const current = conversation.id === selectedId;
               return (
@@ -394,14 +394,6 @@ type Pacing = NonNullable<ConversationSummary["pacing"]>;
 
 const waitingLabel = ({ elapsedMinutes }: Pacing) =>
   `En espera de Doxa · ${elapsedMinutes} min`;
-
-/** Long waits move up within the loaded page; the rest keeps its order. */
-const attentionFirst = (items: ConversationSummary[]) =>
-  items.toSorted(
-    (a, b) =>
-      Number(b.pacing?.requiresAttention ?? false) -
-      Number(a.pacing?.requiresAttention ?? false),
-  );
 
 function WaitingChips({ pacing }: { pacing: Pacing | undefined }) {
   if (!pacing) return null;

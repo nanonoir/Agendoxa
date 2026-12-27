@@ -45,6 +45,8 @@ import {
 
 const RECOVERY_DELAY_MS = 10_000;
 const UNKNOWN_RECOVERY_MAX_AGE_MS = 24 * 60 * 60 * 1_000;
+/** Longest a send waits for a typing signal already on its way. */
+const TYPING_SETTLE_MS = 3_000;
 
 export type DispatchExecutionResult =
   | { readonly kind: 'completed'; readonly dispatch: OutboundDispatchRecord }
@@ -61,11 +63,15 @@ export type DispatchExecutionResult =
 export interface PacedReplyPreparation {
   /** When the turn was claimed: generating counts as typing. */
   readonly generationStartedAt: Date;
-  readonly purpose: ReplyPurpose;
+  /** Null when unknown: the reply is resolved again instead of sent. */
+  readonly purpose: ReplyPurpose | null;
   readonly validity?: ReplyValidity | null;
 }
 
 export class OutboundDispatchService {
+  /** Last typing signal of each dispatch still in flight, in order. */
+  private readonly typing = new Map<string, Promise<void>>();
+
   constructor(
     private readonly transactions: TransactionRunner,
     private readonly intake: MessagingIntakeRepository,
@@ -157,6 +163,7 @@ export class OutboundDispatchService {
     readonly recipientExternalId: string;
     readonly text: string;
     readonly authorizationRevision: string;
+    readonly paced?: PacedReplyPreparation;
   }): Promise<OutboundDispatchRecord> {
     return this.transactions.runInTenant(input.tenantId, (scope) =>
       this.enqueueAiReplyInScope(scope, input),
@@ -244,9 +251,11 @@ export class OutboundDispatchService {
     );
 
     if (claim.kind === 'deferred') {
-      // A held reply (restriction) shows nothing to the customer.
+      // A held reply (restriction, provider cap) shows nothing to the customer.
       const next = deferral as Deferral | null;
-      if (next?.renewTyping) {
+      if (!next) {
+        if (this.sendPacing) this.signalTyping(claim.dispatch, 'stopTyping');
+      } else if (next.renewTyping) {
         this.signalTyping(claim.dispatch, 'startTyping');
       }
       return { kind: 'deferred', dispatch: claim.dispatch };
@@ -269,7 +278,12 @@ export class OutboundDispatchService {
       throw new ChannelConnectionStateError(claim.reason);
     }
 
+    // The dispatch is no longer pending, so no new renewal starts; one already
+    // on its way must land before the message, not after it.
+    await this.typingSettled(claim.dispatch.id);
+
     if (!this.transport) {
+      this.signalTyping(claim.dispatch, 'stopTyping');
       // No external provider request was made: record FAILED_DEFINITIVE rather
       // than UNKNOWN so recovery does not poll for a never-sent message.
       const failedAt = this.now();
@@ -321,6 +335,7 @@ export class OutboundDispatchService {
         claim.dispatch.id,
         claim.dispatch.attemptId,
       );
+      this.signalTyping(claim.dispatch, 'stopTyping');
       return { kind: 'completed', dispatch: unknownRecord };
     }
 
@@ -366,25 +381,55 @@ export class OutboundDispatchService {
       },
     );
 
+    // WhatsApp clears "typing" itself when the message arrives. Without that
+    // evidence it has to be stopped.
+    if (sendOutcome.kind !== 'accepted') {
+      this.signalTyping(claim.dispatch, 'stopTyping');
+    }
     return { kind: 'completed', dispatch: recorded };
   }
 
-  /** Best effort and detached: presence never delays or changes a send. */
+  private async typingSettled(dispatchId: string): Promise<void> {
+    const inFlight = this.typing.get(dispatchId);
+    if (!inFlight) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      inFlight,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, TYPING_SETTLE_MS);
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
+  /**
+   * Best effort and detached: presence never changes a send. Signals of one
+   * dispatch keep their order, so a stop is never overtaken by a renewal.
+   */
   private signalTyping(
     dispatch: OutboundDispatchRecord,
     signal: 'startTyping' | 'stopTyping',
   ): void {
     const presence = this.presence;
     if (!presence || dispatch.sourceKind !== 'AI_REPLY') return;
-    void (async () => {
+    const send = async () => {
       const connection = await this.transactions.runInTenant(
         dispatch.tenantId,
-        (scope) =>
-          this.intake.readConnectionRuntimeControl(
+        async (scope) => {
+          // A renewal that starts late finds its reply already claimed.
+          if (signal === 'startTyping') {
+            const current = await this.intake.findOutboundDispatchById(
+              scope,
+              dispatch.tenantId,
+              dispatch.id,
+            );
+            if (current?.dispatchStatus !== 'PENDING_SEND') return null;
+          }
+          return this.intake.readConnectionRuntimeControl(
             scope,
             dispatch.tenantId,
             dispatch.connectionId,
-          ),
+          );
+        },
       );
       // Nothing reaches a restricted number (INV-MSG-11).
       if (!connection || connection.restricted) return;
@@ -394,7 +439,16 @@ export class OutboundDispatchService {
         providerInstanceKey: connection.providerInstanceKey,
         chatExternalId: dispatch.recipientExternalId,
       });
-    })().catch(() => undefined);
+    };
+    const queued = (this.typing.get(dispatch.id) ?? Promise.resolve())
+      .then(send)
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.typing.get(dispatch.id) === queued) {
+          this.typing.delete(dispatch.id);
+        }
+      });
+    this.typing.set(dispatch.id, queued);
   }
 
   private async recordSendOutcome(

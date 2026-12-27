@@ -295,6 +295,10 @@ paths:
       tags: [conversations]
       operationId: listConversations
       summary: List conversations ordered by latest activity with cursor pagination
+      description: >-
+        Conversations whose automatic reply requires attention
+        (`pacing.requiresAttention`) come first, each group by latest activity.
+        Every page uses the instant of the first one to decide it.
       parameters:
         - $ref: "#/components/parameters/TenantId"
         - name: connectionId
@@ -798,7 +802,9 @@ components:
         pacing:
           description: >-
             Present only while the conversation waits for its paced automatic
-            reply; computed at read time.
+            reply; computed at read time. `requiresAttention` is true after the
+            configured wait, or at once when the reply was dropped and no other
+            will be prepared.
           type: object
           required: [waitingSince, elapsedMinutes, requiresAttention]
           properties:

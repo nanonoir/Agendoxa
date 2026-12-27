@@ -1,7 +1,10 @@
 // Outbound persistence port for prepared reply drafts and handoff summaries
 // (AGT-02 I11). Plain TypeScript only: zero NestJS or Drizzle imports.
 
-import type { ReplyValidity } from '../../contracts/reply-validity.js';
+import type {
+  ReplyPurpose,
+  ReplyValidity,
+} from '../../contracts/reply-validity.js';
 import type { TransactionScope } from '../../../../platform/transactions/transaction-runner.js';
 
 export type ConversationArtifactKind = 'REPLY_DRAFT' | 'HANDOFF_SUMMARY';
@@ -21,6 +24,8 @@ export interface NewConversationArtifact extends ConversationArtifactAttempt {
   readonly content: string;
   /** Present on offers and confirmations only. */
   readonly validity?: ReplyValidity;
+  /** Reply drafts only. Absent on those prepared before paced sends. */
+  readonly replyPurpose?: ReplyPurpose;
 }
 
 export interface ConversationArtifactRecord extends NewConversationArtifact {

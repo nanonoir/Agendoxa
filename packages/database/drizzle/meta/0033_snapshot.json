@@ -4225,6 +4225,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "reply_purpose": {
+          "name": "reply_purpose",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -4292,6 +4298,10 @@
       },
       "policies": {},
       "checkConstraints": {
+        "conversation_artifacts_reply_purpose_valid": {
+          "name": "conversation_artifacts_reply_purpose_valid",
+          "value": "\"conversation_artifacts\".\"reply_purpose\" IS NULL OR \"conversation_artifacts\".\"reply_purpose\" IN ('CONVERSATIONAL', 'OFFER', 'CONFIRMATION', 'RESULT')"
+        },
         "conversation_artifacts_content_bounded": {
           "name": "conversation_artifacts_content_bounded",
           "value": "length(trim(\"conversation_artifacts\".\"content\")) > 0 AND length(\"conversation_artifacts\".\"content\") <= 4096"

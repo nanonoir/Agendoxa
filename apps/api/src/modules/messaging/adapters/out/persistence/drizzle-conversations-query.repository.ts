@@ -27,6 +27,12 @@ import { InvalidCursorError } from '../../../domain/messaging-errors.js';
 interface KeysetCursor {
   readonly ts: string;
   readonly id: string;
+  /**
+   * Inbox with pacing only: whether the row was among those that need
+   * attention, and the instant that decided it for every page of the listing.
+   */
+  readonly attention?: boolean;
+  readonly at?: string;
 }
 
 function encodeCursor(cursor: KeysetCursor): string {
@@ -36,7 +42,25 @@ function encodeCursor(cursor: KeysetCursor): string {
 const MIN_CURSOR_TIMESTAMP_MS = Date.UTC(1970, 0, 1, 0, 0, 0, 0);
 const MAX_CURSOR_TIMESTAMP_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 
-function decodeCursor(raw: string): { readonly ts: Date; readonly id: string } {
+function decodeInstant(raw: string): Date {
+  const instant = new Date(raw);
+  const ms = instant.getTime();
+  if (
+    Number.isNaN(ms) ||
+    ms < MIN_CURSOR_TIMESTAMP_MS ||
+    ms > MAX_CURSOR_TIMESTAMP_MS
+  ) {
+    throw new InvalidCursorError();
+  }
+  return instant;
+}
+
+function decodeCursor(raw: string): {
+  readonly ts: Date;
+  readonly id: string;
+  readonly attention: boolean;
+  readonly at: Date | null;
+} {
   try {
     const parsed = JSON.parse(
       Buffer.from(raw, 'base64url').toString('utf8'),
@@ -44,20 +68,18 @@ function decodeCursor(raw: string): { readonly ts: Date; readonly id: string } {
     if (
       typeof parsed?.ts !== 'string' ||
       typeof parsed?.id !== 'string' ||
-      !uuidSchema.safeParse(parsed.id).success
+      !uuidSchema.safeParse(parsed.id).success ||
+      !['undefined', 'boolean'].includes(typeof parsed.attention) ||
+      !['undefined', 'string'].includes(typeof parsed.at)
     ) {
       throw new InvalidCursorError();
     }
-    const ts = new Date(parsed.ts);
-    const ms = ts.getTime();
-    if (
-      Number.isNaN(ms) ||
-      ms < MIN_CURSOR_TIMESTAMP_MS ||
-      ms > MAX_CURSOR_TIMESTAMP_MS
-    ) {
-      throw new InvalidCursorError();
-    }
-    return { ts, id: parsed.id };
+    return {
+      ts: decodeInstant(parsed.ts),
+      id: parsed.id,
+      attention: parsed.attention ?? false,
+      at: parsed.at === undefined ? null : decodeInstant(parsed.at),
+    };
   } catch (error) {
     if (error instanceof InvalidCursorError) {
       throw error;
@@ -92,28 +114,61 @@ function mapDelivery(row: {
 }
 
 /**
- * When the conversation started to wait for its paced reply: its queue wait,
- * or the turn whose reply is still to be sent. Only while Doxa attends it.
+ * When each conversation of the tenant started to wait for its automatic reply:
+ * its queue wait, or the turn whose reply is still to be sent. `stalled` marks a
+ * reply that was dropped for a person to look at, until somebody answers.
  */
-const waitingSince = sql<string | null>`CASE
-  WHEN ${conversations.controlMode} = 'AI' AND NOT ${conversations.ambiguitySuspended}
-  THEN LEAST(
-    (SELECT min(w.queued_at) FROM conversation_reply_waits w
-      WHERE w.tenant_id = ${conversations.tenantId}
-        AND w.conversation_id = ${conversations.id}),
-    (SELECT min(COALESCE(a.queued_at, d.created_at))
-      FROM outbound_dispatches d
-      LEFT JOIN connection_reply_activity a
-        ON a.tenant_id = d.tenant_id
-        AND a.batch_id = d.batch_id
-        AND a.kind = 'ADMISSION'
-      WHERE d.tenant_id = ${conversations.tenantId}
-        AND d.conversation_id = ${conversations.id}
-        AND d.source_kind = 'AI_REPLY'
-        AND d.dispatch_status = 'PENDING_SEND'
-        AND d.reply_purpose IS NOT NULL)
-  )
-END`;
+const replyWaitsOf = (tenantId: string) => sql`(
+  SELECT waiting.conversation_id,
+    min(waiting.since) AS since,
+    bool_or(waiting.stalled) AS stalled
+  FROM (
+    SELECT w.conversation_id, w.queued_at AS since, false AS stalled
+    FROM conversation_reply_waits w
+    WHERE w.tenant_id = ${tenantId}
+    UNION ALL
+    SELECT d.conversation_id, COALESCE(a.queued_at, d.created_at),
+      d.dispatch_status = 'SUPPRESSED'
+    FROM outbound_dispatches d
+    JOIN conversations c
+      ON c.tenant_id = d.tenant_id
+      AND c.id = d.conversation_id
+    LEFT JOIN connection_reply_activity a
+      ON a.tenant_id = d.tenant_id
+      AND a.batch_id = d.batch_id
+      AND a.kind = 'ADMISSION'
+    WHERE d.tenant_id = ${tenantId}
+      AND d.source_kind = 'AI_REPLY'
+      AND (
+        d.dispatch_status = 'PENDING_SEND'
+        OR (
+          d.dispatch_status = 'SUPPRESSED'
+          AND d.needs_attention
+          AND d.authorization_revision = 'rev-' || c.control_revision
+          AND NOT EXISTS (
+            SELECT 1 FROM messages m
+            WHERE m.tenant_id = d.tenant_id
+              AND m.conversation_id = d.conversation_id
+              AND m.direction = 'OUTBOUND'
+              AND m.occurred_at >= d.created_at
+          )
+        )
+      )
+  ) waiting
+  GROUP BY waiting.conversation_id
+) reply_wait`;
+
+const isReplyWaitOfConversation = sql`reply_wait.conversation_id = ${conversations.id}`;
+
+/** Only while Doxa attends the conversation. */
+const attendedByDoxa = sql`${conversations.controlMode} = 'AI' AND NOT ${conversations.ambiguitySuspended}`;
+
+const replyWait = {
+  waitingSince: sql<
+    string | null
+  >`CASE WHEN ${attendedByDoxa} THEN reply_wait.since END`,
+  waitStalled: sql<boolean>`(${attendedByDoxa} AND COALESCE(reply_wait.stalled, false))`,
+};
 
 /** Absent without a pacing policy and for conversations that are not waiting. */
 export interface InboxPacingOptions {
@@ -124,18 +179,29 @@ export interface InboxPacingOptions {
 export class DrizzleConversationsQueryRepository implements ConversationsQueryRepository {
   constructor(private readonly pacing: InboxPacingOptions | null = null) {}
 
-  private pacingOf(since: string | null) {
+  private now(): Date {
+    return this.pacing?.now?.() ?? new Date();
+  }
+
+  private pacingOf({
+    waitingSince: since,
+    waitStalled,
+  }: {
+    readonly waitingSince: string | null;
+    readonly waitStalled: boolean;
+  }) {
     if (!this.pacing || since === null) return {};
     const start = new Date(since);
     const elapsed = Math.max(
       0,
-      (this.pacing.now?.() ?? new Date()).getTime() - start.getTime(),
+      this.now().getTime() - start.getTime(),
     );
     return {
       pacing: {
         waitingSince: start.toISOString(),
         elapsedMinutes: Math.floor(elapsed / 60_000),
-        requiresAttention: elapsed >= this.pacing.attentionAfterMs,
+        requiresAttention:
+          waitStalled || elapsed >= this.pacing.attentionAfterMs,
       },
     };
   }
@@ -161,18 +227,31 @@ export class DrizzleConversationsQueryRepository implements ConversationsQueryRe
         eq(conversations.ambiguitySuspended, query.ambiguitySuspended),
       );
     }
-    if (query.cursor !== undefined) {
-      const decoded = decodeCursor(query.cursor);
-      conditions.push(
-        or(
-          lt(sortTs, decoded.ts),
-          and(eq(sortTs, decoded.ts), lt(conversations.id, decoded.id)),
-        )!,
-      );
+    const cursor =
+      query.cursor === undefined ? null : decodeCursor(query.cursor);
+    // Conversations that need attention come first. Every page decides it at
+    // the instant of the first one, so a wait that crosses the threshold in
+    // between never moves a row to a page already seen.
+    const decidedAt = cursor?.at ?? this.now();
+    const attention = this.pacing
+      ? sql<boolean>`COALESCE(${replyWait.waitStalled} OR ${replyWait.waitingSince} <= ${new Date(
+          decidedAt.getTime() - this.pacing.attentionAfterMs,
+        ).toISOString()}::timestamptz, false)`
+      : null;
+    if (cursor) {
+      const next = or(
+        lt(sortTs, cursor.ts),
+        and(eq(sortTs, cursor.ts), lt(conversations.id, cursor.id)),
+      )!;
+      if (!attention) conditions.push(next);
+      else if (cursor.attention)
+        conditions.push(sql`(NOT ${attention} OR ${next})`);
+      else conditions.push(sql`NOT ${attention}`, next);
     }
 
     const rows = await tx
       .select({
+        attention: attention ?? sql<boolean>`false`,
         id: conversations.id,
         connectionId: conversations.connectionId,
         connectionLabel: channelConnections.label,
@@ -195,7 +274,7 @@ export class DrizzleConversationsQueryRepository implements ConversationsQueryRe
         lastMessageAt: conversations.lastMessageAt,
         createdAt: conversations.createdAt,
         updatedAt: conversations.updatedAt,
-        waitingSince,
+        ...replyWait,
       })
       .from(conversations)
       .innerJoin(
@@ -212,8 +291,13 @@ export class DrizzleConversationsQueryRepository implements ConversationsQueryRe
           eq(channelExternalIdentities.id, conversations.externalIdentityId),
         ),
       )
+      .leftJoin(replyWaitsOf(tenantId), isReplyWaitOfConversation)
       .where(and(...conditions))
-      .orderBy(desc(sortTs), desc(conversations.id))
+      .orderBy(
+        ...(attention ? [desc(attention)] : []),
+        desc(sortTs),
+        desc(conversations.id),
+      )
       .limit(limit + 1);
 
     const hasMore = rows.length > limit;
@@ -249,7 +333,7 @@ export class DrizzleConversationsQueryRepository implements ConversationsQueryRe
       lastMessageAt: row.lastMessageAt ? row.lastMessageAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
-      ...this.pacingOf(row.waitingSince),
+      ...this.pacingOf(row),
     }));
 
     const last = pageRows[pageRows.length - 1];
@@ -258,6 +342,10 @@ export class DrizzleConversationsQueryRepository implements ConversationsQueryRe
         ? encodeCursor({
             ts: (last.lastMessageAt ?? last.createdAt).toISOString(),
             id: last.id,
+            ...(attention && {
+              attention: last.attention,
+              at: decidedAt.toISOString(),
+            }),
           })
         : null;
 
@@ -294,7 +382,7 @@ export class DrizzleConversationsQueryRepository implements ConversationsQueryRe
         lastMessageAt: conversations.lastMessageAt,
         createdAt: conversations.createdAt,
         updatedAt: conversations.updatedAt,
-        waitingSince,
+        ...replyWait,
       })
       .from(conversations)
       .innerJoin(
@@ -311,6 +399,7 @@ export class DrizzleConversationsQueryRepository implements ConversationsQueryRe
           eq(channelExternalIdentities.id, conversations.externalIdentityId),
         ),
       )
+      .leftJoin(replyWaitsOf(tenantId), isReplyWaitOfConversation)
       .where(
         and(
           eq(conversations.tenantId, tenantId),
@@ -355,7 +444,7 @@ export class DrizzleConversationsQueryRepository implements ConversationsQueryRe
       lastMessageAt: row.lastMessageAt ? row.lastMessageAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
-      ...this.pacingOf(row.waitingSince),
+      ...this.pacingOf(row),
     };
   }
 

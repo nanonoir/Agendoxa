@@ -17,6 +17,8 @@ export interface ActiveSlotClaimsReader {
       readonly resourceIds: readonly string[];
       readonly from: Date;
       readonly excludeClaimId?: string;
+      /** Ignores the slot this booking occupies, never its private remainder. */
+      readonly excludeBookingId?: string;
       readonly to: Date;
     },
   ): Promise<readonly ActiveSlotClaimRange[]>;

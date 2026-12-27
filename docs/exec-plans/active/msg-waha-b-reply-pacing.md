@@ -1,6 +1,6 @@
 # MSG · WAHA reply pacing and queue (delivery B)
 
-> **Status:** Active — B1 (queue and admission) implemented and reviewed; B2 (paced sends and inbox) implemented, review pending (2026-12-27). **Branches:** `feat/355-waha-pacing-queue` (B1) and `feat/355-waha-send-pacing` (B2), chained on [A](../completed/msg-waha-a-restriction-detection.md) (PR #358). **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
+> **Status:** Active — B1 (queue and admission) implemented and reviewed; B2 (paced sends and inbox) implemented and its review findings fixed, second review pending (2026-12-27). **Branches:** `feat/355-waha-pacing-queue` (B1) and `feat/355-waha-send-pacing` (B2), chained on [A](../completed/msg-waha-a-restriction-detection.md) (PR #358). **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
 > **Order:** second of three deliveries (A → B → [C](msg-waha-c-similar-replies.md)).
 
 ## Objective
@@ -71,7 +71,8 @@ Completion is observable when:
 
 - [x] Specs, ADR-0007 and technical design written (2026-12-21).
 - [x] B1 (2026-12-27): steps 1–5, 8, the claim half of 6, and the B1 part of 9 (lost or overdue wakes, eligible ungrouped input, admitted-not-running, orphan `READY` batches). Migration `0031`; `ReplyPacingPolicy` and WAHA policy; queue, wake and admission; urgency coordinator; release after a restriction through the queue.
-- [x] B2 (2026-12-27, implementer): the rest of steps 6, 7, 9 and 10. Migration `0033`; send reservation in the `SUBMITTING` claim; typing minimum and presence; manual and native accounting; regeneration on late messages; validity of offers and confirmations; due-dispatch reconciliation; inbox `pacing`, `hasPendingReplies` and web display. Independent review pending.
+- [x] B2 (2026-12-27, implementer): the rest of steps 6, 7, 9 and 10. Migration `0033`; send reservation in the `SUBMITTING` claim; typing minimum and presence; manual and native accounting; regeneration on late messages; validity of offers and confirmations; due-dispatch reconciliation; inbox `pacing`, `hasPendingReplies` and web display.
+- [x] Fixes of the independent B2 review (2026-12-27). A second review is pending.
 
 ## Decisions
 
@@ -110,14 +111,22 @@ Design adjustments from the second review are recorded in the [technical design]
 
 Implementation decisions of B2 (2026-12-27):
 
-- A temporary restriction keeps paced replies `PENDING_SEND`; reconciliation resumes them (up to about 60 s after the release). Turning the AI off for the business or the number, or pausing or retiring it, suppresses them. Handoff, ambiguity suspension, a stale control revision and a disconnection without restriction stay terminal, as before. Unpaced connections are unchanged.
+- A temporary restriction, or a cap on new contacts, keeps paced replies `PENDING_SEND`; reconciliation resumes them (up to about 60 s after the release) if they are still authorized and valid. Meanwhile they count as waiting in the inbox. Turning the AI off for the business or the number, or pausing or retiring it, suppresses them. Handoff, ambiguity suspension, a stale control revision and a disconnection without restriction stay terminal, as before. Unpaced connections are unchanged.
 - A conversation with an unsent automatic reply is busy: no new turn starts before that reply is resolved.
-- Reply purpose: a conversational reply is superseded by a newer customer message and regenerated with priority; offers and confirmations need a live affirmation (authority, free slots, live challenge and booking) after every delay; command results and handoff closings are sent as prepared. Recovered runs count as results.
-- An expired offer or confirmation with no newer message is suppressed (`offer_expired`) and nothing else is sent.
+- Reply purpose: a conversational reply is superseded by a newer customer message and regenerated with priority; offers and confirmations need a live affirmation (authority, free slots, live challenge and booking) after every delay; reports of a completed command and handoff closings are sent as prepared. The purpose is decided with the draft and stored with it, so a recovered run keeps it. Only a reply that reports a command that did run is a result: losing it would leave the customer without knowing about a real change. Refusals and questions, also about a change, are conversational.
 - Manual CRM sends are never delayed, also over the 20 ceiling, but count in it. A refused send releases its first-contact use; `UNKNOWN` keeps usage and spacing.
 - Typing: WAHA 2026.11.1 (`session.gows.core.ts`, first part of the file read) sends composing and paused presence with no timer of its own. Third-party sources put WhatsApp's own expiry at about 25 s (10 s in another library); no whatsmeow source was found. The typing minimum (at most 12 s) fits. A send held by spacing renews the signal only in its last 20 s, without holding a transaction or a lease.
 - `hasPendingReplies` (connection listing) gates the recovery line about pending messages.
-- The inbox sorts waits needing attention first within the loaded page only. "Responder yo" did not exist in the web: it was added as an indefinite takeover.
+- The conversation listing puts the conversations that need attention first, in the query and only for paced numbers. Its cursor carries the instant that decided the order, so a conversation that crosses the limit while someone pages is neither repeated nor skipped. Older cursors stay valid. "Responder yo" did not exist in the web: it was added as an indefinite takeover.
+
+Decisions of the B2 review fixes (2026-12-27):
+
+- **To be confirmed by the owner.** An offer or confirmation that stopped holding (`offer_expired`) is never sent. The same customer input is answered again, with priority, with the state of that moment and keeping the original wait instant. This runs a new turn: it replays no admitted command and extends no hold or challenge. It is not done when the turn admitted a command, or after three replies in a row failed this way without a new customer message. In those cases nothing is sent and the conversation shows "Requiere atención" at once, until someone answers or takes it, or a later reply goes out.
+- Regenerating never moves the wait instant, however many times it happens. There is no limit on regenerations caused by new customer messages.
+- A reply prepared before 0033 has no purpose, so nothing proves that it is still true. It is never sent as it is (`unverified_legacy`): it follows the same rule as an expired offer. It does not block its conversation, and both turning the AI off and the rollback query cover it.
+- Rescheduling always reads the availability of the new slot. Only the time the booking itself occupies counts as free, not the private rest of it nor another professional's time.
+- A failed validity read leaves the reply unsent; reconciliation tries again.
+- Typing signals of one reply run in order. The send waits up to 3 s for a signal in flight, and a refused, uncertain or failed send stops typing. The order holds inside one API process (single instance in the pilot).
 
 ## Release and rollback
 
@@ -175,6 +184,15 @@ Live check of B1 on the local WAHA (2026-12-27, real WhatsApp messages from a se
 - Three quick messages produced one admission, one batch of three sources and one `DELIVERED` reply.
 - Restriction set by hand in the local database: the next message got no reply. A real `/timelock` read released it and the held message was admitted and answered 7 s later, with slow start set.
 - The queue spacing between several contacts was not exercised live, only in tests.
+
+B2 and its review fixes (2026-12-27, fix agent, before the second review). These runs cover the whole of B2, not only the fixes:
+
+- API and database lint and typecheck, web lint and typecheck, `db:check`, database build, `format:check` and `git diff --check`: pass. The API typecheck failed before the fixes in the pacing suite.
+- Unit, conformance and workflow specs (messaging, bookings, workflows, jobs platform, `test/`): 65 files, 882 tests pass. Web WhatsApp settings mock tests: 5 pass.
+- PostgreSQL, API: messaging, admission, confirmation, conversational booking, live reads, booking writes and operation notices, 357 pass; free slots, 3; jobs, 11; `messaging-review-regressions`, `agent-runtime` and `agent-history`, 15 (they need `DATABASE_URL_TEST` preset in the shell). Database package: 167 pass.
+- The pacing suite has 77 cases. The new `messaging-reply-validity` suite (22 cases) runs the real artifact store, orchestration, dispatch, verifier and Booking owners against PostgreSQL.
+- Checked against the old behavior, one piece at a time: the new tests fail when the wait instant is reset, a reply from before pacing is sent, not reconciled or not cleaned up, an expired offer ends in silence, retries have no bound, a turn with an admitted command runs again, a cap drops the reply, typing is not stopped or not awaited, the listing ignores attention, a reschedule takes the old shortcut, its own time is not excluded or too much is, a failed read counts as invalid, or a recovered reply counts as a result.
+- Not run: `verify-privileges.sh`, the browser check of the inbox and any WhatsApp acceptance, including typing on a real device.
 
 ## Final implementation outcome
 

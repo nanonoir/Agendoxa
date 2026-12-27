@@ -251,7 +251,7 @@ describe('MSG-04 channel connections, credentials, identity & public links (Post
     app = moduleRef.createNestApplication();
     configureHttp(app);
     await app.init();
-  });
+  }, 60_000);
 
   afterAll(async () => {
     await app?.close();

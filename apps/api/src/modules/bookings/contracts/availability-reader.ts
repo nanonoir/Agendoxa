@@ -24,6 +24,11 @@ export interface AvailabilityQuery {
     | { readonly mode: 'SPECIFIC'; readonly resourceId: string };
   readonly from: string;
   readonly to: string;
+  /**
+   * Counts the slot of this booking as free, to move it. The caller must have
+   * verified that the booking belongs to the requester.
+   */
+  readonly excludeBookingId?: string;
 }
 
 export interface AvailableSlot {

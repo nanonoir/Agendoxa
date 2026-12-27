@@ -15,6 +15,7 @@ import {
 } from '../../../../platform/jobs/index.js';
 import type { ReplyValidity } from '../../contracts/reply-validity.js';
 import type {
+  ConversationBatchRecord,
   ConversationRowState,
   MessagingIntakeRepository,
   OutboundDispatchRecord,
@@ -40,6 +41,18 @@ const OVERDUE_DISPATCH_MS = 30_000;
  */
 const TYPING_WINDOW_MS = 20_000;
 const TYPING_RENEW_MS = 10_000;
+
+/**
+ * Replies that stopped holding before they were sent, or that were prepared
+ * before pacing and cannot be verified. Neither is ever sent as it is.
+ */
+const NO_LONGER_VALID = 'offer_expired';
+const UNVERIFIED_LEGACY = 'unverified_legacy';
+/**
+ * How many times in a row an input is answered again without a new customer
+ * message. After that the conversation is left for a person.
+ */
+const MAX_REPLACEMENTS = 2;
 
 export interface Deferral {
   /** Show typing again: the send is close. */
@@ -142,26 +155,37 @@ export class SendPacingService {
       const newerInbound =
         batch !== null &&
         conversation.inboundGeneration > batch.inboundGeneration;
-      if (
-        dispatch.replyPurpose === 'OFFER' ||
-        dispatch.replyPurpose === 'CONFIRMATION'
-      ) {
-        if (
-          !stillValid ||
+      let unsendable: string | null = null;
+      if (dispatch.replyPurpose === null) {
+        unsendable = UNVERIFIED_LEGACY;
+      } else if (
+        (dispatch.replyPurpose === 'OFFER' ||
+          dispatch.replyPurpose === 'CONFIRMATION') &&
+        (!stillValid ||
           !dispatch.validityRef ||
           !(await this.subjectOf(
             scope,
             dispatch.tenantId,
             dispatch.validityRef,
-          ))
-        ) {
-          if (newerInbound) {
-            await this.requestRegeneration(scope, conversation);
-          }
-          return { kind: 'suppress', reason: 'offer_expired' };
-        }
-      } else if (dispatch.replyPurpose === 'CONVERSATIONAL' && newerInbound) {
-        await this.requestRegeneration(scope, conversation);
+          )))
+      ) {
+        unsendable = NO_LONGER_VALID;
+      }
+      if (unsendable) {
+        const answered = await this.replaceReply(
+          scope,
+          dispatch,
+          conversation,
+          batch,
+        );
+        return {
+          kind: 'suppress',
+          reason: unsendable,
+          needsAttention: !answered,
+        };
+      }
+      if (dispatch.replyPurpose === 'CONVERSATIONAL' && newerInbound) {
+        await this.requestRegeneration(scope, conversation, batch);
         return { kind: 'suppress', reason: 'superseded_by_customer' };
       }
 
@@ -254,20 +278,80 @@ export class SendPacingService {
   }
 
   /**
-   * The customer wrote before the reply left: queue the conversation again with
-   * priority. Earlier turns are history; no command is replayed.
+   * Something else must answer instead of `dispatch`: the turn of a newer
+   * message, or the same input again with today's state. A turn that admitted
+   * a command is never run again. False when a person has to look.
+   */
+  private async replaceReply(
+    scope: TransactionScope,
+    dispatch: OutboundDispatchRecord,
+    conversation: ConversationRowState,
+    batch: ConversationBatchRecord | null,
+  ): Promise<boolean> {
+    // The closing of a handoff: the conversation is already with a person.
+    if (conversation.controlMode === 'HUMAN') return true;
+    if (!batch) return false;
+    const { tenantId } = dispatch;
+    const admitted = await this.queue.hasAdmittedCommand(
+      scope,
+      tenantId,
+      batch.id,
+    );
+    if (conversation.inboundGeneration > batch.inboundGeneration) {
+      await this.requestRegeneration(scope, conversation, batch);
+      return !admitted;
+    }
+    const replaced = await this.queue.countSuppressedReplies(
+      scope,
+      tenantId,
+      conversation.id,
+      [NO_LONGER_VALID, UNVERIFIED_LEGACY],
+    );
+    if (
+      admitted ||
+      replaced >= MAX_REPLACEMENTS ||
+      !(await this.queue.reopenBatchMessages(scope, tenantId, batch.id))
+    ) {
+      return false;
+    }
+    // One batch per inbound generation: answering again needs a new one.
+    const reopened = await this.intake.updateConversationState(
+      scope,
+      tenantId,
+      conversation.id,
+      {
+        inboundGeneration: conversation.inboundGeneration + 1,
+        now: this.now(),
+      },
+    );
+    await this.requestRegeneration(scope, reopened, batch);
+    return true;
+  }
+
+  /**
+   * The reply of `replaced` will not be sent: queue the conversation again with
+   * priority, waiting since the same instant. Earlier turns are history; no
+   * command is replayed.
    */
   async requestRegeneration(
     scope: TransactionScope,
     conversation: ConversationRowState,
+    replaced: ConversationBatchRecord | null,
   ): Promise<void> {
     const now = this.now();
+    const queuedAt =
+      replaced &&
+      (await this.queue.findTurnQueuedAt(
+        scope,
+        conversation.tenantId,
+        replaced.id,
+      ));
     const lastMessageAt = conversation.lastMessageAt ?? now;
     await this.queue.upsertWait(scope, {
       tenantId: conversation.tenantId,
       connectionId: conversation.connectionId,
       conversationId: conversation.id,
-      queuedAt: now,
+      queuedAt: queuedAt ?? now,
       inboundGeneration: conversation.inboundGeneration,
       controlRevision: `rev-${conversation.controlRevision}`,
       quietUntil: new Date(

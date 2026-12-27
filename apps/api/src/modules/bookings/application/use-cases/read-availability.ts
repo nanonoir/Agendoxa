@@ -88,6 +88,7 @@ export class ReadAvailability implements AvailabilityReader {
           resourceIds,
           from: parsed.data.from,
           to: parsed.data.to,
+          excludeBookingId: query.excludeBookingId,
         },
         signal,
       ),
@@ -139,6 +140,7 @@ export class ReadAvailability implements AvailabilityReader {
       resourceIds: readonly string[] | undefined;
       from: string;
       to: string;
+      excludeBookingId: string | undefined;
     },
     signal?: AbortSignal,
   ) {
@@ -195,6 +197,9 @@ export class ReadAvailability implements AvailabilityReader {
       tenantId,
       resourceIds: catalog.resourceIds,
       ...bounds,
+      ...(input.excludeBookingId && {
+        excludeBookingId: input.excludeBookingId,
+      }),
     });
     for (const claim of overlaps) {
       const resourceClaims = claims.get(claim.resourceId);

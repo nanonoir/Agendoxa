@@ -22,14 +22,19 @@ export function createReplyValidityVerifier(
 ): ReplyValidityVerifier {
   return async (request) => {
     const authority = await controls.resolveConversationAuthority(request);
-    // A failed read is not evidence either way: the job fails and is retried.
+    // A failed read is not evidence either way. Send jobs have no retry of
+    // their own: this one fails with the reply unsent, and reconciliation
+    // schedules it again.
     if (authority.kind === 'unavailable') {
       throw new Error('Reply validity could not be read');
     }
     if (authority.kind !== 'authorized') return false;
     const { tenantId, connectionId, requesterId, subject } = request;
 
-    const isFree = async (slot: OfferedReplySlot): Promise<boolean> => {
+    const isFree = async (
+      slot: OfferedReplySlot,
+      excludeBookingId?: string,
+    ): Promise<boolean> => {
       const start = Date.parse(slot.startAt);
       // A day each side covers any tenant timezone.
       const result = await availability.findFreeSlots(
@@ -45,6 +50,7 @@ export function createReplyValidityVerifier(
           resource: slot.resource,
           from: localDate(start - DAY_MS),
           to: localDate(start + DAY_MS),
+          ...(excludeBookingId && { excludeBookingId }),
         },
       );
       return (
@@ -74,12 +80,8 @@ export function createReplyValidityVerifier(
       return booking.status === 'HOLD';
     }
     if (action.command !== 'rescheduleOwnBooking') return true;
-    const start = Date.parse(action.slot.startAt);
-    // A move within the booking's own time is not a taken slot.
-    const overlapsItself =
-      start < Date.parse(booking.endAt) &&
-      start + (Date.parse(booking.endAt) - Date.parse(booking.startAt)) >
-        Date.parse(booking.startAt);
-    return start > Date.now() && (overlapsItself || isFree(action.slot));
+    // The move frees the slot this booking occupies, and nothing else: another
+    // professional may be busy at that very time.
+    return isFree(action.slot, booking.id);
   };
 }

@@ -830,9 +830,10 @@ export class DrizzleMessagingIntakeRepository implements MessagingIntakeReposito
             : undefined,
         ),
       );
-    // Turning automation off for a number or the business also drops the paced
-    // replies held by a restriction, so turning it on never revives them. A row
-    // being claimed right now is skipped: its claim rechecks the controls.
+    // Turning automation off for a number or the business also drops the
+    // automatic replies still to be sent, whatever version prepared them, so
+    // turning it on never revives them. A row being claimed right now is
+    // skipped: its claim rechecks the controls.
     if (!input.conversationId) {
       await tx.execute(sql`
         UPDATE outbound_dispatches SET dispatch_status = 'SUPPRESSED',
@@ -843,7 +844,6 @@ export class DrizzleMessagingIntakeRepository implements MessagingIntakeReposito
           WHERE tenant_id = ${input.tenantId}
             AND dispatch_status = 'PENDING_SEND'
             AND source_kind = 'AI_REPLY'
-            AND reply_purpose IS NOT NULL
             ${input.connectionId ? sql`AND connection_id = ${input.connectionId}` : sql``}
           FOR UPDATE SKIP LOCKED
         )
@@ -1081,18 +1081,21 @@ export class DrizzleMessagingIntakeRepository implements MessagingIntakeReposito
       // AI_REPLY: recheck ALL independent controls at the dispatch boundary (ADR-0003).
       const tenantAi = await this.readTenantAiState(scope, tenantId);
       let suppressionReason: string | null = null;
-      // A paced reply survives a temporary restriction and is rechecked when
-      // the number is released; every other control stays permanent.
-      const held = gate !== undefined && conn.restricted;
+      // A paced reply survives a temporary restriction, or a provider cap on
+      // new contacts, and is rechecked when the number is released; every
+      // other control stays permanent.
+      const paced = gate !== undefined;
+      const heldByRestriction = paced && conn.restricted;
+      const held = heldByRestriction || (paced && blockedAsFirstContact);
       if (conn.lifecycle === 'RETIRED') {
         suppressionReason = 'connection_retired';
       } else if (conn.lifecycle === 'PAUSED') {
         suppressionReason = 'connection_paused';
-      } else if (conn.restricted && !held) {
+      } else if (conn.restricted && !paced) {
         suppressionReason = 'connection_restricted';
-      } else if (conn.status !== 'CONNECTED' && !held) {
+      } else if (conn.status !== 'CONNECTED' && !heldByRestriction) {
         suppressionReason = 'connection_not_ready';
-      } else if (blockedAsFirstContact) {
+      } else if (blockedAsFirstContact && !paced) {
         suppressionReason = 'new_contacts_capped';
       } else if (!isTenantAiActive(tenantAi, now)) {
         suppressionReason = 'tenant_ai_disabled';
@@ -1123,7 +1126,13 @@ export class DrizzleMessagingIntakeRepository implements MessagingIntakeReposito
         conversation: conv,
       });
       if (verdict.kind === 'suppress') {
-        return this.suppressDispatch(scope, dispatch, verdict.reason, now);
+        return this.suppressDispatch(
+          scope,
+          dispatch,
+          verdict.reason,
+          now,
+          verdict.needsAttention,
+        );
       }
       if (verdict.kind === 'defer') {
         return { kind: 'deferred', dispatch: mapDispatch(dispatch) };
@@ -1152,12 +1161,14 @@ export class DrizzleMessagingIntakeRepository implements MessagingIntakeReposito
     dispatch: typeof outboundDispatches.$inferSelect,
     reason: string,
     now: Date,
+    needsAttention = false,
   ): Promise<ClaimDispatchResult> {
     const suppressed = await tenantTransactionOf(scope, dispatch.tenantId)
       .update(outboundDispatches)
       .set({
         dispatchStatus: 'SUPPRESSED',
         suppressionReason: reason,
+        needsAttention,
         lastStatusAt: now,
         updatedAt: now,
       })

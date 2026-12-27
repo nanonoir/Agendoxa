@@ -26,7 +26,10 @@ import type {
   SummaryCause,
 } from '../../modules/agent/runtime/conversation-graph.js';
 import { composeCustomerReply, handoffOf, HANDOFFS } from './customer-reply.js';
-import { batchFingerprint } from '../../modules/agent/runtime/runtime-state.js';
+import {
+  batchFingerprint,
+  isMutation,
+} from '../../modules/agent/runtime/runtime-state.js';
 import type {
   DraftToolOutcome,
   SlotSelection,
@@ -84,9 +87,17 @@ export interface DraftTextResolver {
   recoverOutcome(batch: ConversationBatch): Promise<RuntimeOutcome | null>;
   resolveReplyText(ref: BatchArtifactRef): Promise<string | null>;
   resolveSummaryText(ref: BatchArtifactRef): Promise<string | null>;
-  /** What an offer or confirmation draft must still satisfy when sent. */
-  resolveReplyValidity?(ref: BatchArtifactRef): Promise<ReplyValidity | null>;
+  /** How the draft was prepared, which decides whether it may still be sent. */
+  resolveReplyPreparation?(ref: BatchArtifactRef): Promise<ReplyPreparation>;
 }
+
+export interface ReplyPreparation {
+  /** Null on drafts prepared before paced sends: nothing can affirm them. */
+  readonly purpose: ReplyPurpose | null;
+  readonly validity: ReplyValidity | null;
+}
+
+const UNKNOWN_PREPARATION: ReplyPreparation = { purpose: null, validity: null };
 
 function artifactAttempt(batch: ConversationBatch) {
   return {
@@ -97,14 +108,23 @@ function artifactAttempt(batch: ConversationBatch) {
   };
 }
 
+/**
+ * Only the report of a command this turn completed is a `RESULT`: the change
+ * exists, no later turn repeats it, and dropping the reply would leave the
+ * customer without knowing it. Anything else (questions, refusals, reads) can
+ * be said again by the turn of a newer message. Decided when the draft is
+ * stored, where the tool outcome is known, so a recovered run keeps it.
+ */
 function replyPurposeOf(
-  outcome: Extract<RuntimeOutcome, { kind: 'reply_prepared' }>,
-  validity: ReplyValidity | null,
+  toolOutcome: DraftToolOutcome | null,
+  validity: ReplyValidity | undefined,
 ): ReplyPurpose {
   if (validity) {
     return validity.kind === 'offer' ? 'OFFER' : 'CONFIRMATION';
   }
-  return outcome.conversational ? 'CONVERSATIONAL' : 'RESULT';
+  return toolOutcome?.kind === 'ok' && isMutation(toolOutcome.tool)
+    ? 'RESULT'
+    : 'CONVERSATIONAL';
 }
 
 /**
@@ -162,7 +182,7 @@ export class MessagingArtifactStore
             presentedText: content,
           });
       },
-      validity,
+      { replyPurpose: replyPurposeOf(toolOutcome, validity), validity },
     );
     return id ? { id, offeredSlots } : null;
   }
@@ -198,10 +218,14 @@ export class MessagingArtifactStore
     return (await this.read(ref, 'REPLY_DRAFT'))?.content ?? null;
   }
 
-  async resolveReplyValidity(
+  async resolveReplyPreparation(
     ref: BatchArtifactRef,
-  ): Promise<ReplyValidity | null> {
-    return (await this.read(ref, 'REPLY_DRAFT'))?.validity ?? null;
+  ): Promise<ReplyPreparation> {
+    const draft = await this.read(ref, 'REPLY_DRAFT');
+    return {
+      purpose: draft?.replyPurpose ?? null,
+      validity: draft?.validity ?? null,
+    };
   }
 
   async resolveSummaryText(ref: BatchArtifactRef): Promise<string | null> {
@@ -213,7 +237,10 @@ export class MessagingArtifactStore
     kind: ConversationArtifactKind,
     content: string,
     bind?: (scope: TransactionScope, artifactId: string) => Promise<void>,
-    validity?: ReplyValidity,
+    preparation?: {
+      readonly replyPurpose: ReplyPurpose;
+      readonly validity: ReplyValidity | undefined;
+    },
   ): Promise<string | null> {
     const fingerprint = batchFingerprint(batch);
     return this.transactions.runInTenant(
@@ -224,7 +251,7 @@ export class MessagingArtifactStore
           kind,
           batchFingerprint: fingerprint,
           content,
-          ...(validity ? { validity } : {}),
+          ...preparation,
         });
         if (
           stored.content !== content ||
@@ -481,7 +508,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
     // batch reuses what was already prepared instead of running again.
     let outcome: RuntimeOutcome;
     let artifactText: string | null = null;
-    let validity: ReplyValidity | null = null;
+    let preparation = UNKNOWN_PREPARATION;
     try {
       outcome =
         (await this.draftResolver.recoverOutcome(claimed.runtimeBatch)) ??
@@ -501,11 +528,11 @@ export class ConversationOrchestrationService implements OnModuleInit {
               });
         artifactText = text?.trim() || null;
         if (outcome.kind === 'reply_prepared') {
-          validity =
-            (await this.draftResolver.resolveReplyValidity?.({
+          preparation =
+            (await this.draftResolver.resolveReplyPreparation?.({
               batch,
               artifactId: outcome.draftId,
-            })) ?? null;
+            })) ?? UNKNOWN_PREPARATION;
         }
         if (!artifactText)
           outcome = { kind: 'failed', failure: { code: 'unavailable' } };
@@ -569,7 +596,11 @@ export class ConversationOrchestrationService implements OnModuleInit {
         }))
       ) {
         outcome = { kind: 'superseded' };
-        await this.sendPacing?.requestRegeneration(scope, conversation);
+        await this.sendPacing?.requestRegeneration(
+          scope,
+          conversation,
+          current,
+        );
       }
       await this.intake.updateConversationState(
         scope,
@@ -605,8 +636,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
             now: doneNow,
             paced: {
               generationStartedAt: startNow,
-              purpose: replyPurposeOf(outcome, validity),
-              validity,
+              ...preparation,
             },
           });
           replyQueued = true;

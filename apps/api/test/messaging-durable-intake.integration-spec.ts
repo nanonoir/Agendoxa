@@ -704,6 +704,11 @@ describe('MSG-05 durable intake, 5s grouping, pg-boss worker & outbound correlat
 
     const outbound = app.get(OutboundDispatchService);
     const worker = app.get(MessagingWorkerService);
+    // Generated long enough ago to need no typing time.
+    const paced = {
+      purpose: 'RESULT' as const,
+      generationStartedAt: new Date(Date.now() - 60_000),
+    };
 
     // 1. Accepted AI reply -> correlated with `api_echo` and monotonic `message.ack`s.
     const acceptedProviderId = `true_${conv.externalSenderId}_OUTACCEPTED01`;
@@ -721,6 +726,7 @@ describe('MSG-05 durable intake, 5s grouping, pg-boss worker & outbound correlat
       recipientExternalId: conv.externalSenderId,
       text: 'Te reservamos mañana a las 10:00.',
       authorizationRevision: `rev-${conv.controlRevision}`,
+      paced,
     });
 
     await waitFor(async () => {
@@ -791,6 +797,7 @@ describe('MSG-05 durable intake, 5s grouping, pg-boss worker & outbound correlat
       recipientExternalId: conv.externalSenderId,
       text: 'Segundo mensaje con timeout incierto.',
       authorizationRevision: `rev-${conv.controlRevision}`,
+      paced,
     });
 
     await waitFor(async () => {
