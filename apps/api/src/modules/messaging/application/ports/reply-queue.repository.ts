@@ -236,10 +236,10 @@ export interface ReplyQueueRepository {
     tenantId: string,
     attemptId: string,
   ): Promise<void>;
-  /** The presented challenge, only while it can still be answered. */
   /**
-   * Bodies of the automatic replies of the number that the provider accepted
-   * after `since`, newest first. Only for the similarity comparison: never log.
+   * Bodies of the automatic replies of the number submitted after `since` that
+   * the provider accepted or has not answered yet, newest first. Only for the
+   * similarity comparison: never log.
    */
   listRecentReplyBodies(
     scope: TransactionScope,
@@ -253,6 +253,7 @@ export interface ReplyQueueRepository {
     dispatchId: string,
     check: { readonly checkedAt: Date; readonly extraDelayMs: number },
   ): Promise<void>;
+  /** The presented challenge, only while it can still be answered. */
   findLiveConfirmation(
     scope: TransactionScope,
     tenantId: string,

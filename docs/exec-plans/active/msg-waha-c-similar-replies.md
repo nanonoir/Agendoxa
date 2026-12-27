@@ -1,6 +1,6 @@
 # MSG · WAHA similar-reply delay and personalized greeting (delivery C)
 
-> **Status:** Active — implemented and self-checked (2026-12-27), not reviewed, committed or deployed. **Branch:** `feat/356-waha-similar-replies`, chained on [B](../completed/msg-waha-b-reply-pacing.md) (B2, PR #360). **Issue:** [#356](https://github.com/nanonoir/Agendoxa/issues/356).
+> **Status:** Active — implemented and reviewed (2026-12-27); its findings are fixed. Not deployed. **Branch:** `feat/356-waha-similar-replies`, chained on [B](../completed/msg-waha-b-reply-pacing.md) (B2, PR #360). **Issue:** [#356](https://github.com/nanonoir/Agendoxa/issues/356).
 > **Order:** third of three deliveries ([A](../completed/msg-waha-a-restriction-detection.md) → B → C).
 
 ## Objective
@@ -9,7 +9,7 @@ Reduce identical automatic replies on the same number: add one extra wait before
 
 Completion is observable when:
 
-- An automatic reply whose normalized word set overlaps 85% or more with any of the last 20 accepted automatic replies of the same connection in the previous hour gets one sampled 30–60 s extra delay, persisted once per dispatch (zero recorded for a negative check).
+- An automatic reply whose normalized word set overlaps 85% or more with any of the last 20 automatic replies, accepted or in flight, of the same connection in the previous hour gets one sampled 30–60 s extra delay, persisted once per dispatch (zero recorded for a negative check).
 - Similar replies are never rewritten or rejected; restarts reuse the persisted delay.
 - Greetings use a known display name as untrusted presentation data; without a name the greeting falls back cleanly.
 - No reply body, word set or contact data appears in logs or metrics.
@@ -55,7 +55,8 @@ Completion is observable when:
 
 - [x] Specs, ADR-0007 and technical design written (2026-12-21).
 - [x] Steps 2–5 (2026-12-27): migration `0034`, similarity function and profile, check inside B's send gate, greeting.
-- [ ] Independent review, live evaluation of the prompt and closure (step 6).
+- [x] Independent review (2026-12-27): passed; its four findings are fixed.
+- [ ] Live evaluation of the prompt and closure (step 6).
 
 ## Decisions
 
@@ -65,10 +66,10 @@ Completion is observable when:
 
 Implementation decisions (2026-12-27):
 
-- Accepted replies are `AI_REPLY` dispatches in `ACCEPTED`, `DELIVERED` or `READ`, timed by `submitted_at`. Manual, `UNKNOWN`, refused and in-flight ones are not compared.
+- Compared replies are `AI_REPLY` dispatches in `ACCEPTED`, `DELIVERED`, `READ` or `SUBMITTING`, timed by `submitted_at`, with one window and one limit for all. The ones in flight count because a slow provider could otherwise let an identical reply follow a few seconds later. They are read through the status index; the partial index did not change. Manual, `UNKNOWN` and refused ones are not compared.
 - Words are letter and digit runs after removing case and accents (`ñ` compares as `n`); emojis and punctuation do not count.
 - The extra wait is read from `similarity_checked_at + extra_delay_ms`, because each reschedule overwrites `not_before`. It does not move the spacing of the number.
-- Greeting: the name already reached Doxa in the "Quien escribe" line. The prompt (`agt-prompt-14`) now asks to greet with it when the conversation starts. The line omits a WhatsApp name with fewer than two letters or six or more digits, and removes `«»` from it. CRM display is unchanged. No rule for business names exists, so none was added.
+- Greeting: the name already reached Doxa in the "Quien escribe" line. The prompt (`agt-prompt-15`) asks to greet with it when the conversation starts: the registered name or, without one, the WhatsApp name. The line omits a WhatsApp name with fewer than two letters or six or more digits, and removes `«»` from it. CRM display is unchanged. No rule for business names exists, so none was added.
 
 ## Validation
 
@@ -78,7 +79,14 @@ Self-check of 2026-12-27 (implementer; PostgreSQL on the disposable test contain
 - Unit, conformance and workflow specs (messaging, agent, workflows, jobs platform, `test/`): 72 files, 1031 tests pass.
 - PostgreSQL, API messaging suites: 9 files, 177 pass; the pacing suite has 96 cases, including the real pg-boss reschedule. Database package: 167 pass.
 - Guard removal checked: the similar-reply cases fail without the stored wait floor, the once-per-dispatch guard, the delay, the connection, manual, status, window or count filters, and with a body written to the console.
-- Not run: any model call (the live evaluation of `agt-prompt-14`, including greeting with a name, without one and with a hostile one, is pending), any WhatsApp send, a build of the API, `agent-history` and `agent-runtime` suites and `verify-privileges.sh` (the grant is `ON ALL TABLES`).
+- Not run: any model call (the live evaluation of the prompt, including greeting with a name, without one and with a hostile one, is pending), any WhatsApp send, a build of the API, `agent-history` and `agent-runtime` suites and `verify-privileges.sh` (the grant is `ON ALL TABLES`).
+
+Review fixes (2026-12-27):
+
+- API lint and typecheck, `format:check` and `git diff --check`: pass.
+- Unit, conformance and workflow specs (messaging, agent, workflows, `test/`): 69 files, 1007 tests pass. PostgreSQL messaging suites: 9 files, 180 pass; the pacing suite has 99 cases.
+- Checked against the old behavior: the new cases fail when replies in flight are not compared, when the limit of 20 is not shared, when another number's reply in flight counts, when holding a similar reply moves the spacing of the number, and with the previous greeting sentence.
+- The greeting cases check the instruction and the data the model receives, not what it writes: no model was called.
 
 ## Release and rollback
 
@@ -86,4 +94,4 @@ Migration `0034` is additive: apply it before starting an API with C and leave i
 
 ## Final implementation outcome
 
-Pending review and closure.
+Pending live evaluation and closure.

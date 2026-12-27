@@ -2645,13 +2645,14 @@ describe(
         const TEXT = 'Hola, ¿en qué podemos ayudarte?';
         const HOUR = 3_600_000;
 
-        /** An automatic (or manual) reply the provider took `ago` ms ago. */
+        /** An automatic (or manual) reply submitted `ago` ms ago. */
         async function sent(
           target: Line,
           body: string,
           ago: number,
           sourceKind: 'AI_REPLY' | 'CRM_MANUAL' = 'AI_REPLY',
-          dispatchStatus: 'ACCEPTED' | 'READ' | 'UNKNOWN' = 'ACCEPTED',
+          dispatchStatus:
+            'ACCEPTED' | 'READ' | 'UNKNOWN' | 'SUBMITTING' = 'ACCEPTED',
         ) {
           const customer = await chat(target, randomUUID(), { known: true });
           await database.db.insert(outboundDispatches).values({
@@ -2773,7 +2774,62 @@ describe(
           );
         });
 
+        it('compares with a reply the provider has not answered yet', async () => {
+          const target = await line();
+          await sent(target, TEXT, 3_000, 'AI_REPLY', 'SUBMITTING');
+          expect((await claimed(target)).dispatch).toMatchObject({
+            dispatchStatus: 'PENDING_SEND',
+            extraDelayMs: 45_000,
+          });
+        });
+
+        it('keeps one window and one limit with replies in flight', async () => {
+          const old = await line();
+          await sent(old, TEXT, HOUR - 8_000, 'AI_REPLY', 'SUBMITTING');
+          expect((await claimed(old)).dispatch.extraDelayMs).toBe(0);
+
+          for (const [others, extraDelayMs] of [
+            [20, 0],
+            [19, 45_000],
+          ] as const) {
+            const target = await line();
+            await sent(target, TEXT, 60_000, 'AI_REPLY', 'SUBMITTING');
+            for (let i = 0; i < others; i += 1) {
+              await sent(target, `otra respuesta ${i}`, 10_000 + i);
+            }
+            expect(
+              (await claimed(target, `n${others}`)).dispatch.extraDelayMs,
+            ).toBe(extraDelayMs);
+          }
+        });
+
+        it('lets a different reply of the number go out meanwhile', async () => {
+          const target = await line();
+          await sent(target, TEXT, 60_000);
+          const { dispatch } = await claimed(target);
+          expect(dispatch.extraDelayMs).toBe(45_000);
+
+          reply = { text: 'Te esperamos el viernes a las 10' };
+          await arrive(await chat(target, 'b', { known: true }));
+          await pump(40);
+          expect(sends).toMatchObject([{ name: 'b' }]);
+
+          // The held one still goes out when its own wait ends.
+          await pump(200);
+          expect(sends).toMatchObject([
+            { name: 'b' },
+            { name: 'a', at: 53, text: TEXT },
+          ]);
+        });
+
         it('ignores other numbers, tenants, manual and unproven replies', async () => {
+          await sent(
+            await line(tenantA),
+            TEXT,
+            60_000,
+            'AI_REPLY',
+            'SUBMITTING',
+          );
           await sent(await line(tenantA), TEXT, 60_000);
           await sent(await line(tenantB), TEXT, 60_000);
           const target = await line(tenantA);
