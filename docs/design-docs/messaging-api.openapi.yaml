@@ -804,13 +804,15 @@ components:
             Present only while the conversation waits for its paced automatic
             reply; computed at read time. `requiresAttention` is true after the
             configured wait, or at once when the reply was dropped and no other
-            will be prepared.
+            will be prepared. `replyPending` is false when no automatic reply is
+            coming; absent means unknown.
           type: object
           required: [waitingSince, elapsedMinutes, requiresAttention]
           properties:
             waitingSince: { type: string, format: date-time }
             elapsedMinutes: { type: integer, minimum: 0 }
             requiresAttention: { type: boolean }
+            replyPending: { type: boolean }
     ConversationPage:
       type: object
       required: [items, nextCursor]

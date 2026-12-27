@@ -48,6 +48,7 @@ const TYPING_RENEW_MS = 10_000;
  */
 const NO_LONGER_VALID = 'offer_expired';
 const UNVERIFIED_LEGACY = 'unverified_legacy';
+const SUPERSEDED = 'superseded_by_customer';
 /**
  * How many times in a row an input is answered again without a new customer
  * message. After that the conversation is left for a person.
@@ -186,7 +187,7 @@ export class SendPacingService {
       }
       if (dispatch.replyPurpose === 'CONVERSATIONAL' && newerInbound) {
         await this.requestRegeneration(scope, conversation, batch);
-        return { kind: 'suppress', reason: 'superseded_by_customer' };
+        return { kind: 'suppress', reason: SUPERSEDED };
       }
 
       const ref = refOf(dispatch);
@@ -291,6 +292,12 @@ export class SendPacingService {
     // The closing of a handoff: the conversation is already with a person.
     if (conversation.controlMode === 'HUMAN') return true;
     if (!batch) return false;
+    // Nobody expects an answer from before pacing any more once it is this old:
+    // writing now would be an unsolicited message. A newer customer message has
+    // its own turn.
+    if (dispatch.replyPurpose === null && this.isStale(dispatch, batch)) {
+      return false;
+    }
     const { tenantId } = dispatch;
     const admitted = await this.queue.hasAdmittedCommand(
       scope,
@@ -326,6 +333,34 @@ export class SendPacingService {
     );
     await this.requestRegeneration(scope, reopened, batch);
     return true;
+  }
+
+  /** By its turn too: a draft recovered late gets a new dispatch. */
+  private isStale(
+    dispatch: OutboundDispatchRecord,
+    batch: ConversationBatchRecord,
+  ): boolean {
+    const preparedAt = Math.min(
+      dispatch.createdAt.getTime(),
+      batch.deadlineAt?.getTime() ?? Infinity,
+    );
+    return this.now().getTime() - preparedAt > this.policy.attentionAfterMs;
+  }
+
+  /**
+   * A turn failed and leaves nothing to send. If it was to answer instead of a
+   * reply that was dropped, a person has to look at that one.
+   */
+  async flagDroppedReplyInScope(
+    scope: TransactionScope,
+    failed: ConversationBatchRecord,
+  ): Promise<void> {
+    await this.queue.flagLastSuppressedReply(
+      scope,
+      failed,
+      [NO_LONGER_VALID, UNVERIFIED_LEGACY, SUPERSEDED],
+      this.now(),
+    );
   }
 
   /**

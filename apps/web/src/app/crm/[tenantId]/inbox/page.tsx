@@ -392,11 +392,13 @@ function Avatar({
 
 type Pacing = NonNullable<ConversationSummary["pacing"]>;
 
-const waitingLabel = ({ elapsedMinutes }: Pacing) =>
-  `En espera de Doxa · ${elapsedMinutes} min`;
+/** Null when no reply is coming. An older API does not say: it is waiting. */
+const waitingLabel = ({ elapsedMinutes, replyPending }: Pacing) =>
+  replyPending === false ? null : `En espera de Doxa · ${elapsedMinutes} min`;
 
 function WaitingChips({ pacing }: { pacing: Pacing | undefined }) {
   if (!pacing) return null;
+  const waiting = waitingLabel(pacing);
   return (
     <>
       {pacing.requiresAttention && (
@@ -404,9 +406,11 @@ function WaitingChips({ pacing }: { pacing: Pacing | undefined }) {
           Requiere atención
         </span>
       )}
-      <span className="rounded-full bg-status-hold/15 px-2 py-0.5 text-xs font-medium text-status-hold">
-        {waitingLabel(pacing)}
-      </span>
+      {waiting && (
+        <span className="rounded-full bg-status-hold/15 px-2 py-0.5 text-xs font-medium text-status-hold">
+          {waiting}
+        </span>
+      )}
     </>
   );
 }
@@ -475,6 +479,7 @@ function Thread({
   const command = (name: "takeover" | "handback" | "review") =>
     changeConversationControl.bind(null, tenantId, id, name);
   const messages = history.items.toReversed();
+  const waiting = conversation.pacing && waitingLabel(conversation.pacing);
   return (
     <>
       <section
@@ -557,12 +562,10 @@ function Thread({
                 ) : undefined
               }
             >
-              <p>{waitingLabel(conversation.pacing)}</p>
+              {waiting && <p>{waiting}</p>}
             </CrmAlert>
           ) : (
-            <p className="text-xs text-muted">
-              {waitingLabel(conversation.pacing)}
-            </p>
+            waiting && <p className="text-xs text-muted">{waiting}</p>
           ))}
         {control.escalationReason && (
           <CrmAlert variant="info">

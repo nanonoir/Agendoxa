@@ -2020,6 +2020,102 @@ describe(
         ]);
       });
 
+      it('still resumes replies and waits held by a long restriction', async () => {
+        const { target } = await prepared('a', { text: 'preparada' });
+        await restrict(target);
+        const waiting = await chat(target, 'b');
+        await arrive(waiting);
+        await pump(3 * 86_400);
+        expect(sends).toEqual([]);
+        expect(await inbox(target)).toMatchObject([
+          { requiresAttention: true, replyPending: true },
+          { requiresAttention: true, replyPending: true },
+        ]);
+
+        await release(target);
+        await worker.reconcileDue();
+        await pump(3 * 86_400 + 600);
+        expect(sentTo().toSorted()).toEqual(['a', 'b']);
+      });
+
+      describe('a turn that fails after its reply was dropped', () => {
+        /** Dropped by a newer message; the turn that replaces it fails. */
+        async function failedReplacement() {
+          const seeded = await prepared('a', { text: 'vieja' });
+          clock = T0 + 6_000;
+          await arrive(seeded.customer);
+          reply = null;
+          await pump(200);
+          return seeded;
+        }
+
+        it('asks for attention until a later reply goes out', async () => {
+          const { target, customer } = await failedReplacement();
+          expect(sends).toEqual([]);
+          expect(
+            (await batches(target)).map((batch) => batch.status).toSorted(),
+          ).toEqual(['COMPLETED', 'FAILED']);
+          expect(await dispatches(target)).toMatchObject([
+            {
+              suppressionReason: 'superseded_by_customer',
+              needsAttention: true,
+            },
+          ]);
+          expect(await inbox(target)).toMatchObject([
+            {
+              waitingSince: new Date(T0 + 5_000).toISOString(),
+              requiresAttention: true,
+              replyPending: false,
+            },
+          ]);
+
+          // A new message is waiting: attention stays, and a reply is coming.
+          reply = { text: 'nueva' };
+          await arrive(customer);
+          await worker.reconcileDue();
+          await pump(seconds() + 6);
+          expect(await inbox(target)).toMatchObject([
+            { requiresAttention: true, replyPending: true },
+          ]);
+          await pump(600);
+          expect(sends.map((s) => s.text)).toEqual(['nueva']);
+          expect(await inbox(target)).toEqual([undefined]);
+        });
+
+        it('asks for attention after an offer that stopped holding', async () => {
+          verdict = false;
+          boot();
+          const { target } = await prepared('a', {
+            text: 'oferta',
+            validity: slot(T0 + 7_200_000),
+          });
+          reply = null;
+          await pump(200);
+          expect(sends).toEqual([]);
+          expect(await dispatches(target)).toMatchObject([
+            { suppressionReason: 'offer_expired', needsAttention: true },
+          ]);
+          expect(await inbox(target)).toMatchObject([
+            { requiresAttention: true, replyPending: false },
+          ]);
+        });
+
+        it('never marks a reply that did go out', async () => {
+          const { target, customer } = await prepared('a');
+          await pump(100);
+          expect(sends).toHaveLength(1);
+          reply = null;
+          await arrive(customer);
+          await pump(300);
+          expect((await batches(target)).map((b) => b.status)).toContain(
+            'FAILED',
+          );
+          expect(await dispatches(target)).toMatchObject([
+            { dispatchStatus: 'ACCEPTED', needsAttention: false },
+          ]);
+        });
+      });
+
       describe('replies from before pacing', () => {
         const NEW = 'nueva';
 
@@ -2059,6 +2155,59 @@ describe(
           await legacy();
           await pump(200);
           expect(texts()).toEqual([NEW]);
+        });
+
+        const DAY = 86_400;
+
+        it.each([
+          ['lost', 30 * DAY],
+          ['alive', 30 * DAY],
+          ['lost', 16 * 60],
+        ])(
+          'never answers an old one, its job %s, after %i s',
+          async (job, age) => {
+            const { target } = await legacy();
+            if (job === 'lost') jobs = [];
+            clock = T0 + age * 1_000;
+            await worker.reconcileDue();
+            await pump(age + 300);
+
+            expect(sends).toEqual([]);
+            expect(await batches(target)).toHaveLength(1);
+            expect(await waits(target)).toEqual([]);
+            expect(await dispatches(target)).toMatchObject([
+              { suppressionReason: 'unverified_legacy', needsAttention: true },
+            ]);
+            expect(await inbox(target)).toMatchObject([
+              { requiresAttention: true, replyPending: false },
+            ]);
+          },
+        );
+
+        it('never answers an old turn whose draft was recovered now', async () => {
+          const { target } = await legacy();
+          await database.db
+            .update(conversationBatches)
+            .set({ deadlineAt: new Date(T0 - DAY * 1_000) });
+          await pump(200);
+          expect(sends).toEqual([]);
+          expect(await dispatches(target)).toMatchObject([
+            { needsAttention: true },
+          ]);
+        });
+
+        it('answers only the new message after an old one', async () => {
+          const { target, customer } = await legacy();
+          jobs = [];
+          clock = T0 + 30 * DAY * 1_000;
+          await arrive(customer);
+          await worker.reconcileDue();
+          await pump(30 * DAY + 300);
+
+          expect(texts()).toEqual([NEW]);
+          const all = await batches(target);
+          expect(all.map((batch) => batch.messageIds.length)).toEqual([1, 1]);
+          expect(await inbox(target)).toEqual([undefined]);
         });
 
         it('answers the newer message instead', async () => {
@@ -2475,11 +2624,12 @@ describe(
             waitingSince: since,
             elapsedMinutes: 14,
             requiresAttention: false,
+            replyPending: true,
           },
         ]);
         clock = T0 + 5_000 + 16 * 60_000;
         expect(await query(true)).toMatchObject([
-          { elapsedMinutes: 16, requiresAttention: true },
+          { elapsedMinutes: 16, requiresAttention: true, replyPending: true },
         ]);
         expect(await query(false)).toEqual([undefined]);
         expect(await query(true, tenantB)).toEqual([]);

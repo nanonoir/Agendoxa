@@ -116,12 +116,14 @@ function mapDelivery(row: {
 /**
  * When each conversation of the tenant started to wait for its automatic reply:
  * its queue wait, or the turn whose reply is still to be sent. `stalled` marks a
- * reply that was dropped for a person to look at, until somebody answers.
+ * reply that was dropped for a person to look at, until somebody answers;
+ * `pending` tells whether a reply is still to come.
  */
 const replyWaitsOf = (tenantId: string) => sql`(
   SELECT waiting.conversation_id,
     min(waiting.since) AS since,
-    bool_or(waiting.stalled) AS stalled
+    bool_or(waiting.stalled) AS stalled,
+    bool_or(NOT waiting.stalled) AS pending
   FROM (
     SELECT w.conversation_id, w.queued_at AS since, false AS stalled
     FROM conversation_reply_waits w
@@ -168,6 +170,7 @@ const replyWait = {
     string | null
   >`CASE WHEN ${attendedByDoxa} THEN reply_wait.since END`,
   waitStalled: sql<boolean>`(${attendedByDoxa} AND COALESCE(reply_wait.stalled, false))`,
+  replyPending: sql<boolean>`COALESCE(reply_wait.pending, false)`,
 };
 
 /** Absent without a pacing policy and for conversations that are not waiting. */
@@ -186,9 +189,11 @@ export class DrizzleConversationsQueryRepository implements ConversationsQueryRe
   private pacingOf({
     waitingSince: since,
     waitStalled,
+    replyPending,
   }: {
     readonly waitingSince: string | null;
     readonly waitStalled: boolean;
+    readonly replyPending: boolean;
   }) {
     if (!this.pacing || since === null) return {};
     const start = new Date(since);
@@ -202,6 +207,7 @@ export class DrizzleConversationsQueryRepository implements ConversationsQueryRe
         elapsedMinutes: Math.floor(elapsed / 60_000),
         requiresAttention:
           waitStalled || elapsed >= this.pacing.attentionAfterMs,
+        replyPending,
       },
     };
   }

@@ -17,6 +17,7 @@ import {
 import {
   and,
   asc,
+  desc,
   eq,
   gt,
   inArray,
@@ -494,6 +495,40 @@ export class DrizzleReplyQueueRepository implements ReplyQueueRepository {
         ), '-infinity')`,
       ),
     );
+  }
+
+  async flagLastSuppressedReply(
+    scope: TransactionScope,
+    input: Parameters<ReplyQueueRepository['flagLastSuppressedReply']>[1],
+    reasons: readonly string[],
+    now: Date,
+  ): Promise<void> {
+    const tx = tenantTransactionOf(scope, input.tenantId);
+    const [last] = await tx
+      .select({ id: outboundDispatches.id })
+      .from(outboundDispatches)
+      .where(
+        and(
+          eq(outboundDispatches.tenantId, input.tenantId),
+          eq(outboundDispatches.conversationId, input.conversationId),
+          eq(outboundDispatches.sourceKind, 'AI_REPLY'),
+        ),
+      )
+      .orderBy(desc(outboundDispatches.createdAt), desc(outboundDispatches.id))
+      .limit(1);
+    if (!last) return;
+    await tx
+      .update(outboundDispatches)
+      .set({ needsAttention: true, updatedAt: now })
+      .where(
+        and(
+          eq(outboundDispatches.tenantId, input.tenantId),
+          eq(outboundDispatches.id, last.id),
+          eq(outboundDispatches.dispatchStatus, 'SUPPRESSED'),
+          inArray(outboundDispatches.suppressionReason, [...reasons]),
+          eq(outboundDispatches.authorizationRevision, input.controlRevision),
+        ),
+      );
   }
 
   async dissolveBatch(

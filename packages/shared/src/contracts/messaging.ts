@@ -239,6 +239,8 @@ export const conversationPacingSchema = z.object({
   waitingSince: instantSchema,
   elapsedMinutes: z.number().int().min(0),
   requiresAttention: z.boolean(),
+  /** False when the reply was dropped and none is coming. */
+  replyPending: z.boolean().optional(),
 });
 
 export const conversationSummarySchema = z.object({

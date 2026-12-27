@@ -712,6 +712,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
             now: doneNow,
           },
         );
+        await this.sendPacing?.flagDroppedReplyInScope(scope, current);
       }
 
       // Immediately drain the oldest waiting READY batch for this conversation if any.

@@ -198,6 +198,20 @@ export interface ReplyQueueRepository {
     conversationId: string,
     reasons: readonly string[],
   ): Promise<number>;
+  /**
+   * Marks for attention the last automatic reply of the conversation, if it was
+   * suppressed for one of these reasons under the same control revision.
+   */
+  flagLastSuppressedReply(
+    scope: TransactionScope,
+    conversation: {
+      readonly tenantId: string;
+      readonly conversationId: string;
+      readonly controlRevision: string;
+    },
+    reasons: readonly string[],
+    now: Date,
+  ): Promise<void>;
   /** Returns a never-started batch's messages to the unbatched state. */
   dissolveBatch(
     scope: TransactionScope,

@@ -1,6 +1,6 @@
 # MSG · WAHA reply pacing and queue (delivery B)
 
-> **Status:** Active — B1 (queue and admission) implemented and reviewed; B2 (paced sends and inbox) implemented and its review findings fixed, second review pending (2026-12-27). **Branches:** `feat/355-waha-pacing-queue` (B1) and `feat/355-waha-send-pacing` (B2), chained on [A](../completed/msg-waha-a-restriction-detection.md) (PR #358). **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
+> **Status:** Active — B1 (queue and admission) implemented and reviewed; B2 (paced sends and inbox) implemented and the findings of two reviews fixed (2026-12-27). **Branches:** `feat/355-waha-pacing-queue` (B1) and `feat/355-waha-send-pacing` (B2), chained on [A](../completed/msg-waha-a-restriction-detection.md) (PR #358). **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
 > **Order:** second of three deliveries (A → B → [C](msg-waha-c-similar-replies.md)).
 
 ## Objective
@@ -72,7 +72,7 @@ Completion is observable when:
 - [x] Specs, ADR-0007 and technical design written (2026-12-21).
 - [x] B1 (2026-12-27): steps 1–5, 8, the claim half of 6, and the B1 part of 9 (lost or overdue wakes, eligible ungrouped input, admitted-not-running, orphan `READY` batches). Migration `0031`; `ReplyPacingPolicy` and WAHA policy; queue, wake and admission; urgency coordinator; release after a restriction through the queue.
 - [x] B2 (2026-12-27, implementer): the rest of steps 6, 7, 9 and 10. Migration `0033`; send reservation in the `SUBMITTING` claim; typing minimum and presence; manual and native accounting; regeneration on late messages; validity of offers and confirmations; due-dispatch reconciliation; inbox `pacing`, `hasPendingReplies` and web display.
-- [x] Fixes of the independent B2 review (2026-12-27). A second review is pending.
+- [x] Fixes of the independent B2 review and of the second review, which passed with three findings (2026-12-27).
 
 ## Decisions
 
@@ -124,6 +124,9 @@ Decisions of the B2 review fixes (2026-12-27):
 - **To be confirmed by the owner.** An offer or confirmation that stopped holding (`offer_expired`) is never sent. The same customer input is answered again, with priority, with the state of that moment and keeping the original wait instant. This runs a new turn: it replays no admitted command and extends no hold or challenge. It is not done when the turn admitted a command, or after three replies in a row failed this way without a new customer message. In those cases nothing is sent and the conversation shows "Requiere atención" at once, until someone answers or takes it, or a later reply goes out.
 - Regenerating never moves the wait instant, however many times it happens. There is no limit on regenerations caused by new customer messages.
 - A reply prepared before 0033 has no purpose, so nothing proves that it is still true. It is never sent as it is (`unverified_legacy`): it follows the same rule as an expired offer. It does not block its conversation, and both turning the AI off and the rollback query cover it.
+- From the second review: a reply from before 0033 that is older than the attention limit (15 min) is not answered again. It is suppressed and marked for attention, since writing then would be an unsolicited message. Its age counts from its turn, so a draft recovered late is old too. A newer customer message still gets its own turn. Replies prepared by B2 and queued messages have no age limit: a long restriction must not lose them (BR-AGT-13).
+- When the turn that replaces a dropped reply fails, the dropped reply is marked for attention. The inbox clears it when a later reply goes out or a person takes the conversation.
+- The inbox `pacing` carries an optional `replyPending`. When it is false no reply is coming, and the inbox shows "Requiere atención" without "En espera de Doxa". A normal wait over 15 minutes shows both.
 - Rescheduling always reads the availability of the new slot. Only the time the booking itself occupies counts as free, not the private rest of it nor another professional's time.
 - A failed validity read leaves the reply unsent; reconciliation tries again.
 - Typing signals of one reply run in order. The send waits up to 3 s for a signal in flight, and a refused, uncertain or failed send stops typing. The order holds inside one API process (single instance in the pilot).
@@ -193,6 +196,20 @@ B2 and its review fixes (2026-12-27, fix agent, before the second review). These
 - The pacing suite has 77 cases. The new `messaging-reply-validity` suite (22 cases) runs the real artifact store, orchestration, dispatch, verifier and Booking owners against PostgreSQL.
 - Checked against the old behavior, one piece at a time: the new tests fail when the wait instant is reset, a reply from before pacing is sent, not reconciled or not cleaned up, an expired offer ends in silence, retries have no bound, a turn with an admitted command runs again, a cap drops the reply, typing is not stopped or not awaited, the listing ignores attention, a reschedule takes the old shortcut, its own time is not excluded or too much is, a failed read counts as invalid, or a recovered reply counts as a result.
 - Not run: `verify-privileges.sh`, the browser check of the inbox and any WhatsApp acceptance, including typing on a real device.
+
+Fixes of the second B2 review (2026-12-27):
+
+- API lint and typecheck, shared typecheck and build, web lint and typecheck, `format:check` and `git diff --check`: pass.
+- Unit, conformance and workflow specs (messaging, workflows, `test/`): 59 files, 833 tests pass. Web WhatsApp settings mock tests: 5 pass. PostgreSQL messaging suites: 9 files, 167 pass; the pacing suite now has 86 cases.
+- The new tests fail without the age limit, with the age of the dispatch alone, with `replyPending` always true and without the mark after a failed turn.
+- Not run: a browser check of the inbox labels (the web has no automated test for them).
+
+Live check of B2 on the local WAHA (2026-12-27, real WhatsApp messages from a second account, before the last three review fixes):
+
+- A 147-character reply was held 5.8 s after preparation (typing minimum less generation time) and then `DELIVERED`; the customer's messages showed as read.
+- Restriction set by hand in the local database while a reply was `PENDING_SEND`: it stayed pending, the inbox showed "En espera de Doxa · 0 min", and it was sent once, about 60 s after a real `/timelock` read released the restriction.
+- "Typing" was not observed: WhatsApp Web was in a background tab. Pending for the owner's manual test on a phone.
+- Spacing between several contacts was not exercised live, only in tests.
 
 ## Final implementation outcome
 
