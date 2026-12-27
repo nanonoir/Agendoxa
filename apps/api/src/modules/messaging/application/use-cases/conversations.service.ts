@@ -213,8 +213,22 @@ export class ConversationsService {
         if (conn.lifecycle === 'RETIRED') {
           throw new ChannelConnectionStateError('connection_retired');
         }
+        if (conn.restricted) {
+          throw new ChannelConnectionStateError('connection_restricted');
+        }
         if (conn.status !== 'CONNECTED') {
           throw new ChannelConnectionStateError('connection_not_ready');
+        }
+        if (
+          conn.newContactsCapped &&
+          !(await this.intake.isReplyContactKnown(
+            scope,
+            context.tenantId,
+            conversation.connectionId,
+            conversation.externalIdentityId,
+          ))
+        ) {
+          throw new ChannelConnectionStateError('new_contacts_capped');
         }
 
         const inserted = await this.intake.insertMessage(scope, {
@@ -446,7 +460,9 @@ export class ConversationsService {
                 tenantId,
                 dispatch.conversationId,
               );
-            return connection && providerMessageIds.length > 0
+            return connection &&
+              !connection.restricted &&
+              providerMessageIds.length > 0
               ? { connection, providerMessageIds }
               : null;
           },

@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import type {
   ConnectionObservation,
+  ConnectionSignals,
   DeliveryUpdate,
   IntegrationFailure,
   MessagingSessionLifecyclePort,
@@ -100,6 +101,10 @@ export interface MessagingTransportConformanceHarness {
    *   fabricating `qrData` AND that `readQr()` returns a valid `QrChallenge`.
    */
   readonly qrDeliveryMode?: 'webhook_push' | 'pull_only';
+  /** Additive neutral evidence this adapter reports on a connected session. */
+  readonly connectedObservationEvidence?: ConnectionSignals;
+  /** Additive neutral evidence reported while the provider awaits a QR scan. */
+  readonly qrPendingObservationEvidence?: ConnectionSignals;
   /**
    * Whether the provider documents verifiable terminal failure codes that allow
    * classifying post-acceptance `FAILED` updates as `failureEvidence: 'definitive'`.
@@ -517,6 +522,7 @@ export function runMessagingTransportConformanceSuite(
             identityAndAttributionFixtures.activePrimary.providerInstanceKey,
           state: 'CONNECTED',
           observedAt: FIXTURE_TIMESTAMPS.receivedAt,
+          ...harness.connectedObservationEvidence,
         });
 
         if (ctx.port.capabilities.sessionLifecycle === 'qr_managed') {
@@ -545,6 +551,7 @@ export function runMessagingTransportConformanceSuite(
                   .providerInstanceKey,
               state: 'DISCONNECTED',
               observedAt: FIXTURE_TIMESTAMPS.receivedAt,
+              ...harness.qrPendingObservationEvidence,
             });
 
             expect(ctx.sessionLifecycle).toBeDefined();

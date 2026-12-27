@@ -18,8 +18,9 @@ export const channelConnectionStatusSchema = z.enum([
   "FAILED",
 ]);
 export const channelConnectionErrorSchema = z
-  .literal("PROVIDER_UNAVAILABLE")
+  .enum(["PROVIDER_UNAVAILABLE", "PROVIDER_RESTRICTED"])
   .nullable();
+export const channelConnectionWarningSchema = z.enum(["FIRST", "SECOND"]);
 export const handoffPresetMinutesSchema = z.union([
   z.literal(15),
   z.literal(30),
@@ -59,6 +60,20 @@ export const channelConnectionSchema = z.object({
   aiEnabled: z.boolean(),
   handoffPresetMinutes: handoffPresetMinutesSchema,
   ambiguitySuspensionEnabled: z.boolean(),
+  /**
+   * Restriction, cap and recovery state (BR-CH-08–13). Optional so readers that
+   * predate delivery A keep parsing the list; the API always sends them.
+   */
+  restrictedAt: instantSchema.nullable().optional(),
+  /** Informational provider end of the restriction; never a recovery promise. */
+  restrictedUntil: instantSchema.nullable().optional(),
+  /** The device was logged out: only a new QR pairing clears the restriction. */
+  requiresRelink: z.boolean().optional(),
+  /** When the last restriction ended on provider evidence (recovery notice). */
+  restrictionEndedAt: instantSchema.nullable().optional(),
+  /** The provider capped messages to new contacts. */
+  newContactsCapped: z.boolean().optional(),
+  warning: channelConnectionWarningSchema.nullable().optional(),
   createdAt: instantSchema,
   updatedAt: instantSchema,
 });

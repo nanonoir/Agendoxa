@@ -37,6 +37,10 @@ import {
   InvalidConnectionResourcesError,
   ProviderUnavailableError,
 } from '../../domain/messaging-errors.js';
+import {
+  ConnectionObservationService,
+  signalsOf,
+} from './connection-observation.service.js';
 
 export const MESSAGING_PERMISSIONS = {
   CONNECTIONS_READ: 'messaging.connections.read',
@@ -71,6 +75,13 @@ export function toChannelConnectionDto(
     aiEnabled: record.aiEnabled,
     handoffPresetMinutes: record.handoffPresetMinutes,
     ambiguitySuspensionEnabled: record.ambiguitySuspensionEnabled,
+    restrictedAt: record.restriction.restrictedAt?.toISOString() ?? null,
+    restrictedUntil: record.restriction.restrictedUntil?.toISOString() ?? null,
+    requiresRelink: record.restriction.requiresRelink,
+    restrictionEndedAt:
+      record.restriction.restrictionEndedAt?.toISOString() ?? null,
+    newContactsCapped: record.restriction.newContactsCapped,
+    warning: record.restriction.warningCode,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
@@ -88,7 +99,21 @@ export class ChannelConnectionsService {
     private readonly now: () => Date = () => new Date(),
     private readonly sleep: (ms: number) => Promise<void> = (ms) =>
       new Promise((resolve) => setTimeout(resolve, ms)),
-  ) {}
+    observations?: ConnectionObservationService,
+  ) {
+    // The QR flow writes through the restriction reducer like every other writer.
+    this.observations =
+      observations ??
+      new ConnectionObservationService(
+        transactions,
+        repository,
+        intake,
+        audit,
+        now,
+      );
+  }
+
+  private readonly observations: ConnectionObservationService;
 
   async listConnections(
     context: TenantContext,
@@ -614,25 +639,21 @@ export class ChannelConnectionsService {
           throw new ChannelConnectionStateError('connection_already_connected');
         }
         const timestamp = this.now();
-        const write = (
-          status: 'CONNECTED' | 'AWAITING_QR' | 'FAILED',
-          error: 'PROVIDER_UNAVAILABLE' | null,
-          lastConnectedAt?: Date,
-        ) =>
-          this.repository.updateConnectionStatus(
-            scope,
-            connection.tenantId,
-            connection.id,
-            {
-              status,
-              error,
-              ...(lastConnectedAt ? { lastConnectedAt } : {}),
-              now: timestamp,
-            },
-          );
+        const key = {
+          tenantId: connection.tenantId,
+          connectionId: connection.id,
+        };
+        // A QR request is never evidence of recovery: `already_connected` and
+        // a challenge go through the reducer as `qr_flow`, which cannot clear a
+        // restriction nor mark a restricted connection connected.
         switch (outcome.kind) {
           case 'already_connected':
-            await write('CONNECTED', null, timestamp);
+            await this.observations.applyInScope(scope, key, {
+              source: 'qr_flow',
+              status: 'CONNECTED',
+              signals: signalsOf(outcome.observation),
+              observedAt: new Date(outcome.observation.observedAt),
+            });
             return new ChannelConnectionStateError(
               'connection_already_connected',
             );
@@ -641,10 +662,23 @@ export class ChannelConnectionsService {
           case 'failed':
             if (outcome.failure.code === 'timeout' && budgetExpired)
               return new ChannelConnectionStateError('qr_expired');
-            await write('FAILED', 'PROVIDER_UNAVAILABLE');
+            await this.observations.applyInScope(scope, key, {
+              source: 'qr_flow',
+              status: 'FAILED',
+              providerError: 'PROVIDER_UNAVAILABLE',
+              signals: {},
+              observedAt: timestamp,
+            });
             return new ProviderUnavailableError('provider_unavailable');
           case 'challenge':
-            await write('AWAITING_QR', null);
+            await this.observations.applyInScope(scope, key, {
+              source: 'qr_flow',
+              status: 'AWAITING_QR',
+              // The provider only issues a challenge for an unlinked device.
+              // This keeps the proof when the status webhook is lost.
+              signals: { pairing: 'unlinked' },
+              observedAt: timestamp,
+            });
             return outcome;
         }
       },

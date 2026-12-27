@@ -21,6 +21,8 @@ const FAILED: RuntimeOutcome = {
 interface Options {
   readonly controlMode?: 'AI' | 'HUMAN';
   readonly aiEnabled?: boolean;
+  /** Restriction state per runtime-control read, in order (last one repeats). */
+  readonly restricted?: readonly boolean[];
   readonly status?: 'READY' | 'SUPERSEDED';
   readonly runBatch?: () => Promise<RuntimeOutcome>;
   readonly signal?: () => Promise<PresenceSignalResult>;
@@ -31,6 +33,7 @@ function setup(options: Options = {}) {
   let status: string = options.status ?? 'READY';
   let claimId: string | null = null;
   let activeBatchId: string | null = null;
+  let controlReads = 0;
 
   const intake = {
     findBatchById: () =>
@@ -57,6 +60,10 @@ function setup(options: Options = {}) {
       }),
     readConnectionRuntimeControl: () =>
       Promise.resolve({
+        restricted:
+          options.restricted?.[
+            Math.min(controlReads++, options.restricted.length - 1)
+          ] ?? false,
         lifecycle: 'ACTIVE',
         aiEnabled: options.aiEnabled ?? true,
         providerInstanceKey: 'instance',
@@ -174,6 +181,27 @@ describe('ConversationOrchestrationService presence', () => {
     });
     expect(presence.startTyping).toHaveBeenCalledWith(CHAT);
     expect(presence.stopTyping).toHaveBeenCalledWith(CHAT);
+  });
+
+  it('claims no run on a restricted connection', async () => {
+    const { run, runBatch, presence } = setup({ restricted: [true] });
+
+    await run();
+
+    expect(runBatch).not.toHaveBeenCalled();
+    expect(presence.markRead).not.toHaveBeenCalled();
+  });
+
+  it('sends no indication when the restriction arrives after the claim', async () => {
+    const { run, runBatch, presence } = setup({ restricted: [false, true] });
+
+    await run();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(runBatch).toHaveBeenCalledOnce();
+    expect(presence.markRead).not.toHaveBeenCalled();
+    expect(presence.startTyping).not.toHaveBeenCalled();
+    expect(presence.stopTyping).not.toHaveBeenCalled();
   });
 
   it('stops typing when the runtime throws', async () => {

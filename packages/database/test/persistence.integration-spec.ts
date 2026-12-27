@@ -189,7 +189,7 @@ describe('versioned core persistence', () => {
     const result = await pool.query<{ table_name: string }>(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
-    expect(result.rows).toHaveLength(39);
+    expect(result.rows).toHaveLength(40);
     expect(result.rows.map((row) => row.table_name)).toEqual(
       expect.arrayContaining([
         'audit_events',

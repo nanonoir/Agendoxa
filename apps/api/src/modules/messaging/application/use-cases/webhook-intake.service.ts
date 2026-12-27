@@ -33,6 +33,10 @@ import type {
   NormalizedMessage,
   WebhookHeaders,
 } from '../ports/messaging-transport.port.js';
+import {
+  observationInput,
+  type ConnectionObservationService,
+} from './connection-observation.service.js';
 
 export const CONVERSATION_DEBOUNCE_WINDOW_MS = 5_000;
 
@@ -105,6 +109,7 @@ export class WebhookIntakeService {
     private readonly scheduler: SchedulerPort,
     private readonly transport: MessagingTransportPort | null,
     private readonly audit: MessagingAuditWriter,
+    private readonly observations: ConnectionObservationService,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -157,39 +162,26 @@ export class WebhookIntakeService {
     try {
       if (event.kind === 'connection') {
         const obs = event.observation;
-        const observedAt = new Date(obs.observedAt);
-        await this.transactions.runInTenant(obs.tenantId, async (scope) => {
-          await this.connections.updateConnectionStatus(
-            scope,
-            obs.tenantId,
-            obs.connectionId,
-            {
-              status: obs.state === 'CONNECTED' ? 'CONNECTED' : 'DISCONNECTED',
-              error: null,
-              ...(obs.state === 'CONNECTED'
-                ? { lastConnectedAt: observedAt }
-                : {}),
-              now: receivedAtDate,
-            },
-          );
-        });
+        // The restriction reducer owns every connection write: a webhook can
+        // never erase a restriction or accept a stale clear.
+        await this.observations.apply(
+          { tenantId: obs.tenantId, connectionId: obs.connectionId },
+          observationInput(obs, 'webhook'),
+        );
         return { httpStatus: 200, outcome: { kind: 'connection_updated' } };
       }
 
       if (event.kind === 'qr') {
-        await this.transactions.runInTenant(
-          event.challenge.tenantId,
-          async (scope) => {
-            await this.connections.updateConnectionStatus(
-              scope,
-              event.challenge.tenantId,
-              event.challenge.connectionId,
-              {
-                status: 'AWAITING_QR',
-                error: null,
-                now: receivedAtDate,
-              },
-            );
+        await this.observations.apply(
+          {
+            tenantId: event.challenge.tenantId,
+            connectionId: event.challenge.connectionId,
+          },
+          {
+            source: 'webhook',
+            status: 'AWAITING_QR',
+            signals: {},
+            observedAt: receivedAtDate,
           },
         );
         return { httpStatus: 200, outcome: { kind: 'connection_updated' } };
@@ -352,6 +344,22 @@ export class WebhookIntakeService {
           timelinessInstant.getTime() >= conversation.lastMessageAt.getTime()
             ? timelinessInstant
             : conversation.lastMessageAt;
+
+        // A confirmed native reply makes the contact "known" for the provider
+        // cap (BR-CH-12), whatever the handoff outcome below.
+        if (
+          msg.direction === 'OUTBOUND' &&
+          msg.author === 'HUMAN' &&
+          msg.authorshipEvidence === 'provider_confirmed_native_human'
+        ) {
+          await this.intake.recordKnownReplyContact(scope, {
+            tenantId: msg.tenantId,
+            connectionId: msg.connectionId,
+            externalIdentityId: conversation.externalIdentityId,
+            at: timelinessInstant,
+            source: 'NATIVE_REPLY',
+          });
+        }
 
         // Branch 1: Confirmed native human reply -> timed handoff (ADR-0003).
         if (

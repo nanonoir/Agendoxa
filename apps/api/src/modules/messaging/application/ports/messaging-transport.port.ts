@@ -283,11 +283,55 @@ export type DeliveryUpdate =
 
 export type ConnectionState = 'CONNECTED' | 'DISCONNECTED';
 
-export interface ConnectionObservation {
+/**
+ * Provider restriction evidence (BR-CH-08). `unknown` is the absence of
+ * evidence (missing field, failed read, bare status): it never clears a
+ * restriction and never starts one.
+ */
+export type RestrictionEvidence = 'active' | 'ended' | 'unknown';
+
+/** Provider cap on messages to new contacts (BR-CH-12). */
+export type CapEvidence = 'capped' | 'clear' | 'unknown';
+
+/** Provider warning level before a cap; informational only. */
+export type WarningEvidence = 'none' | 'first' | 'second';
+
+/**
+ * Whether the device is linked to the account. `unlinked` is observed while the
+ * session needs a QR; `linked` only when the provider reports a working,
+ * authenticated session.
+ */
+export type PairingEvidence = 'linked' | 'unlinked' | 'unknown';
+
+/**
+ * Neutral restriction, pairing, cap and warning evidence. Every field is
+ * optional: an adapter reports only what the provider actually stated.
+ */
+export interface ConnectionSignals {
+  readonly restriction?: RestrictionEvidence;
+  /** Informational provider end instant of an active restriction; never clears by itself. */
+  readonly restrictionEndsAt?: UtcInstant;
+  /** The provider reported that the device was logged out (needs relink). */
+  readonly loggedOut?: boolean;
+  readonly pairing?: PairingEvidence;
+  readonly cap?: CapEvidence;
+  readonly warning?: WarningEvidence;
+}
+
+export interface ConnectionObservation extends ConnectionSignals {
   readonly tenantId: string;
   readonly connectionId: string;
   readonly providerInstanceKey: string;
   readonly state: ConnectionState;
+  /**
+   * True when the provider reported signals without a usable status: `state`
+   * is then a placeholder and must not change the stored connection status.
+   */
+  readonly stateUnknown?: boolean;
+  /**
+   * Instant the observed fact is valid for. For polls this is the instant the
+   * read started, so a slow read cannot look newer than a later webhook.
+   */
   readonly observedAt: UtcInstant;
 }
 
@@ -367,16 +411,24 @@ export type SendOutcome =
       readonly providerMessageId: string;
       readonly correlationRef: string;
       readonly acceptedAt: UtcInstant;
+      readonly signals?: ConnectionSignals;
     }
   | {
       readonly kind: 'rejected';
       readonly rejection: SendRejection;
       readonly correlationRef: string;
+      readonly signals?: ConnectionSignals;
     }
   | {
       readonly kind: 'unknown';
       readonly correlationRef: string;
       readonly failure: IntegrationFailure;
+      /**
+       * A restriction signal alongside the outcome. It does not prove the
+       * message was not submitted: the outcome stays `unknown` unless the
+       * provider definitively refused.
+       */
+      readonly signals?: ConnectionSignals;
     };
 
 export interface ReadMessageMediaCommand {

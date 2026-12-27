@@ -1,7 +1,7 @@
 # MSG · WAHA similar-reply delay and personalized greeting (delivery C)
 
 > **Status:** Active — planned, not started (2026-12-21). **Branch:** task branch from `origin/develop` after [B](msg-waha-b-reply-pacing.md) is integrated. **Issue:** [#356](https://github.com/nanonoir/Agendoxa/issues/356).
-> **Order:** third of three deliveries ([A](msg-waha-a-restriction-detection.md) → B → C).
+> **Order:** third of three deliveries ([A](../completed/msg-waha-a-restriction-detection.md) → B → C).
 
 ## Objective
 

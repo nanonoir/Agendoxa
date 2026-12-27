@@ -12,6 +12,7 @@ import { notFound } from "next/navigation";
 import { CrmAlert, LoadFailure } from "@/components/crm-alert";
 import { SectionHeader } from "@/components/section-header";
 import { ApiHttpError } from "@/lib/api/http-client";
+import { getInboxTimeZone } from "@/lib/api/inbox";
 import {
   getWhatsAppAccess,
   getWhatsAppSettings,
@@ -19,7 +20,10 @@ import {
   whatsappMockEnabled,
   type WhatsAppAccess,
 } from "@/lib/api/whatsapp-settings";
-import type { WhatsAppConnection } from "@/lib/api/whatsapp-contract.mjs";
+import {
+  canRequestPairing,
+  type WhatsAppConnection,
+} from "@/lib/api/whatsapp-contract.mjs";
 import { updateWhatsAppSettings } from "./whatsapp-actions";
 import {
   ConnectionForm,
@@ -27,6 +31,7 @@ import {
   RetireConfirmation,
   WhatsAppForm,
 } from "./whatsapp-forms";
+import { ConnectionNotices } from "./connection-notices";
 
 type Props = PageProps<"/crm/[tenantId]/settings/whatsapp">;
 const panel = "crm-panel space-y-4";
@@ -86,6 +91,12 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
     );
   }
   const { aiEnabled, connections, resources } = data;
+  // Only restriction instants need the business time zone.
+  const timeZone = connections.some(
+    (item) => item.restrictedUntil || item.restrictionEndedAt,
+  )
+    ? await getInboxTimeZone(tenantId)
+    : undefined;
   const current = connections.filter(
     ({ lifecycle }) => lifecycle !== "RETIRED",
   );
@@ -182,6 +193,7 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
             tenantId={tenantId}
             resources={resources}
             canManage={access.canManage}
+            timeZone={timeZone}
           />
         ))}
         {retired.length > 0 && (
@@ -202,6 +214,7 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
                   tenantId={tenantId}
                   resources={resources}
                   canManage={access.canManage}
+                  timeZone={timeZone}
                 />
               ))}
             </div>
@@ -217,13 +230,17 @@ function ConnectionCard({
   tenantId,
   resources,
   canManage,
+  timeZone,
 }: {
   connection: WhatsAppConnection;
   tenantId: string;
   resources: { id: string; name: string }[];
   canManage: boolean;
+  timeZone?: string;
 }) {
   const { id, label, number, scope, lifecycle, status, error } = connection;
+  const restricted = error === "PROVIDER_RESTRICTED";
+  const canPair = canRequestPairing(connection);
   const selectedResources =
     scope.kind === "RESOURCES"
       ? scope.resourceIds.map(
@@ -259,9 +276,11 @@ function ConnectionCard({
         <div>
           <dt className="text-muted">Estado técnico</dt>
           <dd
-            className={`font-semibold ${status === "CONNECTED" ? "text-status-confirmed" : status === "FAILED" ? "text-status-no-show" : ""}`}
+            className={`font-semibold ${restricted || status === "FAILED" ? "text-status-no-show" : status === "CONNECTED" ? "text-status-confirmed" : ""}`}
           >
-            {statusLabels[status]}
+            {restricted && status === "CONNECTED"
+              ? "Restringida"
+              : statusLabels[status]}
           </dd>
         </div>
         <div className="col-span-2 min-w-0">
@@ -282,6 +301,9 @@ function ConnectionCard({
           </p>
         </CrmAlert>
       )}
+      {lifecycle !== "RETIRED" && (
+        <ConnectionNotices connection={connection} timeZone={timeZone} />
+      )}
       {canManage && lifecycle !== "RETIRED" && (
         <div className="flex flex-wrap items-start gap-2">
           <details className="open:w-full">
@@ -297,7 +319,7 @@ function ConnectionCard({
               />
             </div>
           </details>
-          {lifecycle === "ACTIVE" && status !== "CONNECTED" && (
+          {canPair && (
             <PairingForm
               action={updateWhatsAppSettings.bind(null, tenantId, "pair", id)}
               demo={whatsappMockEnabled()}

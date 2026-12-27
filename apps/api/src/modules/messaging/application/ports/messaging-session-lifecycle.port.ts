@@ -34,6 +34,14 @@ export interface ReadConnectionCommand {
   readonly tenantId: string;
   readonly connectionId: string;
   readonly providerInstanceKey: string;
+  /**
+   * Also query the provider for the current restriction. This fresh read is the
+   * only source allowed to report `restriction: 'ended'`. It reaches WhatsApp,
+   * so it is requested only when needed.
+   */
+  readonly verifyRestriction?: boolean;
+  /** Also query the provider for the current new-contact cap. */
+  readonly verifyCap?: boolean;
 }
 
 export type ReadConnectionResult =

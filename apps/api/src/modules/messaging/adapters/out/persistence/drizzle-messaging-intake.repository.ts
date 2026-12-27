@@ -15,6 +15,7 @@ import {
 } from 'drizzle-orm';
 import {
   channelConnections,
+  connectionReplyContacts,
   conversationBatches,
   conversations,
   messages,
@@ -217,6 +218,8 @@ export class DrizzleMessagingIntakeRepository
         handoffPresetMinutes: channelConnections.handoffPresetMinutes,
         ambiguitySuspensionEnabled:
           channelConnections.ambiguitySuspensionEnabled,
+        restrictedAt: channelConnections.restrictedAt,
+        newContactsCapped: channelConnections.newContactsCapped,
       })
       .from(channelConnections)
       .where(
@@ -230,10 +233,81 @@ export class DrizzleMessagingIntakeRepository
     if (!row) {
       return null;
     }
+    const { restrictedAt, ...rest } = row;
     return {
-      ...row,
+      ...rest,
       handoffPresetMinutes: toPreset(row.handoffPresetMinutes),
+      restricted: restrictedAt !== null,
     };
+  }
+
+  async isReplyContactKnown(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    externalIdentityId: string,
+  ): Promise<boolean> {
+    const rows = await tenantTransactionOf(scope, tenantId)
+      .select({ id: connectionReplyContacts.externalIdentityId })
+      .from(connectionReplyContacts)
+      .where(
+        and(
+          eq(connectionReplyContacts.tenantId, tenantId),
+          eq(connectionReplyContacts.connectionId, connectionId),
+          eq(connectionReplyContacts.externalIdentityId, externalIdentityId),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  async recordKnownReplyContact(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly connectionId: string;
+      readonly externalIdentityId: string;
+      readonly at: Date;
+      readonly source: 'ACCEPTED_SEND' | 'NATIVE_REPLY';
+    },
+  ): Promise<void> {
+    await tenantTransactionOf(scope, input.tenantId)
+      .insert(connectionReplyContacts)
+      .values({
+        tenantId: input.tenantId,
+        connectionId: input.connectionId,
+        externalIdentityId: input.externalIdentityId,
+        firstOutboundAt: input.at,
+        source: input.source,
+      })
+      .onConflictDoUpdate({
+        target: [
+          connectionReplyContacts.connectionId,
+          connectionReplyContacts.externalIdentityId,
+        ],
+        set: {
+          firstOutboundAt: sql`LEAST(${connectionReplyContacts.firstOutboundAt}, EXCLUDED.first_outbound_at)`,
+        },
+      });
+  }
+
+  /** An accepted send makes the contact "known" for the provider cap (BR-CH-12). */
+  private async recordAcceptedReplyContact(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+    at: Date,
+  ): Promise<void> {
+    await tenantTransactionOf(scope, tenantId).execute(sql`
+      INSERT INTO connection_reply_contacts
+        (tenant_id, connection_id, external_identity_id, first_outbound_at, source)
+      SELECT c.tenant_id, c.connection_id, c.external_identity_id,
+             ${at.toISOString()}::timestamptz, 'ACCEPTED_SEND'
+      FROM conversations c
+      WHERE c.tenant_id = ${tenantId} AND c.id = ${conversationId}
+      ON CONFLICT (connection_id, external_identity_id) DO UPDATE
+        SET first_outbound_at = LEAST(connection_reply_contacts.first_outbound_at, EXCLUDED.first_outbound_at)
+    `);
   }
 
   async findConversationBySenderForUpdate(
@@ -913,6 +987,16 @@ export class DrizzleMessagingIntakeRepository
       return { kind: 'not_found' };
     }
 
+    // A provider cap blocks first contacts only; a known contact continues.
+    const blockedAsFirstContact =
+      conn.newContactsCapped &&
+      !(await this.isReplyContactKnown(
+        scope,
+        tenantId,
+        dispatch.connectionId,
+        conv.externalIdentityId,
+      ));
+
     if (dispatch.sourceKind === 'CRM_MANUAL') {
       if (conn.lifecycle === 'PAUSED') {
         return { kind: 'blocked_manual', reason: 'connection_paused' };
@@ -920,8 +1004,14 @@ export class DrizzleMessagingIntakeRepository
       if (conn.lifecycle === 'RETIRED') {
         return { kind: 'blocked_manual', reason: 'connection_retired' };
       }
+      if (conn.restricted) {
+        return { kind: 'blocked_manual', reason: 'connection_restricted' };
+      }
       if (conn.status !== 'CONNECTED') {
         return { kind: 'blocked_manual', reason: 'connection_not_ready' };
+      }
+      if (blockedAsFirstContact) {
+        return { kind: 'blocked_manual', reason: 'new_contacts_capped' };
       }
     } else {
       // AI_REPLY: recheck ALL independent controls at the dispatch boundary (ADR-0003).
@@ -931,8 +1021,12 @@ export class DrizzleMessagingIntakeRepository
         suppressionReason = 'connection_retired';
       } else if (conn.lifecycle === 'PAUSED') {
         suppressionReason = 'connection_paused';
+      } else if (conn.restricted) {
+        suppressionReason = 'connection_restricted';
       } else if (conn.status !== 'CONNECTED') {
         suppressionReason = 'connection_not_ready';
+      } else if (blockedAsFirstContact) {
+        suppressionReason = 'new_contacts_capped';
       } else if (!isTenantAiActive(tenantAi, now)) {
         suppressionReason = 'tenant_ai_disabled';
       } else if (!conn.aiEnabled) {
@@ -1089,6 +1183,12 @@ export class DrizzleMessagingIntakeRepository
         .returning();
 
       const acceptedIso = input.outcome.acceptedAt.toISOString();
+      await this.recordAcceptedReplyContact(
+        scope,
+        input.tenantId,
+        dispatch.conversationId,
+        input.outcome.acceptedAt,
+      );
       await tx
         .update(conversations)
         .set({
@@ -1372,6 +1472,20 @@ export class DrizzleMessagingIntakeRepository
       });
     }
 
+    // Acceptance proven later (ack, echo or status recovery) counts too.
+    if (
+      input.state === 'ACCEPTED' ||
+      input.state === 'DELIVERED' ||
+      input.state === 'READ'
+    ) {
+      await this.recordAcceptedReplyContact(
+        scope,
+        input.tenantId,
+        dispatch.conversationId,
+        input.occurredAt,
+      );
+    }
+
     const updated = await tx
       .update(outboundDispatches)
       .set({
@@ -1501,6 +1615,13 @@ export class DrizzleMessagingIntakeRepository
         and(
           eq(conversations.controlMode, 'AI'),
           lte(conversations.lastMessageAt, quietBefore),
+          // A restricted connection retains its backlog unbatched.
+          sql`NOT EXISTS (
+            SELECT 1 FROM channel_connections cc
+            WHERE cc.tenant_id = ${conversations.tenantId}
+              AND cc.id = ${conversations.connectionId}
+              AND cc.restricted_at IS NOT NULL
+          )`,
           sql`EXISTS (
             SELECT 1 FROM messages m
             WHERE m.tenant_id = ${conversations.tenantId}
