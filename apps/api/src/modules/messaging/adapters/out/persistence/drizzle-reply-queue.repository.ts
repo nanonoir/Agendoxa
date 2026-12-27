@@ -5,23 +5,42 @@ import {
   connectionPacing,
   connectionReplyActivity,
   connectionReplyContacts,
+  conversationAdmissions,
   conversationBatches,
   conversationConfirmations,
   conversationReplyWaits,
   conversations,
   messages,
+  outboundDispatches,
   type DatabaseConnection,
 } from '@agendoxa/database';
-import { and, asc, eq, gt, inArray, isNull, min, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  min,
+  sql,
+} from 'drizzle-orm';
 import { tenantTransactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
-import type { PacingStart } from '../../../application/ports/reply-pacing-policy.port.js';
+import type { ConfirmationAction } from '../../../contracts/confirmation-reply.js';
+import type {
+  PacingContact,
+  PacingStart,
+} from '../../../application/ports/reply-pacing-policy.port.js';
 import type {
   ConnectionRef,
+  DueDispatch,
   PacingRecord,
   QueueConnectionState,
   QueuedReply,
   ReplyQueueRepository,
+  ReplySendActivity,
   ReplyWaitRecord,
 } from '../../../application/ports/reply-queue.repository.js';
 
@@ -42,6 +61,7 @@ export class DrizzleReplyQueueRepository implements ReplyQueueRepository {
         inboundGeneration: input.inboundGeneration,
         controlRevision: input.controlRevision,
         quietUntil: input.quietUntil,
+        regenerationPriority: input.regeneration ?? false,
         createdAt: input.now,
         updatedAt: input.now,
       })
@@ -56,6 +76,7 @@ export class DrizzleReplyQueueRepository implements ReplyQueueRepository {
           inboundGeneration: input.inboundGeneration,
           controlRevision: input.controlRevision,
           quietUntil: input.quietUntil,
+          regenerationPriority: sql`${conversationReplyWaits.regenerationPriority} OR EXCLUDED.regeneration_priority`,
           updatedAt: input.now,
         },
       });
@@ -153,13 +174,21 @@ export class DrizzleReplyQueueRepository implements ReplyQueueRepository {
         and(
           eq(conversationReplyWaits.tenantId, ref.tenantId),
           eq(conversationReplyWaits.connectionId, ref.connectionId),
-          // Busy: a run in progress or a turn already admitted.
+          // Busy: a run in progress, a turn already admitted or an automatic
+          // reply still to be sent.
           isNull(conversations.activeBatchId),
           sql`NOT EXISTS (
             SELECT 1 FROM conversation_batches b
             WHERE b.tenant_id = ${conversations.tenantId}
               AND b.conversation_id = ${conversations.id}
               AND b.status = 'READY'
+          )`,
+          sql`NOT EXISTS (
+            SELECT 1 FROM outbound_dispatches d
+            WHERE d.tenant_id = ${conversations.tenantId}
+              AND d.conversation_id = ${conversations.id}
+              AND d.source_kind = 'AI_REPLY'
+              AND d.dispatch_status = 'PENDING_SEND'
           )`,
           // A newer message whose grouping has not run yet: not quiet.
           eq(
@@ -378,6 +407,130 @@ export class DrizzleReplyQueueRepository implements ReplyQueueRepository {
     return row ?? null;
   }
 
+  async findTurnQueuedAt(
+    scope: TransactionScope,
+    tenantId: string,
+    batchId: string,
+  ): Promise<Date | null> {
+    const [row] = await tenantTransactionOf(scope, tenantId)
+      .select({
+        queuedAt: connectionReplyActivity.queuedAt,
+        createdAt: conversationBatches.createdAt,
+      })
+      .from(conversationBatches)
+      .leftJoin(
+        connectionReplyActivity,
+        and(
+          eq(connectionReplyActivity.tenantId, conversationBatches.tenantId),
+          eq(connectionReplyActivity.batchId, conversationBatches.id),
+          eq(connectionReplyActivity.kind, 'ADMISSION'),
+        ),
+      )
+      .where(
+        and(
+          eq(conversationBatches.tenantId, tenantId),
+          eq(conversationBatches.id, batchId),
+        ),
+      );
+    return row ? (row.queuedAt ?? row.createdAt) : null;
+  }
+
+  async reopenBatchMessages(
+    scope: TransactionScope,
+    tenantId: string,
+    batchId: string,
+  ): Promise<boolean> {
+    const rows = await tenantTransactionOf(scope, tenantId)
+      .update(messages)
+      .set({ batchId: null })
+      .where(
+        and(
+          eq(messages.tenantId, tenantId),
+          eq(messages.batchId, batchId),
+          eq(messages.eligibleForAi, true),
+        ),
+      )
+      .returning({ id: messages.id });
+    return rows.length > 0;
+  }
+
+  async hasAdmittedCommand(
+    scope: TransactionScope,
+    tenantId: string,
+    batchId: string,
+  ): Promise<boolean> {
+    const rows = await tenantTransactionOf(scope, tenantId)
+      .select({ command: conversationAdmissions.command })
+      .from(conversationAdmissions)
+      .where(
+        and(
+          eq(conversationAdmissions.tenantId, tenantId),
+          eq(conversationAdmissions.batchId, batchId),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  async countSuppressedReplies(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+    reasons: readonly string[],
+  ): Promise<number> {
+    return tenantTransactionOf(scope, tenantId).$count(
+      outboundDispatches,
+      and(
+        eq(outboundDispatches.tenantId, tenantId),
+        eq(outboundDispatches.conversationId, conversationId),
+        eq(outboundDispatches.sourceKind, 'AI_REPLY'),
+        eq(outboundDispatches.dispatchStatus, 'SUPPRESSED'),
+        inArray(outboundDispatches.suppressionReason, [...reasons]),
+        sql`${outboundDispatches.createdAt} >= COALESCE((
+          SELECT max(m.received_at) FROM messages m
+          WHERE m.tenant_id = ${tenantId}
+            AND m.conversation_id = ${conversationId}
+            AND m.direction = 'INBOUND'
+            AND m.author_kind = 'CUSTOMER'
+        ), '-infinity')`,
+      ),
+    );
+  }
+
+  async flagLastSuppressedReply(
+    scope: TransactionScope,
+    input: Parameters<ReplyQueueRepository['flagLastSuppressedReply']>[1],
+    reasons: readonly string[],
+    now: Date,
+  ): Promise<void> {
+    const tx = tenantTransactionOf(scope, input.tenantId);
+    const [last] = await tx
+      .select({ id: outboundDispatches.id })
+      .from(outboundDispatches)
+      .where(
+        and(
+          eq(outboundDispatches.tenantId, input.tenantId),
+          eq(outboundDispatches.conversationId, input.conversationId),
+          eq(outboundDispatches.sourceKind, 'AI_REPLY'),
+        ),
+      )
+      .orderBy(desc(outboundDispatches.createdAt), desc(outboundDispatches.id))
+      .limit(1);
+    if (!last) return;
+    await tx
+      .update(outboundDispatches)
+      .set({ needsAttention: true, updatedAt: now })
+      .where(
+        and(
+          eq(outboundDispatches.tenantId, input.tenantId),
+          eq(outboundDispatches.id, last.id),
+          eq(outboundDispatches.dispatchStatus, 'SUPPRESSED'),
+          inArray(outboundDispatches.suppressionReason, [...reasons]),
+          eq(outboundDispatches.authorizationRevision, input.controlRevision),
+        ),
+      );
+  }
+
   async dissolveBatch(
     scope: TransactionScope,
     tenantId: string,
@@ -399,6 +552,116 @@ export class DrizzleReplyQueueRepository implements ReplyQueueRepository {
           isNull(conversationBatches.startedAt),
         ),
       );
+  }
+
+  async listFirstContactSends(
+    scope: TransactionScope,
+    ref: ConnectionRef,
+    since: Date,
+  ): Promise<PacingContact[]> {
+    return tenantTransactionOf(scope, ref.tenantId)
+      .select({
+        externalIdentityId: connectionReplyActivity.externalIdentityId,
+        occurredAt: connectionReplyActivity.occurredAt,
+      })
+      .from(connectionReplyActivity)
+      .where(
+        and(
+          eq(connectionReplyActivity.tenantId, ref.tenantId),
+          eq(connectionReplyActivity.connectionId, ref.connectionId),
+          inArray(connectionReplyActivity.kind, ['SUBMISSION', 'NATIVE']),
+          eq(connectionReplyActivity.firstContact, true),
+          sql`${connectionReplyActivity.outcome} IS DISTINCT FROM 'REJECTED'`,
+          gt(connectionReplyActivity.occurredAt, since),
+        ),
+      );
+  }
+
+  async recordSend(
+    scope: TransactionScope,
+    input: ReplySendActivity,
+  ): Promise<boolean> {
+    const rows = await tenantTransactionOf(scope, input.tenantId)
+      .insert(connectionReplyActivity)
+      .values(input)
+      .onConflictDoNothing()
+      .returning({ id: connectionReplyActivity.id });
+    return rows.length > 0;
+  }
+
+  async markSendRejected(
+    scope: TransactionScope,
+    tenantId: string,
+    attemptId: string,
+  ): Promise<void> {
+    await tenantTransactionOf(scope, tenantId)
+      .update(connectionReplyActivity)
+      .set({ outcome: 'REJECTED' })
+      .where(
+        and(
+          eq(connectionReplyActivity.tenantId, tenantId),
+          eq(connectionReplyActivity.attemptId, attemptId),
+          eq(connectionReplyActivity.kind, 'SUBMISSION'),
+        ),
+      );
+  }
+
+  async findLiveConfirmation(
+    scope: TransactionScope,
+    tenantId: string,
+    confirmationId: string,
+    now: Date,
+  ) {
+    const [row] = await tenantTransactionOf(scope, tenantId)
+      .select({ action: conversationConfirmations.action })
+      .from(conversationConfirmations)
+      .where(
+        and(
+          eq(conversationConfirmations.tenantId, tenantId),
+          eq(conversationConfirmations.confirmationId, confirmationId),
+          isNull(conversationConfirmations.consumedAt),
+          isNull(conversationConfirmations.supersededAt),
+          gt(conversationConfirmations.expiresAt, now),
+        ),
+      );
+    return row ? { action: row.action as ConfirmationAction } : null;
+  }
+
+  async listDueDispatches(before: Date, limit = 50): Promise<DueDispatch[]> {
+    return this.db
+      .select({
+        tenantId: outboundDispatches.tenantId,
+        dispatchId: outboundDispatches.id,
+      })
+      .from(outboundDispatches)
+      .innerJoin(
+        channelConnections,
+        and(
+          eq(channelConnections.tenantId, outboundDispatches.tenantId),
+          eq(channelConnections.id, outboundDispatches.connectionId),
+        ),
+      )
+      .where(
+        and(
+          eq(outboundDispatches.dispatchStatus, 'PENDING_SEND'),
+          eq(outboundDispatches.sourceKind, 'AI_REPLY'),
+          sql`COALESCE(${outboundDispatches.notBefore}, ${outboundDispatches.createdAt}) <= ${before.toISOString()}::timestamptz`,
+          lte(outboundDispatches.updatedAt, before),
+          // A paused or retired number is claimed too, to suppress the reply.
+          sql`(${channelConnections.lifecycle} <> 'ACTIVE' OR (${channelConnections.restrictedAt} IS NULL AND ${channelConnections.connectionStatus} = 'CONNECTED'))`,
+          // A first contact held by a provider cap waits for the cap to clear.
+          sql`(${channelConnections.lifecycle} <> 'ACTIVE' OR NOT ${channelConnections.newContactsCapped} OR EXISTS (
+            SELECT 1 FROM connection_reply_contacts r
+            JOIN conversations c ON c.tenant_id = r.tenant_id
+              AND c.connection_id = r.connection_id
+              AND c.external_identity_id = r.external_identity_id
+            WHERE c.tenant_id = ${outboundDispatches.tenantId}
+              AND c.id = ${outboundDispatches.conversationId}
+          ))`,
+        ),
+      )
+      .orderBy(asc(outboundDispatches.createdAt))
+      .limit(limit);
   }
 
   async listStalledQueues(

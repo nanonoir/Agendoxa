@@ -356,6 +356,11 @@ export class ReplyPacingService {
         ref,
         new Date(now.getTime() - this.policy.historyWindowMs),
       ),
+      contacted: await this.queue.listFirstContactSends(
+        scope,
+        ref,
+        new Date(now.getTime() - this.policy.historyWindowMs),
+      ),
       knownStreak: pacing?.knownStreak ?? 0,
       slowStartUntil: connection.slowStartUntil,
       newContactsCapped: connection.newContactsCapped,

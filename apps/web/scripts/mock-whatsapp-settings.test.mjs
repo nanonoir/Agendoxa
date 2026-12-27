@@ -146,6 +146,7 @@ test("the recovery notice shows only while automatic replies really work", () =>
     aiEnabled: true,
     restrictionEndedAt: "2026-01-10T11:00:00.000Z",
     newContactsCapped: false,
+    hasPendingReplies: true,
   };
   const notice = (changes = {}, tenantAiActive = true) =>
     recoveryNotice({ ...recovered, ...changes }, tenantAiActive, now);
@@ -156,6 +157,13 @@ test("the recovery notice shows only while automatic replies really work", () =>
     visible: true,
     draining: false,
   });
+  // Nothing pending, or an older payload: the notice without that line.
+  for (const hasPendingReplies of [false, undefined]) {
+    assert.deepEqual(notice({ hasPendingReplies }), {
+      visible: true,
+      draining: false,
+    });
+  }
   const hidden = { visible: false, draining: false };
   assert.deepEqual(notice({}, false), hidden);
   for (const changes of [

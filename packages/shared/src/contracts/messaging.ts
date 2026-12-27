@@ -76,6 +76,8 @@ export const channelConnectionSchema = z.object({
   requiresRelink: z.boolean().optional(),
   /** When the last restriction ended on provider evidence (recovery notice). */
   restrictionEndedAt: instantSchema.nullable().optional(),
+  /** Automatic replies are still waiting to be sent. Listing only. */
+  hasPendingReplies: z.boolean().optional(),
   /** The provider capped messages to new contacts. */
   newContactsCapped: z.boolean().optional(),
   warning: channelConnectionWarningSchema.nullable().optional(),
@@ -232,6 +234,15 @@ export const whatsappContactNameSchema = z.strictObject({
   source: z.enum(["ADDRESS_BOOK", "PUSH_NAME"]),
 });
 
+/** A conversation waiting for its paced reply, computed when it is read. */
+export const conversationPacingSchema = z.object({
+  waitingSince: instantSchema,
+  elapsedMinutes: z.number().int().min(0),
+  requiresAttention: z.boolean(),
+  /** False when the reply was dropped and none is coming. */
+  replyPending: z.boolean().optional(),
+});
+
 export const conversationSummarySchema = z.object({
   id: uuidSchema,
   connectionId: uuidSchema,
@@ -246,6 +257,7 @@ export const conversationSummarySchema = z.object({
   lastMessageAt: instantSchema.nullable(),
   createdAt: instantSchema,
   updatedAt: instantSchema,
+  pacing: conversationPacingSchema.optional(),
 });
 
 export const conversationListQuerySchema = z.object({

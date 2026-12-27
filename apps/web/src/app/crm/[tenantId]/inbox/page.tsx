@@ -261,6 +261,7 @@ async function Inbox({ params, searchParams }: Props) {
                       </span>
                       <span className="flex flex-wrap gap-1 pt-1">
                         <ControlChip kind={kind} />
+                        <WaitingChips pacing={conversation.pacing} />
                         {conversation.control.ambiguitySuspended && (
                           <span className="rounded-full bg-status-no-show/15 px-2 py-0.5 text-xs font-medium text-status-no-show">
                             Requiere revisión
@@ -389,6 +390,31 @@ function Avatar({
   );
 }
 
+type Pacing = NonNullable<ConversationSummary["pacing"]>;
+
+/** Null when no reply is coming. An older API does not say: it is waiting. */
+const waitingLabel = ({ elapsedMinutes, replyPending }: Pacing) =>
+  replyPending === false ? null : `En espera de Doxa · ${elapsedMinutes} min`;
+
+function WaitingChips({ pacing }: { pacing: Pacing | undefined }) {
+  if (!pacing) return null;
+  const waiting = waitingLabel(pacing);
+  return (
+    <>
+      {pacing.requiresAttention && (
+        <span className="rounded-full bg-status-no-show/15 px-2 py-0.5 text-xs font-medium text-status-no-show">
+          Requiere atención
+        </span>
+      )}
+      {waiting && (
+        <span className="rounded-full bg-status-hold/15 px-2 py-0.5 text-xs font-medium text-status-hold">
+          {waiting}
+        </span>
+      )}
+    </>
+  );
+}
+
 function ControlChip({ kind }: { kind: ControlKind }) {
   return (
     <span
@@ -453,6 +479,7 @@ function Thread({
   const command = (name: "takeover" | "handback" | "review") =>
     changeConversationControl.bind(null, tenantId, id, name);
   const messages = history.items.toReversed();
+  const waiting = conversation.pacing && waitingLabel(conversation.pacing);
   return (
     <>
       <section
@@ -520,6 +547,26 @@ function Thread({
             )}
           </div>
         </div>
+        {conversation.pacing &&
+          (conversation.pacing.requiresAttention ? (
+            <CrmAlert
+              variant="warning"
+              role="status"
+              title="Requiere atención"
+              actions={
+                access.canHandoff ? (
+                  <ControlForm
+                    action={command("takeover")}
+                    label="Responder yo"
+                  />
+                ) : undefined
+              }
+            >
+              {waiting && <p>{waiting}</p>}
+            </CrmAlert>
+          ) : (
+            waiting && <p className="text-xs text-muted">{waiting}</p>
+          ))}
         {control.escalationReason && (
           <CrmAlert variant="info">
             <p>

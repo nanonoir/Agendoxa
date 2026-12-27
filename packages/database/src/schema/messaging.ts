@@ -612,11 +612,19 @@ export const conversationArtifacts = pgTable(
     controlRevision: text('control_revision').notNull(),
     batchFingerprint: text('batch_fingerprint').notNull(),
     content: text('content').notNull(),
+    /** Validity reference of an offer or confirmation draft. */
+    validity: jsonb('validity'),
+    /** Null on summaries and on drafts prepared before paced sends. */
+    replyPurpose: text('reply_purpose'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (t) => [
+    check(
+      'conversation_artifacts_reply_purpose_valid',
+      sql`${t.replyPurpose} IS NULL OR ${t.replyPurpose} IN ('CONVERSATIONAL', 'OFFER', 'CONFIRMATION', 'RESULT')`,
+    ),
     unique('conversation_artifacts_tenant_conv_batch_id_key').on(
       t.tenantId,
       t.conversationId,
@@ -754,6 +762,16 @@ export const outboundDispatches = pgTable(
     idempotencyKey: text('idempotency_key'),
     submittedAt: timestamp('submitted_at', { withTimezone: true }),
     lastStatusAt: timestamp('last_status_at', { withTimezone: true }),
+    /** Counts paced reschedules; a job of an older generation does nothing. */
+    sendGeneration: integer('send_generation').notNull().default(0),
+    /** Earliest send set at preparation (typing minimum). */
+    notBefore: timestamp('not_before', { withTimezone: true }),
+    /** Null outside paced AI replies. */
+    replyPurpose: text('reply_purpose'),
+    /** What must still hold for an offer or confirmation to be sent. */
+    validityRef: jsonb('validity_ref'),
+    /** Time from the claim of the turn to the prepared reply. */
+    generationMs: integer('generation_ms'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -762,6 +780,14 @@ export const outboundDispatches = pgTable(
       .defaultNow(),
   },
   (t) => [
+    check(
+      'outbound_dispatches_reply_purpose_valid',
+      sql`${t.replyPurpose} IS NULL OR ${t.replyPurpose} IN ('CONVERSATIONAL', 'OFFER', 'CONFIRMATION', 'RESULT', 'HANDOFF_CLOSING')`,
+    ),
+    check(
+      'outbound_dispatches_send_counters',
+      sql`${t.sendGeneration} >= 0 AND (${t.generationMs} IS NULL OR ${t.generationMs} >= 0)`,
+    ),
     unique('outbound_dispatches_tenant_id_id_key').on(t.tenantId, t.id),
     uniqueIndex('outbound_dispatches_conn_provider_msg_key')
       .on(t.connectionId, t.providerMessageId)

@@ -1,5 +1,5 @@
 import { slotClaims } from '@agendoxa/database';
-import { and, eq, gt, inArray, lt, ne, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import { tenantTransactionOf } from '../../../../../platform/transactions/drizzle-transaction-runner.js';
 import type { TransactionScope } from '../../../../../platform/transactions/transaction-runner.js';
 import type { ActiveSlotClaimsReader } from '../../../contracts/active-slot-claims-reader.js';
@@ -11,6 +11,7 @@ export class DrizzleActiveSlotClaimsReader implements ActiveSlotClaimsReader {
       tenantId,
       resourceIds,
       excludeClaimId,
+      excludeBookingId,
       from,
       to,
     }: Parameters<ActiveSlotClaimsReader['listActiveOverlaps']>[1],
@@ -38,6 +39,12 @@ export class DrizzleActiveSlotClaimsReader implements ActiveSlotClaimsReader {
           inArray(slotClaims.resourceId, resourceIds),
           eq(slotClaims.status, 'ACTIVE'),
           excludeClaimId ? ne(slotClaims.id, excludeClaimId) : undefined,
+          excludeBookingId
+            ? or(
+                ne(slotClaims.bookingId, excludeBookingId),
+                ne(slotClaims.kind, 'BOOKING'),
+              )
+            : undefined,
           lt(slotClaims.startAt, to),
           gt(slotClaims.endAt, from),
         ),

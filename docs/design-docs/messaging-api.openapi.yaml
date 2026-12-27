@@ -295,6 +295,10 @@ paths:
       tags: [conversations]
       operationId: listConversations
       summary: List conversations ordered by latest activity with cursor pagination
+      description: >-
+        Conversations whose automatic reply requires attention
+        (`pacing.requiresAttention`) come first, each group by latest activity.
+        Every page uses the instant of the first one to decide it.
       parameters:
         - $ref: "#/components/parameters/TenantId"
         - name: connectionId
@@ -659,6 +663,9 @@ components:
         requiresRelink:
           type: boolean
           description: Logged out; only a confirmed new QR pairing clears it.
+        hasPendingReplies:
+          type: boolean
+          description: Automatic replies still wait to be sent. Listing only.
         restrictionEndedAt:
           type: [string, "null"]
           format: date-time
@@ -792,6 +799,20 @@ components:
         lastMessageAt: { type: [string, "null"], format: date-time }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        pacing:
+          description: >-
+            Present only while the conversation waits for its paced automatic
+            reply; computed at read time. `requiresAttention` is true after the
+            configured wait, or at once when the reply was dropped and no other
+            will be prepared. `replyPending` is false when no automatic reply is
+            coming; absent means unknown.
+          type: object
+          required: [waitingSince, elapsedMinutes, requiresAttention]
+          properties:
+            waitingSince: { type: string, format: date-time }
+            elapsedMinutes: { type: integer, minimum: 0 }
+            requiresAttention: { type: boolean }
+            replyPending: { type: boolean }
     ConversationPage:
       type: object
       required: [items, nextCursor]

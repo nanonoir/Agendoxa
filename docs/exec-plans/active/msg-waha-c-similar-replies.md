@@ -1,6 +1,6 @@
 # MSG · WAHA similar-reply delay and personalized greeting (delivery C)
 
-> **Status:** Active — planned, not started (2026-12-21). **Branch:** task branch from `origin/develop` after [B](msg-waha-b-reply-pacing.md) is integrated. **Issue:** [#356](https://github.com/nanonoir/Agendoxa/issues/356).
+> **Status:** Active — planned, not started (2026-12-21). **Branch:** task branch from `origin/develop` after [B](../completed/msg-waha-b-reply-pacing.md) is integrated. **Issue:** [#356](https://github.com/nanonoir/Agendoxa/issues/356).
 > **Order:** third of three deliveries ([A](../completed/msg-waha-a-restriction-detection.md) → B → C).
 
 ## Objective
@@ -60,7 +60,7 @@ Completion is observable when:
 
 - Similar replies get extra wait, never block or rewrite (owner, 2026-12-21).
 - Greeting by contact name when known (owner, 2026-12-21).
-- The inbox wait and attention notices moved to [B](msg-waha-b-reply-pacing.md), following the technical design.
+- The inbox wait and attention notices moved to [B](../completed/msg-waha-b-reply-pacing.md), following the technical design.
 
 ## Validation
 

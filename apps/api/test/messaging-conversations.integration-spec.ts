@@ -436,7 +436,7 @@ describe('MSG-06 conversations inbox, message history, cursor pagination & CRM m
     app = moduleRef.createNestApplication();
     configureHttp(app);
     await app.init();
-  });
+  }, 60_000);
 
   afterAll(async () => {
     await app?.close();

@@ -38,7 +38,31 @@ export interface PacingAdmissionInput {
   readonly slowStartUntil: Date | null;
   /** The provider capped first contacts of this number. */
   readonly newContactsCapped: boolean;
+  /** First contacts actually sent in the window, manual and native included. */
+  readonly contacted?: readonly PacingContact[];
 }
+
+/** A first contact that reached the provider (or may have). */
+export interface PacingContact {
+  readonly externalIdentityId: string;
+  readonly occurredAt: Date;
+}
+
+export interface PacingSubmissionInput {
+  readonly now: Date;
+  /** Earliest send persisted at preparation. */
+  readonly notBefore: Date | null;
+  /** Spacing reserved by the previous send of the number. */
+  readonly nextSendAt: Date | null;
+  readonly externalIdentityId: string;
+  /** This number already replied to the contact. */
+  readonly known: boolean;
+  readonly contacted: readonly PacingContact[];
+}
+
+export type PacingSubmissionDecision =
+  | { readonly kind: 'send'; readonly gapMs: number }
+  | { readonly kind: 'wait'; readonly until: Date };
 
 export type PacingAdmissionDecision =
   | {
@@ -57,5 +81,13 @@ export interface ReplyPacingPolicy {
   readonly historyWindowMs: number;
   /** Slow start after a link, relink or restriction end. */
   readonly slowStartMs: number;
+  /** A conversation waiting this long asks for attention in the CRM. */
+  readonly attentionAfterMs: number;
   admit(input: PacingAdmissionInput): PacingAdmissionDecision;
+  /** Whether an automatic reply may be submitted now. */
+  submit(input: PacingSubmissionInput): PacingSubmissionDecision;
+  /** Spacing to reserve after a send that does not wait (manual, native). */
+  gapMs(known: boolean): number;
+  /** Remaining typing time of a reply, after what generating it took. */
+  typingDelayMs(characters: number, generationMs: number): number;
 }

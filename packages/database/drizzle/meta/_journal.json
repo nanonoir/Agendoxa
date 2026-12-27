@@ -232,6 +232,13 @@
       "when": 1798362980309,
       "tag": "0032_msg-waha-temporary-ban",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798366375205,
+      "tag": "0033_msg-waha-send-pacing",
+      "breakpoints": true
     }
   ]
 }

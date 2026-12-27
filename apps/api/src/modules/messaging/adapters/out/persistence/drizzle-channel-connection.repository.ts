@@ -55,7 +55,10 @@ function extractConstraintName(error: unknown): string | undefined {
       constraint?: unknown;
       cause?: unknown;
     };
-    if (candidate.code === '23505' && typeof candidate.constraint === 'string') {
+    if (
+      candidate.code === '23505' &&
+      typeof candidate.constraint === 'string'
+    ) {
       return candidate.constraint;
     }
     current = candidate.cause;
@@ -163,9 +166,7 @@ function mapRow(
   };
 }
 
-export class DrizzleChannelConnectionRepository
-  implements ChannelConnectionRepository
-{
+export class DrizzleChannelConnectionRepository implements ChannelConnectionRepository {
   constructor(private readonly db: DatabaseConnection['db']) {}
 
   async listByTenant(
@@ -179,7 +180,21 @@ export class DrizzleChannelConnectionRepository
       .where(eq(channelConnections.tenantId, tenantId))
       .orderBy(asc(channelConnections.createdAt), asc(channelConnections.id));
 
-    return this.hydrateMany(tx, tenantId, rows);
+    const pending = await tx.execute<{ connection_id: string }>(sql`
+      SELECT connection_id FROM conversation_reply_waits
+      WHERE tenant_id = ${tenantId}
+      UNION
+      SELECT connection_id FROM outbound_dispatches
+      WHERE tenant_id = ${tenantId}
+        AND source_kind = 'AI_REPLY'
+        AND dispatch_status = 'PENDING_SEND'
+    `);
+    const waiting = new Set(pending.rows.map((row) => row.connection_id));
+    const records = await this.hydrateMany(tx, tenantId, rows);
+    return records.map((record) => ({
+      ...record,
+      hasPendingReplies: waiting.has(record.id),
+    }));
   }
 
   async findById(

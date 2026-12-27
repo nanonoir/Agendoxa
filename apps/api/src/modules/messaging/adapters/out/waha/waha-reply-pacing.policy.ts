@@ -6,6 +6,8 @@ import type {
   PacingAdmissionDecision,
   PacingAdmissionInput,
   PacingCandidate,
+  PacingSubmissionDecision,
+  PacingSubmissionInput,
   ReplyPacingPolicy,
 } from '../../../application/ports/reply-pacing-policy.port.js';
 
@@ -21,6 +23,10 @@ const DEFAULTS = {
   KNOWN_GAP_MAX_SECONDS: 8,
   NEW_LIMIT: 20,
   NEW_WINDOW_MINUTES: 60,
+  ATTENTION_MINUTES: 15,
+  TYPING_MS_PER_CHAR: 60,
+  TYPING_MIN_MS: 3000,
+  TYPING_MAX_MS: 12_000,
 } as const;
 
 export type WahaPacingConfig = {
@@ -31,6 +37,7 @@ const RANGES = [
   ['NEW_GAP_MIN_SECONDS', 'NEW_GAP_MAX_SECONDS'],
   ['KNOWN_GAP_MIN_SECONDS', 'KNOWN_GAP_MAX_SECONDS'],
   ['SLOW_START_BURST', 'BURST'],
+  ['TYPING_MIN_MS', 'TYPING_MAX_MS'],
 ] as const;
 
 /** Positive integers and ordered ranges; anything else stops the startup. */
@@ -64,12 +71,14 @@ function byQueue(a: PacingCandidate, b: PacingCandidate): number {
 export class WahaReplyPacingPolicy implements ReplyPacingPolicy {
   readonly historyWindowMs: number;
   readonly slowStartMs: number;
+  readonly attentionAfterMs: number;
 
   constructor(
     private readonly config: WahaPacingConfig = readWahaPacingConfig({}),
     private readonly random: () => number = Math.random,
   ) {
     this.slowStartMs = config.SLOW_START_SECONDS * 1000;
+    this.attentionAfterMs = config.ATTENTION_MINUTES * 60_000;
     this.historyWindowMs = Math.max(
       config.BURST_WINDOW_SECONDS * 1000,
       config.NEW_WINDOW_MINUTES * 60_000,
@@ -87,7 +96,14 @@ export class WahaReplyPacingPolicy implements ReplyPacingPolicy {
     const newStarts = input.starts.filter(
       (s) => s.firstContact && s.occurredAt.getTime() > now - newWindowMs,
     );
-    const counted = new Set(newStarts.map((s) => s.externalIdentityId));
+    // Admitted reservations and actual sends, each contact once.
+    const newContacts = [
+      ...newStarts,
+      ...(input.contacted ?? []).filter(
+        (s) => s.occurredAt.getTime() > now - newWindowMs,
+      ),
+    ];
+    const counted = new Set(newContacts.map((s) => s.externalIdentityId));
     const full = counted.size >= config.NEW_LIMIT;
     const allowed = input.candidates.filter(
       (c) =>
@@ -103,7 +119,10 @@ export class WahaReplyPacingPolicy implements ReplyPacingPolicy {
       return {
         kind: 'wait',
         until: waitingForCeiling
-          ? new Date(newStarts[0]!.occurredAt.getTime() + newWindowMs)
+          ? new Date(
+              Math.min(...newContacts.map((s) => s.occurredAt.getTime())) +
+                newWindowMs,
+            )
           : null,
       };
     }
@@ -133,17 +152,60 @@ export class WahaReplyPacingPolicy implements ReplyPacingPolicy {
       if (now < next) return { kind: 'wait', until: new Date(next) };
     }
 
-    const [min, max] = candidate.known
-      ? [config.KNOWN_GAP_MIN_SECONDS, config.KNOWN_GAP_MAX_SECONDS]
-      : [config.NEW_GAP_MIN_SECONDS, config.NEW_GAP_MAX_SECONDS];
     return {
       kind: 'admit',
       candidateId: candidate.id,
       firstContact: !candidate.known,
       immediate,
-      gapMs: Math.round((min + this.random() * (max - min)) * 1000),
+      gapMs: this.gapMs(candidate.known),
       knownStreak: candidate.known ? input.knownStreak + 1 : 0,
     };
+  }
+
+  gapMs(known: boolean): number {
+    const { config } = this;
+    const [min, max] = known
+      ? [config.KNOWN_GAP_MIN_SECONDS, config.KNOWN_GAP_MAX_SECONDS]
+      : [config.NEW_GAP_MIN_SECONDS, config.NEW_GAP_MAX_SECONDS];
+    return Math.round((min + this.random() * (max - min)) * 1000);
+  }
+
+  typingDelayMs(characters: number, generationMs: number): number {
+    const { config } = this;
+    const typing = Math.min(
+      config.TYPING_MAX_MS,
+      Math.max(config.TYPING_MIN_MS, characters * config.TYPING_MS_PER_CHAR),
+    );
+    return Math.max(0, typing - generationMs);
+  }
+
+  submit(input: PacingSubmissionInput): PacingSubmissionDecision {
+    const { config } = this;
+    const now = input.now.getTime();
+    const windowMs = config.NEW_WINDOW_MINUTES * 60_000;
+    let earliest = Math.max(
+      input.notBefore?.getTime() ?? 0,
+      input.nextSendAt?.getTime() ?? 0,
+    );
+    // The first-contact ceiling again, without counting this contact twice.
+    if (!input.known) {
+      const recent = input.contacted.filter(
+        (c) => c.occurredAt.getTime() > now - windowMs,
+      );
+      const counted = new Set(recent.map((c) => c.externalIdentityId));
+      if (
+        !counted.has(input.externalIdentityId) &&
+        counted.size >= config.NEW_LIMIT
+      ) {
+        earliest = Math.max(
+          earliest,
+          Math.min(...recent.map((c) => c.occurredAt.getTime())) + windowMs,
+        );
+      }
+    }
+    return now < earliest
+      ? { kind: 'wait', until: new Date(earliest) }
+      : { kind: 'send', gapMs: this.gapMs(input.known) };
   }
 
   /**
