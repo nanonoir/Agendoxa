@@ -5,6 +5,7 @@ import { handleMockWhatsAppSettings } from "./mock-whatsapp-settings.mjs";
 import {
   canRequestPairing,
   isWhatsAppConnection,
+  recoveryNotice,
 } from "../src/lib/api/whatsapp-contract.mjs";
 
 test("WhatsApp settings isolate the QR and keep connection lifecycle separate from global AI", async (t) => {
@@ -130,8 +131,43 @@ test("the connection reader accepts payloads from before and after restrictions"
       warning: null,
     }),
   );
+  assert.ok(isWhatsAppConnection({ ...legacy, aiEnabled: false }));
+  assert.ok(!isWhatsAppConnection({ ...legacy, aiEnabled: "yes" }));
   assert.ok(!isWhatsAppConnection({ ...legacy, error: "OTHER" }));
   assert.ok(!isWhatsAppConnection({ ...legacy, warning: "THIRD" }));
+});
+
+test("the recovery notice shows only while automatic replies really work", () => {
+  const now = Date.parse("2026-01-10T12:00:00.000Z");
+  const recovered = {
+    lifecycle: "ACTIVE",
+    status: "CONNECTED",
+    error: null,
+    aiEnabled: true,
+    restrictionEndedAt: "2026-01-10T11:00:00.000Z",
+    newContactsCapped: false,
+  };
+  const notice = (changes = {}, tenantAiActive = true) =>
+    recoveryNotice({ ...recovered, ...changes }, tenantAiActive, now);
+
+  assert.deepEqual(notice(), { visible: true, draining: true });
+  // New contacts stay on hold, so not every pending message will be answered.
+  assert.deepEqual(notice({ newContactsCapped: true }), {
+    visible: true,
+    draining: false,
+  });
+  const hidden = { visible: false, draining: false };
+  assert.deepEqual(notice({}, false), hidden);
+  for (const changes of [
+    { lifecycle: "PAUSED" },
+    { status: "DISCONNECTED" },
+    { error: "PROVIDER_RESTRICTED" },
+    { aiEnabled: false },
+    { aiEnabled: undefined },
+    { restrictionEndedAt: null },
+    { restrictionEndedAt: "2026-01-09T11:59:59.000Z" },
+  ])
+    assert.deepEqual(notice(changes), hidden);
 });
 
 test("a restricted number that is not connected can always ask for a QR", async (t) => {
@@ -175,4 +211,38 @@ test("a restricted number that is not connected can always ask for a QR", async 
   const linked = await read();
   assert.equal(linked.error, null);
   assert.equal(linked.status, "CONNECTED");
+});
+
+test("a temporary ban hides the QR until its reported end", async (t) => {
+  const now = Date.parse("2026-01-10T12:00:00.000Z");
+  const banned = {
+    lifecycle: "ACTIVE",
+    status: "DISCONNECTED",
+    error: "PROVIDER_RESTRICTED",
+    bannedUntil: "2026-01-10T13:00:00.000Z",
+  };
+  assert.equal(canRequestPairing(banned, now), false);
+  assert.equal(canRequestPairing(banned, now + 3_600_000), true);
+  // No reported end, or a restriction already lifted: the QR stays.
+  assert.equal(canRequestPairing({ ...banned, bannedUntil: null }, now), true);
+  assert.equal(canRequestPairing({ ...banned, error: null }, now), true);
+
+  process.env.MOCK_WHATSAPP_RESTRICTION = "banned";
+  t.after(() => delete process.env.MOCK_WHATSAPP_RESTRICTION);
+  const demo = await import("./mock-whatsapp-settings.mjs?banned");
+  const server = createServer(demo.handleMockWhatsAppSettings);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const id = "00000000-0000-4000-8000-000000001084";
+  const path =
+    "http://127.0.0.1:" +
+    server.address().port +
+    "/api/v1/tenants/00000000-0000-4000-8000-000000001080/channel-connections";
+  const { items } = await (await fetch(path)).json();
+  const item = items.find((entry) => entry.id === id);
+  assert.ok(isWhatsAppConnection(item));
+  assert.equal(canRequestPairing(item), false);
+  const qr = await fetch(path + "/" + id + "/qr", { method: "POST" });
+  assert.equal(qr.status, 409);
+  assert.equal((await qr.json()).reason, "connection_temporarily_banned");
 });

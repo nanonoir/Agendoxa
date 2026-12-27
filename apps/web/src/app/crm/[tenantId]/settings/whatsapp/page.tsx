@@ -90,10 +90,11 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
       />
     );
   }
-  const { aiEnabled, connections, resources } = data;
+  const { aiActive, aiEnabled, connections, resources } = data;
   // Only restriction instants need the business time zone.
   const timeZone = connections.some(
-    (item) => item.restrictedUntil || item.restrictionEndedAt,
+    (item) =>
+      item.restrictedUntil || item.bannedUntil || item.restrictionEndedAt,
   )
     ? await getInboxTimeZone(tenantId)
     : undefined;
@@ -193,6 +194,7 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
             tenantId={tenantId}
             resources={resources}
             canManage={access.canManage}
+            tenantAiActive={aiActive}
             timeZone={timeZone}
           />
         ))}
@@ -214,6 +216,7 @@ async function WhatsAppDetails({ params }: Pick<Props, "params">) {
                   tenantId={tenantId}
                   resources={resources}
                   canManage={access.canManage}
+                  tenantAiActive={aiActive}
                   timeZone={timeZone}
                 />
               ))}
@@ -230,12 +233,14 @@ function ConnectionCard({
   tenantId,
   resources,
   canManage,
+  tenantAiActive,
   timeZone,
 }: {
   connection: WhatsAppConnection;
   tenantId: string;
   resources: { id: string; name: string }[];
   canManage: boolean;
+  tenantAiActive: boolean;
   timeZone?: string;
 }) {
   const { id, label, number, scope, lifecycle, status, error } = connection;
@@ -302,7 +307,11 @@ function ConnectionCard({
         </CrmAlert>
       )}
       {lifecycle !== "RETIRED" && (
-        <ConnectionNotices connection={connection} timeZone={timeZone} />
+        <ConnectionNotices
+          connection={connection}
+          tenantAiActive={tenantAiActive}
+          timeZone={timeZone}
+        />
       )}
       {canManage && lifecycle !== "RETIRED" && (
         <div className="flex flex-wrap items-start gap-2">

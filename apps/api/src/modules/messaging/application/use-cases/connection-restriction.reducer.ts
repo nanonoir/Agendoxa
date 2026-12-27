@@ -10,11 +10,13 @@
 // - A restriction starts only on explicit `active` evidence.
 // - A restriction ends only on positive evidence: an explicit provider end from
 //   a fresh read (`poll`) when the device was never logged out, or a confirmed
-//   NEW pairing after a logout. Elapsed time, pushed or cached end statements,
+//   NEW pairing after a logout. The end of a temporary ban is not one: it only
+//   allows the QR request again. Elapsed time, pushed or cached end statements,
 //   absent fields, unavailable reads, bare `WORKING`, QR requests and unrelated
 //   errors never clear it.
 // - A pairing is new only if the device was seen unlinked after the logout. That
-//   observation is kept as `AWAITING_QR` while the relink is pending.
+//   observation is kept as `AWAITING_QR` until a link is confirmed, so every
+//   genuine link or relink starts slow.
 // - A stale observation (a poll that started before a later write, or that was
 //   read against an older restriction revision) changes nothing.
 // - An explicit end never touches a separate provider cap.
@@ -98,6 +100,11 @@ function later(a: Date, b: Date | null): Date {
   return b !== null && b.getTime() > a.getTime() ? b : a;
 }
 
+function laterEnd(a: Date | null, b: Date | null): Date | null {
+  if (a === null || b === null) return a ?? b;
+  return a.getTime() >= b.getTime() ? a : b;
+}
+
 function sameInstant(a: Date | null, b: Date | null): boolean {
   return (a?.getTime() ?? null) === (b?.getTime() ?? null);
 }
@@ -109,6 +116,7 @@ function restrictionFieldsEqual(
   return (
     sameInstant(a.restrictedAt, b.restrictedAt) &&
     sameInstant(a.restrictedUntil, b.restrictedUntil) &&
+    sameInstant(a.bannedUntil, b.bannedUntil) &&
     a.requiresRelink === b.requiresRelink &&
     sameInstant(a.loggedOutAt, b.loggedOutAt) &&
     a.pairingGeneration === b.pairingGeneration &&
@@ -117,6 +125,23 @@ function restrictionFieldsEqual(
     sameInstant(a.restrictionEndedAt, b.restrictionEndedAt) &&
     sameInstant(a.slowStartUntil, b.slowStartUntil)
   );
+}
+
+/** A temporary ban with a known end that has not passed (BR-CH-09). */
+export function isReconnectBlocked(
+  restriction: ConnectionRestrictionState,
+  now: Date,
+): boolean {
+  return (
+    restriction.restrictedAt !== null &&
+    restriction.bannedUntil !== null &&
+    restriction.bannedUntil.getTime() > now.getTime()
+  );
+}
+
+function instantOf(value: string | undefined): Date | null {
+  const date = value === undefined ? null : new Date(value);
+  return date === null || Number.isNaN(date.getTime()) ? null : date;
 }
 
 function unchanged(current: ConnectionSnapshot): ReductionResult {
@@ -180,6 +205,17 @@ export function reduceConnectionObservation(
   // The device was already seen unlinked while this relink was pending.
   const pairingPending = r.requiresRelink && current.status === 'AWAITING_QR';
 
+  // An unlinked device stays pending until a provider observation confirms the
+  // link: the starting and stopped statuses in between are not a reconnect. A
+  // failed QR request still reports its failure.
+  if (
+    current.status === 'AWAITING_QR' &&
+    status !== 'CONNECTED' &&
+    input.source !== 'qr_flow'
+  ) {
+    status = 'AWAITING_QR';
+  }
+
   // --- Restriction evidence ------------------------------------------------
   // A QR or logout event older than the last confirmed connection or logout
   // belongs to an earlier pairing.
@@ -192,12 +228,11 @@ export function reduceConnectionObservation(
   const logoutEvidence =
     unlinked || (signals.loggedOut === true && currentPairing);
   let activeEvidence = false;
+  if (unlinked) status = 'AWAITING_QR';
 
   if (signals.restriction === 'active') {
-    const endsAt = signals.restrictionEndsAt
-      ? new Date(signals.restrictionEndsAt)
-      : null;
-    const endsAtValid = endsAt !== null && !Number.isNaN(endsAt.getTime());
+    const endsAt = instantOf(signals.restrictionEndsAt);
+    const banEndsAt = instantOf(signals.temporaryBan?.endsAt);
     const staleActive =
       r.restrictedAt === null &&
       r.restrictionEndedAt !== null &&
@@ -208,12 +243,20 @@ export function reduceConnectionObservation(
         next = {
           ...next,
           restrictedAt: observedAt,
-          restrictedUntil: endsAtValid ? endsAt : null,
+          restrictedUntil: endsAt,
+          bannedUntil: banEndsAt,
           slowStartUntil: null,
         };
         transitions.push({ kind: 'restricted', requiresRelink: false });
-      } else if (endsAtValid) {
-        next = { ...next, restrictedUntil: endsAt };
+      } else {
+        // A newer statement without an end never forgets a known one.
+        // Ban webhooks can arrive late and out of order: within an episode the
+        // furthest reported end wins, so an older ban never shortens a newer one.
+        next = {
+          ...next,
+          restrictedUntil: endsAt ?? next.restrictedUntil,
+          bannedUntil: laterEnd(banEndsAt, next.bannedUntil),
+        };
       }
     }
   }
@@ -281,6 +324,7 @@ export function reduceConnectionObservation(
       ...next,
       restrictedAt: null,
       restrictedUntil: null,
+      bannedUntil: null,
       restrictionEndedAt: observedAt,
       slowStartUntil: new Date(now.getTime() + slowStartMs),
     };
@@ -289,8 +333,17 @@ export function reduceConnectionObservation(
       reason: relinked ? 'new_pairing' : 'provider_end',
     });
     holdBacklog = true;
-  } else if (relinked && next.restrictedAt === null) {
-    // A relink with no restriction still starts slow (BR-CH-10).
+  } else if (
+    next.restrictedAt === null &&
+    (relinked ||
+      (status === 'CONNECTED' &&
+        current.status !== 'CONNECTED' &&
+        (current.status === 'AWAITING_QR' || current.lastConnectedAt === null)))
+  ) {
+    // A link or relink with no restriction still starts slow (BR-AGT-10),
+    // whichever observation sees it first: a QR request can report the device
+    // connected before the webhook does. An ordinary reconnect was connected
+    // before and was not waiting for a QR.
     next = { ...next, slowStartUntil: new Date(now.getTime() + slowStartMs) };
   }
 

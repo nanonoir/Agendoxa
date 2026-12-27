@@ -311,6 +311,12 @@ export interface ConnectionSignals {
   readonly restriction?: RestrictionEvidence;
   /** Informational provider end instant of an active restriction; never clears by itself. */
   readonly restrictionEndsAt?: UtcInstant;
+  /**
+   * The provider banned the number for a while, reported with
+   * `restriction: 'active'`. `endsAt` is absent when the provider gave no
+   * usable duration.
+   */
+  readonly temporaryBan?: { readonly endsAt?: UtcInstant };
   /** The provider reported that the device was logged out (needs relink). */
   readonly loggedOut?: boolean;
   readonly pairing?: PairingEvidence;

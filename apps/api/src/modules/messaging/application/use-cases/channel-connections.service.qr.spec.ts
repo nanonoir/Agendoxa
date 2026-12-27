@@ -25,7 +25,12 @@ const challenge: ReadQrResult = {
 function build(
   reads: ReadQrResult[],
   options: {
-    locked?: { lifecycle?: string; status?: string };
+    current?: { restriction?: typeof NO_RESTRICTION };
+    locked?: {
+      lifecycle?: string;
+      status?: string;
+      restriction?: typeof NO_RESTRICTION;
+    };
     ensure?: 'failed' | 'slow';
     readMs?: number;
   } = {},
@@ -43,7 +48,9 @@ function build(
     lastConnectedAt: null,
     updatedAt: '2026-12-17T00:00:00.000Z',
   };
-  const findById = vi.fn(() => Promise.resolve({ ...base }));
+  const findById = vi.fn(() =>
+    Promise.resolve({ ...base, ...options.current }),
+  );
   const findByIdForUpdate = vi.fn(() =>
     Promise.resolve({ ...base, ...options.locked }),
   );
@@ -205,5 +212,45 @@ describe('requestQrChallenge readiness', () => {
     await expect(t.request()).rejects.toMatchObject({ reason: 'qr_expired' });
     expect(t.readQr).not.toHaveBeenCalled();
     expect(t.applyConnectionState).not.toHaveBeenCalled();
+  });
+});
+
+describe('requestQrChallenge during a temporary ban', () => {
+  // The injected clock of `build` starts at the epoch.
+  const banned = (bannedUntil: Date | null) => ({
+    ...NO_RESTRICTION,
+    restrictedAt: new Date(0),
+    bannedUntil,
+  });
+  const reason = 'connection_temporarily_banned';
+
+  it('is rejected before any provider call', async () => {
+    const t = build([challenge], {
+      current: { restriction: banned(new Date(60_000)) },
+    });
+    await expect(t.request()).rejects.toMatchObject({ reason });
+    expect(t.ensureInstance).not.toHaveBeenCalled();
+    expect(t.readQr).not.toHaveBeenCalled();
+    expect(t.applyConnectionState).not.toHaveBeenCalled();
+  });
+
+  it('hides a QR when the ban arrives while it is being read', async () => {
+    const t = build([challenge], {
+      locked: { restriction: banned(new Date(60_000)) },
+    });
+    await expect(t.request()).rejects.toMatchObject({ reason });
+    expect(t.applyConnectionState).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the reported end has passed', new Date(0)],
+    ['no end was reported', null],
+  ])('is served when %s', async (_name, bannedUntil) => {
+    const t = build([challenge], {
+      current: { restriction: banned(bannedUntil) },
+      locked: { restriction: banned(bannedUntil) },
+    });
+    await expect(t.request()).resolves.toMatchObject({ qrData: 'qr-data' });
+    expect(t.ensureInstance).toHaveBeenCalledTimes(1);
   });
 });

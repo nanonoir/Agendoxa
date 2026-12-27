@@ -1,7 +1,7 @@
 import { instantSchema, uuidSchema } from "@agendoxa/shared";
 
 /** @typedef {{kind: "GENERAL"} | {kind: "RESOURCES", resourceIds: string[]}} ConnectionScope */
-/** @typedef {{id: string, label: string, number: string, scope: ConnectionScope, lifecycle: "ACTIVE" | "PAUSED" | "RETIRED", status: "CONNECTED" | "AWAITING_QR" | "DISCONNECTED" | "FAILED", error: "PROVIDER_UNAVAILABLE" | "PROVIDER_RESTRICTED" | null, restrictedUntil?: string | null, requiresRelink?: boolean, restrictionEndedAt?: string | null, newContactsCapped?: boolean, warning?: "FIRST" | "SECOND" | null}} WhatsAppConnection */
+/** @typedef {{id: string, label: string, number: string, scope: ConnectionScope, lifecycle: "ACTIVE" | "PAUSED" | "RETIRED", status: "CONNECTED" | "AWAITING_QR" | "DISCONNECTED" | "FAILED", error: "PROVIDER_UNAVAILABLE" | "PROVIDER_RESTRICTED" | null, aiEnabled?: boolean, restrictedUntil?: string | null, bannedUntil?: string | null, requiresRelink?: boolean, restrictionEndedAt?: string | null, newContactsCapped?: boolean, warning?: "FIRST" | "SECOND" | null}} WhatsAppConnection */
 /** @typedef {{imageBase64: string, expiresAt: string}} DemoQr */
 
 export const connectionLabelLimit = 80;
@@ -76,7 +76,9 @@ export function isWhatsAppConnection(value) {
     (value.error === null ||
       value.error === "PROVIDER_UNAVAILABLE" ||
       value.error === "PROVIDER_RESTRICTED") &&
+    isOptionalBoolean(value.aiEnabled) &&
     isOptionalInstant(value.restrictedUntil) &&
+    isOptionalInstant(value.bannedUntil) &&
     isOptionalBoolean(value.requiresRelink) &&
     isOptionalInstant(value.restrictionEndedAt) &&
     isOptionalBoolean(value.newContactsCapped) &&
@@ -86,16 +88,56 @@ export function isWhatsAppConnection(value) {
   );
 }
 
+/** How long the recovery notice stays on screen. */
+const recoveryNoticeMs = 24 * 60 * 60 * 1000;
+
+/**
+ * Recovery notice of a number: shown only while automatic replies really work.
+ * An older payload without the connection's AI state is not proof of that.
+ * `draining` is false while the provider holds new contacts: their messages
+ * stay pending.
+ * @param {WhatsAppConnection} connection
+ * @param {boolean} tenantAiActive
+ * @returns {{visible: boolean, draining: boolean}}
+ */
+export function recoveryNotice(connection, tenantAiActive, now = Date.now()) {
+  const { restrictionEndedAt } = connection;
+  const visible =
+    connection.lifecycle === "ACTIVE" &&
+    connection.status === "CONNECTED" &&
+    connection.error !== "PROVIDER_RESTRICTED" &&
+    connection.aiEnabled === true &&
+    tenantAiActive &&
+    !!restrictionEndedAt &&
+    now - Date.parse(restrictionEndedAt) < recoveryNoticeMs;
+  return { visible, draining: visible && !connection.newContactsCapped };
+}
+
+/**
+ * A temporary ban whose reported end has not passed: the number cannot be
+ * reconnected yet.
+ * @param {Pick<WhatsAppConnection, "error" | "bannedUntil">} connection
+ */
+export function reconnectBlocked({ error, bannedUntil }, now = Date.now()) {
+  return (
+    error === "PROVIDER_RESTRICTED" &&
+    !!bannedUntil &&
+    Date.parse(bannedUntil) > now
+  );
+}
+
 /**
  * Any number that is not connected can ask for a QR, restricted or not: after a
  * lost logout notice that request is the only way back. It never lifts the
- * restriction by itself.
- * @param {Pick<WhatsAppConnection, "lifecycle" | "status" | "requiresRelink">} connection
+ * restriction by itself. A temporary ban hides it until the reported end.
+ * @param {Pick<WhatsAppConnection, "lifecycle" | "status" | "requiresRelink" | "error" | "bannedUntil">} connection
  */
-export function canRequestPairing({ lifecycle, status, requiresRelink }) {
+export function canRequestPairing(connection, now = Date.now()) {
+  const { lifecycle, status, requiresRelink } = connection;
   return (
     lifecycle === "ACTIVE" &&
-    (status !== "CONNECTED" || requiresRelink === true)
+    (status !== "CONNECTED" || requiresRelink === true) &&
+    !reconnectBlocked(connection, now)
   );
 }
 

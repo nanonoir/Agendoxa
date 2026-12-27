@@ -160,6 +160,12 @@ export const channelConnections = pgTable(
     restrictedAt: timestamp('restricted_at', { withTimezone: true }),
     /** Informational provider end; never clears the restriction by itself. */
     restrictedUntil: timestamp('restricted_until', { withTimezone: true }),
+    /**
+     * Reported end of a temporary ban; the session is not restarted before it.
+     * Deliberately outside the consistency check: a previous API that releases
+     * a restriction does not write this column.
+     */
+    bannedUntil: timestamp('banned_until', { withTimezone: true }),
     /** Logged out during the episode: only a confirmed new pairing clears it. */
     requiresRelink: boolean('requires_relink').notNull().default(false),
     /** Instant of the logout that latched `requires_relink`. */
@@ -474,6 +480,11 @@ export const conversations = pgTable(
   },
   (t) => [
     unique('conversations_tenant_id_id_key').on(t.tenantId, t.id),
+    unique('conversations_tenant_conn_id_key').on(
+      t.tenantId,
+      t.connectionId,
+      t.id,
+    ),
     unique('conversations_conn_sender_key').on(
       t.connectionId,
       t.externalSenderId,
@@ -541,7 +552,12 @@ export const conversationBatches = pgTable(
     draftText: text('draft_text'),
     summaryId: uuid('summary_id'),
     failureCode: text('failure_code'),
-    deadlineAt: timestamp('deadline_at', { withTimezone: true }).notNull(),
+    /** Runtime budget; unset until the first claim (design msg-waha §B). */
+    deadlineAt: timestamp('deadline_at', { withTimezone: true }),
+    /** First claim. A recovered run keeps it, with its original budget. */
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    /** Set when the batch was admitted by the reply queue of its number. */
+    admissionId: uuid('admission_id'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -795,6 +811,184 @@ export const outboundDispatches = pgTable(
     check(
       'outbound_dispatches_source_author_consistent',
       sql`(${t.sourceKind} = 'CRM_MANUAL' AND ${t.authorMembershipId} IS NOT NULL) OR (${t.sourceKind} = 'AI_REPLY' AND ${t.authorMembershipId} IS NULL)`,
+    ),
+  ],
+);
+
+/**
+ * Serialization point of a number's reply queue (design msg-waha §B). Locked
+ * LAST by every admission; rolling usage lives in `connection_reply_activity`.
+ */
+export const connectionPacing = pgTable(
+  'connection_pacing',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    connectionId: uuid('connection_id').notNull(),
+    /** Monotonic; a wake job with an older generation does nothing. */
+    wakeGeneration: integer('wake_generation').notNull().default(0),
+    wakeDueAt: timestamp('wake_due_at', { withTimezone: true }),
+    /** Known contacts admitted since the last new one. */
+    knownStreak: integer('known_streak').notNull().default(0),
+    nextStartAt: timestamp('next_start_at', { withTimezone: true }),
+    /** Spacing of actual submissions; written by the send reservation. */
+    nextSendAt: timestamp('next_send_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.connectionId] }),
+    foreignKey({
+      name: 'connection_pacing_conn_same_tenant_fk',
+      columns: [t.tenantId, t.connectionId],
+      foreignColumns: [channelConnections.tenantId, channelConnections.id],
+    }).onDelete('restrict'),
+    check(
+      'connection_pacing_counters',
+      sql`${t.wakeGeneration} >= 0 AND ${t.knownStreak} >= 0`,
+    ),
+  ],
+);
+
+/**
+ * Conversations waiting for their turn before the AI starts (BR-AGT-07). Their
+ * messages stay eligible and unbatched; admission or a person's intervention
+ * removes the row.
+ */
+export const conversationReplyWaits = pgTable(
+  'conversation_reply_waits',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    connectionId: uuid('connection_id').notNull(),
+    conversationId: uuid('conversation_id').notNull(),
+    /** Queue position; never moved by later messages. */
+    queuedAt: timestamp('queued_at', { withTimezone: true }).notNull(),
+    inboundGeneration: integer('inbound_generation').notNull(),
+    controlRevision: text('control_revision').notNull(),
+    quietUntil: timestamp('quiet_until', { withTimezone: true }).notNull(),
+    /** Earliest live hold or confirmation expiry; a hint, never a permission. */
+    urgentUntil: timestamp('urgent_until', { withTimezone: true }),
+    regenerationPriority: boolean('regeneration_priority')
+      .notNull()
+      .default(false),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique('conversation_reply_waits_conversation_key').on(
+      t.tenantId,
+      t.connectionId,
+      t.conversationId,
+    ),
+    index('conversation_reply_waits_queue_idx').on(
+      t.tenantId,
+      t.connectionId,
+      t.queuedAt,
+      t.id,
+    ),
+    index('conversation_reply_waits_due_idx').on(
+      t.tenantId,
+      t.connectionId,
+      t.quietUntil,
+    ),
+    foreignKey({
+      name: 'conversation_reply_waits_conv_same_conn_fk',
+      columns: [t.tenantId, t.connectionId, t.conversationId],
+      foreignColumns: [
+        conversations.tenantId,
+        conversations.connectionId,
+        conversations.id,
+      ],
+    }).onDelete('restrict'),
+  ],
+);
+
+/**
+ * Rolling pacing usage of a number: admissions (and, later, submissions and
+ * native replies). Holds no message body and no phone number.
+ */
+export const connectionReplyActivity = pgTable(
+  'connection_reply_activity',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    connectionId: uuid('connection_id').notNull(),
+    externalIdentityId: uuid('external_identity_id').notNull(),
+    /** `ADMISSION`, `SUBMISSION` or `NATIVE`. */
+    kind: text('kind').notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    firstContact: boolean('first_contact').notNull(),
+    /** Started within the immediate allowance rather than after a gap. */
+    immediate: boolean('immediate').notNull().default(false),
+    /** Spacing sampled for the contact just served. */
+    gapMs: integer('gap_ms').notNull(),
+    /** Position of the wait, to restore it if the admission is abandoned. */
+    queuedAt: timestamp('queued_at', { withTimezone: true }),
+    outcome: text('outcome'),
+    batchId: uuid('batch_id'),
+    dispatchId: uuid('dispatch_id'),
+    attemptId: uuid('attempt_id'),
+    providerMessageId: text('provider_message_id'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index('connection_reply_activity_window_idx').on(
+      t.tenantId,
+      t.connectionId,
+      t.occurredAt,
+    ),
+    index('connection_reply_activity_identity_idx').on(
+      t.tenantId,
+      t.connectionId,
+      t.externalIdentityId,
+    ),
+    uniqueIndex('connection_reply_activity_admission_key')
+      .on(t.batchId)
+      .where(sql`${t.kind} = 'ADMISSION'`),
+    uniqueIndex('connection_reply_activity_submission_key')
+      .on(t.attemptId)
+      .where(sql`${t.kind} = 'SUBMISSION'`),
+    uniqueIndex('connection_reply_activity_native_key')
+      .on(t.connectionId, t.providerMessageId)
+      .where(sql`${t.kind} = 'NATIVE'`),
+    foreignKey({
+      name: 'connection_reply_activity_identity_same_conn_fk',
+      columns: [t.tenantId, t.connectionId, t.externalIdentityId],
+      foreignColumns: [
+        channelExternalIdentities.tenantId,
+        channelExternalIdentities.connectionId,
+        channelExternalIdentities.id,
+      ],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'connection_reply_activity_batch_same_tenant_fk',
+      columns: [t.tenantId, t.batchId],
+      foreignColumns: [conversationBatches.tenantId, conversationBatches.id],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'connection_reply_activity_dispatch_same_tenant_fk',
+      columns: [t.tenantId, t.dispatchId],
+      foreignColumns: [outboundDispatches.tenantId, outboundDispatches.id],
+    }).onDelete('restrict'),
+    check(
+      'connection_reply_activity_valid',
+      sql`${t.kind} IN ('ADMISSION', 'SUBMISSION', 'NATIVE') AND ${t.gapMs} >= 0`,
     ),
   ],
 );

@@ -67,7 +67,13 @@ export async function getWhatsAppSettings(tenantId: string) {
     .parse(catalog)
     .items.filter(({ isActive }) => isActive)
     .map(({ id, name }) => ({ id, name }));
-  return { connections: connections.items, resources, aiEnabled: parseAi(ai) };
+  const aiEnabled = parseAi(ai);
+  return {
+    connections: connections.items,
+    resources,
+    aiEnabled,
+    aiActive: aiEnabled,
+  };
 }
 
 export async function writeWhatsAppSettings(

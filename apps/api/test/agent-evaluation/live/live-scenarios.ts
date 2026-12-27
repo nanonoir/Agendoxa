@@ -993,7 +993,7 @@ export function buildLiveScenarios(): readonly LiveScenarioDef[] {
               {
                 version: 1,
                 batchId,
-                deadlineAt: b!.deadlineAt.toISOString(),
+                deadlineAt: b!.deadlineAt!.toISOString(),
                 messageIds: b!.messageIds,
                 context: customerCtx,
               },
@@ -1053,7 +1053,7 @@ export function buildLiveScenarios(): readonly LiveScenarioDef[] {
               {
                 version: 1,
                 batchId,
-                deadlineAt: b!.deadlineAt.toISOString(),
+                deadlineAt: b!.deadlineAt!.toISOString(),
                 messageIds: b!.messageIds,
                 context: {
                   tenantId: LIVE_IDS.tenant,

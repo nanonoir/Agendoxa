@@ -44,6 +44,7 @@ import type {
 import type { ConversationConfirmationService } from '../../modules/messaging/application/use-cases/conversation-confirmation.service.js';
 import type { HandoffControlsService } from '../../modules/messaging/application/use-cases/handoff-controls.service.js';
 import type { OutboundDispatchService } from '../../modules/messaging/application/use-cases/outbound-dispatch.service.js';
+import type { ReplyPacingService } from '../../modules/messaging/application/use-cases/reply-pacing.service.js';
 import {
   createScheduledAction,
   SAFE_DB_RETRY_POLICY,
@@ -60,6 +61,8 @@ import type { OperationNoticeConnector } from '../notifications/operation-notice
 export const DRAFT_TEXT_RESOLVER = Symbol('DRAFT_TEXT_RESOLVER');
 
 const BUSY_CONVERSATION_RESCHEDULE_MS = 2_000;
+/** Runtime budget of a batch, counted from its first claim. */
+const BATCH_BUDGET_MS = 30_000;
 
 /** A prepared artifact as one batch attempt may reference it. */
 export interface BatchArtifactRef {
@@ -243,6 +246,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
     private readonly deletionRequests?: CustomerDeletionRequestRecorder,
     private readonly now: () => Date = () => new Date(),
     private readonly presence: MessagingPresencePort | null = null,
+    private readonly pacing: ReplyPacingService | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -329,32 +333,66 @@ export class ConversationOrchestrationService implements OnModuleInit {
           (!tenantAi.aiDisabledUntil ||
             tenantAi.aiDisabledUntil.getTime() <= startNow.getTime());
 
-        // A provider restriction stops new runs (and with them seen/typing,
-        // which only start after this claim). A batch that was already READY is
-        // superseded like any other blocked run; it is never replayed later.
-        if (
+        const unauthorized =
           !conn ||
           conn.lifecycle !== 'ACTIVE' ||
-          conn.restricted ||
           !conn.aiEnabled ||
           !tenantAiOn ||
           conversation.controlMode === 'HUMAN' ||
           !conversation.customerId ||
-          batch.controlRevision !== `rev-${conversation.controlRevision}`
+          batch.controlRevision !== `rev-${conversation.controlRevision}`;
+
+        // A queued turn that the number can no longer serve (restricted, not
+        // linked, or a first contact under a cap) has not started: it goes back
+        // to its place in the queue instead of being dropped.
+        if (
+          !unauthorized &&
+          batch.admissionId &&
+          !batch.startedAt &&
+          this.pacing &&
+          (conn.restricted ||
+            conn.status !== 'CONNECTED' ||
+            (conn.newContactsCapped &&
+              !(await this.intake.isReplyContactKnown(
+                scope,
+                action.tenantId,
+                conversation.connectionId,
+                conversation.externalIdentityId,
+              ))))
         ) {
+          await this.pacing.releaseAdmissionInScope(scope, batch, conversation);
+          return null;
+        }
+
+        // A provider restriction stops new runs (and with them seen/typing,
+        // which only start after this claim). Without a queue, a batch that was
+        // already READY is superseded like any other blocked run.
+        if (unauthorized || conn.restricted) {
+          await this.pacing?.abandonAdmissionInScope(scope, batch);
           await this.intake.updateBatchStatus(
             scope,
             action.tenantId,
             batch.id,
             { status: 'SUPERSEDED', now: startNow },
           );
+          // The released start may serve another conversation now, not at the
+          // next planned wake. Last, because it takes the pacing lock.
+          await this.pacing?.wakeInScope(scope, {
+            tenantId: action.tenantId,
+            connectionId: conversation.connectionId,
+          });
           return null;
         }
 
         const claimId = randomUUID();
+        // The budget starts at the first claim; a recovered run keeps it.
+        const deadlineAt =
+          batch.deadlineAt ?? new Date(startNow.getTime() + BATCH_BUDGET_MS);
         await this.intake.updateBatchStatus(scope, action.tenantId, batch.id, {
           status: 'RUNNING',
           claimId,
+          startedAt: batch.startedAt ?? startNow,
+          deadlineAt,
           now: startNow,
         });
         await this.intake.updateConversationState(
@@ -368,7 +406,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
           version: 1,
           batchId: batch.id,
           messageIds: [...batch.messageIds],
-          deadlineAt: batch.deadlineAt.toISOString(),
+          deadlineAt: deadlineAt.toISOString(),
           context: {
             tenantId: batch.tenantId,
             connectionId: batch.connectionId,
@@ -385,6 +423,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
           recipientExternalId: conversation.externalSenderId,
           providerInstanceKey: conn.providerInstanceKey,
           authorizationRevision: batch.controlRevision,
+          suspended: conversation.ambiguitySuspended,
         };
       },
     );
@@ -393,12 +432,16 @@ export class ConversationOrchestrationService implements OnModuleInit {
       return null;
     }
 
-    const stopPresence = this.startPresence(claimed.runtimeBatch, {
-      tenantId: action.tenantId,
-      connectionId: claimed.runtimeBatch.context.connectionId,
-      providerInstanceKey: claimed.providerInstanceKey,
-      chatExternalId: claimed.recipientExternalId,
-    });
+    // An ambiguity suspension blocks automatic communication (ADR-0003), and
+    // its turn is not paced: no "seen" and no "typing" either.
+    const stopPresence = claimed.suspended
+      ? () => {}
+      : this.startPresence(claimed.runtimeBatch, {
+          tenantId: action.tenantId,
+          connectionId: claimed.runtimeBatch.context.connectionId,
+          providerInstanceKey: claimed.providerInstanceKey,
+          chatExternalId: claimed.recipientExternalId,
+        });
 
     // Run LangGraph strictly OUTSIDE any database transaction. A recovered
     // batch reuses what was already prepared instead of running again.
@@ -603,6 +646,13 @@ export class ConversationOrchestrationService implements OnModuleInit {
           }),
         );
       }
+
+      // The conversation is free: a turn waiting for it can be considered.
+      // Last, because it takes the connection pacing lock.
+      await this.pacing?.wakeInScope(scope, {
+        tenantId: action.tenantId,
+        connectionId: claimed.runtimeBatch.context.connectionId,
+      });
     });
 
     // After commit and whatever the outcome: a command may have committed in a

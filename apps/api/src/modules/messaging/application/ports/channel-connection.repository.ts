@@ -28,6 +28,11 @@ export interface ConnectionRestrictionState {
   readonly restrictedAt: Date | null;
   /** Informational provider end; never clears the restriction by itself. */
   readonly restrictedUntil: Date | null;
+  /**
+   * Reported end of a temporary ban. Until then nothing may restart the session;
+   * passing it only allows the QR request again.
+   */
+  readonly bannedUntil: Date | null;
   readonly requiresRelink: boolean;
   readonly loggedOutAt: Date | null;
   /** Bumped on every restriction transition; guards stale clears after external reads. */
@@ -43,6 +48,7 @@ export interface ConnectionRestrictionState {
 export const NO_RESTRICTION: ConnectionRestrictionState = Object.freeze({
   restrictedAt: null,
   restrictedUntil: null,
+  bannedUntil: null,
   requiresRelink: false,
   loggedOutAt: null,
   restrictionRevision: 0,

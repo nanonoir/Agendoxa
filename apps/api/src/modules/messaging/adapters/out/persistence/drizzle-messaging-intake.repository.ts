@@ -17,6 +17,7 @@ import {
   channelConnections,
   connectionReplyContacts,
   conversationBatches,
+  conversationReplyWaits,
   conversations,
   messages,
   outboundDispatches,
@@ -138,6 +139,8 @@ function mapBatch(
     summaryId: row.summaryId,
     failureCode: row.failureCode,
     deadlineAt: row.deadlineAt,
+    startedAt: row.startedAt,
+    admissionId: row.admissionId,
   };
 }
 
@@ -681,7 +684,8 @@ export class DrizzleMessagingIntakeRepository
       readonly conversationId: string;
       readonly expectedGeneration: number;
       readonly controlRevision: string;
-      readonly deadlineAt: Date;
+      readonly deadlineAt?: Date;
+      readonly admissionId?: string;
       readonly now: Date;
     },
   ): Promise<ConversationBatchRecord | null> {
@@ -732,7 +736,8 @@ export class DrizzleMessagingIntakeRepository
         controlRevision: input.controlRevision,
         messageIds,
         status: 'READY',
-        deadlineAt: input.deadlineAt,
+        deadlineAt: input.deadlineAt ?? null,
+        admissionId: input.admissionId ?? null,
         createdAt: input.now,
         updatedAt: input.now,
       })
@@ -801,6 +806,21 @@ export class DrizzleMessagingIntakeRepository
     },
   ): Promise<number> {
     const tx = tenantTransactionOf(scope, input.tenantId);
+    // Takeover, pause and AI off also discard the queued turn, atomically. The
+    // wait goes first, matching the lock order of an admission.
+    await tx
+      .delete(conversationReplyWaits)
+      .where(
+        and(
+          eq(conversationReplyWaits.tenantId, input.tenantId),
+          input.conversationId
+            ? eq(conversationReplyWaits.conversationId, input.conversationId)
+            : undefined,
+          input.connectionId
+            ? eq(conversationReplyWaits.connectionId, input.connectionId)
+            : undefined,
+        ),
+      );
     const conditions = [
       eq(messages.tenantId, input.tenantId),
       eq(messages.eligibleForAi, true),
@@ -831,6 +851,8 @@ export class DrizzleMessagingIntakeRepository
       readonly draftText?: string | null;
       readonly summaryId?: string | null;
       readonly failureCode?: string | null;
+      readonly startedAt?: Date;
+      readonly deadlineAt?: Date;
       readonly now: Date;
     },
   ): Promise<void> {
@@ -840,6 +862,8 @@ export class DrizzleMessagingIntakeRepository
       claimId: patch.status === 'RUNNING' ? patch.claimId : null,
       updatedAt: patch.now,
     };
+    if (patch.startedAt !== undefined) updates.startedAt = patch.startedAt;
+    if (patch.deadlineAt !== undefined) updates.deadlineAt = patch.deadlineAt;
     if (patch.draftId !== undefined) updates.draftId = patch.draftId;
     if (patch.draftText !== undefined) updates.draftText = patch.draftText;
     if (patch.summaryId !== undefined) updates.summaryId = patch.summaryId;
@@ -1602,6 +1626,7 @@ export class DrizzleMessagingIntakeRepository
   async listDueUngroupedConversations(
     quietBefore: Date,
     limit = 50,
+    options: { readonly paced?: boolean } = {},
   ): Promise<DueConversationGroupTarget[]> {
     const rows = await this.db
       .select({
@@ -1615,13 +1640,20 @@ export class DrizzleMessagingIntakeRepository
         and(
           eq(conversations.controlMode, 'AI'),
           lte(conversations.lastMessageAt, quietBefore),
-          // A restricted connection retains its backlog unbatched.
-          sql`NOT EXISTS (
-            SELECT 1 FROM channel_connections cc
-            WHERE cc.tenant_id = ${conversations.tenantId}
-              AND cc.id = ${conversations.connectionId}
-              AND cc.restricted_at IS NOT NULL
-          )`,
+          options.paced
+            ? sql`NOT EXISTS (
+                SELECT 1 FROM conversation_reply_waits w
+                WHERE w.tenant_id = ${conversations.tenantId}
+                  AND w.conversation_id = ${conversations.id}
+                  AND w.inbound_generation >= ${conversations.inboundGeneration}
+              )`
+            : // Without a queue a restricted number retains its backlog.
+              sql`NOT EXISTS (
+                SELECT 1 FROM channel_connections cc
+                WHERE cc.tenant_id = ${conversations.tenantId}
+                  AND cc.id = ${conversations.connectionId}
+                  AND cc.restricted_at IS NOT NULL
+              )`,
           sql`EXISTS (
             SELECT 1 FROM messages m
             WHERE m.tenant_id = ${conversations.tenantId}
@@ -1631,6 +1663,7 @@ export class DrizzleMessagingIntakeRepository
           )`,
         ),
       )
+      .orderBy(asc(conversations.lastMessageAt))
       .limit(limit);
 
     return rows

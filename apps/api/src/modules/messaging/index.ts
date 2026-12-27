@@ -22,6 +22,7 @@ export {
   type DispatchExecutionResult,
 } from './application/use-cases/outbound-dispatch.service.js';
 export { MessagingWorkerService } from './application/use-cases/messaging-worker.service.js';
+export { ReplyPacingService } from './application/use-cases/reply-pacing.service.js';
 export * from './application/ports/index.js';
 export * from './application/ports/conversation-artifact.repository.js';
 export {

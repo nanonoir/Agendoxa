@@ -16,6 +16,7 @@ export const JOB_KINDS = [
   'invitation.dispatch.v1',
   'conversation.group.v1',
   'conversation.batch-ready.v1',
+  'conversation.pacing-wake.v1',
   'conversation.ai-return.v1',
   'conversation.reply-dispatch.v1',
   'conversation.status-recovery.v1',

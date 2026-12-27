@@ -21,6 +21,7 @@ const FAILED: RuntimeOutcome = {
 interface Options {
   readonly controlMode?: 'AI' | 'HUMAN';
   readonly aiEnabled?: boolean;
+  readonly ambiguitySuspended?: boolean;
   /** Restriction state per runtime-control read, in order (last one repeats). */
   readonly restricted?: readonly boolean[];
   readonly status?: 'READY' | 'SUPERSEDED';
@@ -55,6 +56,7 @@ function setup(options: Options = {}) {
         externalSenderId: 'sender@lid',
         customerId: 'customer',
         controlMode: options.controlMode ?? 'AI',
+        ambiguitySuspended: options.ambiguitySuspended ?? false,
         controlRevision: 1,
         activeBatchId,
       }),
@@ -202,6 +204,16 @@ describe('ConversationOrchestrationService presence', () => {
     expect(presence.markRead).not.toHaveBeenCalled();
     expect(presence.startTyping).not.toHaveBeenCalled();
     expect(presence.stopTyping).not.toHaveBeenCalled();
+  });
+
+  it('runs a suspended conversation without any indication', async () => {
+    const { run, runBatch, calls } = setup({ ambiguitySuspended: true });
+
+    await run();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(runBatch).toHaveBeenCalledOnce();
+    expect(signals(calls)).toEqual([]);
   });
 
   it('stops typing when the runtime throws', async () => {

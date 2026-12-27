@@ -23,6 +23,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
+  connectionPacing,
   conversationBatches,
   conversations,
   createDatabase,
@@ -98,6 +99,7 @@ import {
 } from '../src/modules/messaging/application/ports/messaging-audit.port.js';
 import { HandoffControlsService } from '../src/modules/messaging/application/use-cases/handoff-controls.service.js';
 import { MessagingWorkerService } from '../src/modules/messaging/application/use-cases/messaging-worker.service.js';
+import { ReplyPacingCoordinator } from '../src/workflows/messaging/reply-pacing.coordinator.js';
 import { OutboundDispatchService } from '../src/modules/messaging/application/use-cases/outbound-dispatch.service.js';
 import { configureHttp } from '../src/platform/http/configure-http.js';
 import {
@@ -325,6 +327,7 @@ describe('MSG-07 human intervention, independent AI controls, LangGraph orchestr
     for (const kind of [
       'conversation.group.v1',
       'conversation.batch-ready.v1',
+      'conversation.pacing-wake.v1',
       'conversation.ai-return.v1',
       'conversation.reply-dispatch.v1',
       'conversation.status-recovery.v1',
@@ -971,6 +974,20 @@ describe('MSG-07 human intervention, independent AI controls, LangGraph orchestr
         kind: 'conversation.group.v1',
         targetId: conv.id,
         generation: String(conv.inboundGeneration),
+        dueAt: new Date().toISOString(),
+      }),
+    );
+    // The conversation waits its turn; wake the number to admit it.
+    const [pacing] = await dbConn.db
+      .select()
+      .from(connectionPacing)
+      .where(eq(connectionPacing.connectionId, connId));
+    await app.get(ReplyPacingCoordinator).handleWake(
+      createScheduledAction({
+        tenantId: tenantA,
+        kind: 'conversation.pacing-wake.v1',
+        targetId: connId,
+        generation: String(pacing!.wakeGeneration),
         dueAt: new Date().toISOString(),
       }),
     );

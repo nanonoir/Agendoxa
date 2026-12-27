@@ -43,6 +43,7 @@ import { PrepareBookingClaim } from './application/use-cases/prepare-booking-cla
 import { ReadAvailability } from './application/use-cases/read-availability.js';
 import { ReadBookings } from './application/use-cases/read-bookings.js';
 import { AVAILABILITY_READER } from './contracts/availability-reader.js';
+import { ACTIVE_HOLD_READER } from './contracts/active-hold-reader.js';
 import { ACTIVE_SLOT_CLAIMS_READER } from './contracts/active-slot-claims-reader.js';
 import { BOOKING_CLAIM_PREPARER } from './contracts/booking-claim-preparer.js';
 import {
@@ -117,6 +118,10 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
       useExisting: DrizzleBookingOperationStore,
     },
     {
+      provide: ACTIVE_HOLD_READER,
+      useExisting: DrizzleBookingReadRepository,
+    },
+    {
       provide: BOOKING_NO_SHOW_COUNTS,
       useExisting: DrizzleBookingReadRepository,
     },
@@ -187,6 +192,7 @@ import { CRM_BOOKING_OCCUPANCY } from './contracts/crm-booking-occupancy.js';
   ],
   exports: [
     ManageResourceAssignment,
+    ACTIVE_HOLD_READER,
     ACTIVE_SLOT_CLAIMS_READER,
     BOOKING_OPERATION_STORE,
     CONVERSATIONAL_HOLD_WRITER,

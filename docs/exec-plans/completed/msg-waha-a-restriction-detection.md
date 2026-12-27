@@ -11,7 +11,7 @@ Completion is observable when:
 
 - Replaying the 2026-12-18 incident payloads (timelock `RESTRICT_ALL_COMPANIONS` followed by logout) leaves the connection restricted with `requires_relink`, blocks sends and presence, and records one `SYSTEM` audit event.
 - No later webhook, poll, QR request (`already_connected` or challenge) or generic `WORKING` clears the restriction; a confirmed new pairing does.
-- Without logout, only an explicit end signal clears it, with the "La restricción terminó" notice and slow start initialized.
+- Without logout, only an explicit end signal clears it, with the "La restricción terminó" notice and slow start initialized. Later product-owner decision (2026-12-27): every mention of that notice in this plan now reads “Las respuestas automáticas ya están habilitadas”, and the restriction notices no longer name Doxa.
 - Settings › WhatsApp shows the alert, informational end time and the conditional QR action; old and new CRM readers tolerate the new error.
 
 ## Context
@@ -56,7 +56,7 @@ Completion is observable when:
 **Unresolved**
 
 - WAHA evidence for explicit end, cap release and new pairing must be qualified on the pinned deployment; without proof the restriction stays blocked.
-- **Owner decision needed: `TemporaryBan`** (open after closure, [TD-26](../tech-debt-tracker.md)). WAHA reports a temporary WhatsApp ban as `FAILED` with `data.reason.event: "TemporaryBan"` (code and duration). Today it shows as an ordinary disconnection: no restriction alert, and the QR request restarts the session during the ban. Decide whether it counts as a provider restriction (BR-CH-09) and what ends it.
+- **`TemporaryBan`, resolved by the owner on 2026-12-27** (see Decisions; was open after closure, [TD-26](../tech-debt-tracker.md)). WAHA reports a temporary WhatsApp ban as `FAILED` with `data.reason.event: "TemporaryBan"` (code and duration). Today it shows as an ordinary disconnection: no restriction alert, and the QR request restarts the session during the ban. Decide whether it counts as a provider restriction (BR-CH-09) and what ends it.
 - DOC-03 approval record link for ADR-0007 is pending.
 
 ## Execution plan
@@ -88,6 +88,7 @@ Completion is observable when:
 ## Decisions
 
 - Restriction is the connection error `PROVIDER_RESTRICTED`, not a new status; it blocks automatic and manual sends and presence (owner, 2026-12-21).
+- A temporary WhatsApp ban is a provider restriction (owner, 2026-12-27). No restart or reconnection until the reported end: the QR is hidden and rejected until then, and stays available when no end is known. The end only enables the QR; release needs the number connected again and a live `/timelock` read, or a new pairing if it was logged out. Implemented after closure with migration `0032` (`banned_until`); [design](../../design-docs/msg-waha-reply-pacing.md#a--restriction-state-machine), closes [TD-26](../tech-debt-tracker.md).
 - Logged out → relink with QR; cleared only by a confirmed new pairing. Not logged out → auto-recover only on explicit provider confirmation, with CRM notice and slow start; never by clock (owner, 2026-12-21).
 - Messages received during a restriction enter the queue with slow start; those waiting over 15 min show "Requiere atención" (owner, 2026-12-21). Until B ships, they stay unbatched and are not drained automatically.
 - `CAPPED` blocks first contacts only and warns in the CRM (owner, 2026-12-21).
@@ -112,6 +113,7 @@ Completion is observable when:
 - **Do not roll back the API while a connection is restricted.** The previous API writes `last_error_code = null` on every status webhook. On a restricted row that violates `channel_connections_restriction_consistent`: the webhook fails and the status is not updated. That API also does not block sends on the restricted number.
 - Before a rollback, look for rows with `restricted_at IS NOT NULL`. Wait for their release, or pause those connections and keep them paused until the new API is back. Do not drop the check or clear the columns by hand: that erases the restriction.
 - Migration 0030 is additive and stays in place on rollback.
+- Migration `0032` is additive. Apply it before starting an API that has it. An API from before it ignores `banned_until` and its QR request restarts a banned session: before rolling back, check `banned_until > now()` and pause those connections until the ban ends or the new API is back.
 
 ## Validation
 
@@ -193,7 +195,7 @@ Main areas: `apps/api` messaging ports, WAHA adapters, reducer, workflows, Drizz
 
 ### Follow-up
 
-- [TD-26](../tech-debt-tracker.md): owner decision on `TemporaryBan`.
+- [TD-26](../tech-debt-tracker.md): owner decision on `TemporaryBan` (resolved 2026-12-27).
 - [TD-27](../tech-debt-tracker.md): qualification with a real restriction (HTTP 500 463/475 body, `LoggedOut`, `/timelock` and `/capping` answers under restriction, QR after `/restart`).
 - [TD-28](../tech-debt-tracker.md): watch 463 per contact in the pilot.
 - [TD-29](../tech-debt-tracker.md): relinking the number outside Agendoxa.

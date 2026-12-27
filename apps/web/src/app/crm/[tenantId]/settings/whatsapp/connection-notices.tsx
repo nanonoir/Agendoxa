@@ -1,18 +1,19 @@
 import { CrmAlert } from "@/components/crm-alert";
-import type { WhatsAppConnection } from "@/lib/api/whatsapp-contract.mjs";
-
-/** How long the recovery notice stays on screen. */
-const RECOVERY_NOTICE_MS = 24 * 60 * 60 * 1000;
-
-const isRecent = (instant: string) =>
-  Date.now() - Date.parse(instant) < RECOVERY_NOTICE_MS;
+import {
+  reconnectBlocked,
+  recoveryNotice,
+  type WhatsAppConnection,
+} from "@/lib/api/whatsapp-contract.mjs";
 
 /** Provider restriction, new-contact cap and recovery notices of one number. */
 export function ConnectionNotices({
   connection,
+  tenantAiActive,
   timeZone,
 }: {
   connection: WhatsAppConnection;
+  /** AI of the whole business, right now. */
+  tenantAiActive: boolean;
   timeZone?: string;
 }) {
   const {
@@ -20,12 +21,15 @@ export function ConnectionNotices({
     lifecycle,
     status,
     restrictedUntil,
+    bannedUntil,
     requiresRelink,
-    restrictionEndedAt,
     newContactsCapped,
     warning,
   } = connection;
   const restricted = error === "PROVIDER_RESTRICTED";
+  // Until a temporary ban ends, the only thing to say is when to reconnect.
+  const blockedUntil = reconnectBlocked(connection) ? bannedUntil : null;
+  const recovery = recoveryNotice(connection, tenantAiActive);
   const when = (instant: string) =>
     new Intl.DateTimeFormat("es-AR", {
       timeZone,
@@ -35,28 +39,33 @@ export function ConnectionNotices({
   return (
     <>
       {restricted && (
-        <CrmAlert title="WhatsApp restringió este número temporalmente">
-          <p>Doxa y los envíos manuales están detenidos en este número.</p>
-          {restrictedUntil && (
+        <CrmAlert title="WhatsApp restringió las respuestas automáticas temporalmente">
+          <p>Tampoco se pueden enviar mensajes manuales.</p>
+          {!bannedUntil && !requiresRelink && restrictedUntil && (
             <p>
-              Fin informado por WhatsApp:{" "}
-              <time dateTime={restrictedUntil}>{when(restrictedUntil)}</time>{" "}
-              (es orientativo: los envíos no se reanudan por horario)
+              Fin estimado:{" "}
+              <time dateTime={restrictedUntil}>{when(restrictedUntil)}</time>
             </p>
           )}
-          <p>
-            {requiresRelink
-              ? lifecycle === "PAUSED"
-                ? "WhatsApp también cerró la sesión. Reanudá la conexión y volvé a vincular el número con un QR nuevo."
-                : "WhatsApp también cerró la sesión. Volvé a vincular el número con un QR nuevo."
-              : "Se reanuda solo cuando WhatsApp confirme que terminó."}
-          </p>
-          {!requiresRelink && status !== "CONNECTED" && (
+          {blockedUntil ? (
+            <p>
+              Vas a poder reconectar el número desde el{" "}
+              <time dateTime={blockedUntil}>{when(blockedUntil)}</time>.
+            </p>
+          ) : requiresRelink ? (
             <p>
               {lifecycle === "PAUSED"
-                ? "Además, el número está desconectado. Reanudá la conexión para poder reconectarlo."
-                : "Además, el número está desconectado. Pedí un QR para reconectarlo: si WhatsApp cerró la sesión, vas a tener que vincularlo de nuevo. Pedir el QR no levanta la restricción."}
+                ? "Para volver a usar el número, reanudá la conexión y escaneá un QR nuevo."
+                : "Para volver a usar el número, escaneá un QR nuevo."}
             </p>
+          ) : (
+            status !== "CONNECTED" && (
+              <p>
+                {lifecycle === "PAUSED"
+                  ? "El número está desconectado: reanudá la conexión para poder reconectarlo."
+                  : "El número está desconectado: pedí un QR para reconectarlo."}
+              </p>
+            )
           )}
         </CrmAlert>
       )}
@@ -78,12 +87,14 @@ export function ConnectionNotices({
           </CrmAlert>
         )
       )}
-      {!restricted && restrictionEndedAt && isRecent(restrictionEndedAt) && (
-        <CrmAlert variant="success" title="La restricción terminó">
-          <p>
-            Revisá en Mensajes lo recibido durante la restricción: Doxa no lo
-            responde automáticamente.
-          </p>
+      {recovery.visible && (
+        <CrmAlert
+          variant="success"
+          title="Las respuestas automáticas ya están habilitadas"
+        >
+          {recovery.draining && (
+            <p>Los mensajes pendientes se van a responder de a poco.</p>
+          )}
         </CrmAlert>
       )}
     </>

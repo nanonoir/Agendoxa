@@ -41,6 +41,7 @@ import { DrizzleConversationArtifactRepository } from './adapters/out/persistenc
 import { DrizzleChannelConnectionRepository } from './adapters/out/persistence/drizzle-channel-connection.repository.js';
 import { DrizzleConversationsQueryRepository } from './adapters/out/persistence/drizzle-conversations-query.repository.js';
 import { DrizzleMessagingIntakeRepository } from './adapters/out/persistence/drizzle-messaging-intake.repository.js';
+import { DrizzleReplyQueueRepository } from './adapters/out/persistence/drizzle-reply-queue.repository.js';
 import { DrizzleWebhookSecretResolver } from './adapters/out/persistence/drizzle-webhook-secret-resolver.js';
 import {
   AesGcmCredentialCipher,
@@ -56,6 +57,14 @@ import { WahaMessagingTransportAdapter } from './adapters/out/waha/waha-messagin
 import { WahaContactDirectoryAdapter } from './adapters/out/waha/waha-contact-directory.adapter.js';
 import { WahaPresenceAdapter } from './adapters/out/waha/waha-presence.adapter.js';
 import { WahaSessionLifecycleAdapter } from './adapters/out/waha/waha-session-lifecycle.adapter.js';
+import {
+  readWahaPacingConfig,
+  WahaReplyPacingPolicy,
+} from './adapters/out/waha/waha-reply-pacing.policy.js';
+import {
+  REPLY_PACING_POLICY,
+  type ReplyPacingPolicy,
+} from './application/ports/reply-pacing-policy.port.js';
 import {
   CHANNEL_CONNECTION_REPOSITORY,
   type ChannelConnectionRepository,
@@ -101,6 +110,7 @@ import { HandoffControlsService } from './application/use-cases/handoff-controls
 import { ConversationAdmissionService } from './application/use-cases/conversation-admission.service.js';
 import { MessagingWorkerService } from './application/use-cases/messaging-worker.service.js';
 import { OutboundDispatchService } from './application/use-cases/outbound-dispatch.service.js';
+import { ReplyPacingService } from './application/use-cases/reply-pacing.service.js';
 import { WebhookIntakeService } from './application/use-cases/webhook-intake.service.js';
 
 const DEV_ONLY_FALLBACK_CREDENTIALS_KEY =
@@ -325,6 +335,40 @@ function buildOptionalWahaBundle(
         }),
     },
     {
+      // Every connection is WAHA, so the profile is always bound: a missing
+      // WAHA configuration is not an opt-out of pacing (ADR-0007). A provider
+      // without a policy binds null and waits nothing.
+      provide: REPLY_PACING_POLICY,
+      useFactory: (): ReplyPacingPolicy =>
+        new WahaReplyPacingPolicy(readWahaPacingConfig(process.env)),
+    },
+    {
+      provide: ReplyPacingService,
+      inject: [
+        DATABASE_CONNECTION,
+        TRANSACTION_RUNNER,
+        MESSAGING_INTAKE_REPOSITORY,
+        SCHEDULER_PORT,
+        REPLY_PACING_POLICY,
+      ],
+      useFactory: (
+        connection: DatabaseConnection,
+        transactions: TransactionRunner,
+        intake: MessagingIntakeRepository,
+        scheduler: SchedulerPort,
+        policy: ReplyPacingPolicy | null,
+      ) =>
+        policy
+          ? new ReplyPacingService(
+              transactions,
+              intake,
+              new DrizzleReplyQueueRepository(connection.db),
+              scheduler,
+              policy,
+            )
+          : null,
+    },
+    {
       // The single restriction reducer used by every connection writer.
       provide: ConnectionObservationService,
       inject: [
@@ -332,18 +376,22 @@ function buildOptionalWahaBundle(
         CHANNEL_CONNECTION_REPOSITORY,
         MESSAGING_INTAKE_REPOSITORY,
         MESSAGING_AUDIT_WRITER,
+        ReplyPacingService,
       ],
       useFactory: (
         transactions: TransactionRunner,
         connections: ChannelConnectionRepository,
         intake: MessagingIntakeRepository,
         audit: MessagingAuditWriter,
+        pacing: ReplyPacingService | null,
       ) =>
         new ConnectionObservationService(
           transactions,
           connections,
           intake,
           audit,
+          undefined,
+          pacing,
         ),
     },
     {
@@ -511,6 +559,7 @@ function buildOptionalWahaBundle(
         MESSAGING_SESSION_LIFECYCLE_PORT,
         CHANNEL_CONNECTION_REPOSITORY,
         ConnectionObservationService,
+        ReplyPacingService,
       ],
       useFactory: (
         worker: PgBossWorkerService | null,
@@ -522,6 +571,7 @@ function buildOptionalWahaBundle(
         sessionLifecycle: MessagingSessionLifecyclePort | null,
         connections: ChannelConnectionRepository,
         observations: ConnectionObservationService,
+        pacing: ReplyPacingService | null,
       ) =>
         new MessagingWorkerService(
           worker,
@@ -534,6 +584,7 @@ function buildOptionalWahaBundle(
           sessionLifecycle,
           connections,
           observations,
+          pacing,
         ),
     },
   ],
@@ -547,6 +598,7 @@ function buildOptionalWahaBundle(
     WebhookIntakeService,
     OutboundDispatchService,
     MessagingWorkerService,
+    ReplyPacingService,
     ContactNameService,
     CHANNEL_CONNECTION_REPOSITORY,
     CONVERSATIONS_QUERY_REPOSITORY,

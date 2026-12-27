@@ -10,6 +10,7 @@ import {
   isConnectionLabel,
   isConnectionNumber,
   isConnectionScope,
+  reconnectBlocked,
   isWhatsAppRecord,
   whatsappDemoTenants,
 } from "../src/lib/api/whatsapp-contract.mjs";
@@ -77,7 +78,7 @@ const editor = {
   challenges: new Map(),
 };
 // Optional demo of delivery A notices on the general connection:
-// MOCK_WHATSAPP_RESTRICTION=relink|disconnected|active|ended|capped
+// MOCK_WHATSAPP_RESTRICTION=relink|disconnected|banned|active|ended|capped
 const restrictionDemos = {
   relink: {
     status: "DISCONNECTED",
@@ -90,6 +91,14 @@ const restrictionDemos = {
     error: "PROVIDER_RESTRICTED",
     requiresRelink: false,
   },
+  // Temporary ban: no reconnection before the reported end.
+  banned: {
+    status: "DISCONNECTED",
+    error: "PROVIDER_RESTRICTED",
+    requiresRelink: false,
+    restrictedUntil: null,
+    bannedUntil: new Date(Date.now() + 6 * 3_600_000).toISOString(),
+  },
   active: { error: "PROVIDER_RESTRICTED", requiresRelink: false },
   ended: { restrictionEndedAt: new Date().toISOString() },
   capped: { newContactsCapped: true },
@@ -98,6 +107,7 @@ const restrictionDemo = restrictionDemos[process.env.MOCK_WHATSAPP_RESTRICTION];
 if (restrictionDemo) {
   editor.connections.set(generalId, {
     ...editor.connections.get(generalId),
+    aiEnabled: true,
     ...(restrictionDemo.error && {
       restrictedUntil: new Date(Date.now() + 6 * 3_600_000).toISOString(),
     }),
@@ -183,6 +193,8 @@ function operate(response, demo, connection, operation) {
     case "qr": {
       if (lifecycle !== "ACTIVE" || status === "CONNECTED")
         return conflict(response, "connection_state_changed");
+      if (reconnectBlocked(connection))
+        return conflict(response, "connection_temporarily_banned");
       const expiresAt = new Date(Date.now() + 60_000).toISOString();
       demo.challenges.set(id, expiresAt);
       // Asking for a QR never clears a restriction; an issued QR proves that the

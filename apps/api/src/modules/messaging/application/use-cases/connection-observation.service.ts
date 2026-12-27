@@ -22,6 +22,7 @@ import type {
   ConnectionObservation,
   ConnectionSignals,
 } from '../ports/messaging-transport.port.js';
+import type { ReplyPacingService } from './reply-pacing.service.js';
 import {
   reduceConnectionObservation,
   type ObservationInput,
@@ -41,6 +42,9 @@ export function signalsOf(observation: ConnectionSignals): ConnectionSignals {
       : {}),
     ...(observation.restrictionEndsAt !== undefined
       ? { restrictionEndsAt: observation.restrictionEndsAt }
+      : {}),
+    ...(observation.temporaryBan !== undefined
+      ? { temporaryBan: observation.temporaryBan }
       : {}),
     ...(observation.loggedOut !== undefined
       ? { loggedOut: observation.loggedOut }
@@ -84,6 +88,10 @@ export class ConnectionObservationService {
     private readonly intake: MessagingIntakeRepository | null,
     private readonly audit: MessagingAuditWriter,
     private readonly now: () => Date = () => new Date(),
+    private readonly pacing: Pick<
+      ReplyPacingService,
+      'wakeInScope' | 'slowStartMs'
+    > | null = null,
   ) {}
 
   /** Applies an observation in its own tenant transaction. */
@@ -126,6 +134,7 @@ export class ConnectionObservationService {
       },
       input,
       now,
+      this.pacing?.slowStartMs,
     );
     if (result.stale || !result.write) {
       return current;
@@ -156,7 +165,9 @@ export class ConnectionObservationService {
           actorKind: 'SYSTEM',
           metadata: {
             requiresRelink: transition.requiresRelink,
-            endKnown: result.restriction.restrictedUntil !== null,
+            endKnown:
+              (result.restriction.bannedUntil ??
+                result.restriction.restrictedUntil) !== null,
           },
           occurredAt: now,
         });
@@ -173,9 +184,15 @@ export class ConnectionObservationService {
       }
     }
 
-    // Delivery A has no pacing: the backlog kept unbatched during the episode
-    // is held for human attention instead of being drained at release.
-    if (result.holdBacklog && this.intake) {
+    // A paced number drains the backlog through its queue with slow start.
+    // Without a queue it is held for human attention, never drained at once.
+    if (this.pacing) {
+      const freed =
+        result.holdBacklog ||
+        (result.status === 'CONNECTED' && current.status !== 'CONNECTED') ||
+        result.transitions.some(({ kind }) => kind === 'cap_cleared');
+      if (freed) await this.pacing.wakeInScope(scope, key);
+    } else if (result.holdBacklog && this.intake) {
       await this.intake.suppressUnbatchedEligibleMessages(scope, {
         tenantId: key.tenantId,
         connectionId: key.connectionId,

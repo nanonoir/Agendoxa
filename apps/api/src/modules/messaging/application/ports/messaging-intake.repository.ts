@@ -82,7 +82,11 @@ export interface ConversationBatchRecord {
   readonly draftText: string | null;
   readonly summaryId: string | null;
   readonly failureCode: string | null;
-  readonly deadlineAt: Date;
+  /** Unset until the first claim starts the runtime budget. */
+  readonly deadlineAt: Date | null;
+  readonly startedAt: Date | null;
+  /** Set when the reply queue of the number admitted this turn. */
+  readonly admissionId: string | null;
 }
 
 export interface OutboundDispatchRecord {
@@ -302,7 +306,8 @@ export interface MessagingIntakeRepository {
       readonly conversationId: string;
       readonly expectedGeneration: number;
       readonly controlRevision: string;
-      readonly deadlineAt: Date;
+      readonly deadlineAt?: Date;
+      readonly admissionId?: string;
       readonly now: Date;
     },
   ): Promise<ConversationBatchRecord | null>;
@@ -344,6 +349,8 @@ export interface MessagingIntakeRepository {
       readonly draftText?: string | null;
       readonly summaryId?: string | null;
       readonly failureCode?: string | null;
+      readonly startedAt?: Date;
+      readonly deadlineAt?: Date;
       readonly now: Date;
     },
   ): Promise<void>;
@@ -513,9 +520,14 @@ export interface MessagingIntakeRepository {
     now: Date,
     limit?: number,
   ): Promise<DueHandoffExpiryTarget[]>;
+  /**
+   * With `paced`, restricted numbers are included (their backlog waits in the
+   * queue) and conversations that already hold a current wait are not.
+   */
   listDueUngroupedConversations(
     quietBefore: Date,
     limit?: number,
+    options?: { readonly paced?: boolean },
   ): Promise<DueConversationGroupTarget[]>;
 }
 
