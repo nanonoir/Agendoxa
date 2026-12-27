@@ -398,7 +398,11 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
+        "409":
+          description: >-
+            State conflict (`application/problem+json`). Reasons include
+            `connection_paused`, `connection_retired`, `connection_not_ready`,
+            `connection_restricted` and `new_contacts_capped`.
         "503":
           description: Provider temporarily unavailable (`provider_unavailable`).
   /tenants/{tenantId}/settings/ai:
@@ -623,11 +627,40 @@ components:
         lifecycle: { type: string, enum: [ACTIVE, PAUSED, RETIRED] }
         status:
           { type: string, enum: [CONNECTED, AWAITING_QR, DISCONNECTED, FAILED] }
-        error: { type: [string, "null"], enum: [PROVIDER_UNAVAILABLE, null] }
+        error:
+          type: [string, "null"]
+          enum: [PROVIDER_UNAVAILABLE, PROVIDER_RESTRICTED, null]
+          description: >-
+            PROVIDER_RESTRICTED blocks every send, read receipt, typing
+            indication and new AI turn on the connection, independently of
+            `status`.
         isPublic: { type: boolean }
         aiEnabled: { type: boolean }
         handoffPresetMinutes: { type: integer, enum: [15, 30, 60] }
         ambiguitySuspensionEnabled: { type: boolean }
+        restrictedAt:
+          type: [string, "null"]
+          format: date-time
+          description: >-
+            Start of the current restriction. This and the following
+            restriction fields are optional for readers and always sent.
+        restrictedUntil:
+          type: [string, "null"]
+          format: date-time
+          description: Informational provider end; never lifts the restriction.
+        requiresRelink:
+          type: boolean
+          description: Logged out; only a confirmed new QR pairing clears it.
+        restrictionEndedAt:
+          type: [string, "null"]
+          format: date-time
+          description: Last release on provider evidence (recovery notice).
+        newContactsCapped:
+          type: boolean
+          description: First contacts are blocked by the provider cap.
+        warning:
+          type: [string, "null"]
+          enum: [FIRST, SECOND, null]
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
     ChannelConnectionList:

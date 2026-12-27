@@ -1,7 +1,7 @@
 import { instantSchema, uuidSchema } from "@agendoxa/shared";
 
 /** @typedef {{kind: "GENERAL"} | {kind: "RESOURCES", resourceIds: string[]}} ConnectionScope */
-/** @typedef {{id: string, label: string, number: string, scope: ConnectionScope, lifecycle: "ACTIVE" | "PAUSED" | "RETIRED", status: "CONNECTED" | "AWAITING_QR" | "DISCONNECTED" | "FAILED", error: "PROVIDER_UNAVAILABLE" | null}} WhatsAppConnection */
+/** @typedef {{id: string, label: string, number: string, scope: ConnectionScope, lifecycle: "ACTIVE" | "PAUSED" | "RETIRED", status: "CONNECTED" | "AWAITING_QR" | "DISCONNECTED" | "FAILED", error: "PROVIDER_UNAVAILABLE" | "PROVIDER_RESTRICTED" | null, restrictedUntil?: string | null, requiresRelink?: boolean, restrictionEndedAt?: string | null, newContactsCapped?: boolean, warning?: "FIRST" | "SECOND" | null}} WhatsAppConnection */
 /** @typedef {{imageBase64: string, expiresAt: string}} DemoQr */
 
 export const connectionLabelLimit = 80;
@@ -44,11 +44,24 @@ export function isConnectionScope(value) {
   );
 }
 
-/** @param {unknown} value @returns {value is WhatsAppConnection} */
+/** @param {unknown} value */
+function isOptionalInstant(value) {
+  return value == null || instantSchema.safeParse(value).success;
+}
+
+/** @param {unknown} value */
+function isOptionalBoolean(value) {
+  return value === undefined || typeof value === "boolean";
+}
+
+/**
+ * Tolerant reader: the restriction fields are optional and unknown keys are
+ * ignored, so payloads from before and after delivery A both parse.
+ * @param {unknown} value @returns {value is WhatsAppConnection}
+ */
 export function isWhatsAppConnection(value) {
   return (
     isWhatsAppRecord(value) &&
-    Object.keys(value).length === 7 &&
     uuidSchema.safeParse(value.id).success &&
     isConnectionLabel(value.label) &&
     isConnectionNumber(value.number) &&
@@ -60,7 +73,16 @@ export function isWhatsAppConnection(value) {
       value.status === "AWAITING_QR" ||
       value.status === "DISCONNECTED" ||
       value.status === "FAILED") &&
-    (value.error === null || value.error === "PROVIDER_UNAVAILABLE")
+    (value.error === null ||
+      value.error === "PROVIDER_UNAVAILABLE" ||
+      value.error === "PROVIDER_RESTRICTED") &&
+    isOptionalInstant(value.restrictedUntil) &&
+    isOptionalBoolean(value.requiresRelink) &&
+    isOptionalInstant(value.restrictionEndedAt) &&
+    isOptionalBoolean(value.newContactsCapped) &&
+    (value.warning == null ||
+      value.warning === "FIRST" ||
+      value.warning === "SECOND")
   );
 }
 

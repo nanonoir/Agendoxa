@@ -789,6 +789,8 @@ function createWahaConformanceContext(options: {
 const wahaGowsConformanceHarness: MessagingTransportConformanceHarness = {
   suiteName: 'WahaMessagingTransportAdapter (WAHA 2026.11.1 / GOWS)',
   qrDeliveryMode: 'pull_only',
+  connectedObservationEvidence: { pairing: 'linked' },
+  qrPendingObservationEvidence: { pairing: 'unlinked' },
   supportsDefinitiveDeliveryFailure: false,
   createContext() {
     return createWahaConformanceContext({

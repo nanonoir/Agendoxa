@@ -291,6 +291,25 @@ export class DrizzleMessagingIntakeRepository
       });
   }
 
+  /** An accepted send makes the contact "known" for the provider cap (BR-CH-12). */
+  private async recordAcceptedReplyContact(
+    scope: TransactionScope,
+    tenantId: string,
+    conversationId: string,
+    at: Date,
+  ): Promise<void> {
+    await tenantTransactionOf(scope, tenantId).execute(sql`
+      INSERT INTO connection_reply_contacts
+        (tenant_id, connection_id, external_identity_id, first_outbound_at, source)
+      SELECT c.tenant_id, c.connection_id, c.external_identity_id,
+             ${at.toISOString()}::timestamptz, 'ACCEPTED_SEND'
+      FROM conversations c
+      WHERE c.tenant_id = ${tenantId} AND c.id = ${conversationId}
+      ON CONFLICT (connection_id, external_identity_id) DO UPDATE
+        SET first_outbound_at = LEAST(connection_reply_contacts.first_outbound_at, EXCLUDED.first_outbound_at)
+    `);
+  }
+
   async findConversationBySenderForUpdate(
     scope: TransactionScope,
     tenantId: string,
@@ -1164,17 +1183,12 @@ export class DrizzleMessagingIntakeRepository
         .returning();
 
       const acceptedIso = input.outcome.acceptedAt.toISOString();
-      // An accepted send makes the contact "known" for the provider cap (BR-CH-12).
-      await tx.execute(sql`
-        INSERT INTO connection_reply_contacts
-          (tenant_id, connection_id, external_identity_id, first_outbound_at, source)
-        SELECT c.tenant_id, c.connection_id, c.external_identity_id,
-               ${acceptedIso}::timestamptz, 'ACCEPTED_SEND'
-        FROM conversations c
-        WHERE c.tenant_id = ${input.tenantId} AND c.id = ${dispatch.conversationId}
-        ON CONFLICT (connection_id, external_identity_id) DO UPDATE
-          SET first_outbound_at = LEAST(connection_reply_contacts.first_outbound_at, EXCLUDED.first_outbound_at)
-      `);
+      await this.recordAcceptedReplyContact(
+        scope,
+        input.tenantId,
+        dispatch.conversationId,
+        input.outcome.acceptedAt,
+      );
       await tx
         .update(conversations)
         .set({
@@ -1456,6 +1470,20 @@ export class DrizzleMessagingIntakeRepository
         providerMessageId: effectiveProviderMessageId,
         acceptedAt: input.occurredAt,
       });
+    }
+
+    // Acceptance proven later (ack, echo or status recovery) counts too.
+    if (
+      input.state === 'ACCEPTED' ||
+      input.state === 'DELIVERED' ||
+      input.state === 'READ'
+    ) {
+      await this.recordAcceptedReplyContact(
+        scope,
+        input.tenantId,
+        dispatch.conversationId,
+        input.occurredAt,
+      );
     }
 
     const updated = await tx

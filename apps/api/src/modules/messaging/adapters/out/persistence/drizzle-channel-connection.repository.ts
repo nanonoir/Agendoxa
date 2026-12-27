@@ -578,7 +578,7 @@ export class DrizzleChannelConnectionRepository
             OR ${channelConnections.newContactsCapped} = true)`,
         ),
       )
-      .orderBy(asc(channelConnections.id))
+      .orderBy(asc(channelConnections.updatedAt), asc(channelConnections.id))
       .limit(limit);
     return rows;
   }

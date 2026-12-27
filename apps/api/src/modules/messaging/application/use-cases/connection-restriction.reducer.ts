@@ -210,10 +210,6 @@ export function reduceConnectionObservation(
     } else {
       transitions.push({ kind: 'relink_required' });
     }
-    // A logged-out device is not connected, whatever else was reported.
-    if (status === 'CONNECTED') {
-      status = 'DISCONNECTED';
-    }
   }
 
   // --- New pairing (clears the relink latch) ---------------------------------
@@ -234,6 +230,13 @@ export function reduceConnectionObservation(
       pairingGeneration: next.pairingGeneration + 1,
     };
     relinked = true;
+  }
+
+  // A logged-out device is not connected until the new pairing is confirmed: a
+  // late or unproven `WORKING` must neither show it connected nor hide the
+  // later real pairing behind an already `CONNECTED` status.
+  if (next.requiresRelink && status === 'CONNECTED') {
+    status = current.status === 'CONNECTED' ? 'DISCONNECTED' : current.status;
   }
 
   // --- Explicit end (never logged out) or release after a relink -----------

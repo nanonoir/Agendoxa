@@ -17,7 +17,8 @@ import type {
   WebhookCredentialRef,
 } from './messaging-transport.port.js';
 
-export type ConnectionErrorCode = 'PROVIDER_UNAVAILABLE' | 'PROVIDER_RESTRICTED';
+export type ConnectionErrorCode =
+  'PROVIDER_UNAVAILABLE' | 'PROVIDER_RESTRICTED';
 
 /**
  * Durable restriction episode and cap state of a connection (BR-CH-08–13).

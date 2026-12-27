@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { handleMockWhatsAppSettings } from "./mock-whatsapp-settings.mjs";
+import { isWhatsAppConnection } from "../src/lib/api/whatsapp-contract.mjs";
 
 test("WhatsApp settings isolate the QR and keep connection lifecycle separate from global AI", async (t) => {
   const server = createServer(handleMockWhatsAppSettings);
@@ -101,4 +102,31 @@ test("WhatsApp settings isolate the QR and keep connection lifecycle separate fr
   assert.equal((await send(owner + path + "/" + id + "/retire")).status, 200);
   assert.equal((await send(owner + path + "/" + id + "/resume")).status, 409);
   assert.equal((await send(other + path, "POST", config)).status, 201);
+});
+
+test("the connection reader accepts payloads from before and after restrictions", () => {
+  const legacy = {
+    id: "00000000-0000-4000-8000-000000001084",
+    label: "Recepción",
+    number: "+12025550101",
+    scope: { kind: "GENERAL" },
+    lifecycle: "ACTIVE",
+    status: "CONNECTED",
+    error: null,
+  };
+  assert.ok(isWhatsAppConnection(legacy));
+  assert.ok(
+    isWhatsAppConnection({
+      ...legacy,
+      error: "PROVIDER_RESTRICTED",
+      restrictedAt: "2026-01-10T12:00:00.000Z",
+      restrictedUntil: null,
+      requiresRelink: true,
+      restrictionEndedAt: null,
+      newContactsCapped: false,
+      warning: null,
+    }),
+  );
+  assert.ok(!isWhatsAppConnection({ ...legacy, error: "OTHER" }));
+  assert.ok(!isWhatsAppConnection({ ...legacy, warning: "THIRD" }));
 });

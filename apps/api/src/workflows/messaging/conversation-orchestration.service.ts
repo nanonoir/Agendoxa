@@ -638,6 +638,23 @@ export class ConversationOrchestrationService implements OnModuleInit {
     const presence = this.presence;
     if (!presence) return () => {};
 
+    // A restriction may arrive after the claim: no indication reaches a
+    // restricted number (INV-MSG-11).
+    const unlessRestricted = async (
+      send: () => Promise<PresenceSignalResult | null>,
+    ): Promise<PresenceSignalResult | null> => {
+      const connection = await this.transactions.runInTenant(
+        chat.tenantId,
+        (scope) =>
+          this.intake.readConnectionRuntimeControl(
+            scope,
+            chat.tenantId,
+            chat.connectionId,
+          ),
+      );
+      return !connection || connection.restricted ? null : send();
+    };
+
     const started = (async () => {
       await this.signalPresence(chat.tenantId, 'mark_read', async () => {
         const providerMessageIds = await this.transactions.runInTenant(
@@ -651,18 +668,20 @@ export class ConversationOrchestrationService implements OnModuleInit {
             ),
         );
         return providerMessageIds.length > 0
-          ? presence.markRead({ ...chat, providerMessageIds })
+          ? unlessRestricted(() =>
+              presence.markRead({ ...chat, providerMessageIds }),
+            )
           : null;
       });
       await this.signalPresence(chat.tenantId, 'start_typing', () =>
-        presence.startTyping(chat),
+        unlessRestricted(() => presence.startTyping(chat)),
       );
     })();
 
     return () => {
       void started.then(() =>
         this.signalPresence(chat.tenantId, 'stop_typing', () =>
-          presence.stopTyping(chat),
+          unlessRestricted(() => presence.stopTyping(chat)),
         ),
       );
     };

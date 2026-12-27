@@ -310,6 +310,7 @@ describe('WAHA/GOWS adapters · simulated HTTP integration (MSG-03 I4)', () => {
         connectionId: primary.connectionId,
         providerInstanceKey: primary.providerInstanceKey,
         state: 'CONNECTED',
+        pairing: 'linked',
         observedAt: FIXTURE_TIMESTAMPS.receivedAt,
       },
     });
@@ -1033,5 +1034,62 @@ describe('WAHA/GOWS adapters · simulated HTTP integration (MSG-03 I4)', () => {
       kind: 'failed',
       failure: { code: 'invalid_response' },
     });
+  });
+
+  it.each([463, 475])(
+    'keeps a %i send unknown and carries the restriction signal',
+    async (status) => {
+      const mock = await startMockWahaServer((_req, res) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ message: 'synthetic restriction' }));
+      });
+      openServers.push(mock.server);
+      const { transport } = createHarness(mock.baseUrl);
+
+      const outcome = await transport.sendText(
+        normalizationAndTransportFixtures.sendTextCommand({
+          correlationRef: 'corr-restricted',
+        }),
+      );
+
+      expect(outcome).toMatchObject({
+        kind: 'unknown',
+        correlationRef: 'corr-restricted',
+        signals: { restriction: 'active' },
+      });
+      expect(mock.requests).toHaveLength(1);
+    },
+  );
+
+  it('asks the dedicated timelock read and treats its failure as unknown', async () => {
+    let timelockStatus = 200;
+    const mock = await startMockWahaServer((req, res) => {
+      const isTimelock = req.url?.endsWith('/timelock') === true;
+      res.writeHead(isTimelock ? timelockStatus : 200, {
+        'content-type': 'application/json',
+      });
+      res.end(
+        JSON.stringify(
+          isTimelock ? { isActive: false } : { status: 'WORKING' },
+        ),
+      );
+    });
+    openServers.push(mock.server);
+    const { lifecycle } = createHarness(mock.baseUrl);
+    const primary = identityAndAttributionFixtures.activePrimary;
+    const read = () =>
+      lifecycle.readConnection({
+        tenantId: primary.tenantId,
+        connectionId: primary.connectionId,
+        providerInstanceKey: primary.providerInstanceKey,
+      });
+
+    await expect(read()).resolves.toMatchObject({
+      observation: { restriction: 'ended' },
+    });
+    timelockStatus = 500;
+    const failed = await read();
+    expect(failed.kind).toBe('observed');
+    expect(failed).not.toHaveProperty('observation.restriction');
   });
 });

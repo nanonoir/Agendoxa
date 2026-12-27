@@ -465,14 +465,19 @@ export class MessagingWorkerService
                 providerInstanceKey: target.providerInstanceKey,
               }),
               new Promise<null>((resolve) => {
-                timer = setTimeout(resolve, CONNECTION_OBSERVATION_TIMEOUT_MS, null);
+                timer = setTimeout(
+                  resolve,
+                  CONNECTION_OBSERVATION_TIMEOUT_MS,
+                  null,
+                );
               }),
             ]).finally(() => clearTimeout(timer));
             if (read?.kind !== 'observed') {
               this.logger.warn({
                 event: 'connection_observation_unavailable',
                 tenantId: target.tenantId,
-                failureCode: read?.kind === 'failed' ? read.failure.code : 'timeout',
+                failureCode:
+                  read?.kind === 'failed' ? read.failure.code : 'timeout',
               });
               return;
             }

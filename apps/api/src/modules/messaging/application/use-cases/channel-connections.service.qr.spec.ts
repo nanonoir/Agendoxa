@@ -47,7 +47,9 @@ function build(
   const findByIdForUpdate = vi.fn(() =>
     Promise.resolve({ ...base, ...options.locked }),
   );
-  const updateConnectionStatus = vi.fn(() => Promise.resolve());
+  const applyConnectionState = vi.fn((..._args: unknown[]): Promise<null> =>
+    Promise.resolve(null),
+  );
   const ensureInstance = vi.fn(() => {
     if (options.ensure === 'slow') {
       clock += 8_000;
@@ -76,7 +78,7 @@ function build(
       runInTenant: (_t: string, fn: (s: unknown) => unknown) => fn({}),
     } as never,
     { require: () => Promise.resolve() } as never,
-    { findById, findByIdForUpdate, updateConnectionStatus } as never,
+    { findById, findByIdForUpdate, applyConnectionState } as never,
     {} as never,
     {} as never,
     { ensureInstance, readQr, readConnection: vi.fn() },
@@ -85,7 +87,18 @@ function build(
     sleep,
   );
   const request = () => service.requestQrChallenge(context, connectionId);
-  return { request, ensureInstance, readQr, sleep, updateConnectionStatus };
+  const writtenStatuses = () =>
+    applyConnectionState.mock.calls.map(
+      (call) => (call[3] as { status: string }).status,
+    );
+  return {
+    request,
+    ensureInstance,
+    readQr,
+    sleep,
+    applyConnectionState,
+    writtenStatuses,
+  };
 }
 
 describe('requestQrChallenge readiness', () => {
@@ -103,7 +116,7 @@ describe('requestQrChallenge readiness', () => {
     expect(t.ensureInstance).toHaveBeenCalledTimes(1);
     expect(t.readQr).toHaveBeenCalledTimes(3);
     expect(t.sleep).toHaveBeenCalledTimes(2);
-    expect(t.updateConnectionStatus).toHaveBeenCalledTimes(1);
+    expect(t.writtenStatuses()).toEqual(['AWAITING_QR']);
   });
 
   it('stops at the budget with qr_expired and no status write', async () => {
@@ -113,7 +126,7 @@ describe('requestQrChallenge readiness', () => {
       8000, 7000, 6000, 5000, 4000, 3000, 2000, 1000,
     ]);
     expect(t.ensureInstance).toHaveBeenCalledTimes(1);
-    expect(t.updateConnectionStatus).not.toHaveBeenCalled();
+    expect(t.applyConnectionState).not.toHaveBeenCalled();
   });
 
   it('does not retry terminal unavailability', async () => {
@@ -134,7 +147,7 @@ describe('requestQrChallenge readiness', () => {
       });
       await expect(t.request()).rejects.toMatchObject({ reason });
       expect(t.readQr).toHaveBeenCalledTimes(1);
-      expect(t.updateConnectionStatus).toHaveBeenCalledTimes(writes);
+      expect(t.applyConnectionState).toHaveBeenCalledTimes(writes);
     },
   );
 
@@ -154,7 +167,7 @@ describe('requestQrChallenge readiness', () => {
     await expect(t.request()).rejects.toMatchObject({
       reason: 'connection_already_connected',
     });
-    expect(t.updateConnectionStatus).toHaveBeenCalledTimes(1);
+    expect(t.writtenStatuses()).toEqual(['CONNECTED']);
   });
 
   it.each([
@@ -170,11 +183,11 @@ describe('requestQrChallenge readiness', () => {
       ]) {
         const t = build([result], { locked });
         await expect(t.request()).rejects.toMatchObject({ reason });
-        expect(t.updateConnectionStatus).not.toHaveBeenCalled();
+        expect(t.applyConnectionState).not.toHaveBeenCalled();
       }
       const failedEnsure = build([challenge], { locked, ensure: 'failed' });
       await expect(failedEnsure.request()).rejects.toMatchObject({ reason });
-      expect(failedEnsure.updateConnectionStatus).not.toHaveBeenCalled();
+      expect(failedEnsure.applyConnectionState).not.toHaveBeenCalled();
     },
   );
 
@@ -184,13 +197,13 @@ describe('requestQrChallenge readiness', () => {
       reason: 'provider_unavailable',
     });
     expect(t.readQr).not.toHaveBeenCalled();
-    expect(t.updateConnectionStatus).toHaveBeenCalledTimes(1);
+    expect(t.writtenStatuses()).toEqual(['FAILED']);
   });
 
   it('does not read nor write FAILED when ensure consumed the budget', async () => {
     const t = build([challenge], { ensure: 'slow' });
     await expect(t.request()).rejects.toMatchObject({ reason: 'qr_expired' });
     expect(t.readQr).not.toHaveBeenCalled();
-    expect(t.updateConnectionStatus).not.toHaveBeenCalled();
+    expect(t.applyConnectionState).not.toHaveBeenCalled();
   });
 });

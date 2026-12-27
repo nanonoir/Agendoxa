@@ -1,6 +1,6 @@
 # MSG · WAHA restriction detection and notice (delivery A)
 
-> **Status:** Active — planned, not started (2026-12-21). **Branch:** task branch from `origin/develop` (to be created at implementation start). **Issue:** [#354](https://github.com/nanonoir/Agendoxa/issues/354).
+> **Status:** Active — implemented, pending independent review and live qualification (2026-12-27). **Branch:** `feat/354-waha-restriction-detection`. **Issue:** [#354](https://github.com/nanonoir/Agendoxa/issues/354).
 > **Order:** first of three deliveries (A → [B](msg-waha-b-reply-pacing.md) → [C](msg-waha-c-similar-replies.md)).
 
 ## Objective
@@ -77,7 +77,10 @@ Completion is observable when:
 
 - [x] Incident investigated and evidence preserved (2026-12-19).
 - [x] Specs, ADR-0007 and technical design written (2026-12-21).
-- [ ] Steps 1–12.
+- [x] Steps 1–10: branch, neutral observation and WAHA parsing, 463/475 signal, migration 0030, reducer, blocking, reconciliation, audit, contract, OpenAPI and web notices (2026-12-27).
+- [x] Step 11, automated checks (see Validation).
+- [ ] Step 11, live qualification of recovery evidence on the local WAHA profile.
+- [ ] Step 12: review and plan closure.
 
 ## Decisions
 
@@ -85,17 +88,37 @@ Completion is observable when:
 - Logged out → relink with QR; cleared only by a confirmed new pairing. Not logged out → auto-recover only on explicit provider confirmation, with CRM notice and slow start; never by clock (owner, 2026-12-21).
 - Messages received during a restriction enter the queue with slow start; those waiting over 15 min show "Requiere atención" (owner, 2026-12-21). Until B ships, they stay unbatched and are not drained automatically.
 - `CAPPED` blocks first contacts only and warns in the CRM (owner, 2026-12-21).
+- Fixtures are synthetic; the VPS incident evidence was not used (step 2).
+- Audit actions are stored as `messaging.connection_restricted` and `messaging.connection_restriction_ended`, once per episode.
+- Logout evidence comes from the current payload only (`data`, `reason`, or `SCAN_QR_CODE`). The `statuses` history is not scanned, so an old logout cannot latch a later ordinary disconnection.
+- While relink is pending, no unproven `WORKING` marks the connection connected; otherwise a late event would hide the real new pairing.
+- Until B ships, backlog retained during a restriction is excluded from automatic replies when the restriction is released.
+- Acceptance proven later (acks, status recovery) also makes a contact known for the cap.
+- Settings shows “La restricción terminó” for 24 h after release (implementation choice; no spec value).
+- `infra/production/sql/10-app-grants.sql` is unchanged: its `ALL TABLES` grant, re-run every release, covers `connection_reply_contacts`. Migration 0030 is unchanged.
+- Release order still applies: deploy the tolerant web before the API emits the new error.
 - Durable rationale: [ADR-0007](../../design-docs/decisions/ADR-0007-waha-reply-pacing-and-restriction.md).
 
 ## Validation
 
-Planned focused checks (to be recorded with real results):
+Run on 2026-12-27, all passing unless stated:
 
-- API: `pnpm --filter @agendoxa/api lint`, `typecheck`, unit tests for the normalizer, reducer and transport mapping with fixture replays.
-- Shared/web: `pnpm --filter @agendoxa/shared typecheck` and `build`; `pnpm --filter @agendoxa/web lint` and `typecheck`; old/new reader compatibility.
-- Database: `pnpm --filter @agendoxa/database lint`, `typecheck`, `build`; `pnpm db:check`; `pnpm db:test:up` then `pnpm --filter @agendoxa/api test:integration` for races between stale polls and webhooks, audit dedupe and blocked manual sends.
-- Production artifacts: `verify-privileges.sh` after grants change.
-- Live qualification on the local WAHA profile only with the owner's coordination.
+- API: `lint`, `typecheck`; messaging unit, conformance and `src/workflows/messaging` specs (309 tests), including reducer incident replay, WAHA signal parsing, 463/475, presence gating and reconciliation isolation and timeout.
+- PostgreSQL: `test/messaging-*` integration specs, 46 passed, including `messaging-restriction.integration-spec.ts` (backfill from pre-0030 data, constraints, tenant isolation, poll vs webhook, audit dedupe, blocked sends, cap, backlog).
+- Shared: `typecheck`, `build`. Database: `lint`, `typecheck`, `build`, `pnpm db:check`.
+- Web: `lint`, `typecheck`, `node --test scripts/mock-whatsapp-settings.test.mjs` (old and new reader payloads).
+- `pnpm format:check`, `git diff --check`.
+
+Not run:
+
+- `messaging-review-regressions.integration-spec.ts` (2 tests skipped): it does not load `DATABASE_URL_TEST` by itself.
+- `verify-privileges.sh` (grants unchanged), browser check of Settings, live qualification.
+
+Pending live qualification (without evidence the restriction stays blocked):
+
+- Whether the pinned WAHA reports 463/475 as the HTTP status of the send (only that form is detected).
+- The shape of the logout event, the explicit end (`/timelock` `isActive: false`), cap release and new pairing.
+- A logout that leaves the session stopped without a logout statement, or arrives before the timelock event, latches relink only once `SCAN_QR_CODE` is observed.
 
 ## Final implementation outcome
 

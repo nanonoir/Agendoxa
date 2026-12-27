@@ -1,0 +1,495 @@
+// Real PostgreSQL suite for WAHA restriction detection (delivery A, #354):
+// migration 0030 backfill and constraints, stale poll vs webhook, audit dedupe,
+// blocked sends, backlog retention and tenant isolation. No provider is called.
+
+import { randomUUID } from 'node:crypto';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  auditEvents,
+  channelConnections,
+  channelExternalIdentities,
+  connectionReplyContacts,
+  conversations,
+  createDatabase,
+  type DatabaseConnection,
+  messages,
+  roles,
+  tenantMemberships,
+  tenants,
+  users,
+} from '@agendoxa/database';
+import { asc, eq } from 'drizzle-orm';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { DrizzleChannelConnectionRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-channel-connection.repository.js';
+import { DrizzleMessagingAuditWriter } from '../src/modules/messaging/adapters/out/persistence/drizzle-messaging-audit.writer.js';
+import { DrizzleMessagingIntakeRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-messaging-intake.repository.js';
+import {
+  ConnectionObservationService,
+  type ConnectionKey,
+} from '../src/modules/messaging/application/use-cases/connection-observation.service.js';
+import { OutboundDispatchService } from '../src/modules/messaging/application/use-cases/outbound-dispatch.service.js';
+import { DrizzleTenantGuard } from '../src/modules/tenants/adapters/out/persistence/drizzle-tenant-guard.js';
+import { DrizzleTransactionRunner } from '../src/platform/transactions/drizzle-transaction-runner.js';
+
+const rootEnv = fileURLToPath(new URL('../../../.env', import.meta.url));
+if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
+const testUrl = process.env.DATABASE_URL_TEST;
+if (!testUrl || !new URL(testUrl).pathname.endsWith('_test')) {
+  throw new Error(
+    'DATABASE_URL_TEST must point to a dedicated database ending in _test.',
+  );
+}
+
+const databaseName = `agendoxa_msg_a_it_${randomUUID().replaceAll('-', '')}`;
+const isolatedUrl = new URL(testUrl);
+isolatedUrl.pathname = `/${databaseName}`;
+const migrations = fileURLToPath(
+  new URL('../../../packages/database/drizzle', import.meta.url),
+);
+
+/** A copy of the migrations folder whose journal stops before 0030. */
+async function migrationsBefore0030(): Promise<string> {
+  const folder = await mkdtemp(join(tmpdir(), 'agendoxa-pre-0030-'));
+  await cp(migrations, folder, { recursive: true });
+  const path = join(folder, 'meta', '_journal.json');
+  const journal = JSON.parse(await readFile(path, 'utf8')) as {
+    entries: Array<{ tag: string }>;
+  };
+  journal.entries = journal.entries.slice(
+    0,
+    journal.entries.findIndex(({ tag }) => tag.startsWith('0030')),
+  );
+  await writeFile(path, JSON.stringify(journal));
+  return folder;
+}
+
+const tenantA = randomUUID();
+const tenantB = randomUUID();
+const connA = randomUUID();
+const connB = randomUUID();
+const membershipA = randomUUID();
+const keyA: ConnectionKey = { tenantId: tenantA, connectionId: connA };
+const T0 = Date.parse('2026-01-10T12:00:00.000Z');
+
+describe('messaging restriction (PostgreSQL 18)', () => {
+  const adminPool = new pg.Pool({ connectionString: testUrl, max: 1 });
+  let database: DatabaseConnection;
+  let runner: DrizzleTransactionRunner;
+  let connections: DrizzleChannelConnectionRepository;
+  let intake: DrizzleMessagingIntakeRepository;
+  let observations: ConnectionObservationService;
+  let created = false;
+  let preFolder: string | undefined;
+
+  const scheduler = { enqueue: vi.fn(() => Promise.resolve()) };
+
+  /** Seeds a conversation with one eligible unbatched inbound message. */
+  async function conversation(label: string, connectionId = connA) {
+    const tenantId = connectionId === connA ? tenantA : tenantB;
+    const identityId = randomUUID();
+    const conversationId = randomUUID();
+    await database.db.insert(channelExternalIdentities).values({
+      id: identityId,
+      tenantId,
+      connectionId,
+      provider: 'WAHA',
+      externalSenderId: `${label}@lid`,
+    });
+    await database.db.insert(conversations).values({
+      id: conversationId,
+      tenantId,
+      connectionId,
+      externalIdentityId: identityId,
+      externalSenderId: `${label}@lid`,
+      lastMessageAt: new Date(T0),
+      inboundGeneration: 1,
+    });
+    await database.db.insert(messages).values({
+      tenantId,
+      connectionId,
+      conversationId,
+      direction: 'INBOUND',
+      authorKind: 'CUSTOMER',
+      technicalOrigin: 'customer_inbound',
+      authorshipEvidence: 'customer_inbound_signal',
+      providerMessageId: `in-${label}`,
+      contentKind: 'TEXT',
+      body: 'synthetic',
+      receivedAt: new Date(T0),
+      timelinessInstant: new Date(T0),
+      timelinessBasis: 'RECEIVED_AT',
+      occurredAt: new Date(T0),
+      eligibleForAi: true,
+    });
+    return { identityId, conversationId, tenantId, connectionId };
+  }
+
+  async function dispatch(
+    target: Awaited<ReturnType<typeof conversation>>,
+    sourceKind: 'AI_REPLY' | 'CRM_MANUAL',
+  ) {
+    const record = await runner.runInTenant(target.tenantId, (scope) =>
+      intake.createOutboundDispatch(scope, {
+        id: randomUUID(),
+        tenantId: target.tenantId,
+        connectionId: target.connectionId,
+        conversationId: target.conversationId,
+        sourceKind,
+        authorMembershipId: sourceKind === 'CRM_MANUAL' ? membershipA : null,
+        recipientExternalId: 'recipient@lid',
+        body: 'synthetic',
+        attemptId: randomUUID(),
+        correlationRef: randomUUID(),
+        authorizationRevision: 'rev-0',
+        now: new Date(),
+      }),
+    );
+    return record.id;
+  }
+
+  function outbound(outcome: 'accepted' | 'restricted' = 'accepted') {
+    const sendText = vi.fn((command: { correlationRef: string }) =>
+      Promise.resolve(
+        outcome === 'accepted'
+          ? {
+              kind: 'accepted',
+              providerMessageId: `out-${command.correlationRef}`,
+              correlationRef: command.correlationRef,
+              acceptedAt: new Date().toISOString(),
+            }
+          : {
+              kind: 'unknown',
+              correlationRef: command.correlationRef,
+              failure: { code: 'invalid_response' },
+              signals: { restriction: 'active' },
+            },
+      ),
+    );
+    const service = new OutboundDispatchService(
+      runner,
+      intake,
+      scheduler as never,
+      { sendText } as never,
+      undefined,
+      observations,
+    );
+    return { service, sendText };
+  }
+
+  const restrict = (observedAt = new Date()) =>
+    observations.apply(keyA, {
+      source: 'webhook',
+      status: 'CONNECTED',
+      signals: { restriction: 'active' },
+      observedAt,
+    });
+  const end = () =>
+    observations.apply(keyA, {
+      source: 'webhook',
+      status: 'CONNECTED',
+      signals: { restriction: 'ended' },
+      observedAt: new Date(),
+    });
+  const row = async (id = connA) =>
+    (
+      await database.db
+        .select()
+        .from(channelConnections)
+        .where(eq(channelConnections.id, id))
+    )[0]!;
+  const auditActions = async () =>
+    (
+      await database.db
+        .select({ action: auditEvents.action })
+        .from(auditEvents)
+        .where(eq(auditEvents.tenantId, tenantA))
+        .orderBy(asc(auditEvents.action))
+    ).map(({ action }) => action);
+
+  let backfillKnown: string;
+  let backfillInboundOnly: string;
+
+  beforeAll(async () => {
+    await adminPool.query(`CREATE DATABASE "${databaseName}"`);
+    created = true;
+    database = createDatabase(isolatedUrl.toString());
+    preFolder = await migrationsBefore0030();
+    await migrate(database.db, { migrationsFolder: preFolder });
+
+    // Pre-0030 data, inserted with SQL: the schema objects already expect 0030.
+    const userId = randomUUID();
+    const roleId = randomUUID();
+    await database.db.insert(tenants).values(
+      [tenantA, tenantB].map((id, index) => ({
+        id,
+        name: `Tenant ${index}`,
+        slug: `tenant-${index}`,
+        timezone: 'America/Argentina/Buenos_Aires',
+        currency: 'ARS',
+      })),
+    );
+    await database.db.insert(users).values({
+      id: userId,
+      email: 'synthetic@example.test',
+      fullName: 'Synthetic Member',
+    });
+    await database.db.insert(roles).values({
+      id: roleId,
+      tenantId: tenantA,
+      name: 'Admin',
+      systemKey: 'ADMIN',
+      isProtected: true,
+    });
+    await database.db
+      .insert(tenantMemberships)
+      .values({ id: membershipA, tenantId: tenantA, userId, roleId });
+
+    for (const [id, tenantId, digit] of [
+      [connA, tenantA, '1'],
+      [connB, tenantB, '2'],
+    ] as const) {
+      await database.pool.query(
+        `INSERT INTO channel_connections
+           (id, tenant_id, label, provider, provider_instance_key, phone_number,
+            scope_kind, lifecycle, connection_status, webhook_credential_ref)
+         VALUES ($1, $2, 'Line', 'WAHA', $3, $4, 'GENERAL', 'ACTIVE',
+                 'CONNECTED', $3)`,
+        [id, tenantId, `inst-${digit}`, `+1202555010${digit}`],
+      );
+    }
+    const known = await conversation('backfill-native');
+    const inboundOnly = await conversation('backfill-inbound');
+    backfillKnown = known.identityId;
+    backfillInboundOnly = inboundOnly.identityId;
+    await database.db.insert(messages).values({
+      tenantId: tenantA,
+      connectionId: connA,
+      conversationId: known.conversationId,
+      direction: 'OUTBOUND',
+      authorKind: 'HUMAN',
+      technicalOrigin: 'native_device',
+      authorshipEvidence: 'provider_confirmed_native_human',
+      providerMessageId: 'native-1',
+      contentKind: 'TEXT',
+      body: 'synthetic',
+      receivedAt: new Date(T0),
+      timelinessInstant: new Date(T0),
+      timelinessBasis: 'RECEIVED_AT',
+      occurredAt: new Date(T0),
+      eligibleForAi: false,
+    });
+
+    await migrate(database.db, { migrationsFolder: migrations });
+
+    runner = new DrizzleTransactionRunner(
+      database.pool,
+      new DrizzleTenantGuard(),
+    );
+    connections = new DrizzleChannelConnectionRepository(database.db);
+    intake = new DrizzleMessagingIntakeRepository(database.db);
+    observations = new ConnectionObservationService(
+      runner,
+      connections,
+      intake,
+      new DrizzleMessagingAuditWriter(),
+    );
+  }, 120_000);
+
+  afterAll(async () => {
+    await database?.close();
+    if (created) {
+      await adminPool.query(`DROP DATABASE "${databaseName}" WITH (FORCE)`);
+    }
+    await adminPool.end();
+    if (preFolder) await rm(preFolder, { recursive: true, force: true });
+  });
+
+  it('backfills known contacts only from outbound evidence', async () => {
+    const contacts = await database.db.select().from(connectionReplyContacts);
+    expect(contacts.map((c) => [c.externalIdentityId, c.source])).toEqual([
+      [backfillKnown, 'BACKFILL_NATIVE'],
+    ]);
+    expect(backfillInboundOnly).not.toBe(backfillKnown);
+  });
+
+  it('enforces the restriction and contact constraints', async () => {
+    for (const assignment of [
+      'restricted_at = now()',
+      "last_error_code = 'PROVIDER_RESTRICTED'",
+      'requires_relink = true',
+      "warning_code = 'THIRD'",
+    ]) {
+      await expect(
+        database.pool.query(
+          `UPDATE channel_connections SET ${assignment} WHERE id = $1`,
+          [connA],
+        ),
+      ).rejects.toMatchObject({ code: '23514' });
+    }
+    // An identity of one connection cannot be a contact of another.
+    await expect(
+      database.pool.query(
+        `INSERT INTO connection_reply_contacts
+           (tenant_id, connection_id, external_identity_id, first_outbound_at, source)
+         VALUES ($1, $2, $3, now(), 'ACCEPTED_SEND')`,
+        [tenantB, connB, backfillKnown],
+      ),
+    ).rejects.toMatchObject({ code: '23503' });
+  });
+
+  it('cannot apply or read across tenants', async () => {
+    await expect(
+      observations.apply(
+        { tenantId: tenantB, connectionId: connA },
+        {
+          source: 'webhook',
+          signals: { restriction: 'active' },
+          observedAt: new Date(),
+        },
+      ),
+    ).resolves.toBeNull();
+    expect((await row()).restrictedAt).toBeNull();
+    await expect(
+      runner.runInTenant(tenantB, (scope) =>
+        intake.isReplyContactKnown(scope, tenantB, connA, backfillKnown),
+      ),
+    ).resolves.toBe(false);
+  });
+
+  it('keeps a restriction that arrived while a poll was in flight', async () => {
+    const pollStartedAt = new Date();
+    const planned = (await row()).restrictionRevision;
+    await restrict();
+    await observations.apply(keyA, {
+      source: 'poll',
+      status: 'CONNECTED',
+      signals: { restriction: 'ended' },
+      observedAt: pollStartedAt,
+      expectedRevision: planned,
+    });
+    expect(await row()).toMatchObject({
+      lastErrorCode: 'PROVIDER_RESTRICTED',
+      restrictionEndedAt: null,
+    });
+    await end();
+  });
+
+  it('audits one start and one end for concurrent and repeated signals', async () => {
+    const before = await auditActions();
+    await Promise.all([restrict(), restrict(), restrict()]);
+    await restrict();
+    await Promise.all([end(), end()]);
+    const added = (await auditActions()).length - before.length;
+    expect(added).toBe(2);
+    expect(await auditActions()).toEqual(
+      expect.arrayContaining([
+        'messaging.connection_restricted',
+        'messaging.connection_restriction_ended',
+      ]),
+    );
+  });
+
+  it('retains the backlog unbatched and holds it on release', async () => {
+    const target = await conversation('backlog');
+    await restrict();
+    const due = await intake.listDueUngroupedConversations(new Date());
+    expect(due.map((d) => d.conversationId)).not.toContain(
+      target.conversationId,
+    );
+    const eligible = async () =>
+      (
+        await database.db
+          .select({ eligible: messages.eligibleForAi })
+          .from(messages)
+          .where(eq(messages.conversationId, target.conversationId))
+      )[0]!.eligible;
+    expect(await eligible()).toBe(true);
+    await end();
+    expect(await eligible()).toBe(false);
+  });
+
+  it('blocks manual and automatic sends while restricted', async () => {
+    const target = await conversation('blocked');
+    await restrict();
+    const { service, sendText } = outbound();
+
+    await expect(
+      service.executeDispatch(tenantA, await dispatch(target, 'CRM_MANUAL')),
+    ).rejects.toMatchObject({ reason: 'connection_restricted' });
+    await expect(
+      service.executeDispatch(tenantA, await dispatch(target, 'AI_REPLY')),
+    ).resolves.toMatchObject({
+      kind: 'suppressed',
+      reason: 'connection_restricted',
+    });
+    expect(sendText).not.toHaveBeenCalled();
+
+    // An unconditional status write cannot erase the restriction.
+    await runner.runInTenant(tenantA, (scope) =>
+      connections.updateConnectionStatus(scope, tenantA, connA, {
+        status: 'CONNECTED',
+        error: null,
+        now: new Date(),
+      }),
+    );
+    expect((await row()).lastErrorCode).toBe('PROVIDER_RESTRICTED');
+    await end();
+  });
+
+  it('keeps a restricted send unknown and restricts the connection', async () => {
+    const target = await conversation('signal');
+    const { service } = outbound('restricted');
+    await expect(
+      service.executeDispatch(tenantA, await dispatch(target, 'CRM_MANUAL')),
+    ).resolves.toMatchObject({ dispatch: { dispatchStatus: 'UNKNOWN' } });
+    expect((await row()).lastErrorCode).toBe('PROVIDER_RESTRICTED');
+    await end();
+  });
+
+  it('caps first contacts only', async () => {
+    const fresh = await conversation('capped-new');
+    const known = await conversation('capped-known');
+    const { service, sendText } = outbound();
+    await service.executeDispatch(tenantA, await dispatch(known, 'CRM_MANUAL'));
+    await observations.apply(keyA, {
+      source: 'webhook',
+      signals: { cap: 'capped', warning: 'none' },
+      observedAt: new Date(),
+    });
+
+    await expect(
+      service.executeDispatch(tenantA, await dispatch(fresh, 'CRM_MANUAL')),
+    ).rejects.toMatchObject({ reason: 'new_contacts_capped' });
+    await expect(
+      service.executeDispatch(tenantA, await dispatch(known, 'CRM_MANUAL')),
+    ).resolves.toMatchObject({ kind: 'completed' });
+    expect(sendText).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts acceptance proven later as a known contact', async () => {
+    const target = await conversation('late-ack');
+    const dispatchId = await dispatch(target, 'CRM_MANUAL');
+    await runner.runInTenant(tenantA, (scope) =>
+      intake.applyDeliveryUpdate(scope, {
+        tenantId: tenantA,
+        connectionId: connA,
+        dispatchId,
+        providerMessageId: 'late-ack-1',
+        state: 'DELIVERED',
+        occurredAt: new Date(),
+        now: new Date(),
+      }),
+    );
+    await expect(
+      runner.runInTenant(tenantA, (scope) =>
+        intake.isReplyContactKnown(scope, tenantA, connA, target.identityId),
+      ),
+    ).resolves.toBe(true);
+  });
+});

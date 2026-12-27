@@ -114,7 +114,7 @@ export function pairingFromWahaStatus(
 
 /**
  * Signals from a WAHA session object, either the `session.status` webhook
- * payload (`status`, `statuses`, `data`, `me`) or `GET /api/sessions/{s}`
+ * payload (`status`, `data`, `me`) or `GET /api/sessions/{s}`
  * (`status`, `me`).
  */
 export function parseWahaSessionSignals(
@@ -140,10 +140,12 @@ export function parseWahaSessionSignals(
   }
 
   const pairing = pairingFromWahaStatus(status);
+  // Only statements about the current state count. The `statuses` history is
+  // not scanned: an old logout there would turn a later ordinary disconnection
+  // into a relink requirement.
   const loggedOut =
     status !== 'WORKING' &&
     (containsLogoutMarker(payload.data) ||
-      containsLogoutMarker(payload.statuses) ||
       containsLogoutMarker(payload.reason));
 
   return {

@@ -84,6 +84,11 @@ const toView = ({
   lifecycle,
   status,
   error,
+  restrictedUntil,
+  requiresRelink,
+  restrictionEndedAt,
+  newContactsCapped,
+  warning,
 }: ChannelConnection): WhatsAppConnection => ({
   id,
   label,
@@ -92,6 +97,11 @@ const toView = ({
   lifecycle,
   status,
   error,
+  restrictedUntil,
+  requiresRelink,
+  restrictionEndedAt,
+  newContactsCapped,
+  warning,
 });
 
 export async function getWhatsAppSettings(tenantId: string) {
