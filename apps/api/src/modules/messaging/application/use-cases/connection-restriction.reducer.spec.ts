@@ -496,6 +496,13 @@ describe('temporary ban (BR-CH-09)', () => {
     expect(state.restriction.bannedUntil).toEqual(at(HOUR));
   });
 
+  it('never shortens a newer ban with an older one delivered late', () => {
+    const newer = ban(connected, 1_000, {
+      endsAt: at(5 * HOUR).toISOString(),
+    }).next;
+    expect(ban(newer, 0).next.restriction.bannedUntil).toEqual(at(5 * HOUR));
+  });
+
   it('joins an open episode without a second transition', () => {
     const { result } = ban(timelock().next, 1_000);
     expect(result.transitions).toEqual([]);

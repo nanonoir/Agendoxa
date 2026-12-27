@@ -160,6 +160,8 @@ B1 review fixes (2026-12-27):
 - Checked against the old code: the new tests for the queued gap, first-link slow start, suspended turns and both wakes after a superseded batch fail there. The pg-boss case fails when a wake reuses its generation.
 - Not run: any WhatsApp acceptance, and a browser check of the settings notices.
 
+Second independent review of B1 and the temporary ban (2026-12-27): PASS. Its only finding, a late older ban shortening a newer one, is fixed: the furthest reported end wins within an episode (reducer specs and the PostgreSQL restriction suite pass).
+
 Live check of B1 on the local WAHA (2026-12-27, real WhatsApp messages from a second account, before the temporary ban change):
 
 - Three quick messages produced one admission, one batch of three sources and one `DELIVERED` reply.

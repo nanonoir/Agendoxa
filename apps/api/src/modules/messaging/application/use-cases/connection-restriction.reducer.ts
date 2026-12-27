@@ -100,6 +100,11 @@ function later(a: Date, b: Date | null): Date {
   return b !== null && b.getTime() > a.getTime() ? b : a;
 }
 
+function laterEnd(a: Date | null, b: Date | null): Date | null {
+  if (a === null || b === null) return a ?? b;
+  return a.getTime() >= b.getTime() ? a : b;
+}
+
 function sameInstant(a: Date | null, b: Date | null): boolean {
   return (a?.getTime() ?? null) === (b?.getTime() ?? null);
 }
@@ -245,10 +250,12 @@ export function reduceConnectionObservation(
         transitions.push({ kind: 'restricted', requiresRelink: false });
       } else {
         // A newer statement without an end never forgets a known one.
+        // Ban webhooks can arrive late and out of order: within an episode the
+        // furthest reported end wins, so an older ban never shortens a newer one.
         next = {
           ...next,
           restrictedUntil: endsAt ?? next.restrictedUntil,
-          bannedUntil: banEndsAt ?? next.bannedUntil,
+          bannedUntil: laterEnd(banEndsAt, next.bannedUntil),
         };
       }
     }
