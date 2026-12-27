@@ -2,6 +2,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { TenantContext } from '../../../../platform/context/tenant-context.js';
+import { NO_RESTRICTION } from '../ports/channel-connection.repository.js';
 import type { ReadQrResult } from '../ports/messaging-session-lifecycle.port.js';
 import { ChannelConnectionsService } from './channel-connections.service.js';
 
@@ -37,6 +38,10 @@ function build(
     webhookCredentialRef: 'ref',
     lifecycle: 'ACTIVE',
     status: 'DISCONNECTED',
+    error: null,
+    restriction: NO_RESTRICTION,
+    lastConnectedAt: null,
+    updatedAt: '2026-12-17T00:00:00.000Z',
   };
   const findById = vi.fn(() => Promise.resolve({ ...base }));
   const findByIdForUpdate = vi.fn(() =>

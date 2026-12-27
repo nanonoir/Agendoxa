@@ -38,6 +38,7 @@ import type {
 } from '../../../application/ports/index.js';
 import { sanitizeContactDisplayName } from '../../../domain/contact-display-name.js';
 import { isSafeWahaMediaFilename } from '../../out/waha/waha-config.js';
+import { parseWahaSessionSignals } from '../../out/waha/waha-connection-signals.js';
 import { WAHA_PROVIDER_ID } from '../../out/waha/waha-pinning.js';
 
 const DIRECT_PHONE_JID_PATTERN =
@@ -723,8 +724,13 @@ export function normalizeWahaEvent(
       };
     }
 
-    const state = mapWahaSessionStatus(payload.status);
-    if (!state) {
+    const rawStatus = nonEmptyString(payload.status)?.toUpperCase();
+    const mappedState = mapWahaSessionStatus(rawStatus);
+    const signals = parseWahaSessionSignals(payload, rawStatus);
+    const hasSignals = Object.keys(signals).length > 0;
+    // An unmapped status without any restriction/cap/logout evidence stays
+    // unsupported; with evidence it is still observed, but cannot move status.
+    if (!mappedState && !hasSignals) {
       return {
         kind: 'ignored',
         reason: 'unsupported_event',
@@ -743,8 +749,10 @@ export function normalizeWahaEvent(
           tenantId,
           connectionId,
           providerInstanceKey,
-          state,
+          state: mappedState ?? 'DISCONNECTED',
+          ...(mappedState === undefined ? { stateUnknown: true } : {}),
           observedAt,
+          ...signals,
         },
       },
     };

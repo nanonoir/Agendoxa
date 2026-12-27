@@ -231,6 +231,7 @@ export {
   channelConnectionListSchema,
   channelConnectionSchema,
   channelConnectionStatusSchema,
+  channelConnectionWarningSchema,
   channelLabelSchema,
   channelLifecycleSchema,
   channelProviderSchema,

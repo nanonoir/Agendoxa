@@ -25,6 +25,8 @@ import type { TransactionScope } from '../../../../../platform/transactions/tran
 import type {
   ChannelConnectionRecord,
   ChannelConnectionRepository,
+  ConnectionErrorCode,
+  ConnectionRestrictionState,
   CreateChannelConnectionData,
   ExternalIdentityNameLookupTarget,
   ExternalIdentityNameRefreshCandidate,
@@ -68,10 +70,39 @@ function toPreset(value: number): HandoffPresetMinutes {
   return 30;
 }
 
-function toConnectionError(
-  value: string | null,
-): 'PROVIDER_UNAVAILABLE' | null {
-  return value === 'PROVIDER_UNAVAILABLE' ? 'PROVIDER_UNAVAILABLE' : null;
+function toConnectionError(value: string | null): ConnectionErrorCode | null {
+  return value === 'PROVIDER_UNAVAILABLE' || value === 'PROVIDER_RESTRICTED'
+    ? value
+    : null;
+}
+
+function toRestrictionState(row: {
+  readonly restrictedAt: Date | null;
+  readonly restrictedUntil: Date | null;
+  readonly requiresRelink: boolean;
+  readonly loggedOutAt: Date | null;
+  readonly restrictionRevision: number;
+  readonly pairingGeneration: number;
+  readonly newContactsCapped: boolean;
+  readonly warningCode: string | null;
+  readonly restrictionEndedAt: Date | null;
+  readonly slowStartUntil: Date | null;
+}): ConnectionRestrictionState {
+  return {
+    restrictedAt: row.restrictedAt,
+    restrictedUntil: row.restrictedUntil,
+    requiresRelink: row.requiresRelink,
+    loggedOutAt: row.loggedOutAt,
+    restrictionRevision: row.restrictionRevision,
+    pairingGeneration: row.pairingGeneration,
+    newContactsCapped: row.newContactsCapped,
+    warningCode:
+      row.warningCode === 'FIRST' || row.warningCode === 'SECOND'
+        ? row.warningCode
+        : null,
+    restrictionEndedAt: row.restrictionEndedAt,
+    slowStartUntil: row.slowStartUntil,
+  };
 }
 
 function mapExternalIdentity(
@@ -114,6 +145,7 @@ function mapRow(
     lifecycle: row.lifecycle,
     status: row.connectionStatus,
     error: toConnectionError(row.lastErrorCode),
+    restriction: toRestrictionState(row),
     isPublic: row.isPublic,
     aiEnabled: row.aiEnabled,
     handoffPresetMinutes: toPreset(row.handoffPresetMinutes),
@@ -441,7 +473,6 @@ export class DrizzleChannelConnectionRepository
     const tx = tenantTransactionOf(scope, tenantId);
     const updates: Partial<typeof channelConnections.$inferInsert> = {
       connectionStatus: next.status,
-      lastErrorCode: next.error,
       updatedAt: next.now,
     };
     if (next.lastConnectedAt !== undefined) {
@@ -450,7 +481,12 @@ export class DrizzleChannelConnectionRepository
 
     const updated = await tx
       .update(channelConnections)
-      .set(updates)
+      .set({
+        ...updates,
+        // A restriction episode owns the error: an unconditional write must not
+        // erase it (the `channel_connections_restriction_consistent` check).
+        lastErrorCode: sql`CASE WHEN ${channelConnections.restrictedAt} IS NOT NULL THEN 'PROVIDER_RESTRICTED' ELSE ${next.error}::text END`,
+      })
       .where(
         and(
           eq(channelConnections.tenantId, tenantId),
@@ -465,6 +501,86 @@ export class DrizzleChannelConnectionRepository
     }
     const resourceIds = await this.loadResourceIds(tx, tenantId, connectionId);
     return mapRow(row, resourceIds);
+  }
+
+  async applyConnectionState(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    next: {
+      readonly status: ChannelConnectionStatus;
+      readonly error: ConnectionErrorCode | null;
+      readonly restriction: ConnectionRestrictionState;
+      readonly lastConnectedAt?: Date;
+      readonly now: Date;
+    },
+  ): Promise<ChannelConnectionRecord | null> {
+    const tx = tenantTransactionOf(scope, tenantId);
+    const r = next.restriction;
+    const updates: Partial<typeof channelConnections.$inferInsert> = {
+      connectionStatus: next.status,
+      lastErrorCode: next.error,
+      restrictedAt: r.restrictedAt,
+      restrictedUntil: r.restrictedUntil,
+      requiresRelink: r.requiresRelink,
+      loggedOutAt: r.loggedOutAt,
+      restrictionRevision: r.restrictionRevision,
+      pairingGeneration: r.pairingGeneration,
+      newContactsCapped: r.newContactsCapped,
+      warningCode: r.warningCode,
+      restrictionEndedAt: r.restrictionEndedAt,
+      slowStartUntil: r.slowStartUntil,
+      updatedAt: next.now,
+    };
+    if (next.lastConnectedAt !== undefined) {
+      updates.lastConnectedAt = next.lastConnectedAt;
+    }
+    const updated = await tx
+      .update(channelConnections)
+      .set(updates)
+      .where(
+        and(
+          eq(channelConnections.tenantId, tenantId),
+          eq(channelConnections.id, connectionId),
+        ),
+      )
+      .returning();
+    const row = updated[0];
+    if (!row) {
+      return null;
+    }
+    const resourceIds = await this.loadResourceIds(tx, tenantId, connectionId);
+    return mapRow(row, resourceIds);
+  }
+
+  async listConnectionsForObservation(limit: number): Promise<
+    Array<{
+      readonly tenantId: string;
+      readonly connectionId: string;
+      readonly providerInstanceKey: string;
+      readonly restrictionRevision: number;
+    }>
+  > {
+    const rows = await this.db
+      .select({
+        tenantId: channelConnections.tenantId,
+        connectionId: channelConnections.id,
+        providerInstanceKey: channelConnections.providerInstanceKey,
+        restrictionRevision: channelConnections.restrictionRevision,
+      })
+      .from(channelConnections)
+      .where(
+        and(
+          eq(channelConnections.provider, 'WAHA'),
+          inArray(channelConnections.lifecycle, ['ACTIVE', 'PAUSED']),
+          sql`(${channelConnections.connectionStatus} = 'CONNECTED'
+            OR ${channelConnections.restrictedAt} IS NOT NULL
+            OR ${channelConnections.newContactsCapped} = true)`,
+        ),
+      )
+      .orderBy(asc(channelConnections.id))
+      .limit(limit);
+    return rows;
   }
 
   async rotateWebhookCredential(

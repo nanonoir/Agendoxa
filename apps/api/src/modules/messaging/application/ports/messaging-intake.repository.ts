@@ -130,7 +130,11 @@ export type ClaimDispatchResult =
   | {
       readonly kind: 'blocked_manual';
       readonly reason:
-        'connection_paused' | 'connection_retired' | 'connection_not_ready';
+        | 'connection_paused'
+        | 'connection_retired'
+        | 'connection_not_ready'
+        | 'connection_restricted'
+        | 'new_contacts_capped';
     }
   | { readonly kind: 'not_found' };
 
@@ -463,7 +467,34 @@ export interface MessagingIntakeRepository {
     readonly aiEnabled: boolean;
     readonly handoffPresetMinutes: HandoffPresetMinutes;
     readonly ambiguitySuspensionEnabled: boolean;
+    /** A provider restriction episode is open: no AI, manual, presence or new run. */
+    readonly restricted: boolean;
+    /** The provider capped new contacts: first contacts are blocked (BR-CH-12). */
+    readonly newContactsCapped: boolean;
   } | null>;
+
+  /**
+   * Whether this connection ever confirmably wrote to the contact (accepted
+   * API send or confirmed native reply). Never inferred from inbound traffic.
+   */
+  isReplyContactKnown(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    externalIdentityId: string,
+  ): Promise<boolean>;
+
+  /** Records first-contact evidence; keeps the earliest instant. */
+  recordKnownReplyContact(
+    scope: TransactionScope,
+    input: {
+      readonly tenantId: string;
+      readonly connectionId: string;
+      readonly externalIdentityId: string;
+      readonly at: Date;
+      readonly source: 'ACCEPTED_SEND' | 'NATIVE_REPLY';
+    },
+  ): Promise<void>;
 
   // Owner-level reconciliation queries (return IDs only; re-verified inside tenant tx).
   listStuckSubmittingDispatches(

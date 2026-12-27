@@ -13,6 +13,7 @@
 
 import { timingSafeEqual } from 'node:crypto';
 import type {
+  ConnectionSignals,
   ConnectionState,
   EnsureInstanceCommand,
   EnsureInstanceResult,
@@ -23,6 +24,10 @@ import type {
   ReadQrResult,
   UtcInstant,
 } from '../../../application/ports/index.js';
+import {
+  parseWahaSessionSignals,
+  parseWahaTimelockResponse,
+} from './waha-connection-signals.js';
 import {
   isSafeWahaSessionName,
   type ValidatedWahaAdapterConfig,
@@ -427,6 +432,9 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       };
     }
 
+    // The fact is valid for the instant the read started: a slow read must not
+    // look newer than a webhook that arrived while it was in flight.
+    const observedAt = this.now();
     const response = await this.httpClient.requestJson({
       method: 'GET',
       path: `/api/sessions/${encodeURIComponent(session)}`,
@@ -436,7 +444,6 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
       return { kind: 'failed', failure: response.failure };
     }
 
-    const observedAt = this.now();
     if (response.status === 404) {
       return {
         kind: 'observed',
@@ -461,6 +468,29 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
     }
 
     const status = extractSessionStatus(response.body);
+    const signals: ConnectionSignals = {
+      ...parseWahaSessionSignals(
+        isPlainRecord(response.body) ? response.body : {},
+        status,
+      ),
+    };
+
+    // A working session whose object carries no timelock state: ask the
+    // dedicated read. A failure is "unknown", never "ended".
+    if (status === 'WORKING' && signals.restriction === undefined) {
+      const timelock = await this.httpClient.requestJson({
+        method: 'GET',
+        path: `/api/sessions/${encodeURIComponent(session)}/timelock`,
+      });
+      if (
+        timelock.kind === 'http' &&
+        timelock.status >= 200 &&
+        timelock.status < 300
+      ) {
+        Object.assign(signals, parseWahaTimelockResponse(timelock.body));
+      }
+    }
+
     return {
       kind: 'observed',
       observation: {
@@ -469,6 +499,7 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
         providerInstanceKey: session,
         state: mapSessionStatusToConnectionState(status),
         observedAt,
+        ...signals,
       },
     };
   }
@@ -521,6 +552,10 @@ export class WahaSessionLifecycleAdapter implements MessagingSessionLifecyclePor
           providerInstanceKey: session,
           state: 'CONNECTED',
           observedAt: this.now(),
+          ...parseWahaSessionSignals(
+            isPlainRecord(sessionResp.body) ? sessionResp.body : {},
+            status,
+          ),
         },
       };
     }

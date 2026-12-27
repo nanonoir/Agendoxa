@@ -12,6 +12,8 @@ export type MessagingAuditAction =
   | 'channel_connection.retired'
   | 'channel_connection.webhook_secret_rotated'
   | 'channel_connection.controls_updated'
+  | 'channel_connection.restricted'
+  | 'channel_connection.restriction_ended'
   | 'tenant.ai_settings_updated'
   | 'conversation.takeover'
   | 'conversation.native_intervention'

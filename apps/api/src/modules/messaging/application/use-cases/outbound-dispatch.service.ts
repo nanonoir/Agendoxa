@@ -22,11 +22,15 @@ import type {
   MessagingIntakeRepository,
   OutboundDispatchRecord,
 } from '../ports/messaging-intake.repository.js';
-import type { MessagingTransportPort } from '../ports/messaging-transport.port.js';
+import type {
+  MessagingTransportPort,
+  SendOutcome,
+} from '../ports/messaging-transport.port.js';
 import {
   ChannelConnectionStateError,
   ProviderUnavailableError,
 } from '../../domain/messaging-errors.js';
+import type { ConnectionObservationService } from './connection-observation.service.js';
 
 const RECOVERY_DELAY_MS = 10_000;
 const UNKNOWN_RECOVERY_MAX_AGE_MS = 24 * 60 * 60 * 1_000;
@@ -47,6 +51,8 @@ export class OutboundDispatchService {
     private readonly scheduler: SchedulerPort,
     private readonly transport: MessagingTransportPort | null,
     private readonly now: () => Date = () => new Date(),
+    /** Persists restriction signals that travel with a send outcome. */
+    private readonly observations: ConnectionObservationService | null = null,
   ) {}
 
   /**
@@ -225,63 +231,91 @@ export class OutboundDispatchService {
     const doneNow = this.now();
 
     // TX2: Persist exact transport outcome; schedule recovery on `unknown`.
+    // A restriction signal travelling with the outcome is persisted in the same
+    // transaction: the signal never replaces or upgrades the delivery result.
     const recorded = await this.transactions.runInTenant(
       tenantId,
       async (scope) => {
-        if (sendOutcome.kind === 'accepted') {
-          return this.intake.recordSubmissionOutcome(scope, {
-            tenantId,
-            dispatchId: claim.dispatch.id,
-            outcome: {
-              kind: 'accepted',
-              providerMessageId: sendOutcome.providerMessageId,
-              acceptedAt: new Date(sendOutcome.acceptedAt),
-            },
-            now: doneNow,
-          });
-        }
-
-        if (sendOutcome.kind === 'rejected') {
-          return this.intake.recordSubmissionOutcome(scope, {
-            tenantId,
-            dispatchId: claim.dispatch.id,
-            outcome: {
-              kind: 'rejected',
-              rejectionCode: sendOutcome.rejection.code,
-              occurredAt: doneNow,
-            },
-            now: doneNow,
-          });
-        }
-
-        const updated = await this.intake.recordSubmissionOutcome(scope, {
-          tenantId,
-          dispatchId: claim.dispatch.id,
-          outcome: {
-            kind: 'unknown',
-            occurredAt: doneNow,
-          },
-          now: doneNow,
-        });
-
-        await this.scheduler.enqueue(
+        const result = await this.recordSendOutcome(
           scope,
-          createScheduledAction({
-            tenantId,
-            kind: 'conversation.status-recovery.v1',
-            targetId: updated.id,
-            generation: `rec-${updated.attemptId}`,
-            dueAt: new Date(
-              doneNow.getTime() + RECOVERY_DELAY_MS,
-            ).toISOString(),
-          }),
+          tenantId,
+          claim.dispatch,
+          sendOutcome,
+          doneNow,
         );
-
-        return updated;
+        if (sendOutcome.signals && this.observations) {
+          await this.observations.applyInScope(
+            scope,
+            { tenantId, connectionId: claim.dispatch.connectionId },
+            {
+              source: 'send_signal',
+              signals: sendOutcome.signals,
+              observedAt: doneNow,
+            },
+          );
+        }
+        return result;
       },
     );
 
     return { kind: 'completed', dispatch: recorded };
+  }
+
+  private async recordSendOutcome(
+    scope: TransactionScope,
+    tenantId: string,
+    claimed: OutboundDispatchRecord,
+    sendOutcome: SendOutcome,
+    doneNow: Date,
+  ): Promise<OutboundDispatchRecord> {
+    if (sendOutcome.kind === 'accepted') {
+      return this.intake.recordSubmissionOutcome(scope, {
+        tenantId,
+        dispatchId: claimed.id,
+        outcome: {
+          kind: 'accepted',
+          providerMessageId: sendOutcome.providerMessageId,
+          acceptedAt: new Date(sendOutcome.acceptedAt),
+        },
+        now: doneNow,
+      });
+    }
+
+    if (sendOutcome.kind === 'rejected') {
+      return this.intake.recordSubmissionOutcome(scope, {
+        tenantId,
+        dispatchId: claimed.id,
+        outcome: {
+          kind: 'rejected',
+          rejectionCode: sendOutcome.rejection.code,
+          occurredAt: doneNow,
+        },
+        now: doneNow,
+      });
+    }
+
+    const updated = await this.intake.recordSubmissionOutcome(scope, {
+      tenantId,
+      dispatchId: claimed.id,
+      outcome: {
+        kind: 'unknown',
+        occurredAt: doneNow,
+      },
+      now: doneNow,
+    });
+
+    await this.scheduler.enqueue(
+      scope,
+      createScheduledAction({
+        tenantId,
+        kind: 'conversation.status-recovery.v1',
+        targetId: updated.id,
+        generation: `rec-${updated.attemptId}`,
+        dueAt: new Date(doneNow.getTime() + RECOVERY_DELAY_MS).toISOString(),
+      }),
+    );
+
+    return updated;
   }
 
   /**

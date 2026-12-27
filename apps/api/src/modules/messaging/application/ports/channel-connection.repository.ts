@@ -17,6 +17,41 @@ import type {
   WebhookCredentialRef,
 } from './messaging-transport.port.js';
 
+export type ConnectionErrorCode = 'PROVIDER_UNAVAILABLE' | 'PROVIDER_RESTRICTED';
+
+/**
+ * Durable restriction episode and cap state of a connection (BR-CH-08–13).
+ * `restrictedAt` is set exactly while `error === 'PROVIDER_RESTRICTED'`.
+ */
+export interface ConnectionRestrictionState {
+  readonly restrictedAt: Date | null;
+  /** Informational provider end; never clears the restriction by itself. */
+  readonly restrictedUntil: Date | null;
+  readonly requiresRelink: boolean;
+  readonly loggedOutAt: Date | null;
+  /** Bumped on every restriction transition; guards stale clears after external reads. */
+  readonly restrictionRevision: number;
+  readonly pairingGeneration: number;
+  readonly newContactsCapped: boolean;
+  readonly warningCode: 'FIRST' | 'SECOND' | null;
+  readonly restrictionEndedAt: Date | null;
+  /** Initialized on recovery; consumed by delivery B. */
+  readonly slowStartUntil: Date | null;
+}
+
+export const NO_RESTRICTION: ConnectionRestrictionState = Object.freeze({
+  restrictedAt: null,
+  restrictedUntil: null,
+  requiresRelink: false,
+  loggedOutAt: null,
+  restrictionRevision: 0,
+  pairingGeneration: 0,
+  newContactsCapped: false,
+  warningCode: null,
+  restrictionEndedAt: null,
+  slowStartUntil: null,
+});
+
 export interface ChannelConnectionRecord {
   readonly id: string;
   readonly tenantId: string;
@@ -27,7 +62,8 @@ export interface ChannelConnectionRecord {
   readonly scope: ChannelScope;
   readonly lifecycle: ChannelLifecycle;
   readonly status: ChannelConnectionStatus;
-  readonly error: 'PROVIDER_UNAVAILABLE' | null;
+  readonly error: ConnectionErrorCode | null;
+  readonly restriction: ConnectionRestrictionState;
   readonly isPublic: boolean;
   readonly aiEnabled: boolean;
   readonly handoffPresetMinutes: HandoffPresetMinutes;
@@ -166,6 +202,11 @@ export interface ChannelConnectionRepository {
     },
   ): Promise<ChannelConnectionRecord>;
 
+  /**
+   * Unconditional status write that can never erase a restriction: while the
+   * connection is restricted the stored error stays `PROVIDER_RESTRICTED`.
+   * Observations go through `ConnectionObservationService` (the reducer).
+   */
   updateConnectionStatus(
     scope: TransactionScope,
     tenantId: string,
@@ -177,6 +218,37 @@ export interface ChannelConnectionRepository {
       readonly now: Date;
     },
   ): Promise<ChannelConnectionRecord | null>;
+
+  /**
+   * Persists a reducer result atomically: status, error and the whole
+   * restriction state of a connection the caller holds locked (`findByIdForUpdate`).
+   */
+  applyConnectionState(
+    scope: TransactionScope,
+    tenantId: string,
+    connectionId: string,
+    next: {
+      readonly status: ChannelConnectionStatus;
+      readonly error: ConnectionErrorCode | null;
+      readonly restriction: ConnectionRestrictionState;
+      readonly lastConnectedAt?: Date;
+      readonly now: Date;
+    },
+  ): Promise<ChannelConnectionRecord | null>;
+
+  /**
+   * Owner-level bootstrap read for reconciliation: WAHA connections that are
+   * connected or restricted (including disconnected restricted sessions),
+   * ACTIVE or PAUSED, least recently updated first.
+   */
+  listConnectionsForObservation(limit: number): Promise<
+    Array<{
+      readonly tenantId: string;
+      readonly connectionId: string;
+      readonly providerInstanceKey: string;
+      readonly restrictionRevision: number;
+    }>
+  >;
 
   rotateWebhookCredential(
     scope: TransactionScope,

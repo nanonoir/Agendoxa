@@ -329,9 +329,13 @@ export class ConversationOrchestrationService implements OnModuleInit {
           (!tenantAi.aiDisabledUntil ||
             tenantAi.aiDisabledUntil.getTime() <= startNow.getTime());
 
+        // A provider restriction stops new runs (and with them seen/typing,
+        // which only start after this claim). A batch that was already READY is
+        // superseded like any other blocked run; it is never replayed later.
         if (
           !conn ||
           conn.lifecycle !== 'ACTIVE' ||
+          conn.restricted ||
           !conn.aiEnabled ||
           !tenantAiOn ||
           conversation.controlMode === 'HUMAN' ||

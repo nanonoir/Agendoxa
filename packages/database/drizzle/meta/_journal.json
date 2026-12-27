@@ -211,6 +211,13 @@
       "when": 1797583617289,
       "tag": "0029_msg-contact-names",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797843150191,
+      "tag": "0030_msg-waha-restriction",
+      "breakpoints": true
     }
   ]
 }

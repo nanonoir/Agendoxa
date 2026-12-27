@@ -152,6 +152,31 @@ export const channelConnections = pgTable(
     pausedAt: timestamp('paused_at', { withTimezone: true }),
     retiredAt: timestamp('retired_at', { withTimezone: true }),
     lastConnectedAt: timestamp('last_connected_at', { withTimezone: true }),
+    /**
+     * Provider restriction episode (BR-CH-08–13). `last_error_code =
+     * 'PROVIDER_RESTRICTED'` holds exactly while `restricted_at` is set,
+     * independently of status and lifecycle.
+     */
+    restrictedAt: timestamp('restricted_at', { withTimezone: true }),
+    /** Informational provider end; never clears the restriction by itself. */
+    restrictedUntil: timestamp('restricted_until', { withTimezone: true }),
+    /** Logged out during the episode: only a confirmed new pairing clears it. */
+    requiresRelink: boolean('requires_relink').notNull().default(false),
+    /** Instant of the logout that latched `requires_relink`. */
+    loggedOutAt: timestamp('logged_out_at', { withTimezone: true }),
+    /** Bumped on every restriction transition; guards stale clears. */
+    restrictionRevision: integer('restriction_revision').notNull().default(0),
+    /** Bumped when a confirmed new pairing replaces the old one. */
+    pairingGeneration: integer('pairing_generation').notNull().default(0),
+    /** Provider cap: only first contacts are blocked (BR-CH-12). */
+    newContactsCapped: boolean('new_contacts_capped').notNull().default(false),
+    /** Provider warning before a cap: FIRST or SECOND; notice only. */
+    warningCode: text('warning_code'),
+    restrictionEndedAt: timestamp('restriction_ended_at', {
+      withTimezone: true,
+    }),
+    /** Slow start after an explicit end or a relink; consumed by delivery B. */
+    slowStartUntil: timestamp('slow_start_until', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -161,6 +186,14 @@ export const channelConnections = pgTable(
   },
   (t) => [
     unique('channel_connections_tenant_id_id_key').on(t.tenantId, t.id),
+    check(
+      'channel_connections_restriction_consistent',
+      sql`(${t.restrictedAt} IS NOT NULL) = COALESCE(${t.lastErrorCode} = 'PROVIDER_RESTRICTED', false) AND (${t.restrictedAt} IS NOT NULL OR (${t.restrictedUntil} IS NULL AND ${t.requiresRelink} = false AND ${t.loggedOutAt} IS NULL)) AND (${t.requiresRelink} = false OR ${t.loggedOutAt} IS NOT NULL)`,
+    ),
+    check(
+      'channel_connections_restriction_counters',
+      sql`${t.restrictionRevision} >= 0 AND ${t.pairingGeneration} >= 0 AND (${t.warningCode} IS NULL OR ${t.warningCode} IN ('FIRST', 'SECOND'))`,
+    ),
     index('channel_connections_tenant_lifecycle_idx').on(
       t.tenantId,
       t.lifecycle,
@@ -309,6 +342,11 @@ export const channelExternalIdentities = pgTable(
   },
   (t) => [
     unique('channel_external_identities_tenant_id_id_key').on(t.tenantId, t.id),
+    unique('channel_external_identities_tenant_conn_id_key').on(
+      t.tenantId,
+      t.connectionId,
+      t.id,
+    ),
     unique('channel_external_identities_conn_sender_key').on(
       t.connectionId,
       t.externalSenderId,
@@ -338,6 +376,52 @@ export const channelExternalIdentities = pgTable(
     check(
       'channel_external_identities_display_name_valid',
       sql`(${t.displayName} IS NULL AND ${t.displayNameSource} IS NULL) OR (${t.displayName} IS NOT NULL AND ${t.displayNameSource} IS NOT NULL AND length(trim(${t.displayName})) > 0 AND length(${t.displayName}) <= 80)`,
+    ),
+  ],
+);
+
+/**
+ * Contacts this connection has confirmably written to (BR-CH-12): the evidence
+ * that separates a "first contact" from a known one when the provider caps new
+ * contacts. Written only from an accepted API submission or a confirmed native
+ * reply; never inferred from inbound traffic, CRM membership or another number.
+ */
+export const connectionReplyContacts = pgTable(
+  'connection_reply_contacts',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    connectionId: uuid('connection_id').notNull(),
+    externalIdentityId: uuid('external_identity_id').notNull(),
+    /** Earliest confirmed outbound instant. */
+    firstOutboundAt: timestamp('first_outbound_at', {
+      withTimezone: true,
+    }).notNull(),
+    /** `ACCEPTED_SEND`, `NATIVE_REPLY` or the one-off `BACKFILL_*` variants. */
+    source: text('source').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.connectionId, t.externalIdentityId] }),
+    index('connection_reply_contacts_tenant_conn_idx').on(
+      t.tenantId,
+      t.connectionId,
+    ),
+    foreignKey({
+      name: 'connection_reply_contacts_identity_same_conn_fk',
+      columns: [t.tenantId, t.connectionId, t.externalIdentityId],
+      foreignColumns: [
+        channelExternalIdentities.tenantId,
+        channelExternalIdentities.connectionId,
+        channelExternalIdentities.id,
+      ],
+    }).onDelete('restrict'),
+    check(
+      'connection_reply_contacts_source_valid',
+      sql`${t.source} IN ('ACCEPTED_SEND', 'NATIVE_REPLY', 'BACKFILL_ACCEPTED', 'BACKFILL_NATIVE')`,
     ),
   ],
 );

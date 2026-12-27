@@ -94,6 +94,7 @@ import {
   type MessagingTransportPort,
 } from './application/ports/index.js';
 import { ChannelConnectionsService } from './application/use-cases/channel-connections.service.js';
+import { ConnectionObservationService } from './application/use-cases/connection-observation.service.js';
 import { ContactNameService } from './application/use-cases/contact-name.service.js';
 import { ConversationsService } from './application/use-cases/conversations.service.js';
 import { HandoffControlsService } from './application/use-cases/handoff-controls.service.js';
@@ -324,6 +325,28 @@ function buildOptionalWahaBundle(
         }),
     },
     {
+      // The single restriction reducer used by every connection writer.
+      provide: ConnectionObservationService,
+      inject: [
+        TRANSACTION_RUNNER,
+        CHANNEL_CONNECTION_REPOSITORY,
+        MESSAGING_INTAKE_REPOSITORY,
+        MESSAGING_AUDIT_WRITER,
+      ],
+      useFactory: (
+        transactions: TransactionRunner,
+        connections: ChannelConnectionRepository,
+        intake: MessagingIntakeRepository,
+        audit: MessagingAuditWriter,
+      ) =>
+        new ConnectionObservationService(
+          transactions,
+          connections,
+          intake,
+          audit,
+        ),
+    },
+    {
       provide: ChannelConnectionsService,
       inject: [
         TRANSACTION_RUNNER,
@@ -333,6 +356,7 @@ function buildOptionalWahaBundle(
         MESSAGING_AUDIT_WRITER,
         MESSAGING_SESSION_LIFECYCLE_PORT,
         MESSAGING_INTAKE_REPOSITORY,
+        ConnectionObservationService,
       ],
       useFactory: (
         transactions: TransactionRunner,
@@ -342,6 +366,7 @@ function buildOptionalWahaBundle(
         audit: MessagingAuditWriter,
         sessionLifecycle: MessagingSessionLifecyclePort | null,
         intake: MessagingIntakeRepository,
+        observations: ConnectionObservationService,
       ) =>
         new ChannelConnectionsService(
           transactions,
@@ -351,6 +376,9 @@ function buildOptionalWahaBundle(
           audit,
           sessionLifecycle,
           intake,
+          undefined,
+          undefined,
+          observations,
         ),
     },
     {
@@ -363,6 +391,7 @@ function buildOptionalWahaBundle(
         SCHEDULER_PORT,
         MESSAGING_TRANSPORT_PORT,
         MESSAGING_AUDIT_WRITER,
+        ConnectionObservationService,
       ],
       useFactory: (
         transactions: TransactionRunner,
@@ -372,6 +401,7 @@ function buildOptionalWahaBundle(
         scheduler: SchedulerPort,
         transport: MessagingTransportPort | null,
         audit: MessagingAuditWriter,
+        observations: ConnectionObservationService,
       ) =>
         new WebhookIntakeService(
           transactions,
@@ -381,6 +411,7 @@ function buildOptionalWahaBundle(
           scheduler,
           transport,
           audit,
+          observations,
         ),
     },
     {
@@ -390,14 +421,23 @@ function buildOptionalWahaBundle(
         MESSAGING_INTAKE_REPOSITORY,
         SCHEDULER_PORT,
         MESSAGING_TRANSPORT_PORT,
+        ConnectionObservationService,
       ],
       useFactory: (
         transactions: TransactionRunner,
         intake: MessagingIntakeRepository,
         scheduler: SchedulerPort,
         transport: MessagingTransportPort | null,
+        observations: ConnectionObservationService,
       ) =>
-        new OutboundDispatchService(transactions, intake, scheduler, transport),
+        new OutboundDispatchService(
+          transactions,
+          intake,
+          scheduler,
+          transport,
+          undefined,
+          observations,
+        ),
     },
     {
       provide: ConversationsService,
@@ -468,6 +508,9 @@ function buildOptionalWahaBundle(
         SCHEDULER_PORT,
         OutboundDispatchService,
         MESSAGING_AUDIT_WRITER,
+        MESSAGING_SESSION_LIFECYCLE_PORT,
+        CHANNEL_CONNECTION_REPOSITORY,
+        ConnectionObservationService,
       ],
       useFactory: (
         worker: PgBossWorkerService | null,
@@ -476,6 +519,9 @@ function buildOptionalWahaBundle(
         scheduler: SchedulerPort,
         outbound: OutboundDispatchService,
         audit: MessagingAuditWriter,
+        sessionLifecycle: MessagingSessionLifecyclePort | null,
+        connections: ChannelConnectionRepository,
+        observations: ConnectionObservationService,
       ) =>
         new MessagingWorkerService(
           worker,
@@ -484,6 +530,10 @@ function buildOptionalWahaBundle(
           scheduler,
           outbound,
           audit,
+          undefined,
+          sessionLifecycle,
+          connections,
+          observations,
         ),
     },
   ],

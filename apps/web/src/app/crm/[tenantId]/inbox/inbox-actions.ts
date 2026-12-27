@@ -31,6 +31,10 @@ const connectionMessages: Record<string, string> = {
   connection_paused: "La conexión está pausada: no se envió.",
   connection_retired: "La conexión fue retirada: no se envió.",
   connection_not_ready: "WhatsApp no está conectado: no se envió.",
+  connection_restricted:
+    "WhatsApp restringió este número temporalmente: no se envió.",
+  new_contacts_capped:
+    "WhatsApp limitó los contactos nuevos de este número: no se envió.",
   provider_unavailable: "WhatsApp (WAHA) no está disponible: no se envió.",
 };
 

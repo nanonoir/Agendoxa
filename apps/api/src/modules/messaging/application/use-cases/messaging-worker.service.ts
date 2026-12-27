@@ -8,7 +8,7 @@
 // - `conversation.ai-return.v1`: timed handoff expiry return to AI.
 // - `MessagingReconciliationRunner`: startup & periodic recovery after crashes/restarts.
 
-import type { OnModuleInit } from '@nestjs/common';
+import { Logger, type OnModuleInit } from '@nestjs/common';
 import {
   createScheduledAction,
   EXTERNAL_SEND_NO_BLIND_RETRY_POLICY,
@@ -19,11 +19,20 @@ import {
 } from '../../../../platform/jobs/index.js';
 import type { PgBossWorkerService } from '../../../../platform/jobs/pg-boss-worker.service.js';
 import type { TransactionRunner } from '../../../../platform/transactions/transaction-runner.js';
+import type { ChannelConnectionRepository } from '../ports/channel-connection.repository.js';
 import type { MessagingAuditWriter } from '../ports/messaging-audit.port.js';
 import type { MessagingIntakeRepository } from '../ports/messaging-intake.repository.js';
+import type { MessagingSessionLifecyclePort } from '../ports/messaging-session-lifecycle.port.js';
+import {
+  observationInput,
+  type ConnectionObservationService,
+} from './connection-observation.service.js';
 import { CONVERSATION_DEBOUNCE_WINDOW_MS } from './webhook-intake.service.js';
 import type { OutboundDispatchService } from './outbound-dispatch.service.js';
 
+const CONNECTION_OBSERVATION_LIMIT = 200;
+const CONNECTION_OBSERVATION_CONCURRENCY = 4;
+const CONNECTION_OBSERVATION_TIMEOUT_MS = 10_000;
 const DEFAULT_BATCH_DEADLINE_MS = 30_000;
 const STUCK_SUBMITTING_GRACE_MS = 30_000;
 const UNKNOWN_RECOVERY_COOLDOWN_MS = 30_000;
@@ -42,7 +51,16 @@ export class MessagingWorkerService
     private readonly outbound: OutboundDispatchService,
     private readonly audit: MessagingAuditWriter,
     private readonly now: () => Date = () => new Date(),
+    /**
+     * Restriction reconciliation (BR-CH-08–13). All three are required for it
+     * to run; without a provider session port it is skipped, never inferred.
+     */
+    private readonly sessionLifecycle: MessagingSessionLifecyclePort | null = null,
+    private readonly connections: ChannelConnectionRepository | null = null,
+    private readonly observations: ConnectionObservationService | null = null,
   ) {}
+
+  private readonly logger = new Logger(MessagingWorkerService.name);
 
   onModuleInit(): void {
     if (!this.worker) {
@@ -110,6 +128,14 @@ export class MessagingWorkerService
         tenantAi.aiEnabled &&
         (!tenantAi.aiDisabledUntil ||
           tenantAi.aiDisabledUntil.getTime() <= now.getTime());
+
+      // A provider restriction retains eligible inbound unbatched: no batch is
+      // created and nothing is suppressed here. The restriction reducer holds
+      // the backlog for human attention when the restriction is released, so it
+      // is never drained automatically (BR-CH-10, delivery A without pacing).
+      if (conn?.restricted && conn.lifecycle === 'ACTIVE') {
+        return;
+      }
 
       // Never start a batch when connection is paused/retired, AI is disabled,
       // or human takeover is active; permanently suppress unbatched messages so
@@ -390,6 +416,80 @@ export class MessagingWorkerService
           }),
         );
       });
+    }
+
+    // Last: provider reads can be slow and must never delay durable recovery.
+    await this.reconcileConnectionObservations();
+  }
+
+  /**
+   * Startup and 60 s observation of connected and restricted WAHA connections,
+   * including restricted disconnected sessions. Provider reads run outside any
+   * transaction with bounded concurrency and a per-read timeout; every
+   * connection is isolated, and a failed or unavailable read changes nothing
+   * (absence of evidence never clears a restriction). Results feed the same
+   * reducer as authenticated webhooks. Never relinks automatically.
+   */
+  async reconcileConnectionObservations(): Promise<void> {
+    const { sessionLifecycle, connections, observations } = this;
+    if (!sessionLifecycle || !connections || !observations) {
+      return;
+    }
+    let targets;
+    try {
+      targets = await connections.listConnectionsForObservation(
+        CONNECTION_OBSERVATION_LIMIT,
+      );
+    } catch {
+      this.logger.warn({ event: 'connection_observation_list_failed' });
+      return;
+    }
+
+    for (
+      let offset = 0;
+      offset < targets.length;
+      offset += CONNECTION_OBSERVATION_CONCURRENCY
+    ) {
+      const slice = targets.slice(
+        offset,
+        offset + CONNECTION_OBSERVATION_CONCURRENCY,
+      );
+      await Promise.all(
+        slice.map(async (target) => {
+          try {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const read = await Promise.race([
+              sessionLifecycle.readConnection({
+                tenantId: target.tenantId,
+                connectionId: target.connectionId,
+                providerInstanceKey: target.providerInstanceKey,
+              }),
+              new Promise<null>((resolve) => {
+                timer = setTimeout(resolve, CONNECTION_OBSERVATION_TIMEOUT_MS, null);
+              }),
+            ]).finally(() => clearTimeout(timer));
+            if (read?.kind !== 'observed') {
+              this.logger.warn({
+                event: 'connection_observation_unavailable',
+                tenantId: target.tenantId,
+                failureCode: read?.kind === 'failed' ? read.failure.code : 'timeout',
+              });
+              return;
+            }
+            await observations.apply(
+              { tenantId: target.tenantId, connectionId: target.connectionId },
+              observationInput(read.observation, 'poll', {
+                expectedRevision: target.restrictionRevision,
+              }),
+            );
+          } catch {
+            this.logger.warn({
+              event: 'connection_observation_failed',
+              tenantId: target.tenantId,
+            });
+          }
+        }),
+      );
     }
   }
 }
