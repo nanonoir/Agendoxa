@@ -1,7 +1,7 @@
 # MSG · WAHA restriction detection and notice (delivery A)
 
-> **Status:** Active — implemented, review findings fixed, pending re-review and live qualification (2026-12-27). **Branch:** `feat/354-waha-restriction-detection`. **Issue:** [#354](https://github.com/nanonoir/Agendoxa/issues/354).
-> **Order:** first of three deliveries (A → [B](msg-waha-b-reply-pacing.md) → [C](msg-waha-c-similar-replies.md)).
+> **Status:** Completed — implemented, independent review passed after fixes, local WAHA check done (2026-12-27). Open items are tracked in the [debt tracker](../tech-debt-tracker.md) (TD-26 to TD-29). **Branch:** `feat/354-waha-restriction-detection`. **Issue:** [#354](https://github.com/nanonoir/Agendoxa/issues/354).
+> **Order:** first of three deliveries (A → [B](../active/msg-waha-b-reply-pacing.md) → [C](../active/msg-waha-c-similar-replies.md)).
 
 ## Objective
 
@@ -45,7 +45,7 @@ Completion is observable when:
 
 **Excluded**
 
-- Reply pacing, queue, typing minimum, inbox wait notices ([B](msg-waha-b-reply-pacing.md)); similar replies ([C](msg-waha-c-similar-replies.md)).
+- Reply pacing, queue, typing minimum, inbox wait notices ([B](../active/msg-waha-b-reply-pacing.md)); similar replies ([C](../active/msg-waha-c-similar-replies.md)).
 - Automatic relink, rerouting, resending, per-connection settings, official Cloud API work.
 
 **Dependencies**
@@ -56,7 +56,7 @@ Completion is observable when:
 **Unresolved**
 
 - WAHA evidence for explicit end, cap release and new pairing must be qualified on the pinned deployment; without proof the restriction stays blocked.
-- **Owner decision needed: `TemporaryBan`.** WAHA reports a temporary WhatsApp ban as `FAILED` with `data.reason.event: "TemporaryBan"` (code and duration). Today it shows as an ordinary disconnection: no restriction alert, and the QR request restarts the session during the ban. Decide whether it counts as a provider restriction (BR-CH-09) and what ends it.
+- **Owner decision needed: `TemporaryBan`** (open after closure, [TD-26](../tech-debt-tracker.md)). WAHA reports a temporary WhatsApp ban as `FAILED` with `data.reason.event: "TemporaryBan"` (code and duration). Today it shows as an ordinary disconnection: no restriction alert, and the QR request restarts the session during the ban. Decide whether it counts as a provider restriction (BR-CH-09) and what ends it.
 - DOC-03 approval record link for ADR-0007 is pending.
 
 ## Execution plan
@@ -81,8 +81,9 @@ Completion is observable when:
 - [x] Steps 1–10: branch, neutral observation and WAHA parsing, 463/475 signal, migration 0030, reducer, blocking, reconciliation, audit, contract, OpenAPI and web notices (2026-12-27).
 - [x] Step 11, automated checks (see Validation).
 - [x] Independent review findings fixed: end evidence, QR recovery, HTTP 500 send errors, pairing proof, cap read, polling volume and unknown status (2026-12-27).
-- [ ] Step 11, live qualification of recovery evidence on the local WAHA profile.
-- [ ] Step 12: review and plan closure.
+- [x] Step 11, live check on the local WAHA profile with the owner's connection (2026-12-27; see Validation).
+- [ ] Step 11, qualification with a real WhatsApp restriction (HTTP 500 463/475 body, `LoggedOut`, `/timelock` and `/capping` answers under restriction, QR after `/restart`): not done, carried as [TD-27](../tech-debt-tracker.md).
+- [x] Step 12: independent review (first FAIL fixed, second PASS) and plan closure (2026-12-27).
 
 ## Decisions
 
@@ -156,4 +157,45 @@ Known limits:
 
 ## Final implementation outcome
 
-Pending.
+### Implemented
+
+Delivery A on branch `feat/354-waha-restriction-detection` (commits `92c826b`..HEAD):
+
+- Provider-neutral connection observation with restriction evidence (`active`, `ended`, `unknown`), end instant, logout and new-pairing evidence, cap and warning signals. WAHA parsing of `reachoutTimelock`, `messageCapping`, logout and pairing stays in the WAHA adapters (`waha-event-normalizer.ts`, `waha-session-lifecycle.adapter.ts`, `waha-connection-signals.ts`).
+- 463/475 send errors and HTTP 500 send errors are carried as a restriction signal next to the send outcome.
+- Migration `0030_msg-waha-restriction`: restriction fields on `channel_connections`, `connection_reply_contacts` with backfill. Production grants unchanged.
+- One transactional restriction reducer (`connection-restriction.reducer.ts`) used by webhooks, the QR flow, polls and transport outcomes.
+- Blocking of admissions, presence and submissions while restricted. Eligible inbound stays unbatched and is not drained automatically on release.
+- `CAPPED` blocks first contacts only, including manual initiation, with a CRM warning.
+- Startup and 60 s reconciliation of restricted WAHA connections, with per-connection isolation and timeouts.
+- Audit actions `messaging.connection_restricted` and `messaging.connection_restriction_ended` (`SYSTEM` actor), once per episode.
+- Shared contract and OpenAPI (`messaging-api.openapi.yaml`); tolerant web readers (old and new payloads); Settings alert with informational end time, relink action and the "La restricción terminó" notice.
+
+Main areas: `apps/api` messaging ports, WAHA adapters, reducer, workflows, Drizzle repositories and worker; `packages/database` schema and migration 0030; `packages/shared`; `apps/web` WhatsApp settings; `messaging-api.openapi.yaml`.
+
+### Deviations from Design
+
+- **Healthy connections are not polled for restriction.** The Scope mentions reconciliation of connected and restricted connections. The read reaches WhatsApp, so healthy connections are checked once at startup and afterwards only while restricted (cap read only while capped). Decided during implementation (2026-12-27).
+- **Recovery needs a fresh `/timelock` read.** WAHA's own timer produces pushed and cached `isActive: false`; those are ignored. Recovery takes up to two 60 s passes, because the read can make WAHA push a webhook that makes the same pass stale.
+- **Relink QR uses `/restart`** on a `FAILED` session, because WAHA ignores `/start` for it. The QR request never clears the restriction.
+- **No device identity comparison for a new pairing.** Pending relink is stored as `AWAITING_QR`, so migration 0030 has no extra column for it. Comparing devices would need a new column.
+- **Backlog during a restriction is excluded from automatic replies after release** until delivery B (slow start) exists, as the Decisions state.
+- **Logout evidence is read from the current payload only**, not from the `statuses` history, so an old logout cannot latch a later ordinary disconnection.
+
+### Validation
+
+- Before the review (2026-12-27): API `lint`, `typecheck`, messaging unit, conformance and workflow specs; PostgreSQL `test/messaging-*` specs; shared and database `lint`/`typecheck`/`build`, `pnpm db:check`; web `lint`, `typecheck`, mock settings tests; `pnpm format:check`, `git diff --check`.
+- Independent review, first pass: **FAIL** with 3 blocking and 5 important findings. All fixed. Each finding's old behavior was restored temporarily and the new test failed every time.
+- Independent review, second pass: **PASS** with minor findings, fixed or recorded.
+- Final numbers after the last change (commit `480cecd`): messaging-restriction PostgreSQL suite (`messaging-restriction.integration-spec.ts`) 19 passed; API `lint` and `typecheck`; web `lint`, `tsc` and 3 mock tests; `pnpm format:check` passed.
+- Live check on the local WAHA profile with the owner's connection (2026-12-27): inbound message answered and delivered with the new code; a restriction set by hand blocked the reply and kept the held message unbatched; a real `/timelock` read released it without an automatic reply; Settings showed the restriction, end time, relink copy and QR action. The number was not unlinked (owner decision), so relinking is covered only by the simulated session.
+- Not run: `messaging-review-regressions.integration-spec.ts` (2 tests skipped; it does not load `DATABASE_URL_TEST` by itself); `verify-privileges.sh` (grants unchanged); a real restriction on WhatsApp (see Follow-up).
+
+### Follow-up
+
+- [TD-26](../tech-debt-tracker.md): owner decision on `TemporaryBan`.
+- [TD-27](../tech-debt-tracker.md): qualification with a real restriction (HTTP 500 463/475 body, `LoggedOut`, `/timelock` and `/capping` answers under restriction, QR after `/restart`).
+- [TD-28](../tech-debt-tracker.md): watch 463 per contact in the pilot.
+- [TD-29](../tech-debt-tracker.md): relinking the number outside Agendoxa.
+- Pending DOC-03 approval record link for ADR-0007.
+- Deliveries [B](../active/msg-waha-b-reply-pacing.md) and [C](../active/msg-waha-c-similar-replies.md) remain planned and not implemented.

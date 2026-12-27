@@ -1,6 +1,6 @@
 # MSG · WAHA reply pacing and queue (delivery B)
 
-> **Status:** Active — planned, not started (2026-12-21). **Branch:** task branch from `origin/develop` after [A](msg-waha-a-restriction-detection.md) is integrated. **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
+> **Status:** Active — planned, not started (2026-12-21). **Branch:** task branch from `origin/develop` after [A](../completed/msg-waha-a-restriction-detection.md) is integrated. **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
 > **Order:** second of three deliveries (A → B → [C](msg-waha-c-similar-replies.md)).
 
 ## Objective
