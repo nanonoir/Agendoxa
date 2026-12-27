@@ -374,7 +374,7 @@ describe('reduceConnectionObservation', () => {
     expect(result.error).toBeNull();
   });
 
-  it('starts slow on a first link, never from the QR request itself', () => {
+  it('starts slow on every first link, whichever observation sees it', () => {
     const awaiting: ConnectionSnapshot = {
       ...connected,
       status: 'AWAITING_QR',
@@ -383,12 +383,38 @@ describe('reduceConnectionObservation', () => {
     expect(working(awaiting, 1_000).result.restriction.slowStartUntil).toEqual(
       at(61_000),
     );
+    // `already_connected` reaches the QR request before the webhook.
+    for (const status of ['AWAITING_QR', 'DISCONNECTED', 'FAILED'] as const) {
+      const first = observe({ ...awaiting, status }, 1_000, {
+        source: 'qr_flow',
+        status: 'CONNECTED',
+        signals: { pairing: 'linked' },
+      });
+      expect(first.result.restriction.slowStartUntil).toEqual(at(61_000));
+      // The webhook of the same link does not extend it.
+      expect(
+        working(first.next, 5_000).result.restriction.slowStartUntil,
+      ).toEqual(at(61_000));
+    }
+    // The QR notice was lost: the first `WORKING` is still a first link.
     expect(
-      observe(awaiting, 1_000, { source: 'qr_flow', status: 'CONNECTED' })
-        .result.restriction.slowStartUntil,
-    ).toBeNull();
-    expect(
-      working(connected, 1_000).result.restriction.slowStartUntil,
-    ).toBeNull();
+      working({ ...awaiting, status: 'DISCONNECTED' }, 1_000).result.restriction
+        .slowStartUntil,
+    ).toEqual(at(61_000));
   });
+
+  it.each(['webhook', 'poll', 'qr_flow'] as const)(
+    'does not start slow on an ordinary reconnect seen by a %s',
+    (source) => {
+      for (const status of ['CONNECTED', 'DISCONNECTED', 'FAILED'] as const) {
+        const { result } = observe({ ...connected, status }, 1_000, {
+          source,
+          status: 'CONNECTED',
+          signals: { pairing: 'linked' },
+        });
+        expect(result.status).toBe('CONNECTED');
+        expect(result.restriction.slowStartUntil).toBeNull();
+      }
+    },
+  );
 });

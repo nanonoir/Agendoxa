@@ -383,7 +383,14 @@ export class MessagingWorkerService
           status: revisionMatches ? 'READY' : 'SUPERSEDED',
           now,
         });
-        if (!revisionMatches) return;
+        if (!revisionMatches) {
+          // The conversation is free again. Last: it takes the pacing lock.
+          await this.pacing?.wakeInScope(scope, {
+            tenantId: target.tenantId,
+            connectionId: conversation.connectionId,
+          });
+          return;
+        }
         await this.scheduler.enqueue(
           scope,
           createScheduledAction({

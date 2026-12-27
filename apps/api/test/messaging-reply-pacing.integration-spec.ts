@@ -33,7 +33,15 @@ import {
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { DrizzleBookingReadRepository } from '../src/modules/bookings/adapters/out/persistence/drizzle-booking-read-repository.js';
 import { DrizzleChannelConnectionRepository } from '../src/modules/messaging/adapters/out/persistence/drizzle-channel-connection.repository.js';
 import { DrizzleMessagingAuditWriter } from '../src/modules/messaging/adapters/out/persistence/drizzle-messaging-audit.writer.js';
@@ -52,6 +60,13 @@ import {
   createScheduledAction,
   type ScheduledAction,
 } from '../src/platform/jobs/index.js';
+import { migrateJobsSchema } from '../src/platform/jobs/pg-boss-bootstrap.js';
+import {
+  createRuntimePgBoss,
+  readPgBossRuntimeConfig,
+} from '../src/platform/jobs/pg-boss-config.js';
+import { PgBossSchedulerAdapter } from '../src/platform/jobs/pg-boss-scheduler.adapter.js';
+import { PgBossWorkerService } from '../src/platform/jobs/pg-boss-worker.service.js';
 import { DrizzleTransactionRunner } from '../src/platform/transactions/drizzle-transaction-runner.js';
 import { ConversationOrchestrationService } from '../src/workflows/messaging/conversation-orchestration.service.js';
 import { ReplyPacingCoordinator } from '../src/workflows/messaging/reply-pacing.coordinator.js';
@@ -715,6 +730,287 @@ describe(
       expect(starts).toEqual([]);
       expect(await batches(target)).toMatchObject([{ status: 'SUPERSEDED' }]);
       expect(await activity(target)).toEqual([]);
+    });
+
+    describe('capacity freed by a superseded turn', () => {
+      /** New contacts already started ten minutes ago, free of spacing. */
+      async function useNewContacts(target: Line, count: number) {
+        for (let i = 0; i < count; i += 1) {
+          const { identityId } = await chat(target, `used-${i}`);
+          await database.db.insert(connectionReplyActivity).values({
+            tenantId: target.tenantId,
+            connectionId: target.connectionId,
+            externalIdentityId: identityId,
+            kind: 'ADMISSION',
+            occurredAt: new Date(T0 - 600_000),
+            firstContact: true,
+            immediate: true,
+            gapMs: 0,
+          });
+        }
+      }
+
+      it('serves the next contact when a person takes over before the claim', async () => {
+        const target = await line();
+        await useNewContacts(target, 19);
+        const a = await chat(target, 'a');
+        await arrive(a);
+        clock = T0 + 5_000;
+        await worker.handleConversationGroup(jobs.shift()!);
+        await coordinator.handleWake(jobs.shift()!);
+        const [claim] = jobs.splice(
+          jobs.findIndex((j) => j.kind === 'conversation.batch-ready.v1'),
+          1,
+        );
+        await arrive(await chat(target, 'b'));
+        await pump(12);
+        // The ceiling is full: nothing would happen for another 50 minutes.
+        expect((await pacingRow(target)).wakeDueAt).toEqual(
+          new Date(T0 + 3_000_000),
+        );
+
+        await controls.takeoverConversation(
+          { tenantId: tenantA, actor: { membershipId: membershipA } } as never,
+          a.conversationId,
+          { mode: 'INDEFINITE' },
+        );
+        await runJob(claim!);
+        await pump(20);
+
+        expect(startedNames()).toEqual(['b']);
+      });
+
+      it('serves the waiting customer when a crashed run is superseded', async () => {
+        const target = await line();
+        await useNewContacts(target, 20);
+        await arrive(await chat(target, 'capped'));
+        const a = await chat(target, 'a', { known: true });
+        const [running] = await database.db
+          .insert(conversationBatches)
+          .values({
+            tenantId: target.tenantId,
+            connectionId: target.connectionId,
+            conversationId: a.conversationId,
+            inboundGeneration: 0,
+            controlRevision: 'rev-0',
+            messageIds: [],
+            status: 'RUNNING',
+            claimId: randomUUID(),
+            startedAt: new Date(T0),
+            updatedAt: new Date(T0),
+          })
+          .returning();
+        await database.db
+          .update(conversations)
+          .set({ activeBatchId: running!.id })
+          .where(eq(conversations.id, a.conversationId));
+        await arrive(a);
+        await pump(130);
+        expect(starts).toEqual([]);
+        expect((await pacingRow(target)).wakeDueAt).toEqual(
+          new Date(T0 + 3_000_000),
+        );
+
+        await worker.reconcileDue();
+        await pump(140);
+
+        expect(startedNames()).toEqual(['a']);
+      });
+    });
+
+    describe('ambiguity suspension', () => {
+      const suspend = (target: Chat) =>
+        database.db
+          .update(conversations)
+          .set({
+            ambiguitySuspended: true,
+            ambiguitySuspendedAt: now(),
+            ambiguityReason: 'provider_ambiguous_outbound',
+            controlRevision: sql`${conversations.controlRevision} + 1`,
+          })
+          .where(eq(conversations.id, target.conversationId));
+      const lift = (target: Chat) =>
+        controls.clearAmbiguitySuspension(
+          { tenantId: tenantA, actor: { membershipId: membershipA } } as never,
+          target.conversationId,
+          {},
+        );
+
+      it('runs suspended turns without using the shared limits', async () => {
+        const target = await line();
+        for (const name of ['s1', 's2', 's3']) {
+          const suspended = await chat(target, name);
+          await suspend(suspended);
+          await arrive(suspended);
+        }
+        for (const [index, name] of ['a', 'b', 'c', 'd'].entries()) {
+          await pump(1 + index / 10);
+          await arrive(await chat(target, name));
+        }
+        await pump(7);
+
+        expect(startedNames().sort()).toEqual([
+          'a',
+          'b',
+          'c',
+          's1',
+          's2',
+          's3',
+        ]);
+        expect(
+          (await activity(target)).map(
+            (entry) =>
+              [...chats.values()].find(
+                (c) => c.identityId === entry.externalIdentityId,
+              )!.name,
+          ),
+        ).toEqual(['a', 'b', 'c']);
+        await pump(40);
+        expect(starts.at(-1)).toEqual({ name: 'd', at: 36.2 });
+      });
+
+      it('holds a suspended first contact under a provider cap', async () => {
+        const target = await line();
+        await database.db
+          .update(channelConnections)
+          .set({ newContactsCapped: true })
+          .where(eq(channelConnections.id, target.connectionId));
+        const suspended = await chat(target, 'fresh');
+        await suspend(suspended);
+        await arrive(suspended);
+        await pump(60);
+        expect(starts).toEqual([]);
+        expect(await waits(target)).toHaveLength(1);
+      });
+
+      it('starts nothing when it is lifted, and answers the next message', async () => {
+        const target = await line();
+        const a = await chat(target, 'a');
+        await suspend(a);
+        await database.db
+          .update(channelConnections)
+          .set({ connectionStatus: 'DISCONNECTED' })
+          .where(eq(channelConnections.id, target.connectionId));
+        await arrive(a);
+        await pump(20);
+        expect(await waits(target)).toHaveLength(1);
+
+        await lift(a);
+        await observations.apply(target, {
+          source: 'webhook',
+          status: 'CONNECTED',
+          signals: {},
+          observedAt: now(),
+        });
+        await pump(60);
+        expect(starts).toEqual([]);
+        expect(await waits(target)).toEqual([]);
+
+        await arrive(a);
+        await pump(70);
+        expect(startedNames()).toEqual(['a']);
+        const [batch] = await batches(target);
+        expect(batch!.messageIds).toHaveLength(1);
+      });
+    });
+
+    it('reschedules its own wake through the real pg-boss scheduler', async () => {
+      await migrateJobsSchema(isolatedUrl.toString(), 'pgboss');
+      const config = readPgBossRuntimeConfig({
+        JOBS_ENABLED: 'true',
+        PGBOSS_POLLING_INTERVAL_SECONDS: '0.5',
+      });
+      const boss = createRuntimePgBoss(isolatedUrl.toString(), config);
+      const jobWorker = new PgBossWorkerService(boss, config, {
+        queues: ['conversation.pacing-wake.v1', 'conversation.batch-ready.v1'],
+      });
+      const realScheduler = new PgBossSchedulerAdapter(boss);
+      // One immediate start and a fixed second between known contacts.
+      const realPacing = new ReplyPacingService(
+        runner,
+        intake,
+        queue,
+        realScheduler,
+        new WahaReplyPacingPolicy(
+          readWahaPacingConfig({
+            WAHA_PACING_BURST: '1',
+            WAHA_PACING_KNOWN_GAP_MIN_SECONDS: '1',
+            WAHA_PACING_KNOWN_GAP_MAX_SECONDS: '1',
+          }),
+        ),
+      );
+      const admitted: string[] = [];
+      jobWorker.registerHandler('conversation.batch-ready.v1', (action) => {
+        admitted.push(action.targetId);
+        return Promise.resolve();
+      });
+      new ReplyPacingCoordinator(jobWorker, realPacing, {
+        listActiveHoldExpiries: () => Promise.resolve(new Map()),
+      }).onModuleInit();
+      const grouping = new MessagingWorkerService(
+        null,
+        runner,
+        intake,
+        realScheduler,
+        {} as never,
+        new DrizzleMessagingAuditWriter(),
+        undefined,
+        null,
+        null,
+        null,
+        realPacing,
+      );
+      try {
+        await jobWorker.start();
+        const target = await line();
+        clock = Date.now();
+        for (const name of ['a', 'b', 'c']) {
+          await arrive(await chat(target, name, { known: true }));
+        }
+        for (const job of jobs.splice(0)) {
+          await grouping.handleConversationGroup(job);
+        }
+
+        // Only the wakes move the queue: no test code schedules anything else.
+        await vi.waitFor(() => expect(admitted).toHaveLength(3), {
+          timeout: 15_000,
+          interval: 100,
+        });
+
+        const recorded = await activity(target);
+        expect(recorded.map((entry) => entry.immediate)).toEqual([
+          true,
+          false,
+          false,
+        ]);
+        for (const [index, entry] of recorded.slice(1).entries()) {
+          expect(
+            entry.occurredAt.getTime() - recorded[index]!.occurredAt.getTime(),
+          ).toBeGreaterThanOrEqual(1_000);
+        }
+        expect(await waits(target)).toEqual([]);
+        const wakes = await vi.waitFor(async () => {
+          const found = (
+            await boss.findJobs<ScheduledAction>('conversation.pacing-wake.v1')
+          ).filter((job) => job.data.targetId === target.connectionId);
+          expect(found.map((job) => job.state)).toEqual(
+            found.map(() => 'completed'),
+          );
+          return found;
+        });
+        const generations = wakes
+          .map((job) => Number(job.data.generation))
+          .sort((left, right) => left - right);
+        // Each wake enqueued the next one under a new generation.
+        expect(generations).toEqual(generations.map((_, index) => index + 1));
+        expect(generations.length).toBeGreaterThanOrEqual(3);
+        expect(await pacingRow(target)).toMatchObject({
+          wakeGeneration: generations.length,
+          wakeDueAt: null,
+        });
+      } finally {
+        await jobWorker.stop();
+      }
     });
 
     it('isolates numbers and tenants', async () => {

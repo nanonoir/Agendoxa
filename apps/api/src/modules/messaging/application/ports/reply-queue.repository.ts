@@ -27,6 +27,8 @@ export interface QueuedReply {
   readonly urgentUntil: Date | null;
   readonly regeneration: boolean;
   readonly known: boolean;
+  /** Ambiguity suspension: its reply is suppressed, so nothing is ever sent. */
+  readonly suspended: boolean;
 }
 
 export interface QueueConnectionState {

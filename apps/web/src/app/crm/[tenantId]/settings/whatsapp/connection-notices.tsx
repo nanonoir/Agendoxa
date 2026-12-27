@@ -1,18 +1,18 @@
 import { CrmAlert } from "@/components/crm-alert";
-import type { WhatsAppConnection } from "@/lib/api/whatsapp-contract.mjs";
-
-/** How long the recovery notice stays on screen. */
-const RECOVERY_NOTICE_MS = 24 * 60 * 60 * 1000;
-
-const isRecent = (instant: string) =>
-  Date.now() - Date.parse(instant) < RECOVERY_NOTICE_MS;
+import {
+  recoveryNotice,
+  type WhatsAppConnection,
+} from "@/lib/api/whatsapp-contract.mjs";
 
 /** Provider restriction, new-contact cap and recovery notices of one number. */
 export function ConnectionNotices({
   connection,
+  tenantAiActive,
   timeZone,
 }: {
   connection: WhatsAppConnection;
+  /** AI of the whole business, right now. */
+  tenantAiActive: boolean;
   timeZone?: string;
 }) {
   const {
@@ -21,11 +21,11 @@ export function ConnectionNotices({
     status,
     restrictedUntil,
     requiresRelink,
-    restrictionEndedAt,
     newContactsCapped,
     warning,
   } = connection;
   const restricted = error === "PROVIDER_RESTRICTED";
+  const recovery = recoveryNotice(connection, tenantAiActive);
   const when = (instant: string) =>
     new Intl.DateTimeFormat("es-AR", {
       timeZone,
@@ -78,12 +78,14 @@ export function ConnectionNotices({
           </CrmAlert>
         )
       )}
-      {!restricted && restrictionEndedAt && isRecent(restrictionEndedAt) && (
+      {recovery.visible && (
         <CrmAlert
           variant="success"
           title="Las respuestas automáticas ya están habilitadas"
         >
-          <p>Los mensajes pendientes se van a responder de a poco.</p>
+          {recovery.draining && (
+            <p>Los mensajes pendientes se van a responder de a poco.</p>
+          )}
         </CrmAlert>
       )}
     </>

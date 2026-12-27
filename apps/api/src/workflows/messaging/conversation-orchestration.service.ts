@@ -375,6 +375,12 @@ export class ConversationOrchestrationService implements OnModuleInit {
             batch.id,
             { status: 'SUPERSEDED', now: startNow },
           );
+          // The released start may serve another conversation now, not at the
+          // next planned wake. Last, because it takes the pacing lock.
+          await this.pacing?.wakeInScope(scope, {
+            tenantId: action.tenantId,
+            connectionId: conversation.connectionId,
+          });
           return null;
         }
 
@@ -417,6 +423,7 @@ export class ConversationOrchestrationService implements OnModuleInit {
           recipientExternalId: conversation.externalSenderId,
           providerInstanceKey: conn.providerInstanceKey,
           authorizationRevision: batch.controlRevision,
+          suspended: conversation.ambiguitySuspended,
         };
       },
     );
@@ -425,12 +432,16 @@ export class ConversationOrchestrationService implements OnModuleInit {
       return null;
     }
 
-    const stopPresence = this.startPresence(claimed.runtimeBatch, {
-      tenantId: action.tenantId,
-      connectionId: claimed.runtimeBatch.context.connectionId,
-      providerInstanceKey: claimed.providerInstanceKey,
-      chatExternalId: claimed.recipientExternalId,
-    });
+    // An ambiguity suspension blocks automatic communication (ADR-0003), and
+    // its turn is not paced: no "seen" and no "typing" either.
+    const stopPresence = claimed.suspended
+      ? () => {}
+      : this.startPresence(claimed.runtimeBatch, {
+          tenantId: action.tenantId,
+          connectionId: claimed.runtimeBatch.context.connectionId,
+          providerInstanceKey: claimed.providerInstanceKey,
+          chatExternalId: claimed.recipientExternalId,
+        });
 
     // Run LangGraph strictly OUTSIDE any database transaction. A recovered
     // batch reuses what was already prepared instead of running again.

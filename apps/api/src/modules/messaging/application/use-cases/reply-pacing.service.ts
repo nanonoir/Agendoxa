@@ -44,7 +44,11 @@ export interface UrgencyTarget {
 }
 
 interface Evaluation {
-  readonly decision: PacingAdmissionDecision;
+  /**
+   * `unpaced` runs a turn whose reply is suppressed (ambiguity suspension): it
+   * sends nothing, so it takes no start, gap or new-contact slot.
+   */
+  readonly decision: PacingAdmissionDecision | { readonly kind: 'unpaced' };
   readonly candidate: QueuedReply | null;
 }
 
@@ -314,10 +318,19 @@ export class ReplyPacingService {
 
     const queued = await this.queue.listQueued(scope, ref);
     const quiet = queued.filter((q) => q.quietUntil <= now);
+    // An ambiguity suspension blocks communication, not the turn (ADR-0003):
+    // it still runs, outside the shared limits. A provider cap holds it like
+    // any other first contact.
+    const suspended = quiet.find(
+      (q) => q.suspended && (q.known || !connection.newContactsCapped),
+    );
+    if (suspended) {
+      return { decision: { kind: 'unpaced' }, candidate: suspended };
+    }
     const pacing = await this.queue.readPacing(scope, ref);
     const decision = this.policy.admit({
       now,
-      candidates: quiet,
+      candidates: quiet.filter((q) => !q.suspended),
       starts: await this.queue.listStarts(
         scope,
         ref,
@@ -357,7 +370,7 @@ export class ReplyPacingService {
       const pacing = await this.queue.lockPacing(scope, ref, this.now());
       if (pacing.wakeGeneration !== generation) return 'stale';
       const { decision } = await this.evaluate(scope, ref);
-      if (decision.kind === 'admit') return 'retry';
+      if (decision.kind !== 'wait') return 'retry';
       await this.schedule(scope, ref, generation, decision.until);
       return 'waiting';
     });
@@ -407,7 +420,7 @@ export class ReplyPacingService {
       }
 
       const { decision, candidate } = await this.evaluate(scope, ref);
-      if (decision.kind !== 'admit' || candidate?.id !== wait.id) {
+      if (decision.kind === 'wait' || candidate?.id !== wait.id) {
         return 'retry';
       }
       const admissionId = randomUUID();
@@ -422,21 +435,23 @@ export class ReplyPacingService {
       });
       if (batch?.admissionId !== admissionId) return discard();
       await this.queue.deleteWait(scope, tenantId, wait.id);
-      await this.queue.recordAdmission(scope, {
-        ...ref,
-        externalIdentityId: conversation.externalIdentityId,
-        batchId: batch.id,
-        occurredAt: now,
-        firstContact: decision.firstContact,
-        immediate: decision.immediate,
-        gapMs: decision.gapMs,
-        queuedAt: wait.queuedAt,
-      });
-      await this.queue.updatePacing(scope, ref, {
-        knownStreak: decision.knownStreak,
-        nextStartAt: new Date(now.getTime() + decision.gapMs),
-        now,
-      });
+      if (decision.kind === 'admit') {
+        await this.queue.recordAdmission(scope, {
+          ...ref,
+          externalIdentityId: conversation.externalIdentityId,
+          batchId: batch.id,
+          occurredAt: now,
+          firstContact: decision.firstContact,
+          immediate: decision.immediate,
+          gapMs: decision.gapMs,
+          queuedAt: wait.queuedAt,
+        });
+        await this.queue.updatePacing(scope, ref, {
+          knownStreak: decision.knownStreak,
+          nextStartAt: new Date(now.getTime() + decision.gapMs),
+          now,
+        });
+      }
       await this.scheduler.enqueue(
         scope,
         createScheduledAction({
@@ -452,7 +467,7 @@ export class ReplyPacingService {
         scope,
         ref,
         generation,
-        next.kind === 'admit' ? now : next.until,
+        next.kind === 'wait' ? next.until : now,
       );
       return 'admitted';
     });

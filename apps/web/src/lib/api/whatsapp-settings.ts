@@ -84,6 +84,7 @@ const toView = ({
   lifecycle,
   status,
   error,
+  aiEnabled,
   restrictedUntil,
   requiresRelink,
   restrictionEndedAt,
@@ -97,6 +98,7 @@ const toView = ({
   lifecycle,
   status,
   error,
+  aiEnabled,
   restrictedUntil,
   requiresRelink,
   restrictionEndedAt,
@@ -116,11 +118,15 @@ export async function getWhatsAppSettings(tenantId: string) {
     // they show as unavailable instead of hiding the connections.
     read("/resources").catch(() => ({ items: [] })),
   ]);
+  const { enabled, disabledUntil } = tenantAiSettingsSchema.parse(ai);
   return {
     connections: channelConnectionListSchema
       .parse(connections)
       .items.map(toView),
-    aiEnabled: tenantAiSettingsSchema.parse(ai).enabled,
+    aiEnabled: enabled,
+    /** The switch can be on while the AI is still paused until an instant. */
+    aiActive:
+      enabled && (!disabledUntil || Date.parse(disabledUntil) <= Date.now()),
     resources: resourceListSchema
       .parse(resources)
       .items.filter(({ isActive }) => isActive)

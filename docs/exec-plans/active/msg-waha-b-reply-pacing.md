@@ -1,6 +1,6 @@
 # MSG · WAHA reply pacing and queue (delivery B)
 
-> **Status:** Active — B1 (queue and admission) implemented and awaiting review (2026-12-27); B2 pending. **Branch:** `feat/355-waha-pacing-queue`, chained on [A](../completed/msg-waha-a-restriction-detection.md) (PR #358). **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
+> **Status:** Active — B1 (queue and admission) implemented and reviewed, with the review findings fixed (2026-12-27); B2 pending. **Branch:** `feat/355-waha-pacing-queue`, chained on [A](../completed/msg-waha-a-restriction-detection.md) (PR #358). **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
 > **Order:** second of three deliveries (A → B → [C](msg-waha-c-similar-replies.md)).
 
 ## Objective
@@ -106,9 +106,33 @@ Implementation decisions of B1:
 - Spacing and windows use the injected application clock, not database time (single API instance in the pilot).
 - The single WAHA policy applies to every connection. Activity history is not pruned yet.
 - `WAHA_PACING_TYPING_*`, `ATTENTION_MINUTES` and similarity variables are read by their later deliveries. The env example files were not edited.
-- Deploy runs `jobs:migrate` for the new `conversation.pacing-wake.v1` queue. Rolling back the API requires draining `READY` batches with a null `deadline_at` first.
+- Deploy runs `jobs:migrate` for the new `conversation.pacing-wake.v1` queue. To roll back, follow [Release and rollback](#release-and-rollback).
+
+Decisions of the B1 review fixes (2026-12-27):
+
+- A start is immediate only if the allowance was free when the conversation was queued and no spaced start happened since. A queued start respects the gap of every earlier start, not only of the last one.
+- A conversation under ambiguity suspension keeps its turn, because the suspension blocks communication and not business authority (ADR-0003, CON-03 §5). The turn is not recorded as a start, takes no new-contact slot and shows no seen or typing. A provider cap still holds it. Lifting the suspension starts nothing (BR-HND-07): a wait left from before is discarded and its messages stay as context.
+- A first link starts slow whichever observation reports it, including the QR request. A number that was connected before and was not waiting for a QR is an ordinary reconnect.
+- The recovery notice needs an `ACTIVE` and `CONNECTED` number with the business and connection AI on. The line about pending messages is hidden while new contacts are capped. The web does not know whether messages are actually pending; that data arrives with the B2 inbox contract.
 
 Design adjustments from the second review are recorded in the [technical design](../../design-docs/msg-waha-reply-pacing.md).
+
+## Release and rollback
+
+Migration 0031 is additive and stays in place on rollback. The previous API does not read `conversation_reply_waits`: it finds the waiting messages as ungrouped input and, at startup, creates one batch per conversation without pacing. That repeats the burst this delivery prevents. Before rolling back:
+
+1. Check what is waiting:
+
+   ```sql
+   SELECT tenant_id, connection_id, count(*) FROM conversation_reply_waits GROUP BY 1, 2;
+   SELECT count(*) FROM conversation_batches WHERE status = 'READY' AND deadline_at IS NULL;
+   ```
+
+2. **Drain:** leave the current API running until both are empty. The previous API expects every `READY` batch to have a deadline. New messages keep joining the queue, so choose a quiet moment and repeat the check just before the switch.
+3. **Hold, when the queue does not drain** (long backlog, or a restricted, capped or disconnected number): turn off the AI of that connection, or of the business, while the current API is still running. This removes the waits and stops their messages from being answered automatically, also after turning the AI on again. The conversations stay in the inbox: a person must answer them. Then repeat the check.
+4. Turn the AI on again only when unpaced replies on that number are acceptable, or after returning to an API with the queue.
+
+Never delete rows from `conversation_reply_waits` by hand: their messages stay eligible, and either API would answer them. For a restricted number, also follow the [delivery A notes](../completed/msg-waha-a-restriction-detection.md#release-and-rollback).
 
 ## Validation
 
@@ -119,13 +143,21 @@ Planned focused checks (to be recorded with real results):
 - API/shared/web lint and typecheck; database `db:check`; `verify-privileges.sh` for grants.
 - Manual WhatsApp acceptance on Onflow Local with the owner, never a mass test on the production number.
 
-B1 results (2026-12-27, implementer self-check; independent review pending):
+B1 results (2026-12-27, implementer self-check, before the independent review):
 
 - API and database lint and typecheck, web lint and typecheck, `db:check`, database build, `format:check` and `git diff --check`: pass.
 - Unit, conformance and workflow specs (messaging, bookings, workflows, jobs, module graph): 41 files, 525 tests pass. Web WhatsApp settings mock tests: 3 pass.
 - PostgreSQL, API (messaging, admission, confirmation, conversational booking, live reads, jobs, bookings): 159 pass, 2 skipped, including 22 new queue cases. Database package: 167 pass.
 - Guard removal checked: the queue suite fails without the generation check, the takeover discard, the claim release, the new-contact ceiling, the spacing gap, slow start, the control revision check, either reconciliation repair or the drain at release.
 - Not run: `agent-history` and `agent-runtime` suites (they need `DATABASE_URL_TEST` preset in the shell), `verify-privileges.sh` (the existing grant is `ON ALL TABLES`), any WhatsApp acceptance.
+
+B1 review fixes (2026-12-27):
+
+- API and web lint and typecheck, `format:check` and `git diff --check`: pass.
+- Unit, conformance and workflow specs (messaging, workflows, jobs platform): 28 files, 422 tests pass. Web WhatsApp settings mock tests: 4 pass.
+- PostgreSQL, API (messaging, admission, confirmation, jobs): 133 pass, 2 skipped. The queue suite now has 28 cases, including one where `conversation.pacing-wake.v1` reschedules itself through the real pg-boss scheduler.
+- Checked against the old code: the new tests for the queued gap, first-link slow start, suspended turns and both wakes after a superseded batch fail there. The pg-boss case fails when a wake reuses its generation.
+- Not run: any WhatsApp acceptance, and a browser check of the settings notices.
 
 ## Final implementation outcome
 

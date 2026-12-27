@@ -5,6 +5,7 @@ import { handleMockWhatsAppSettings } from "./mock-whatsapp-settings.mjs";
 import {
   canRequestPairing,
   isWhatsAppConnection,
+  recoveryNotice,
 } from "../src/lib/api/whatsapp-contract.mjs";
 
 test("WhatsApp settings isolate the QR and keep connection lifecycle separate from global AI", async (t) => {
@@ -130,8 +131,43 @@ test("the connection reader accepts payloads from before and after restrictions"
       warning: null,
     }),
   );
+  assert.ok(isWhatsAppConnection({ ...legacy, aiEnabled: false }));
+  assert.ok(!isWhatsAppConnection({ ...legacy, aiEnabled: "yes" }));
   assert.ok(!isWhatsAppConnection({ ...legacy, error: "OTHER" }));
   assert.ok(!isWhatsAppConnection({ ...legacy, warning: "THIRD" }));
+});
+
+test("the recovery notice shows only while automatic replies really work", () => {
+  const now = Date.parse("2026-01-10T12:00:00.000Z");
+  const recovered = {
+    lifecycle: "ACTIVE",
+    status: "CONNECTED",
+    error: null,
+    aiEnabled: true,
+    restrictionEndedAt: "2026-01-10T11:00:00.000Z",
+    newContactsCapped: false,
+  };
+  const notice = (changes = {}, tenantAiActive = true) =>
+    recoveryNotice({ ...recovered, ...changes }, tenantAiActive, now);
+
+  assert.deepEqual(notice(), { visible: true, draining: true });
+  // New contacts stay on hold, so not every pending message will be answered.
+  assert.deepEqual(notice({ newContactsCapped: true }), {
+    visible: true,
+    draining: false,
+  });
+  const hidden = { visible: false, draining: false };
+  assert.deepEqual(notice({}, false), hidden);
+  for (const changes of [
+    { lifecycle: "PAUSED" },
+    { status: "DISCONNECTED" },
+    { error: "PROVIDER_RESTRICTED" },
+    { aiEnabled: false },
+    { aiEnabled: undefined },
+    { restrictionEndedAt: null },
+    { restrictionEndedAt: "2026-01-09T11:59:59.000Z" },
+  ])
+    assert.deepEqual(notice(changes), hidden);
 });
 
 test("a restricted number that is not connected can always ask for a QR", async (t) => {

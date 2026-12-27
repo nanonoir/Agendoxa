@@ -292,9 +292,14 @@ export function reduceConnectionObservation(
   } else if (
     next.restrictedAt === null &&
     (relinked ||
-      (canClear && current.status === 'AWAITING_QR' && status === 'CONNECTED'))
+      (status === 'CONNECTED' &&
+        current.status !== 'CONNECTED' &&
+        (current.status === 'AWAITING_QR' || current.lastConnectedAt === null)))
   ) {
-    // A link or relink with no restriction still starts slow (BR-AGT-10).
+    // A link or relink with no restriction still starts slow (BR-AGT-10),
+    // whichever observation sees it first: a QR request can report the device
+    // connected before the webhook does. An ordinary reconnect was connected
+    // before and was not waiting for a QR.
     next = { ...next, slowStartUntil: new Date(now.getTime() + slowStartMs) };
   }
 

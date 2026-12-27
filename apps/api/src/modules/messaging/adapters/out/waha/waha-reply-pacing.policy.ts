@@ -108,25 +108,28 @@ export class WahaReplyPacingPolicy implements ReplyPacingPolicy {
       };
     }
 
-    const windowMs = config.BURST_WINDOW_SECONDS * 1000;
-    const recent = input.starts.filter(
-      (s) => s.occurredAt.getTime() > now - windowMs,
-    );
+    // Immediate only for a candidate that never had to wait for the allowance.
+    // The window reaches back from its arrival, not from now: starts that leave
+    // the rolling window, or a newcomer served in between, never turn a queued
+    // conversation into an immediate one.
+    const queuedAt = candidate.queuedAt.getTime();
+    const since = queuedAt - config.BURST_WINDOW_SECONDS * 1000;
     const burst =
-      input.slowStartUntil && input.slowStartUntil.getTime() > now
+      input.slowStartUntil && input.slowStartUntil.getTime() > queuedAt
         ? config.SLOW_START_BURST
         : config.BURST;
-    const last = input.starts.at(-1);
-    // Immediate only while the allowance lasts and the candidate was not
-    // already queued behind a spaced start.
     const immediate =
-      recent.length < burst &&
-      (recent.length === 0 ||
-        !last ||
-        last.immediate ||
-        candidate.queuedAt.getTime() >= last.occurredAt.getTime());
-    if (!immediate && last) {
-      const next = last.occurredAt.getTime() + last.gapMs;
+      input.starts.filter((s) => s.occurredAt.getTime() > since).length <
+        burst &&
+      !input.starts.some(
+        (s) => !s.immediate && s.occurredAt.getTime() > queuedAt,
+      );
+    if (!immediate) {
+      // Every earlier start keeps its own gap: a known contact served in
+      // between must not shorten the spacing owed to a new one.
+      const next = Math.max(
+        ...input.starts.map((s) => s.occurredAt.getTime() + s.gapMs),
+      );
       if (now < next) return { kind: 'wait', until: new Date(next) };
     }
 

@@ -38,7 +38,15 @@ function simulate(
 ) {
   const pending = [...arrivals];
   const starts: PacingStart[] = [...(options.starts ?? [])];
-  const admitted: Array<{ id: string; at: number; immediate: boolean }> = [];
+  const admitted: Array<{
+    id: string;
+    at: number;
+    immediate: boolean;
+    gapMs: number;
+    /** It was ready while the policy made the queue wait. */
+    held: boolean;
+  }> = [];
+  const held = new Set<string>();
   let now = Math.min(...pending.map((c) => c.queuedAt.getTime()));
   let knownStreak = 0;
   while (pending.length > 0) {
@@ -57,6 +65,7 @@ function simulate(
       newContactsCapped: false,
     });
     if (decision.kind === 'wait') {
+      for (const { id } of ready) held.add(id);
       const instants = [
         ...nextArrival,
         ...(decision.until ? [decision.until.getTime()] : []),
@@ -81,6 +90,8 @@ function simulate(
       id: chosen!.id,
       at: (now - T0) / 1000,
       immediate: decision.immediate,
+      gapMs: decision.gapMs,
+      held: held.has(chosen!.id),
     });
   }
   return admitted;
@@ -191,6 +202,108 @@ describe('WahaReplyPacingPolicy', () => {
       { slowStartUntil: at(60) },
     );
     expect(gaps(admitted)).toEqual([30, 30, 30]);
+  });
+
+  describe('a contact arriving while the queue drains', () => {
+    // 38 s after a new contact, 7.5 s after a known one.
+    const slow = new WahaReplyPacingPolicy(readWahaPacingConfig({}), () => 0.9);
+    const seven = Array.from({ length: 7 }, (_, i) => candidate(`n${i}`, 0));
+    const timeline = (admitted: ReadonlyArray<{ id: string; at: number }>) =>
+      admitted.map(({ id, at: start }) => [id, start]);
+
+    it('lets a known one start now without releasing the older queue', () => {
+      const admitted = simulate(slow, [
+        ...seven,
+        candidate('known', 105, { known: true }),
+      ]);
+      expect(timeline(admitted)).toEqual([
+        ['n0', 0],
+        ['n1', 0],
+        ['n2', 0],
+        ['n3', 38],
+        ['n4', 76],
+        ['known', 105],
+        // 38 s after n4, not 7.5 s after the known contact.
+        ['n5', 114],
+        ['n6', 152],
+      ]);
+      expect(admitted[5]!.immediate).toBe(true);
+    });
+
+    it('queues a new one behind the older ones', () => {
+      expect(
+        timeline(simulate(slow, [...seven, candidate('late', 105)])).slice(3),
+      ).toEqual([
+        ['n3', 38],
+        ['n4', 76],
+        ['n5', 114],
+        ['n6', 152],
+        ['late', 190],
+      ]);
+    });
+
+    it('keeps spacing the backlog of a restriction after the slow start', () => {
+      const admitted = simulate(
+        slow,
+        [
+          ...Array.from({ length: 5 }, (_, i) => candidate(`n${i}`, 0)),
+          candidate('known', 65, { known: true }),
+        ],
+        { slowStartUntil: at(60) },
+      );
+      expect(timeline(admitted)).toEqual([
+        ['n0', 0],
+        ['n1', 38],
+        ['known', 65],
+        ['n2', 76],
+        ['n3', 114],
+        ['n4', 152],
+      ]);
+    });
+  });
+
+  it('never skips a gap for a queued contact, whatever arrives', () => {
+    // Deterministic generator (mulberry32), so a failure can be replayed.
+    const generator = (seed: number) => () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+    };
+    for (let seed = 1; seed <= 300; seed += 1) {
+      const random = generator(seed);
+      const span = 30 + random() * 600;
+      const arrivals = Array.from({ length: 40 }, (_, i) =>
+        // At most 18 new contacts: the hourly ceiling has its own test.
+        candidate(`c${i}`, Math.floor(random() * span * 1000) / 1000, {
+          known: i >= 18 || random() < 0.3,
+        }),
+      );
+      const admitted = simulate(
+        new WahaReplyPacingPolicy(readWahaPacingConfig({}), random),
+        arrivals,
+        random() < 0.5 ? { slowStartUntil: at(random() * span) } : {},
+      );
+
+      expect(admitted).toHaveLength(40);
+      const violations: string[] = [];
+      admitted.forEach((entry, index) => {
+        const start = Math.round(entry.at * 1000);
+        const sinceMs = (previous: { at: number }) =>
+          start - Math.round(previous.at * 1000);
+        const earlier = admitted.slice(0, index);
+        if (entry.held && earlier.some((e) => sinceMs(e) < e.gapMs)) {
+          violations.push(`${entry.id} skipped a gap`);
+        }
+        if (
+          entry.immediate &&
+          earlier.filter((e) => e.immediate && sinceMs(e) < 60_000).length >= 3
+        ) {
+          violations.push(`${entry.id} is a fourth immediate start`);
+        }
+      });
+      expect(violations, `seed ${seed}`).toEqual([]);
+    }
   });
 
   it('never starts more than twenty new contacts per rolling hour', () => {

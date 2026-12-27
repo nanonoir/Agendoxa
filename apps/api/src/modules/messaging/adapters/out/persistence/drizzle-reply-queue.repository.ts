@@ -128,6 +128,7 @@ export class DrizzleReplyQueueRepository implements ReplyQueueRepository {
         urgentUntil: conversationReplyWaits.urgentUntil,
         regeneration: conversationReplyWaits.regenerationPriority,
         knownIdentity: connectionReplyContacts.externalIdentityId,
+        suspended: conversations.ambiguitySuspended,
       })
       .from(conversationReplyWaits)
       .innerJoin(

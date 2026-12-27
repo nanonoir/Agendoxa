@@ -98,6 +98,7 @@ const restrictionDemo = restrictionDemos[process.env.MOCK_WHATSAPP_RESTRICTION];
 if (restrictionDemo) {
   editor.connections.set(generalId, {
     ...editor.connections.get(generalId),
+    aiEnabled: true,
     ...(restrictionDemo.error && {
       restrictedUntil: new Date(Date.now() + 6 * 3_600_000).toISOString(),
     }),
