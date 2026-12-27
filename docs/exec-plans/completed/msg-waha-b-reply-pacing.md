@@ -1,7 +1,7 @@
 # MSG · WAHA reply pacing and queue (delivery B)
 
-> **Status:** Active — B1 (queue and admission) implemented and reviewed; B2 (paced sends and inbox) implemented and the findings of two reviews fixed (2026-12-27). **Branches:** `feat/355-waha-pacing-queue` (B1) and `feat/355-waha-send-pacing` (B2), chained on [A](../completed/msg-waha-a-restriction-detection.md) (PR #358). **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
-> **Order:** second of three deliveries (A → B → [C](msg-waha-c-similar-replies.md)).
+> **Status:** Completed — B1 (queue and admission) and B2 (paced sends and inbox) implemented on their branches; independent reviews passed after fixes (2026-12-27). Not merged or deployed. Open items are tracked in the [debt tracker](../tech-debt-tracker.md) (TD-30 to TD-34). **Branches:** `feat/355-waha-pacing-queue` (B1, PR #359) and `feat/355-waha-send-pacing` (B2), chained on [A](msg-waha-a-restriction-detection.md) (PR #358). **Issue:** [#355](https://github.com/nanonoir/Agendoxa/issues/355).
+> **Order:** second of three deliveries (A → B → [C](../active/msg-waha-c-similar-replies.md)).
 
 ## Objective
 
@@ -43,7 +43,7 @@ Completion is observable when:
 
 **Excluded**
 
-- Similar-reply delay and greeting ([C](msg-waha-c-similar-replies.md)); per-connection settings; official Cloud API.
+- Similar-reply delay and greeting ([C](../active/msg-waha-c-similar-replies.md)); per-connection settings; official Cloud API.
 
 **Dependencies**
 
@@ -73,6 +73,7 @@ Completion is observable when:
 - [x] B1 (2026-12-27): steps 1–5, 8, the claim half of 6, and the B1 part of 9 (lost or overdue wakes, eligible ungrouped input, admitted-not-running, orphan `READY` batches). Migration `0031`; `ReplyPacingPolicy` and WAHA policy; queue, wake and admission; urgency coordinator; release after a restriction through the queue.
 - [x] B2 (2026-12-27, implementer): the rest of steps 6, 7, 9 and 10. Migration `0033`; send reservation in the `SUBMITTING` claim; typing minimum and presence; manual and native accounting; regeneration on late messages; validity of offers and confirmations; due-dispatch reconciliation; inbox `pacing`, `hasPendingReplies` and web display.
 - [x] Fixes of the independent B2 review and of the second review, which passed with three findings (2026-12-27).
+- [x] Closure (2026-12-27): outcome recorded, plan moved to `completed/`; design index and technical design state that A and B are implemented on their branches and C is not.
 
 ## Decisions
 
@@ -107,7 +108,7 @@ Decisions of the B1 review fixes (2026-12-27):
 - Follow-up (2026-12-27): an unlinked device stays `AWAITING_QR` through the starting statuses, so a relink without restriction also starts slow. Superseding an expired pre-queue batch locks the conversation first and then wakes the queue.
 - The recovery notice needs an `ACTIVE` and `CONNECTED` number with the business and connection AI on. The line about pending messages is hidden while new contacts are capped. The web does not know whether messages are actually pending; that data arrives with the B2 inbox contract.
 
-Design adjustments from the second review are recorded in the [technical design](../../design-docs/msg-waha-reply-pacing.md).
+The B2 review decisions below are not yet reflected in the [technical design](../../design-docs/msg-waha-reply-pacing.md); this plan is their record.
 
 Implementation decisions of B2 (2026-12-27):
 
@@ -153,11 +154,11 @@ Migration 0031 is additive and stays in place on rollback. The previous API does
 3. **Hold, when the queue does not drain** (long backlog, or a restricted, capped or disconnected number): turn off the AI of that connection, or of the business, while the current API is still running. This removes the waits and stops their messages from being answered automatically, also after turning the AI on again. The conversations stay in the inbox: a person must answer them. Then repeat the check.
 4. Turn the AI on again only when unpaced replies on that number are acceptable, or after returning to an API with the queue.
 
-Never delete rows from `conversation_reply_waits` by hand: their messages stay eligible, and either API would answer them. For a restricted number, also follow the [delivery A notes](../completed/msg-waha-a-restriction-detection.md#release-and-rollback).
+Never delete rows from `conversation_reply_waits` by hand: their messages stay eligible, and either API would answer them. For a restricted number, also follow the [delivery A notes](msg-waha-a-restriction-detection.md#release-and-rollback).
 
 ## Validation
 
-Planned focused checks (to be recorded with real results):
+Planned focused checks; results are recorded below each delivery:
 
 - Unit: policy with deterministic clock and random bounds (windows, FIFO, interleaving, caps, slow start, typing).
 - PostgreSQL integration (`pnpm db:test:up`, `pnpm --filter @agendoxa/api test:integration`): two concurrent wakes, manual vs automatic claims, rollback, self-rescheduling with new generations, lost jobs and restart at each claim boundary, cross-tenant isolation, no double debit or resend, no delays without a policy.
@@ -213,4 +214,32 @@ Live check of B2 on the local WAHA (2026-12-27, real WhatsApp messages from a se
 
 ## Final implementation outcome
 
-Pending.
+### Implemented
+
+- **B1 (`feat/355-waha-pacing-queue`):** migration `0031`; optional `ReplyPacingPolicy` port with the WAHA policy and `WAHA_PACING_*` defaults; `conversation_reply_waits` queue, admitted before generation, with 3 immediate starts per 60 s, spaced starts, 20 new contacts per rolling 60 min and slow start after link, relink or restriction end; `conversation.pacing-wake.v1` with durable generations; urgency coordinator in `workflows/messaging`; messages held by a restriction released through the queue; reconciliation of lost wakes, ungrouped input, admitted-not-running entries and orphan `READY` batches.
+- **B2 (`feat/355-waha-send-pacing`):** migration `0033`; send reservation in the `SUBMITTING` claim transaction; typing minimum (at most 12 s) and presence after claim; manual CRM and confirmed native phone sends counted in the reservation; regeneration on late customer messages; validity of offers and confirmations revalidated after every delay; due-dispatch reconciliation; inbox `pacing` contract, `hasPendingReplies`, attention-first conversation listing, and web labels "En espera de Doxa · N min" and "Requiere atención", with "Responder yo" added as an indefinite takeover (it did not exist before).
+- **Main areas:** `apps/api` messaging module, `workflows/messaging`, `platform/jobs` usage, `packages/database` (schema, grants, migrations `0031` and `0033`), `packages/shared` and the Messaging OpenAPI contract, `apps/web` inbox and WhatsApp settings.
+- Delivery C is not started. Nothing is merged or deployed.
+
+### Deviations from Design
+
+- Inbox notices shipped in B, not C. The spec mapping listed them under C; the owner decided on 2026-12-21 and the technical design places them with the queue.
+- The B2 review decisions (purposes of replies, regeneration rules, the 15-minute limit for pre-pacing replies, `unverified_legacy`, `replyPending`) are recorded only in this plan's [Decisions](#decisions). The technical design does not reflect them yet. They are not all owner-confirmed (see TD-30).
+
+### Validation
+
+- Results per delivery are in [Validation](#validation): B1 self-check and review fixes, B2 self-check and second-review fixes, and the live checks on the local WAHA.
+- Independent reviews: B1 first FAILED, then PASSED after fixes; a second review of B1 and the temporary ban change passed. B2 first FAILED (2 blocking, 4 important), then PASSED with three follow-ups. All three follow-ups were fixed and covered by tests, but those last fixes were checked by the primary session, not by a third independent review.
+- Live on the local WAHA with real messages from a second account: B1 three quick messages gave one admission and one reply; a restriction set by hand held a message until a real `/timelock` read released it. B2 a 147-character reply was held 5.8 s and delivered; a reply pending during a hand-set restriction was sent once about 60 s after release, and the inbox showed "En espera de Doxa".
+- Not run or not observed: spacing between several contacts (covered only by tests), typing on a real device, `verify-privileges.sh`, the browser check of the inbox labels, and the manual WhatsApp acceptance with the owner.
+
+### Follow-up
+
+- [TD-30](../tech-debt-tracker.md): owner confirmation of the expired-offer re-answer rule, the three-invalid-reply limit and the 15-minute rule for pre-pacing replies.
+- [TD-31](../tech-debt-tracker.md): backlog and old replies after an outage or a start with jobs disabled; resume delay of up to about 60 s after a restriction ends.
+- [TD-32](../tech-debt-tracker.md): typing not observed on a real device; WhatsApp's typing expiry rests on third-party sources.
+- [TD-33](../tech-debt-tracker.md): typing order and pacing clock assume one API process.
+- [TD-34](../tech-debt-tracker.md): `connection_reply_activity` is never pruned.
+- Update the technical design text with the B2 review decisions once the owner confirms them (TD-30).
+- Real-restriction qualification remains TD-27 from [delivery A](msg-waha-a-restriction-detection.md#follow-up).
+- Delivery [C](../active/msg-waha-c-similar-replies.md) remains planned and not implemented.
